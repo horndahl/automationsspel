@@ -165,6 +165,13 @@ static func build(name: String):
 			s.player = Vector2(16.5, 7.2)
 			s.set_mining(Vector2i(16, 4))
 			return s
+		"skar":
+			# gubben bryter på avstånd med malmskäraren
+			var s = Game.new_game()
+			s.player = Vector2(27.5, 15.6)
+			s.store = {"metall": 30}
+			s.set_mining(Vector2i(27, 11))
+			return s
 		"bank":
 			var s = bench_phase()
 			s.player = Vector2(12.5, 17.0)

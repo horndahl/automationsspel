@@ -121,6 +121,12 @@ Designen bakom står i `coordination/projects/automationsspel/design/foradlingss
 
 ## Grafik och ljud
 
+- **Gubben:**
+  - Han har ansikte, hjälm med kam, pannlampa, hörselkåpor och uppfällda glasögon, overall med fickor, blixtlås och reflexband, bälte med väskor och hammare, knäskydd, kängor och handskar.
+  - Ryggsäcken har lock, sidofickor, liggunderlag, termos, spade och en antenn som svajar. Malmen han bär syns överst i ryggsäcken och får färg efter det han har mest av.
+  - **Nära malmen** slår han med en hacka: bredbent ställning, kroppen vrids bakåt i uppsvinget och följer med i slaget. Stenen trycks ihop och skakar, det flyger flisor, gnistor och damm, och malmbiten flyger i en båge upp i ryggsäcken, som rycker till.
+  - **På avstånd** (mer än två rutor) använder han en malmskärare. Strålen går från mynningen till malmen med glöd och gnistor vid träffen.
+  - Stenarna krymper i takt med att rutan töms.
 - **Grafik:**
   - Maskinerna har detaljer: pressen har pelare, hydraulcylinder, slangar och styrskåp, dragverket har motor med kylflänsar och en trådrulle med ekrar, ugnen har stålband, nitar, lucka och skorsten, monteringen har robotarm med gripklo, verktygslådor och signaltorn, och smältverket har degel med ribbor, fläkt och slaggkärl.
   - Borren har kryssstag, bränsletank, avgasrör, stege och varningsljus. Banden har rullar, kantskydd och bultar.
@@ -167,7 +173,7 @@ tests/run_tests.gd       77 tester
 
 Spelets argument skrivs efter `--`:
 
-- `--demo[=golv|bank|bryt|ga|kol|stal]` startar ett demoläge (`bryt`: gubben bryter malm, `ga`: gubben går österut, `kol`: gubben bryter kol, `stal`: bänken med en stållinje).
+- `--demo[=golv|bank|bryt|ga|kol|stal|skar]` startar ett demoläge (`bryt`: gubben bryter malm, `ga`: gubben går österut, `kol`: gubben bryter kol, `stal`: bänken med en stållinje, `skar`: gubben bryter på avstånd med malmskäraren).
 - `--bag`, `--research`, `--map` och `--book[=vara]` öppnar ryggsäcken, forskningen, kartan eller receptboken direkt. `--select=montering` markerar första maskinen av den typen.
 - `--new` startar ett nytt spel.
 - `--selftest` spelar igenom brytning, bänken, borr, böjar, bandbro, försegling, insyn, ritbordet och vågen utan mus och skriver ut resultatet.

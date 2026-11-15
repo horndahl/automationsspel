@@ -924,6 +924,17 @@ func _rebuild_wb_markers() -> void:
 # ---------- gubben ----------
 
 var pick: Node3D
+var cutter: Node3D
+var beam: MeshInstance3D
+var beam_light: OmniLight3D
+var beam_sparks: CPUParticles3D
+var beam_blend := 0.0 # 0 = hacka (nära), 1 = malmskärare (på avstånd)
+var pack_base := Vector3.ZERO
+var pack_kick := 0.0 # ryggsäcken rycker till när en malmbit landar
+var load_item := ""
+var chunks := [] # malmbitar på väg till ryggsäcken
+var rock_hits := {} # ruta -> tid sedan slaget, för stenens skakning
+const PICK_RANGE := 1.9
 var anim_frac := 0.0
 var anim_t := 0.0
 var move_blend := 0.0
@@ -938,35 +949,59 @@ var last_step_i := 0
 func _setup_player() -> void:
 	player_node = Models.inst("player")
 	add_child(player_node)
-	for nm in ["Hips", "Torso", "LegL", "LegR", "ShinL", "ShinR", "ArmL", "ArmR", "ForeL", "ForeR", "Head"]:
+	for nm in ["Hips", "Torso", "LegL", "LegR", "ShinL", "ShinR", "ArmL", "ArmR", "ForeL", "ForeR", "Head", "Pack", "PackLoad", "Antenna"]:
 		player_parts[nm] = player_node.find_child(nm, true, false)
-	# hacka i höger hand, syns bara när han bryter
+	if player_parts.Pack:
+		pack_base = player_parts.Pack.position
+	# hacka (nära malmen) och malmskärare (på avstånd) i höger hand; de syns bara när han bryter
 	var hand: Node3D = player_parts.ForeR if player_parts.ForeR else player_parts.ArmR
 	if hand:
-		pick = Node3D.new()
-		pick.position = Vector3(0, -0.24, 0) if player_parts.ForeR else Vector3(0, -0.47, 0)
-		var wood := StandardMaterial3D.new()
-		wood.albedo_color = Color("8a5f38")
-		var steel := StandardMaterial3D.new()
-		steel.albedo_color = Color("9aa1ab")
-		steel.metallic = 0.8
-		steel.roughness = 0.35
-		var handle := MeshInstance3D.new()
-		var hb := BoxMesh.new()
-		hb.size = Vector3(0.045, 0.55, 0.045)
-		handle.mesh = hb
-		handle.material_override = wood
-		handle.position = Vector3(0, -0.2, 0)
-		pick.add_child(handle)
-		var head := MeshInstance3D.new()
-		var hd := PrismMesh.new()
-		hd.size = Vector3(0.06, 0.06, 0.46)
-		head.mesh = hd
-		head.material_override = steel
-		head.position = Vector3(0, -0.47, -0.04)
-		pick.add_child(head)
+		var grip := Vector3(0, -0.24, 0) if player_parts.ForeR else Vector3(0, -0.47, 0)
+		pick = Models.inst("pickaxe")
+		pick.position = grip
 		pick.visible = false
 		hand.add_child(pick)
+		cutter = Models.inst("cutter")
+		cutter.position = grip
+		cutter.visible = false
+		hand.add_child(cutter)
+	# skärarens stråle, glöd och gnistor vid träffen
+	var bm := CylinderMesh.new()
+	bm.top_radius = 0.028
+	bm.bottom_radius = 0.028
+	bm.height = 1.0
+	bm.radial_segments = 8
+	var bmat := StandardMaterial3D.new()
+	bmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	bmat.albedo_color = Color(1.0, 0.72, 0.3)
+	bmat.emission_enabled = true
+	bmat.emission = Color(1.0, 0.6, 0.2)
+	bmat.emission_energy_multiplier = 5.0
+	bm.material = bmat
+	beam = MeshInstance3D.new()
+	beam.mesh = bm
+	beam.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	beam.visible = false
+	add_child(beam)
+	beam_light = OmniLight3D.new()
+	beam_light.light_color = Color(1.0, 0.65, 0.3)
+	beam_light.omni_range = 3.0
+	beam_light.light_energy = 0.0
+	add_child(beam_light)
+	beam_sparks = CPUParticles3D.new()
+	beam_sparks.amount = 22
+	beam_sparks.lifetime = 0.4
+	beam_sparks.direction = Vector3(0, 1, 0)
+	beam_sparks.spread = 75
+	beam_sparks.initial_velocity_min = 1.5
+	beam_sparks.initial_velocity_max = 4.5
+	beam_sparks.gravity = Vector3(0, -9, 0)
+	var sq := BoxMesh.new()
+	sq.size = Vector3(0.035, 0.035, 0.035)
+	sq.material = bmat
+	beam_sparks.mesh = sq
+	beam_sparks.emitting = false
+	add_child(beam_sparks)
 	var lamp := SpotLight3D.new()
 	lamp.position = Vector3(0, 1.3, -0.25)
 	lamp.rotation_degrees = Vector3(-25, 0, 0)
@@ -1041,45 +1076,215 @@ func _update_player(dt: float, dir: Vector2) -> void:
 		mt = clampf((float(s.mining.prog) + anim_frac) / float(s.mine_ticks()), 0.0, 1.0)
 	var lift := _ease_out(mt / 0.62) if mt < 0.62 else 1.0 - _ease_in((mt - 0.62) / 0.38)
 	var swing := lerpf(0.55, 2.75, lift) # axelvinkel: framåt-ner -> över huvudet
+	# nära malmen slår han med hackan, längre bort siktar han med malmskäraren
+	var mine_dist := 0.0
+	var mine_target := Vector3.ZERO
+	if s.mining != null:
+		var mc: Vector2i = s.mining.cell
+		mine_target = Vector3(mc.x + 0.5, 0.3, mc.y + 0.5)
+		mine_dist = Vector2(mc.x + 0.5, mc.y + 0.5).distance_to(s.player)
+		beam_blend = move_toward(beam_blend, 1.0 if mine_dist > PICK_RANGE else 0.0, dt * 8.0)
+	var bb := beam_blend
+	var aim := PI / 2.0 - atan2(0.95, maxf(0.6, mine_dist)) # armens vinkel mot malmen på marken
+	var pulse := sin(anim_t * 38.0) * 0.012 + sin(mt * TAU * 2.0) * 0.03
+	_animate_chunks(dt)
+	_animate_rocks(dt)
 
 	# höfter: studs och gung
 	var hips: Node3D = player_parts.get("Hips")
 	if hips:
 		var bob := (1.0 - absf(cs)) * 0.055 * w - 0.03 * w
-		var crouch := (1.0 - lift) * 0.06 * m
+		var crouch := (1.0 - lift) * 0.06 * m * (1.0 - bb) + 0.035 * m * bb
 		hips.position.y = 0.52 * 1.0 + bob - crouch + br * 0.004 * idle
 		hips.rotation.z = sn * 0.06 * w + sway * 0.03 * idle - turn_lean
 		hips.rotation.y = sn * 0.12 * w
 	# ben och knän
 	var kneeL := 0.08 + 0.75 * maxf(0.0, cs)
 	var kneeR := 0.08 + 0.75 * maxf(0.0, -cs)
-	_rx("LegL", (sn * 0.62 + 0.1) * w + 0.22 * m * (1.0 - lift) + (sway * 0.04) * idle)
-	_rx("LegR", (-sn * 0.62 + 0.1) * w - 0.12 * m - (sway * 0.04) * idle)
-	_rx("ShinL", -kneeL * w - 0.35 * m * (1.0 - lift) - 0.05 * idle)
-	_rx("ShinR", -kneeR * w - 0.12 * m - 0.05 * idle)
+	var strike := (1.0 - lift) * (1.0 - bb)
+	_rx("LegL", (sn * 0.62 + 0.1) * w + (0.14 + 0.2 * strike) * m + (sway * 0.04) * idle)
+	_rx("LegR", (-sn * 0.62 + 0.1) * w - 0.16 * m - (sway * 0.04) * idle)
+	_rx("ShinL", -kneeL * w - (0.2 + 0.3 * strike) * m - 0.05 * idle)
+	_rx("ShinR", -kneeR * w - 0.14 * m - 0.05 * idle)
+	# bredbent ställning när han bryter
+	if player_parts.get("LegL"):
+		player_parts.LegL.rotation.z = -0.2 * m
+		player_parts.LegR.rotation.z = 0.2 * m
 	# överkropp: lutar framåt i gång, kastar sig in i slaget, andas
 	var torso: Node3D = player_parts.get("Torso")
 	if torso:
-		torso.rotation.x = -0.14 * w + lerpf(-0.45, 0.12, lift) * m + br * 0.025 * idle - 0.25 * gesture
-		torso.rotation.y = -sn * 0.2 * w + look_yaw * 0.35
+		torso.rotation.x = -0.14 * w + lerpf(lerpf(-0.45, 0.12, lift), -0.12 + pulse, bb) * m + br * 0.025 * idle - 0.25 * gesture
+		# kroppen vrids bakåt i uppsvinget och följer med i slaget
+		torso.rotation.y = -sn * 0.2 * w + look_yaw * 0.35 + lerpf((lift - 0.3) * 0.5, -0.18, bb) * m
 		torso.rotation.z = turn_lean * 0.5
 	# armar: pendlar mot benen, båda händerna på hackan vid brytning
 	var armL := (-sn * 0.55 + 0.05) * w + 0.04 * br * idle
 	var armR := (sn * 0.55 + 0.05) * w - 0.04 * br * idle
-	_rx("ArmL", lerpf(armL, swing - 0.15, m))
-	_rx("ArmR", lerpf(armR, swing, m) + 1.3 * gesture)
-	_rx("ForeL", lerpf(0.25 + 0.35 * maxf(0.0, -sn) * w + 0.12 * idle, 0.35, m))
-	_rx("ForeR", lerpf(0.25 + 0.35 * maxf(0.0, sn) * w + 0.12 * idle, 0.25, m) + 0.2 * gesture)
+	_rx("ArmL", lerpf(armL, lerpf(swing - 0.15, aim - 0.25 + pulse, bb), m))
+	_rx("ArmR", lerpf(armR, lerpf(swing, aim + 0.12 + pulse, bb), m) + 1.3 * gesture)
+	_rx("ForeL", lerpf(0.25 + 0.35 * maxf(0.0, -sn) * w + 0.12 * idle, lerpf(0.35, 0.55, bb), m))
+	_rx("ForeR", lerpf(0.25 + 0.35 * maxf(0.0, sn) * w + 0.12 * idle, lerpf(0.25, 0.1, bb), m) + 0.2 * gesture)
 	if player_parts.get("ArmL"):
-		player_parts.ArmL.rotation.z = lerpf(-0.06, 0.32, m) # händerna möts på skaftet
-		player_parts.ArmR.rotation.z = lerpf(0.06, -0.22, m)
+		player_parts.ArmL.rotation.z = lerpf(-0.06, lerpf(0.32, 0.5, bb), m) # händerna möts på skaftet
+		player_parts.ArmR.rotation.z = lerpf(0.06, lerpf(-0.22, -0.1, bb), m)
 	# huvudet: håller blicken stadig, tittar runt, följer slaget
 	var head: Node3D = player_parts.get("Head")
 	if head:
 		head.rotation.y = look_yaw * 0.65 + sn * 0.2 * w
-		head.rotation.x = 0.1 * w - 0.3 * m * (1.0 - lift) + 0.03 * br * idle
+		head.rotation.x = 0.1 * w - lerpf(0.3 * (1.0 - lift), 0.18, bb) * m + 0.03 * br * idle
 	if pick:
-		pick.visible = m > 0.3
+		pick.visible = m > 0.3 and bb < 0.5
+	if cutter:
+		cutter.visible = m > 0.3 and bb >= 0.5
+	# strålen från skärarens mynning till malmen
+	var beaming: bool = cutter != null and cutter.visible and s.mining != null and m > 0.85
+	beam.visible = beaming
+	beam_sparks.emitting = beaming
+	if beaming:
+		var muzzle: Vector3 = cutter.global_transform * Vector3(0, -0.5, -0.02)
+		var d := mine_target - muzzle
+		var blen := d.length()
+		var y := d / maxf(blen, 0.001)
+		var x := y.cross(Vector3.UP).normalized()
+		var z := x.cross(y)
+		var wide := 1.0 + 0.5 * sin(anim_t * 47.0) + 0.3 * sin(anim_t * 31.0)
+		beam.global_transform = Transform3D(Basis(x * wide, y * blen, z * wide), muzzle + d * 0.5)
+		beam_sparks.global_position = mine_target
+		beam_light.global_position = mine_target + Vector3(0, 0.4, 0)
+		beam_light.light_energy = 2.2 + 0.8 * sin(anim_t * 43.0)
+	else:
+		beam_light.light_energy = 0.0
+	# ryggsäcken gungar och rycker till, antennen svajar
+	var pack_n: Node3D = player_parts.get("Pack")
+	if pack_n:
+		pack_kick = maxf(0.0, pack_kick - dt * 3.5)
+		pack_n.rotation.x = 0.07 * absf(cs) * w + 0.12 * strike * m + 0.2 * pack_kick
+		pack_n.position = pack_base + Vector3(0, -0.014 * absf(sn) * w - 0.025 * pack_kick, 0)
+	var ant: Node3D = player_parts.get("Antenna")
+	if ant:
+		ant.rotation.x = sin(walk_phase * 2.0) * 0.22 * w + (lift - 0.5) * 0.5 * m * (1.0 - bb) + sin(anim_t * 16.0) * 0.3 * pack_kick + sin(anim_t * 1.7) * 0.03
+		ant.rotation.z = cos(walk_phase) * 0.12 * w
+	# malmen han bär syns överst i ryggsäcken
+	var ld: Node3D = player_parts.get("PackLoad")
+	if ld:
+		var total := 0
+		var best := ""
+		var best_n := 0
+		for it in B.RAW:
+			var n: int = int(s.store.get(it, 0))
+			total += n
+			if n > best_n:
+				best_n = n
+				best = it
+		ld.visible = total > 0
+		ld.scale = Vector3.ONE * (0.5 + 0.8 * clampf(total / 80.0, 0.0, 1.0))
+		if best != load_item and best != "":
+			load_item = best
+			Models.tint(ld, Color("2a2c33") if best == "kol" else B.item_color(best), false)
+
+## En malmbit flyger i en båge från stenen till ryggsäcken.
+func _fly_chunk(item: String, from: Vector3) -> void:
+	var key := "item_" + item
+	var n: Node3D = Models.inst(key if Models.SCENES.has(key) else "item")
+	n.position = from
+	add_child(n)
+	chunks.append({"n": n, "t": 0.0, "from": from, "spin": Vector3(randf_range(-9, 9), randf_range(-9, 9), randf_range(-9, 9))})
+
+func _animate_chunks(dt: float) -> void:
+	for ch in chunks.duplicate():
+		ch.t += dt / 0.5
+		var n: Node3D = ch.n
+		if ch.t >= 1.0:
+			n.queue_free()
+			chunks.erase(ch)
+			pack_kick = 1.0
+			continue
+		var target: Vector3 = player_node.position + Vector3(0, 1.1, 0) + Vector3(0, 0, 0.26).rotated(Vector3.UP, facing)
+		var k: float = ch.t
+		n.position = ch.from.lerp(target, k) + Vector3(0, sin(k * PI) * 1.25, 0)
+		n.rotation += ch.spin * dt
+		n.scale = Vector3.ONE * lerpf(1.5, 0.6, k)
+
+## Stenen trycks ihop och skakar av slaget, och krymper i takt med att rutan töms.
+func _hit_rock(c: Vector2i) -> void:
+	rock_hits[c] = 0.0
+
+func _animate_rocks(dt: float) -> void:
+	for c in rock_hits.keys():
+		var rk = ore_rocks.get(c)
+		if rk == null or s.ore_left(c.x, c.y) <= 0:
+			rock_hits.erase(c)
+			continue
+		rock_hits[c] += dt / 0.22
+		var k: float = minf(rock_hits[c], 1.0)
+		var sq := sin(k * PI)
+		var f: float = clampf(float(s.ore_left(c.x, c.y)) / maxf(1.0, float(s.ore_cap.get(c, 1))), 0.0, 1.0)
+		var shrink := 0.6 + 0.4 * f
+		var tr: Transform3D = rk[2]
+		var b := tr.basis.scaled(Vector3(shrink * (1.0 + 0.12 * sq), shrink * (1.0 - 0.25 * sq), shrink * (1.0 + 0.12 * sq)))
+		b = b.rotated(Vector3.RIGHT, sin(k * PI * 3.0) * 0.1 * (1.0 - k))
+		rk[0].set_instance_transform(rk[1], Transform3D(b, tr.origin))
+		if k >= 1.0:
+			rock_hits.erase(c)
+
+## Gnistor och ett dammoln vid ett slag.
+func _spawn_impact(pos: Vector3) -> void:
+	var sp := CPUParticles3D.new()
+	sp.one_shot = true
+	sp.amount = 10
+	sp.lifetime = 0.35
+	sp.explosiveness = 1.0
+	sp.direction = Vector3(0, 1, 0)
+	sp.spread = 80
+	sp.initial_velocity_min = 3.0
+	sp.initial_velocity_max = 6.5
+	sp.gravity = Vector3(0, -12, 0)
+	var sm := BoxMesh.new()
+	sm.size = Vector3(0.03, 0.03, 0.09)
+	var smat := StandardMaterial3D.new()
+	smat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	smat.albedo_color = Color(1.0, 0.9, 0.55)
+	smat.emission_enabled = true
+	smat.emission = Color(1.0, 0.8, 0.4)
+	smat.emission_energy_multiplier = 4.0
+	sm.material = smat
+	sp.mesh = sm
+	sp.position = pos
+	add_child(sp)
+	sp.emitting = true
+	get_tree().create_timer(0.8).timeout.connect(sp.queue_free)
+	var du := CPUParticles3D.new()
+	du.one_shot = true
+	du.amount = 9
+	du.lifetime = 0.9
+	du.explosiveness = 0.9
+	du.direction = Vector3(0, 1, 0)
+	du.spread = 85
+	du.initial_velocity_min = 0.4
+	du.initial_velocity_max = 1.2
+	du.gravity = Vector3(0, 0.5, 0)
+	du.scale_amount_min = 1.2
+	du.scale_amount_max = 2.6
+	var q := SphereMesh.new()
+	q.radius = 0.11
+	q.height = 0.22
+	q.radial_segments = 8
+	q.rings = 4
+	var dm := StandardMaterial3D.new()
+	dm.albedo_color = Color(0.66, 0.6, 0.5, 0.32)
+	dm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	dm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	dm.vertex_color_use_as_albedo = true
+	q.material = dm
+	du.mesh = q
+	var g := Gradient.new()
+	g.set_color(0, Color(1, 1, 1, 1))
+	g.set_color(1, Color(1, 1, 1, 0))
+	du.color_ramp = g
+	du.position = pos
+	add_child(du)
+	du.emitting = true
+	get_tree().create_timer(1.4).timeout.connect(du.queue_free)
 
 ## Kort byggrörelse (anropas när något byggs eller rivs i världen).
 func player_gesture() -> void:
@@ -1124,7 +1329,12 @@ func _handle_events() -> void:
 		match ev.kind:
 			"mined":
 				var c: Vector2i = ev.cell
-				_spawn_particles(Vector3(c.x + 0.5, 0.35, c.y + 0.5), B.item_color(ev.item))
+				var hit := Vector3(c.x + 0.5, 0.35, c.y + 0.5)
+				_spawn_particles(hit, B.item_color(ev.item), 12)
+				_spawn_particles(hit, Color(0.42, 0.38, 0.33), 7) # stenflisor
+				_spawn_impact(hit)
+				_fly_chunk(ev.item, hit)
+				_hit_rock(c)
 				audio.play_at("mine", Vector3(c.x + 0.5, 0.3, c.y + 0.5), -4.0)
 			"crafted":
 				play("load", -12.0)

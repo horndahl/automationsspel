@@ -2,16 +2,16 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://byuuknr8ecs3s"
-path="res://.godot/imported/_g1.png-cca1dd917ca5e58f80cc7131bf19981b.ctex"
+uid="uid://yblc26gx3lxf"
+path="res://.godot/imported/grafik-lastkaj.png-acd94706dfc16059bdd0e52744eae1e6.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://screenshots/_g1.png"
-dest_files=["res://.godot/imported/_g1.png-cca1dd917ca5e58f80cc7131bf19981b.ctex"]
+source_file="res://screenshots/grafik-lastkaj.png"
+dest_files=["res://.godot/imported/grafik-lastkaj.png-acd94706dfc16059bdd0e52744eae1e6.ctex"]
 
 [params]
 

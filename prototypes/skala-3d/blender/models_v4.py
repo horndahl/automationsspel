@@ -571,8 +571,196 @@ def props4():
     export('forklift')
 
 
+# ---------- gubben och hackan ----------
+def limb(name, parts):
+    """Slå ihop en kroppsdel. Första delen bär leden (origo), resten är detaljer."""
+    return join(parts, name)
+
+
+def player4():
+    # Leder som spelet rör på: Hips -> LegX -> ShinX; Hips -> Torso -> ArmX -> ForeX; Torso -> Head;
+    # Torso -> Pack -> (PackLoad, Antenna).
+    clear()
+    suit = M['orange']
+    suit_dark = cmat('suit_dark', 'c05a1c', 0.7, 0.0)
+    reflex = cmat('reflex', 'f4f0c8', 0.3, 0.2, 'f4f0c8', 0.5)
+    canvas = cmat('canvas', '55604e', 0.9, 0.0)
+    canvas_dark = cmat('canvas_dark', '3d463a', 0.9, 0.0)
+    leather = cmat('leather', '6b4a2e', 0.8, 0.0)
+    hair = cmat('hair', '5a3a22', 0.9, 0.0)
+    root = empty('Player', (0, 0, 0))
+    hips = empty('Hips', (0, 0, 0.52))
+    attach(hips, root)
+    belt = [box('Belt', (0.45, 0.28, 0.08), (0, 0, 0.53), M['dark'], 0.02),
+            box('Buckle', (0.09, 0.02, 0.06), (0, 0.145, 0.53), M['chrome'], 0.0),
+            box('Pouch', (0.1, 0.07, 0.11), (-0.17, 0.15, 0.5), leather, 0.02),
+            box('PouchFlap', (0.105, 0.075, 0.03), (-0.17, 0.155, 0.545), M['wood_dark'], 0.0),
+            box('Pouch', (0.09, 0.07, 0.1), (0.2, 0.12, 0.5), leather, 0.02),
+            box('HammerGrip', (0.03, 0.03, 0.2), (0.25, -0.02, 0.44), M['wood'], 0.0),
+            box('HammerHead', (0.05, 0.1, 0.045), (0.25, -0.02, 0.55), M['iron'], 0.0),
+            box('Seat', (0.42, 0.26, 0.1), (0, 0, 0.47), suit, 0.03)]
+    attach(join(belt, 'Belt'), hips)
+    for side, x in (('L', -0.12), ('R', 0.12)):
+        sx = -1 if side == 'L' else 1
+        thigh = limb('Leg' + side, [
+            pivot_box('Thigh', (0.165, 0.185, 0.27), (x, 0, 0.52), (0, 0, -0.13), suit),
+            box('Pocket', (0.03, 0.13, 0.13), (x + sx * 0.085, 0, 0.38), suit_dark, 0.01),
+            box('PocketFlap', (0.035, 0.135, 0.03), (x + sx * 0.087, 0, 0.44), suit_dark, 0.0)])
+        attach(thigh, hips)
+        shin = limb('Shin' + side, [
+            pivot_box('ShinB', (0.15, 0.17, 0.2), (x, 0, 0.27), (0, 0, -0.09), suit),
+            box('Knee', (0.165, 0.06, 0.1), (x, 0.085, 0.27), M['dark'], 0.025),
+            box('KneeCap', (0.11, 0.03, 0.06), (x, 0.115, 0.27), M['iron'], 0.01),
+            box('Reflex', (0.155, 0.175, 0.025), (x, 0, 0.16), reflex, 0.0),
+            box('Cuff', (0.17, 0.19, 0.04), (x, 0, 0.12), M['dark'], 0.01),
+            box('Boot', (0.17, 0.2, 0.09), (x, 0.0, 0.075), leather, 0.03),
+            box('Toe', (0.17, 0.12, 0.075), (x, 0.13, 0.065), leather, 0.03),
+            box('ToeCap', (0.172, 0.06, 0.06), (x, 0.165, 0.06), M['iron'], 0.02),
+            box('Sole', (0.185, 0.33, 0.035), (x, 0.045, 0.018), M['rubber'], 0.01),
+            box('Lace', (0.08, 0.02, 0.012), (x, 0.1, 0.108), M['cream'], 0.0),
+            box('Lace', (0.08, 0.02, 0.012), (x, 0.06, 0.122), M['cream'], 0.0)])
+        attach(shin, thigh)
+    torso = limb('Torso', [
+        pivot_box('Chest', (0.46, 0.28, 0.46), (0, 0, 0.54), (0, 0, 0.23), suit, 0.06),
+        box('Zip', (0.02, 0.012, 0.4), (0, 0.142, 0.78), M['chrome'], 0.0),
+        box('PocketL', (0.13, 0.02, 0.11), (-0.12, 0.142, 0.86), suit_dark, 0.01),
+        box('PocketR', (0.13, 0.02, 0.11), (0.12, 0.142, 0.86), suit_dark, 0.01),
+        box('FlapL', (0.135, 0.025, 0.03), (-0.12, 0.144, 0.91), suit_dark, 0.0),
+        box('FlapR', (0.135, 0.025, 0.03), (0.12, 0.144, 0.91), suit_dark, 0.0),
+        box('Patch', (0.09, 0.012, 0.035), (0.12, 0.156, 0.83), M['cream'], 0.0),
+        box('Stripe', (0.47, 0.29, 0.045), (0, 0, 0.66), M['yellow'], 0.0),
+        box('StripeW', (0.472, 0.292, 0.014), (0, 0, 0.66), reflex, 0.0),
+        box('Stripe2', (0.47, 0.29, 0.03), (0, 0, 0.93), reflex, 0.0),
+        box('StrapL', (0.05, 0.3, 0.42), (-0.15, 0, 0.79), M['dark'], 0.01),
+        box('StrapR', (0.05, 0.3, 0.42), (0.15, 0, 0.79), M['dark'], 0.01),
+        box('ChestClip', (0.3, 0.02, 0.03), (0, 0.152, 0.8), M['dark'], 0.0),
+        box('Radio', (0.07, 0.04, 0.11), (-0.15, 0.165, 0.95), M['iron'], 0.01),
+        cyl('RadioAnt', 0.008, 0.09, (-0.17, 0.165, 1.05), M['rubber'], 5),
+        box('RadioLed', (0.02, 0.01, 0.02), (-0.14, 0.187, 0.98), M['lamp_red'], 0.0),
+        box('Collar', (0.3, 0.25, 0.07), (0, 0, 1.01), suit_dark, 0.02),
+        cyl('Neck', 0.07, 0.1, (0, 0.0, 1.04), M['skin'], 8)])
+    attach(torso, hips)
+    for side, x in (('L', -0.3), ('R', 0.3)):
+        sx = -1 if side == 'L' else 1
+        upper = limb('Arm' + side, [
+            pivot_box('Upper', (0.13, 0.14, 0.24), (x, 0, 0.97), (0, 0, -0.11), suit),
+            sphere('Shoulder', 0.095, (x, 0, 0.965), M['yellow'], 1, (1, 1.05, 0.8)),
+            box('ArmStripe', (0.135, 0.145, 0.03), (x, 0, 0.82), reflex, 0.0),
+            box('ArmPatch', (0.02, 0.07, 0.07), (x + sx * 0.068, 0, 0.9), M['blue'], 0.0)])
+        attach(upper, torso)
+        fparts = [pivot_box('Lower', (0.12, 0.13, 0.17), (x, 0, 0.74), (0, 0, -0.075), suit),
+                  box('GloveCuff', (0.135, 0.145, 0.06), (x, 0, 0.59), M['dark'], 0.015),
+                  box('Glove', (0.115, 0.13, 0.1), (x, 0.005, 0.515), leather, 0.035),
+                  box('Thumb', (0.04, 0.05, 0.06), (x - sx * 0.06, 0.04, 0.52), leather, 0.015),
+                  box('Knuckle', (0.118, 0.04, 0.03), (x, 0.055, 0.5), M['iron'], 0.01)]
+        if side == 'L':
+            fparts += [box('Wrist', (0.06, 0.15, 0.07), (x - 0.045, 0, 0.66), M['iron'], 0.01),
+                       box('WristScr', (0.012, 0.1, 0.045), (x - 0.077, 0, 0.66), M['screen'], 0.0)]
+        fore = limb('Fore' + side, fparts)
+        attach(fore, upper)
+    # huvud: ansikte, hjälm med kam, pannlampa, hörselkåpor och uppfällda glasögon
+    head = limb('Head', [
+        sphere('Skull', 0.165, (0, 0, 1.17), M['skin'], 2, (1, 1.02, 1.0)),
+        box('EyeL', (0.03, 0.012, 0.035), (-0.06, 0.158, 1.18), M['dark'], 0.0),
+        box('EyeR', (0.03, 0.012, 0.035), (0.06, 0.158, 1.18), M['dark'], 0.0),
+        box('BrowL', (0.05, 0.012, 0.012), (-0.06, 0.16, 1.21), hair, 0.0),
+        box('BrowR', (0.05, 0.012, 0.012), (0.06, 0.16, 1.21), hair, 0.0),
+        box('Nose', (0.035, 0.04, 0.045), (0, 0.17, 1.15), M['skin'], 0.012),
+        box('Mouth', (0.06, 0.01, 0.012), (0, 0.158, 1.1), M['brick'], 0.0),
+        box('Beard', (0.2, 0.06, 0.06), (0, 0.11, 1.07), hair, 0.02),
+        box('HairBack', (0.26, 0.08, 0.1), (0, -0.12, 1.12), hair, 0.03),
+        sphere('Helmet', 0.2, (0, -0.01, 1.235), M['helmet'], 2, (1, 1.08, 0.78)),
+        cyl('Brim', 0.225, 0.02, (0, 0.02, 1.215), M['helmet'], 16),
+        box('Peak', (0.26, 0.12, 0.02), (0, 0.2, 1.21), M['helmet'], 0.008),
+        box('Ridge', (0.05, 0.36, 0.04), (0, -0.01, 1.385), M['helmet'], 0.015),
+        box('RidgeS', (0.34, 0.05, 0.03), (0, -0.01, 1.375), M['helmet'], 0.012),
+        box('Sticker', (0.06, 0.012, 0.045), (-0.1, 0.185, 1.28), M['blue'], 0.0),
+        box('Band', (0.41, 0.43, 0.025), (0, -0.01, 1.25), M['dark'], 0.0),
+        box('LampHouse', (0.09, 0.06, 0.07), (0, 0.2, 1.29), M['iron'], 0.015),
+        cyl('HeadLamp', 0.035, 0.02, (0, 0.235, 1.29), M['lamp'], 10, (math.pi / 2, 0, 0)),
+        box('LampPack', (0.1, 0.05, 0.07), (0, -0.215, 1.27), M['iron'], 0.01),
+        cyl('MuffL', 0.07, 0.05, (-0.185, 0.0, 1.17), M['yellow'], 10, (0, math.pi / 2, 0)),
+        cyl('MuffR', 0.07, 0.05, (0.185, 0.0, 1.17), M['yellow'], 10, (0, math.pi / 2, 0)),
+        box('MuffArmL', (0.02, 0.03, 0.12), (-0.2, 0.0, 1.24), M['dark'], 0.0),
+        box('MuffArmR', (0.02, 0.03, 0.12), (0.2, 0.0, 1.24), M['dark'], 0.0),
+        box('GoggleBand', (0.36, 0.05, 0.05), (0, 0.15, 1.33), M['rubber'], 0.01, (math.radians(-25), 0, 0)),
+        box('GoggleL', (0.1, 0.03, 0.07), (-0.065, 0.185, 1.325), M['glass'], 0.02, (math.radians(-25), 0, 0)),
+        box('GoggleR', (0.1, 0.03, 0.07), (0.065, 0.185, 1.325), M['glass'], 0.02, (math.radians(-25), 0, 0))])
+    attach(head, torso)
+    # ryggsäck: egen led så att den kan gunga
+    pack = limb('Pack', [
+        pivot_box('Bag', (0.38, 0.19, 0.4), (0, -0.145, 0.98), (0, -0.095, -0.2), canvas, 0.05),
+        box('Frame', (0.42, 0.03, 0.5), (0, -0.155, 0.76), M['iron'], 0.01),
+        box('Lid', (0.4, 0.21, 0.07), (0, -0.24, 0.985), canvas_dark, 0.03),
+        box('LidStrap', (0.05, 0.22, 0.08), (-0.1, -0.24, 0.985), leather, 0.0),
+        box('LidStrap', (0.05, 0.22, 0.08), (0.1, -0.24, 0.985), leather, 0.0),
+        box('SideL', (0.07, 0.14, 0.2), (-0.22, -0.24, 0.7), canvas_dark, 0.025),
+        box('SideR', (0.07, 0.14, 0.2), (0.22, -0.24, 0.7), canvas_dark, 0.025),
+        box('Front', (0.24, 0.05, 0.18), (0, -0.345, 0.7), canvas_dark, 0.025),
+        box('FrontClip', (0.06, 0.02, 0.03), (0, -0.375, 0.78), M['chrome'], 0.0),
+        cyl('Bedroll', 0.075, 0.44, (0, -0.26, 0.57), cmat('bedroll', '4a6a8f', 0.9, 0.0), 10, (0, math.pi / 2, 0)),
+        box('RollStrap', (0.03, 0.16, 0.16), (-0.12, -0.26, 0.57), leather, 0.0),
+        box('RollStrap', (0.03, 0.16, 0.16), (0.12, -0.26, 0.57), leather, 0.0),
+        cyl('Flask', 0.045, 0.16, (0.27, -0.2, 0.84), M['red'], 10),
+        cyl('FlaskCap', 0.025, 0.04, (0.27, -0.2, 0.94), M['chrome'], 8),
+        box('Shovel', (0.03, 0.03, 0.42), (-0.27, -0.2, 0.83), M['wood'], 0.0),
+        box('ShovelBlade', (0.02, 0.12, 0.15), (-0.27, -0.2, 0.6), M['steel'], 0.01),
+        cyl('AntBase', 0.02, 0.05, (0.16, -0.3, 1.04), M['iron'], 6)])
+    attach(pack, torso)
+    load_mat = mat('packload', (1, 1, 1), 0.5, 0.3)
+    stones = rock_mesh('A', 0.1, 51, load_mat, None, (-0.08, -0.22, 1.06))
+    stones += rock_mesh('B', 0.085, 52, load_mat, None, (0.07, -0.26, 1.05))
+    stones += rock_mesh('C', 0.07, 53, load_mat, None, (0.0, -0.18, 1.1))
+    ld = join(stones, 'PackLoad')
+    bpy.context.view_layer.objects.active = ld
+    bpy.context.scene.cursor.location = (0, -0.24, 1.02)
+    bpy.ops.object.origin_set(type='ORIGIN_CURSOR')
+    attach(ld, pack)
+    ant = limb('Antenna', [
+        pivot_box('Rod', (0.012, 0.012, 0.5), (0.16, -0.3, 1.06), (0, 0, 0.25), M['chrome'], 0.0),
+        sphere('Tip', 0.025, (0.16, -0.3, 1.57), M['lamp_red'], 1)])
+    attach(ant, pack)
+    export('player')
+
+
+def pickaxe4():
+    # Greppet ligger i origo. Skaftet pekar längs -Z (i Godot: nedåt längs underarmen), huvudet tvärs över, längs Y.
+    clear()
+    p = [cyl('Handle', 0.022, 0.66, (0, 0, -0.25), M['wood'], 8, r2=0.028),
+         cyl('Pommel', 0.032, 0.03, (0, 0, 0.09), M['wood_dark'], 8)]
+    p += [cyl('Grip', 0.027, 0.025, (0, 0, 0.02 - i * 0.045), M['rubber'], 8) for i in range(4)]
+    p += [box('Eye', (0.07, 0.09, 0.07), (0, 0, -0.56), M['iron'], 0.012),
+          cyl('Collar', 0.034, 0.03, (0, 0, -0.5), M['chrome'], 8),
+          # två spetsar som böjer sig lite nedåt (bort från greppet)
+          cyl('Point', 0.032, 0.26, (0, 0.165, -0.575), M['steel'], 6, (math.radians(-97), 0, 0), r2=0.004),
+          cyl('Point', 0.032, 0.26, (0, -0.165, -0.575), M['steel'], 6, (math.radians(97), 0, 0), r2=0.004),
+          box('Edge', (0.02, 0.5, 0.012), (0, 0, -0.535), M['chrome'], 0.0),
+          box('Wedge', (0.03, 0.03, 0.02), (0, 0, -0.6), M['chrome'], 0.0)]
+    join(p, 'Pickaxe')
+    export('pickaxe')
+
+
+
+def cutter4():
+    # Malmskärare för brytning på avstånd. Greppet ligger i origo, pipan pekar längs -Z (längs underarmen).
+    clear()
+    p = [box('Body', (0.09, 0.13, 0.3), (0, 0.02, -0.12), M['iron'], 0.02),
+         box('Top', (0.07, 0.05, 0.22), (0, 0.1, -0.12), M['yellow'], 0.015),
+         cyl('Barrel', 0.03, 0.22, (0, 0.02, -0.36), M['steel'], 10),
+         cyl('Ring', 0.042, 0.03, (0, 0.02, -0.3), M['chrome'], 10),
+         cyl('Ring', 0.042, 0.03, (0, 0.02, -0.42), M['chrome'], 10),
+         cyl('Cell', 0.035, 0.16, (0.07, 0.02, -0.1), M['copper'], 10),
+         box('Grip', (0.05, 0.1, 0.06), (0, -0.07, -0.02), M['rubber'], 0.015),
+         box('Guard', (0.03, 0.02, 0.12), (0, -0.115, -0.08), M['iron'], 0.0),
+         box('Screen', (0.05, 0.012, 0.06), (0, 0.128, -0.08), M['screen'], 0.0),
+         pipe('Hose', (0.07, 0.02, -0.18), (0.03, 0.02, -0.3), 0.012, M['rubber'], 6)]
+    join(p, 'Cutter')
+    cyl('Tip', 0.026, 0.03, (0, 0.02, -0.485), M['lamp_amber'], 10)
+    export('cutter')
+
+
 if not os.environ.get('SKALA_SKIP') or os.environ.get('SKALA_SKIP') == 'v4':
     for _f in (press4, dragverk4, ugn4, montering4, smaltverk4, drill4, belt4, bridge4, splitter4, sorter4, hatch4,
-               store4, container4, workbench4, dock4, trees4, props4):
+               store4, container4, workbench4, dock4, trees4, props4, player4, pickaxe4, cutter4):
         _f()
 print('KLART5')

@@ -58,6 +58,8 @@ const SCENES := {
 	"fence": preload("res://models/fence.glb"),
 	"shelf": preload("res://models/shelf.glb"),
 	"forklift": preload("res://models/forklift.glb"),
+	"pickaxe": preload("res://models/pickaxe.glb"),
+	"cutter": preload("res://models/cutter.glb"),
 	"truck": preload("res://models/truck.glb"),
 	"launch_site": preload("res://models/launch_site.glb"),
 	"rocket": preload("res://models/rocket.glb"),
