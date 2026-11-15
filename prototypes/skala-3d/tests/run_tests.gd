@@ -1,0 +1,416 @@
+extends SceneTree
+## Kör: godot --headless --path . -s res://tests/run_tests.gd   (eller testa.cmd)
+## Samma fall som webbversionens tester (test/*.test.ts), plus 3D-specifika (bandböjar).
+
+const B = preload("res://scripts/sim/balance.gd")
+const Grid = preload("res://scripts/sim/grid.gd")
+const Game = preload("res://scripts/sim/game.gd")
+const Demo = preload("res://scripts/demo.gd")
+
+var failed := 0
+var passed := 0
+
+func check(name: String, ok: bool, info = "") -> void:
+	if ok:
+		passed += 1
+		print("  ok   ", name)
+	else:
+		failed += 1
+		print("  FEL  ", name, "  ", str(info))
+
+func ticks(s, n: int) -> void:
+	for i in n:
+		s.tick()
+
+func gticks(g, n: int) -> void:
+	for i in n:
+		g.tick(null)
+
+func _init() -> void:
+	print("Skala 3D – tester")
+	_sim_tests()
+	_game_tests()
+	_kol_tests()
+	_map_tests()
+	_shape_tests()
+	print("%d ok, %d fel" % [passed, failed])
+	quit(1 if failed > 0 else 0)
+
+func _sim_tests() -> void:
+	print("simulering")
+	var g := Grid.new()
+	g.add(Grid.make_source(0, 0, 1, "metall", "test", 0, 0, 0))
+	for x in range(1, 6):
+		g.add(Grid.make_belt(x, 0, 1))
+	var sink := g.add(Grid.make_sink(6, 0, 1, "test"))
+	gticks(g, B.TICKS_PER_MIN)
+	var before: int = sink.counts.get("metall", 0)
+	gticks(g, B.TICKS_PER_MIN)
+	check("ett band flyttar 120 varor per minut", sink.counts.metall - before == 120, sink.counts.metall - before)
+
+	g = Grid.new()
+	g.add(Grid.make_source(0, 0, 1, "metall", "test", 0, 0, 0))
+	g.add(Grid.make_belt(1, 0, 1))
+	g.add(Grid.make_machine("press", 2, 0, 1))
+	g.add(Grid.make_belt(3, 0, 1))
+	sink = g.add(Grid.make_sink(4, 0, 1, "test"))
+	gticks(g, B.TICKS_PER_MIN)
+	before = sink.counts.get("plat", 0)
+	gticks(g, B.TICKS_PER_MIN)
+	check("en press gör 30 plåt per minut", sink.counts.plat - before == 30, sink.counts.plat - before)
+
+	var l := Demo.motor_line()
+	var m := Grid.measure(l.frame, l.entities, l.ports)
+	var motor = m.card.outputs.filter(func(o): return o.item == "motor")
+	check("motorlinjen mäts till 12 motorer per minut", motor.size() == 1 and abs(motor[0].rate - 12.0) < 0.2, m.card.outputs)
+	var m2 := Grid.measure(l.frame, l.entities, l.ports)
+	check("samma layout ger alltid samma kort", str(m.card) == str(m2.card))
+	check("kostnaden är summan av maskiner och band", m.card.cost.get("plat", 0) == 5 + 4 + 6 + 13 and m.card.cost.get("trad", 0) == 2 + 6, m.card.cost)
+	var lx := Demo.motor_line()
+	lx.ports.append({"edge": 0, "offset": 8, "dir": "in", "item": "kisel"})
+	check("oanvända portar rapporteras", "0:8" in Grid.measure(lx.frame, lx.entities, lx.ports).unused)
+	check("lådan är halva ramen, avrundat uppåt", Grid.box_size(Vector2i(10, 8)) == Vector2i(5, 4) and Grid.box_size(Vector2i(7, 3)) == Vector2i(4, 2))
+	var bp := Grid.box_ports(Vector2i(10, 8), [{"edge": 3, "offset": 1, "dir": "in", "item": "metall"}], 1)
+	check("portarna följer med när lådan roteras", bp[0].cx == 3 and bp[0].cy == 0 and bp[0].outward == 0, bp)
+	check("två portar på samma lådruta ger krock", Grid.port_collisions([{"edge": 3, "offset": 2, "dir": "in", "item": "metall"}, {"edge": 3, "offset": 3, "dir": "in", "item": "koppar"}]).size() == 2)
+
+	var lk := Demo.motor_line(true)
+	var mk := Grid.measure(lk.frame, lk.entities, lk.ports)
+	check("ett extra dragverk ger fortfarande 12/min (monteringen begränsar)", abs(mk.card.outputs[0].rate - 12.0) < 0.2, mk.card.outputs)
+
+	# bandbro
+	g = Grid.new()
+	g.add(Grid.make_source(0, 2, 1, "metall", "test", 0, 0, 0))
+	g.add(Grid.make_belt(1, 2, 1))
+	g.add(Grid.make_belt(3, 2, 1))
+	var east := g.add(Grid.make_sink(4, 2, 1, "test"))
+	g.add(Grid.make_source(2, 0, 2, "koppar", "test", 0, 0, 0))
+	g.add(Grid.make_belt(2, 1, 2))
+	g.add(Grid.make_belt(2, 3, 2))
+	var south := g.add(Grid.make_sink(2, 4, 2, "test"))
+	g.add(Grid.make_bridge(2, 2))
+	gticks(g, B.TICKS_PER_MIN)
+	var m0: int = east.counts.get("metall", 0)
+	var k0: int = south.counts.get("koppar", 0)
+	gticks(g, B.TICKS_PER_MIN)
+	check("bandbro: två band korsar i full fart", east.counts.metall - m0 == 120 and south.counts.koppar - k0 == 120)
+	check("bandbro: varorna blandas inte", not east.counts.has("koppar") and not south.counts.has("metall"))
+
+	# delare och sorterare
+	g = Grid.new()
+	g.add(Grid.make_source(0, 1, 1, "metall", "test", 0, 0, 0))
+	g.add(Grid.make_splitter(1, 1, 1))
+	var a := g.add(Grid.make_sink(2, 1, 1, "test"))
+	var up := g.add(Grid.make_sink(1, 0, 0, "test"))
+	var dn := g.add(Grid.make_sink(1, 2, 2, "test"))
+	gticks(g, 600)
+	check("delaren fördelar på tre håll", a.counts.get("metall", 0) > 50 and up.counts.get("metall", 0) > 50 and dn.counts.get("metall", 0) > 50, [a.counts, up.counts, dn.counts])
+	g = Grid.new()
+	g.add(Grid.make_source(0, 1, 1, "metall", "test", 0, 0, 0))
+	g.add(Grid.make_sorter(1, 1, 1, "metall"))
+	var st := g.add(Grid.make_sink(2, 1, 1, "test"))
+	var lf := g.add(Grid.make_sink(1, 0, 0, "test"))
+	gticks(g, 300)
+	check("sorteraren skickar filtervaran åt vänster", lf.counts.get("metall", 0) > 50 and st.counts.get("metall", 0) == 0, [lf.counts, st.counts])
+
+func _kol_tests() -> void:
+	print("kolgrenen")
+	Grid.locked = {}
+	var g := Grid.new()
+	g.add(Grid.make_source(0, 0, 1, "kol", "test", 0, 0, 0))
+	g.add(Grid.make_belt(1, 0, 1))
+	g.add(Grid.make_machine("dragverk", 2, 0, 1))
+	g.add(Grid.make_belt(3, 0, 1))
+	var sink := g.add(Grid.make_sink(4, 0, 1, "test"))
+	gticks(g, B.TICKS_PER_MIN)
+	var before: int = sink.counts.get("kolfiber", 0)
+	gticks(g, B.TICKS_PER_MIN)
+	check("dragverket ställer om sig: kol blir 20 kolfiber per minut", sink.counts.get("kolfiber", 0) - before == 20 and not sink.counts.has("trad"), sink.counts)
+
+	for locked in [true, false]:
+		Grid.locked = {"folie": true} if locked else {}
+		g = Grid.new()
+		g.add(Grid.make_source(0, 0, 1, "koppar", "test", 0, 0, 0))
+		g.add(Grid.make_belt(1, 0, 1))
+		g.add(Grid.make_machine("press", 2, 0, 1))
+		g.add(Grid.make_belt(3, 0, 1))
+		g.add(Grid.make_machine("dragverk", 4, 0, 1))
+		g.add(Grid.make_belt(5, 0, 1))
+		sink = g.add(Grid.make_sink(6, 0, 1, "test"))
+		gticks(g, B.TICKS_PER_MIN * 2)
+		before = sink.counts.get("trad", 0)
+		gticks(g, B.TICKS_PER_MIN)
+		if locked:
+			check("utan ritning gör pressen ingen folie", sink.counts.is_empty(), sink.counts)
+		else:
+			check("ritningen tråd av folie: 30 koppar blir 90 tråd per minut", sink.counts.get("trad", 0) - before == 90, sink.counts)
+	Grid.locked = {}
+
+	var l := Demo.steel_line()
+	var m := Grid.measure(l.frame, l.entities, l.ports)
+	var st: Array = m.card.outputs.filter(func(o): return o.item == "stal")
+	check("stållinjen mäts till 15 stål per minut", st.size() == 1 and abs(st[0].rate - 15.0) < 0.2, m.card.outputs)
+	var ins := {}
+	for i in m.card.inputs:
+		ins[i.item] = i.rate
+	check("smältverket tar 2 metall och 1 kol per stål", abs(ins.get("metall", 0) - 30.0) < 0.5 and abs(ins.get("kol", 0) - 15.0) < 0.5, ins)
+
+	g = Grid.new()
+	g.add(Grid.make_source(0, 0, 1, "stal", "test", 0, 0, 0))
+	g.add(Grid.make_belt(1, 0, 1))
+	g.add(Grid.make_machine("montering", 2, 0, 1, "motor_stal"))
+	g.add(Grid.make_source(2, 3, 0, "trad", "test", 0, 0, 0))
+	g.add(Grid.make_belt(2, 2, 0))
+	g.add(Grid.make_belt(4, 0, 1))
+	sink = g.add(Grid.make_sink(5, 0, 1, "test"))
+	gticks(g, B.TICKS_PER_MIN)
+	before = sink.counts.get("motor", 0)
+	gticks(g, B.TICKS_PER_MIN)
+	check("ritningen motor (stål) ger 12 motorer per minut", sink.counts.get("motor", 0) - before == 12, sink.counts)
+
+	var s = Game.new_game()
+	check("kolgrenen är stängd från början", not s.has_unlock("kol") and s.current_side_order() == null)
+	s.player = Vector2(16.5, 7.2)
+	s.set_mining(Vector2i(16, 4))
+	ticks(s, B.MINE_TICKS + 2)
+	check("första kolet öppnar smältverket och Bergslaget", s.has_unlock("smaltverk") and s.current_side_order() != null and s.current_side_order().item == "stal", s.unlocks)
+	check("smältverket går att välja som verktyg", s.tool_unlocked({"kind": "machine", "mtype": "smaltverk"}))
+	for i in 20:
+		s.on_deliver({"role": "store"}, "stal")
+	ticks(s, 2)
+	check("20 stål ger ritningarna tryckkärl och motor (stål)", s.side_idx == 1 and s.has_unlock("recipe:tryckkarl") and s.has_unlock("recipe:motor_stal"), s.unlocks)
+	var txt: String = s.to_text()
+	var s2 = Game.from_text(txt)
+	check("Bergslagets steg sparas", s2 != null and s2.side_idx == 1 and s2.has_unlock("kol"))
+
+func _map_tests() -> void:
+	print("karta och forskning")
+	var s = Game.new_game()
+	check("världen är större än förut och den gamla delen ligger kvar", B.in_world(-100, -40) and B.in_world(55, 83) and not B.in_world(56, 0) and B.in_world(27, 9))
+	var far := 0
+	for c in s.ore:
+		if c.x < -40:
+			far += s.ore_left(c.x, c.y)
+	check("de stora fälten i väster rymmer mycket malm", far > 200000, far)
+	s.store = {"plat": 50}
+	check("det går att bygga väster om den gamla världen", s.build("floor", {"kind": "belt"}, -30, 5, 1, false) == null)
+	check("utanför världen går det inte att bygga", s.build("floor", {"kind": "belt"}, 60, 5, 1, false) != null)
+
+	# brytning för hand tar av rutan
+	s = Game.new_game()
+	s.player = Vector2(27.5, 13.5)
+	var before: int = s.ore_left(27, 9)
+	s.set_mining(Vector2i(27, 9))
+	ticks(s, B.MINE_TICKS * 5)
+	check("brytning för hand tar malm ur rutan", before - s.ore_left(27, 9) == 5 and before >= 100, [before, s.ore_left(27, 9)])
+
+	# en borr tömmer rutorna under sig och stannar
+	s = Game.new_game()
+	s.unlocks.append("drill")
+	s.store = {"plat": 50, "trad": 20}
+	check("borren står på malm", s.build("floor", {"kind": "drill"}, 26, 8, 1, false) == null)
+	var total := 0
+	for dy in 2:
+		for dx in 2:
+			var c := Vector2i(26 + dx, 8 + dy)
+			if s.ore.has(c):
+				s.ore_used[c] = int(s.ore_cap[c]) - 2
+				total += 2
+	s.world.add(Grid.make_sink(28, 8, 1, "test"))
+	ticks(s, B.TICKS_PER_MIN)
+	var drill = s.world.entities.filter(func(e): return e.kind == "drill")[0]
+	var sink = s.world.entities.filter(func(e): return e.kind == "sink" and e.role == "test")[0]
+	check("borren ger precis det som fanns kvar och stannar sedan", sink.counts.get("metall", 0) == total and drill.get("empty", false), [sink.counts, total])
+	check("tomma rutor räknas inte längre som malm", s.ore_at(26, 8) == null and s.build("floor", {"kind": "drill"}, 26, 8, 1, false) != null)
+	var s2 = Game.from_text(s.to_text())
+	check("uttagen malm sparas", s2 != null and s2.ore_left(26, 8) == 0 and s2.ore_left(30, 9) == s.ore_left(30, 9))
+
+	# forskning
+	s = Game.new_game()
+	s.store = {"motor": 200, "stal": 100, "plat": 200, "trad": 100}
+	check("forskningen är stängd före första förseglingen", s.start_research("band1") != "")
+	s.phase = "floor"
+	check("Snabbband II kräver Snabbband I", s.start_research("band2") != "" and s.research_active == "")
+	check("ett projekt går att starta", s.start_research("band1") == "" and s.research_active == "band1")
+	ticks(s, 100)
+	check("avbruten forskning ger varorna tillbaka", s.research_paid.get("motor", 0) > 0)
+	s.stop_research()
+	check("ryggsäcken är hel efter avbrottet", s.store.motor == 200 and s.research_active == "")
+	s.start_research("band1")
+	ticks(s, 300)
+	check("klar forskning drar varorna och ger snabbare band", "band1" in s.research_done and s.store.motor == 160 and Grid.belt_step == 8, [s.research_done, s.store, Grid.belt_step])
+	var g: Grid = s.world
+	g.add(Grid.make_source(-20, 60, 1, "metall", "test", 0, 0, 0))
+	for x in range(-19, -14):
+		g.add(Grid.make_belt(x, 60, 1))
+	var sk := g.add(Grid.make_sink(-14, 60, 1, "test"))
+	ticks(s, B.TICKS_PER_MIN)
+	var b0: int = sk.counts.get("metall", 0)
+	ticks(s, B.TICKS_PER_MIN)
+	check("bandet flyttar 150 varor per minut efter Snabbband I", sk.counts.metall - b0 == 150, sk.counts.metall - b0)
+	s.start_research("borr1")
+	ticks(s, 300)
+	check("Borr II ger 45 per minut", Grid.drill_ticks == B.TICKS_PER_MIN / 45, Grid.drill_ticks)
+	s.start_research("ram1")
+	ticks(s, 900)
+	check("Större ram I tillåter 12 × 9", s.max_frame() == Vector2i(12, 9) and s.set_frame(12, 9) == null and s.bench.frame == Vector2i(12, 9), s.bench.frame)
+	var fc: int = s.free_copies
+	s.start_research("frikopior")
+	ticks(s, 400)
+	check("Två fria kopior ger två fria kopior", s.free_copies == fc + 2)
+	s2 = Game.from_text(s.to_text())
+	check("forskningen sparas", s2 != null and "ram1" in s2.research_done and s2.max_frame() == Vector2i(12, 9))
+	# nollställ takterna för testerna efter det här
+	Game.new_game().sync_locks()
+
+func _game_tests() -> void:
+	print("spelet")
+	var s = Game.new_game()
+	s.player = Vector2(27.5, 13.5)
+	s.set_mining(Vector2i(27, 9))
+	ticks(s, B.MINE_TICKS * 5)
+	check("gubben bryter malm inom räckhåll", s.store.get("metall", 0) == 5, s.store)
+
+	s = Game.new_game()
+	s.store = {"metall": 10}
+	var hatch = s.bench.grid.entities.filter(func(e): return e.kind == "source" and e.item == "metall")[0]
+	s.load_hatch(hatch.x, hatch.y)
+	ticks(s, B.TICKS_PER_MIN)
+	check("malm i luckan blir plåt i ryggsäcken via startpaketet", s.store.get("plat", 0) >= 10, s.store)
+	check("beställning 1 klar och borren upplåst", s.order_idx == 1 and s.has_unlock("drill"), s.order_idx)
+
+	s = Game.new_game()
+	var wp = s.workbench_ports().filter(func(p): return p.item == "metall")[0]
+	var outside := Vector2i(wp.ax - 1, wp.ay)
+	s.world.add(Grid.make_source(outside.x - 1, outside.y, 1, "metall", "test", 0, 0, 0))
+	s.world.add(Grid.make_belt(outside.x, outside.y, 1))
+	ticks(s, 200)
+	var h2 = s.bench.grid.entities.filter(func(e): return e.kind == "source" and e.item == "metall")[0]
+	check("band i världen matar bänkens lucka", h2.emitted + h2.stock > 5, h2)
+
+	s = Game.new_game()
+	s.unlocks.append("drill")
+	s.store = {"plat": 50, "trad": 20}
+	s.player = Vector2(27.5, 13.5)
+	check("borren kräver malm", s.build("floor", {"kind": "drill"}, 14, 30, 1) != null)
+	check("maskiner byggs inte i världen", s.build("floor", {"kind": "machine", "mtype": "press"}, 30, 15, 1) != null)
+	check("borr på malm går att bygga", s.build("floor", {"kind": "drill"}, 26, 8, 1) == null)
+
+	s = Demo.bench_phase()
+	s.order_idx = 3
+	var r: Dictionary = s.seal()
+	check("första förseglingen öppnar golvet och ger en gratis kopia", s.phase == "floor" and s.free_copies == 1 and r.has("module_id"), r)
+	check("bänken är tom efter första förseglingen", not s.bench_has_content())
+	s.store = {"metall": 3, "koppar": 2, "plat": 0, "trad": 0}
+	var oc: int = s.order_count
+	check("handförädling kräver malm", s.queue_craft("plat") == "" and s.queue_craft("plat") != "")
+	s.queue_craft("trad")
+	ticks(s, 40 * 5 + 5)
+	check("handförädling i golvfasen: 3 metall -> 3 plåt, 2 koppar -> 4 tråd",
+		s.store.plat == 3 and s.store.metall == 0 and s.store.trad == 4 and s.store.koppar == 0 and s.craft.is_empty(), s.store)
+	check("handförädling räknas inte till beställningen", s.order_count == oc)
+
+	s = Demo.floor_phase()
+	check("demovärlden har en bandbro", s.world.entities.any(func(e): return e.kind == "bridge"))
+	ticks(s, B.TICKS_PER_MIN * 3)
+	var rate: float = s.flow_rate("motor")
+	check("två containrar levererar 24 motorer/min till lastkajen", abs(rate - 24.0) <= 1.5, rate)
+	var insts = s.world.entities.filter(func(e): return e.kind == "instance")
+	check("båda containrarna arbetar", insts.all(func(e): return e.flow.util > 0.8), insts.map(func(e): return [e.flow.status, e.flow.reason, e.flow.util]))
+
+	# omförsegling: dubbla linjen, förhandsvisning, våg
+	s.open_module("m1")
+	check("ritbordet öppnar originalet", s.bench.editing == "m1" and s.bench_has_content())
+	s.build("bench", {"kind": "machine", "mtype": "montering", "recipe": "motor"}, 4, 5, 1)
+	s.build("bench", {"kind": "machine", "mtype": "press"}, 1, 5, 1)
+	s.build("bench", {"kind": "machine", "mtype": "dragverk"}, 1, 7, 1)
+	Demo.line(s, [Vector2i(0, 5), Vector2i(1, 5)], "bench")
+	Demo.line(s, [Vector2i(2, 5), Vector2i(4, 5)], "bench")
+	Demo.line(s, [Vector2i(0, 7), Vector2i(1, 7)], "bench")
+	Demo.line(s, [Vector2i(2, 7), Vector2i(3, 7), Vector2i(3, 6), Vector2i(4, 6)], "bench")
+	Demo.line(s, [Vector2i(6, 5), Vector2i(9, 5), Vector2i(9, 6), Vector2i(10, 6)], "bench")
+	s.place_port(-1, 5, "in", "metall")
+	s.place_port(-1, 7, "in", "koppar")
+	s.place_port(10, 6, "out", null)
+	var rs: Dictionary = s.seal()
+	check("omförseglingen ger en förhandsvisning", rs.has("preview"), rs.get("error", ""))
+	if rs.has("preview"):
+		var pv: Dictionary = rs.preview
+		var mo = pv.rates.filter(func(x): return x.item == "motor")[0]
+		check("förhandsvisningen visar dubblad takt", abs(mo.before - 12) < 0.3 and abs(mo.after - 24) < 0.3, pv.rates)
+		check("förhandsvisningen visar två kopior och ny kostnad", pv.copies == 2 and pv.cost_per_copy.get("plat", 0) > 0, [pv.copies, pv.cost_per_copy])
+		s.store = {"plat": 500, "trad": 300}
+		s.apply_reseal(pv, "update")
+		ticks(s, 40)
+		insts = s.world.entities.filter(func(e): return e.kind == "instance")
+		check("vågen uppgraderar alla kopior", insts.all(func(e): return e.version == 2), insts.map(func(e): return [e.version, e.pending, e.stale]))
+		ticks(s, B.TICKS_PER_MIN * 3)
+		# den nya versionen har nya portar som inte är anslutna i världen ännu: kopiorna väntar på råvara
+		insts = s.world.entities.filter(func(e): return e.kind == "instance")
+		check("uppgraderade kopior väntar på de nya portarna", insts.all(func(e): return e.flow.status == "starve"), insts.map(func(e): return e.flow.status))
+
+	# vågen väntar när ryggsäcken inte räcker
+	s = Demo.floor_phase()
+	s.open_module("m1")
+	s.build("bench", {"kind": "machine", "mtype": "press"}, 1, 5, 1)
+	rs = s.seal()
+	if rs.has("preview"):
+		s.store = {}
+		s.apply_reseal(rs.preview, "update")
+		ticks(s, 40)
+		insts = s.world.entities.filter(func(e): return e.kind == "instance")
+		check("vågen väntar när ryggsäcken inte räcker", insts.all(func(e): return e.version == 1 and e.pending == 2), insts.map(func(e): return [e.version, e.flow.reason]))
+	else:
+		check("vågen väntar när ryggsäcken inte räcker", false, rs)
+
+	# förgrening
+	s = Demo.floor_phase()
+	s.open_module("m1")
+	rs = s.seal()
+	if rs.has("preview"):
+		s.apply_reseal(rs.preview, "fork")
+		check("förgrening lämnar originalet orört", s.library.size() == 2 and s.get_module("m1").versions.size() == 1)
+	else:
+		check("förgrening lämnar originalet orört", false, rs)
+
+	# beställning 4: håll 45/min i två minuter
+	s = Demo.floor_phase()
+	var done := false
+	for t in B.TICKS_PER_MIN * 4:
+		s.flow_cur["motor"] = s.flow_cur.get("motor", 0) + (1 if t % 26 == 0 else 0)
+		s.tick()
+		if s.order_idx == 4:
+			done = true
+			break
+	check("beställning 4 klaras när 45/min hålls i 2 minuter", done and s.has_unlock("ugn"), [s.order_idx, s.flow_hold, s.flow_rate("motor")])
+
+	# sparning
+	s = Demo.floor_phase()
+	ticks(s, 200)
+	var txt: String = s.to_text()
+	var s2 = Game.from_text(txt)
+	check("sparat spel läses in igen", s2 != null and s2.world.entities.size() == s.world.entities.size() and s2.library.size() == 1)
+	if s2 != null:
+		ticks(s2, B.TICKS_PER_MIN * 2)
+		check("inläst spel fortsätter leverera", s2.flow_rate("motor") > 18, s2.flow_rate("motor"))
+	check("gamla sparningar avvisas", Game.from_text(var_to_str({"save_version": 1})) == null)
+
+func _shape_tests() -> void:
+	print("bandböjar")
+	var g := Grid.new()
+	g.add(Grid.make_belt(2, 0, 2))
+	g.add(Grid.make_belt(2, 1, 2))
+	var corner := g.add(Grid.make_belt(2, 2, 1))
+	var after := g.add(Grid.make_belt(3, 2, 1))
+	check("söder till öster är en vänsterböj", g.belt_shape(corner, null) == -1, g.belt_shape(corner, null))
+	check("bandet efter böjen är rakt", g.belt_shape(after, null) == 0)
+	var c2 := g.add(Grid.make_belt(5, 0, 0))
+	g.add(Grid.make_belt(4, 0, 1))
+	check("öster till norr är en vänsterböj", g.belt_shape(c2, null) == -1)
+	var c4 := g.add(Grid.make_belt(10, 0, 1))
+	g.add(Grid.make_belt(10, 1, 0))
+	check("norr till öster är en högerböj", g.belt_shape(c4, null) == 1)
+	var c5 := g.add(Grid.make_belt(20, 0, 0))
+	g.add(Grid.make_belt(20, 1, 0))
+	g.add(Grid.make_belt(19, 0, 1))
+	check("band som matas bakifrån är rakt även med sidomatning", g.belt_shape(c5, null) == 0)

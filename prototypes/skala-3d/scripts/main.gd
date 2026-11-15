@@ -1,0 +1,1818 @@
+extends Node3D
+## Skala 3D. Världen, bänkens insida, kamera, gubbe, inmatning, ljud och sparning.
+## HUD:en finns i hud.gd. Argument efter `--`: --demo[=golv|bank], --new, --selftest, --shot=fil.png, --frames=N, --zoom=Z, --yaw=grader.
+
+const B = preload("res://scripts/sim/balance.gd")
+const Grid = preload("res://scripts/sim/grid.gd")
+const Game = preload("res://scripts/sim/game.gd")
+const Demo = preload("res://scripts/demo.gd")
+const Models = preload("res://scripts/models.gd")
+const GridView = preload("res://scripts/grid_view.gd")
+const Icons = preload("res://scripts/icons.gd")
+const Hud = preload("res://scripts/hud.gd")
+const GROUND_SHADER := preload("res://shaders/ground.gdshader")
+const SKY_SHADER := preload("res://shaders/sky.gdshader")
+const GRASS_SHADER := preload("res://shaders/grass.gdshader")
+const Audio = preload("res://scripts/audio.gd")
+
+const SAVE_PATH := "user://skala3d.sav"
+const BENCH_ORIGIN := Vector3(28, 0, -400) # bänkens insida ritas långt norr om världen, bortom bergen
+const DX := [0, 1, 0, -1]
+const DY := [-1, 0, 1, 0]
+
+var s # Game
+var args := {}
+var saving := true
+var acc := 0.0
+var speed := 1
+var paused := false
+var frame_n := 0
+var save_timer := 0.0
+
+# vy och verktyg
+var view := "floor" # floor | bench
+var tool := {"kind": "select"}
+var rot := 1
+var recipe := "motor"
+var sorter_filter := "metall"
+var inport_item := "metall"
+var selected_id := -1
+var drag = null # {"kind": "build"|"remove", "last": Vector2i}
+var mouse_down := false
+var hover = null # Vector2i i aktiv vy
+var preview = null # förhandsvisning av omförsegling
+
+# kamera
+var camera: Camera3D
+var yaw := 0.0
+var yaw_target := 0.0
+var zoom := 1.0
+var zoom_target := 1.0
+var focus := Vector3.ZERO
+var mid_drag := false
+
+# noder
+var world_view
+var bench_view
+var bench_root: Node3D
+var bench_table: Node3D
+var bench_key := ""
+var wb_markers: Node3D
+var wb_key := ""
+var player_node: Node3D
+var player_parts := {}
+var walk_phase := 0.0
+var facing := 0.0
+var ghost: Node3D
+var ghost_key := ""
+var ghost_arrow: Node3D
+var ghost_ok: StandardMaterial3D
+var ghost_bad: StandardMaterial3D
+var hover_box: MeshInstance3D
+var insyn := {} # inst_id -> {"root", "view", "grid", "version"}
+var hud
+var sounds := {}
+var sound_players := []
+var last_step_sound := 0.0
+var ground_mat: ShaderMaterial
+var cam_attr: CameraAttributesPractical
+var grass_mms := [] # [MultiMeshInstance3D, celler -> [instansindex]]
+var grass_cells := {} # Vector2i -> [[mm, index, transform]]
+var grass_hidden := {} # rutor där gräset är dolt just nu
+var ore_rocks := {} # Vector2i -> [mm, index, transform]
+var prop_cells := {} # Vector2i -> [Node3D]: föremål som göms när något byggs på rutan
+var grass_rev := -1
+var truck: Node3D
+var truck_home := Vector3.ZERO
+var truck_state := {"phase": "parked", "t": 0.0, "count": 0}
+var rocket: Node3D
+var rocket_home := Vector3.ZERO
+var rocket_state := {"phase": "idle", "t": 0.0}
+var rocket_fx: CPUParticles3D
+var spinners := [] # [Node3D, axel, fart]
+var audio
+
+func _ready() -> void:
+	for a in OS.get_cmdline_user_args():
+		var kv: PackedStringArray = a.trim_prefix("--").split("=", true, 1)
+		args[kv[0]] = kv[1] if kv.size() > 1 else "1"
+	saving = not (args.has("demo") or args.has("selftest") or args.has("shot") or args.has("load"))
+	if args.has("load"):
+		# visa en kopia av en sparning utan att spara något (för kontroll och skärmbilder)
+		var lf := FileAccess.open(args.load, FileAccess.READ)
+		s = Game.from_text(lf.get_as_text()) if lf != null else null
+		if s == null:
+			s = Game.new_game()
+	elif args.has("demo"):
+		s = Demo.build(args.demo if args.demo != "1" else "golv")
+	elif args.has("new") or args.has("selftest") or args.has("shot"):
+		s = Game.new_game()
+	else:
+		s = _load()
+		if s == null:
+			s = Game.new_game()
+	if args.has("at"):
+		# för skärmbilder: ställ gubben på en plats, t.ex. --at=55,18
+		var xy: PackedStringArray = str(args.at).split(",")
+		s.player = Vector2(float(xy[0]), float(xy[1]))
+	if args.has("zoom"):
+		zoom = float(args.zoom); zoom_target = zoom
+	if args.has("yaw"):
+		yaw = deg_to_rad(float(args.yaw)); yaw_target = yaw
+	Models.icons = Icons.new()
+	add_child(Models.icons)
+	_setup_environment()
+	_build_ground()
+	_build_decor()
+	world_view = GridView.new()
+	add_child(world_view)
+	world_view.setup(s.world, s, true)
+	bench_root = Node3D.new()
+	bench_root.position = BENCH_ORIGIN
+	add_child(bench_root)
+	_build_workshop()
+	bench_view = GridView.new()
+	bench_root.add_child(bench_view)
+	bench_view.setup(s.bench.grid, s, false)
+	wb_markers = Node3D.new()
+	add_child(wb_markers)
+	_setup_player()
+	_setup_ghost()
+	_setup_sounds()
+	hud = Hud.new()
+	hud.main = self
+	add_child(hud)
+	focus = _player_pos()
+	if args.get("demo", "") in ["bank", "stal"]:
+		_enter_bench(true)
+		focus = BENCH_ORIGIN + Vector3(5, 0, 4)
+	if args.has("demo") or args.has("selftest") or args.has("shot") or s.tick_n > 0:
+		hud.show_help(false)
+	if args.has("bag"):
+		hud.show_bag(true)
+	if args.has("research"):
+		hud.show_research(true)
+	if args.has("map"):
+		hud.show_map(true)
+	if args.has("book"):
+		hud.show_book(true, args.get("book", ""))
+	if args.has("select"):
+		# för skärmbilder: markera första maskinen av den typen i aktiv vy
+		for e in s.grid_of(view).entities:
+			if e.kind == "machine" and e.mtype == args.select:
+				selected_id = e.id
+				break
+		hud.refresh_context()
+	_update_camera(1.0)
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_CLOSE_REQUEST:
+		_save()
+
+# ---------- sparning ----------
+
+func _load():
+	if not FileAccess.file_exists(SAVE_PATH):
+		return null
+	var f := FileAccess.open(SAVE_PATH, FileAccess.READ)
+	if f == null:
+		return null
+	return Game.from_text(f.get_as_text())
+
+func _save() -> void:
+	if not saving:
+		return
+	var f := FileAccess.open(SAVE_PATH, FileAccess.WRITE)
+	if f:
+		f.store_string(s.to_text())
+
+func new_game() -> void:
+	s = Game.new_game()
+	world_view.setup(s.world, s, true)
+	bench_view.setup(s.bench.grid, s, false)
+	_clear_insyn()
+	view = "floor"
+	tool = {"kind": "select"}
+	preview = null
+	bench_key = ""
+	wb_key = ""
+	_save()
+	hud.refresh_all()
+
+# ---------- miljö ----------
+
+func _setup_environment() -> void:
+	var env := Environment.new()
+	var sky := Sky.new()
+	var sm := ShaderMaterial.new()
+	sm.shader = SKY_SHADER
+	sky.sky_material = sm
+	sky.radiance_size = Sky.RADIANCE_SIZE_128
+	env.background_mode = Environment.BG_SKY
+	env.sky = sky
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
+	env.ambient_light_energy = 0.42
+	env.tonemap_mode = Environment.TONE_MAPPER_ACES
+	env.tonemap_exposure = 0.92
+	env.ssil_enabled = true
+	env.ssil_intensity = 0.8
+	env.adjustment_enabled = true
+	env.adjustment_saturation = 1.18
+	env.adjustment_contrast = 1.12
+	env.ssao_enabled = true
+	env.ssao_radius = 1.2
+	env.ssao_intensity = 1.6
+	env.glow_enabled = true
+	env.glow_intensity = 0.5
+	env.glow_bloom = 0.05
+	env.fog_enabled = true
+	env.fog_light_color = Color("c4d4e4")
+	env.fog_density = 0.0007
+	env.fog_aerial_perspective = 0.5
+	var we := WorldEnvironment.new()
+	we.environment = env
+	add_child(we)
+	var sun := DirectionalLight3D.new()
+	sun.rotation_degrees = Vector3(-52, -38, 0)
+	sun.light_energy = 1.1
+	sun.light_color = Color("fff1dc")
+	sun.shadow_enabled = true
+	sun.shadow_blur = 1.4
+	sun.directional_shadow_max_distance = 80.0
+	add_child(sun)
+	camera = Camera3D.new()
+	camera.fov = 38
+	camera.far = 900
+	cam_attr = CameraAttributesPractical.new()
+	cam_attr.dof_blur_far_enabled = true
+	cam_attr.dof_blur_far_transition = 25.0
+	cam_attr.dof_blur_near_enabled = true
+	cam_attr.dof_blur_near_transition = 6.0
+	cam_attr.dof_blur_amount = 0.05
+	camera.attributes = cam_attr
+	add_child(camera)
+
+func _ground_mask() -> ImageTexture:
+	# r = malmruta, g = jord runt malm, b = betong. Bilden täcker hela världen från (WORLD_X0, WORLD_Y0).
+	var img := Image.create(B.WORLD_W, B.WORLD_H, false, Image.FORMAT_RGBA8)
+	img.fill(Color(0, 0, 0, 1))
+	for c in s.ore:
+		for dy in range(-1, 2):
+			for dx in range(-1, 2):
+				var px: int = c.x + dx - B.WORLD_X0
+				var py: int = c.y + dy - B.WORLD_Y0
+				if px < 0 or py < 0 or px >= B.WORLD_W or py >= B.WORLD_H:
+					continue
+				var col := img.get_pixel(px, py)
+				col.g = max(col.g, 0.6)
+				if dx == 0 and dy == 0:
+					col.r = 1.0
+				img.set_pixel(px, py, col)
+	for y in range(B.WORLD_Y0, B.WORLD_Y1):
+		for x in range(B.WORLD_X0, B.WORLD_X1):
+			if B.GARAGE.has_point(Vector2i(x, y)) or (x >= 50 and y >= 14 and y < 22):
+				var col := img.get_pixel(x - B.WORLD_X0, y - B.WORLD_Y0)
+				col.b = 1.0
+				img.set_pixel(x - B.WORLD_X0, y - B.WORLD_Y0, col)
+	return ImageTexture.create_from_image(img)
+
+func _build_ground() -> void:
+	var root := Node3D.new()
+	add_child(root)
+	ground_mat = ShaderMaterial.new()
+	ground_mat.shader = GROUND_SHADER
+	ground_mat.set_shader_parameter("mask", _ground_mask())
+	ground_mat.set_shader_parameter("world_size", Vector2(B.WORLD_W, B.WORLD_H))
+	ground_mat.set_shader_parameter("world_origin", Vector2(B.WORLD_X0, B.WORLD_Y0))
+	var plane := PlaneMesh.new()
+	plane.size = Vector2(B.WORLD_W + 400, B.WORLD_H + 400)
+	var mi := MeshInstance3D.new()
+	mi.mesh = plane
+	mi.material_override = ground_mat
+	mi.position = Vector3(B.WORLD_X0 + B.WORLD_W / 2.0, 0, B.WORLD_Y0 + B.WORLD_H / 2.0)
+	root.add_child(mi)
+	for kind in B.RAW:
+		var cells := []
+		for c in s.ore:
+			if s.ore[c] == kind:
+				cells.append(c)
+		var mm := MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.mesh = Models.mesh_of("ore_" + kind)
+		mm.instance_count = cells.size()
+		for i in cells.size():
+			var c: Vector2i = cells[i]
+			var h := Game.hash01(c.x, c.y, 9)
+			# rikare rutor har större stenar; tomma rutor syns inte
+			var rich: float = clampf(float(s.ore_cap.get(c, 150)) / 500.0, 0.0, 1.0)
+			var b := Basis(Vector3.UP, h * TAU).scaled(Vector3.ONE * (0.8 + h * 0.3 + rich * 0.55))
+			var tr := Transform3D(b, Vector3(c.x + 0.5 + (h - 0.5) * 0.2, 0, c.y + 0.5))
+			ore_rocks[c] = [mm, i, tr]
+			mm.set_instance_transform(i, tr if s.ore_left(c.x, c.y) > 0 else tr.scaled_local(Vector3.ZERO))
+		var mmi := MultiMeshInstance3D.new()
+		mmi.multimesh = mm
+		root.add_child(mmi)
+	# garaget: gula linjer, bakvägg, stolpar och koner
+	var line_mat := StandardMaterial3D.new()
+	line_mat.albedo_color = Color("d9b13a")
+	var g := B.GARAGE
+	var segs := [
+		[Vector2(g.position.x, g.position.y), Vector2(g.end.x, g.position.y)],
+		[Vector2(g.position.x, g.end.y), Vector2(g.end.x, g.end.y)],
+		[Vector2(g.position.x, g.position.y), Vector2(g.position.x, g.end.y)],
+		[Vector2(g.end.x, g.position.y), Vector2(g.end.x, 12)],
+		[Vector2(g.end.x, 16), Vector2(g.end.x, g.end.y)],
+	]
+	for seg in segs:
+		var a: Vector2 = seg[0]
+		var b2: Vector2 = seg[1]
+		var bm := BoxMesh.new()
+		bm.size = Vector3(max(abs(b2.x - a.x), 0.12), 0.02, max(abs(b2.y - a.y), 0.12))
+		var l := MeshInstance3D.new()
+		l.mesh = bm
+		l.material_override = line_mat
+		l.position = Vector3((a.x + b2.x) / 2.0, 0.01, (a.y + b2.y) / 2.0)
+		root.add_child(l)
+	var steel := StandardMaterial3D.new()
+	steel.albedo_color = Color("59606b")
+	steel.metallic = 0.6
+	steel.roughness = 0.5
+	for x in [6.0, 13.0, 20.0]:
+		var post := MeshInstance3D.new()
+		var pm := BoxMesh.new()
+		pm.size = Vector3(0.3, 3.2, 0.3)
+		post.mesh = pm
+		post.material_override = steel
+		post.position = Vector3(x, 1.6, 8)
+		root.add_child(post)
+	var wall := MeshInstance3D.new()
+	var wm := BoxMesh.new()
+	wm.size = Vector3(14.0, 1.4, 0.2)
+	wall.mesh = wm
+	var wall_mat := StandardMaterial3D.new()
+	wall_mat.albedo_color = Color("6d7480")
+	wall.material_override = wall_mat
+	wall.position = Vector3(13, 0.7, 7.9)
+	root.add_child(wall)
+	for p in [Vector2(6, 20), Vector2(20, 20)]:
+		var cone := MeshInstance3D.new()
+		var cm := CylinderMesh.new()
+		cm.top_radius = 0.05
+		cm.bottom_radius = 0.22
+		cm.height = 0.6
+		cone.mesh = cm
+		var om := StandardMaterial3D.new()
+		om.albedo_color = Color("e8742a")
+		cone.material_override = om
+		cone.position = Vector3(p.x, 0.3, p.y)
+		root.add_child(cone)
+
+func _build_decor() -> void:
+	_build_mountains()
+	_build_grass()
+	_build_landmarks()
+	var trees := []
+	var rocks := []
+	for i in 1400:
+		# skog i ett brett bälte runt världen
+		var x := B.WORLD_X0 - 40 + Game.hash01(i, 1, 21) * (B.WORLD_W + 80)
+		var y := B.WORLD_Y0 - 40 + Game.hash01(i, 2, 21) * (B.WORLD_H + 80)
+		if x > B.WORLD_X0 - 1 and y > B.WORLD_Y0 - 1 and x < B.WORLD_X1 + 1 and y < B.WORLD_Y1 + 1:
+			continue
+		trees.append(Vector2(x, y))
+	for i in 360:
+		var x := B.WORLD_X0 + Game.hash01(i, 5, 22) * B.WORLD_W
+		var y := B.WORLD_Y0 + Game.hash01(i, 6, 22) * B.WORLD_H
+		if s.ore.has(Vector2i(floori(x), floori(y))) or B.GARAGE.grow(1).has_point(Vector2i(floori(x), floori(y))) or (x > 49 and y > 13 and y < 22):
+			continue
+		rocks.append(Vector2(x, y))
+	# inga träd på vägen eller på uppskjutningsplatsen
+	var rz: float = B.DELIVERY.position.y + B.DELIVERY.size.y / 2.0
+	trees = trees.filter(func(v): return not (v.x > 55.0 and absf(v.y - rz) < 5.0) and Vector2(v.x - 72.0, v.y - 17.0).length() > 9.0)
+	# var tredje träd i skogen är en björk
+	var birches := []
+	var pines := []
+	for i in trees.size():
+		if Game.hash01(i, 3, 24) < 0.34:
+			birches.append(trees[i])
+		else:
+			pines.append(trees[i])
+	trees = pines
+	_scatter_decor()
+	_build_props()
+	for pair in [["tree", trees], ["birch", birches], ["rock", rocks]]:
+		var pts: Array = pair[1]
+		var mm := MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.mesh = Models.mesh_of(pair[0])
+		mm.instance_count = pts.size()
+		for i in pts.size():
+			var h := Game.hash01(i, 7, 23)
+			mm.set_instance_transform(i, Transform3D(Basis(Vector3.UP, h * TAU).scaled(Vector3.ONE * (0.8 + h * 0.9)), Vector3(pts[i].x, 0, pts[i].y)))
+		var mmi := MultiMeshInstance3D.new()
+		mmi.multimesh = mm
+		add_child(mmi)
+
+## Buskar, småträd, stubbar och timmer utspridda i världen. De göms när något byggs på rutan,
+## precis som gräset, och gubben går rakt igenom dem.
+func _scatter_decor() -> void:
+	var kinds := {"bush": [], "tree": [], "birch": [], "stump": [], "logs": []}
+	for y in range(B.WORLD_Y0, B.WORLD_Y1):
+		for x in range(B.WORLD_X0, B.WORLD_X1):
+			var cc := Vector2i(x, y)
+			if s.ore.has(cc) or B.GARAGE.grow(2).has_point(cc) or (x >= 48 and y >= 12 and y < 24):
+				continue
+			var h := Game.hash01(x, y, 71)
+			# tätare i dungar: ett långsamt brus avgör var det växer mycket
+			var grove := Game.hash01(floori(x / 9.0), floori(y / 9.0), 72)
+			var k := 1.0 + (2.6 if grove > 0.7 else 0.0)
+			if h < 0.012 * k:
+				kinds.bush.append(cc)
+			elif h < 0.019 * k:
+				kinds.tree.append(cc)
+			elif h < 0.025 * k:
+				kinds.birch.append(cc)
+			elif h < 0.028 * k:
+				kinds.stump.append(cc)
+			elif h < 0.030 * k:
+				kinds.logs.append(cc)
+	for kind in kinds:
+		var cells: Array = kinds[kind]
+		var mm := MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.mesh = Models.mesh_of(kind)
+		mm.instance_count = cells.size()
+		for i in cells.size():
+			var cc: Vector2i = cells[i]
+			var h1 := Game.hash01(cc.x, cc.y, 73)
+			var h2 := Game.hash01(cc.x, cc.y, 74)
+			var sc := 0.8 + h2 * 0.6
+			if kind == "tree" or kind == "birch":
+				sc = 0.45 + h2 * 0.35 # småträd, så att de inte skymmer fabriken
+			var tr := Transform3D(Basis(Vector3.UP, h1 * TAU).scaled(Vector3.ONE * sc), Vector3(cc.x + 0.3 + h1 * 0.4, 0, cc.y + 0.3 + h2 * 0.4))
+			mm.set_instance_transform(i, tr)
+			if not grass_cells.has(cc):
+				grass_cells[cc] = []
+			grass_cells[cc].append([mm, i, tr])
+		var mmi := MultiMeshInstance3D.new()
+		mmi.multimesh = mm
+		add_child(mmi)
+
+func _prop(model: String, pos: Vector3, yaw := 0.0, sc := 1.0) -> Node3D:
+	var n := Models.inst(model)
+	n.position = pos
+	n.rotation.y = yaw
+	n.scale = Vector3.ONE * sc
+	add_child(n)
+	var cc := Vector2i(floori(pos.x), floori(pos.z))
+	if B.in_world(cc.x, cc.y):
+		if not prop_cells.has(cc):
+			prop_cells[cc] = []
+		prop_cells[cc].append(n)
+	return n
+
+## Föremål runt garaget och lastkajen, vägen till uppskjutningsplatsen och staketet längs östra kanten.
+func _build_props() -> void:
+	var g := B.GARAGE
+	# lagerhyllor och gods väster om garaget
+	for z in [9.6, 12.2, 14.8]:
+		_prop("shelf", Vector3(g.position.x - 0.8, 0, z), PI / 2)
+	_prop("pallet", Vector3(g.position.x - 1.3, 0, 17.2), 0.2)
+	_prop("pallet", Vector3(g.position.x - 1.2, 0, 18.6), -0.1)
+	_prop("crate", Vector3(g.position.x - 2.6, 0, 17.0), 0.3)
+	_prop("crate", Vector3(g.position.x - 2.5, 0, 17.9), -0.2)
+	_prop("crate", Vector3(g.position.x - 2.55, 0.6, 17.4), 0.6, 0.85)
+	_prop("barrel", Vector3(g.position.x - 2.4, 0, 19.3))
+	_prop("barrel", Vector3(g.position.x - 1.7, 0, 19.7))
+	_prop("barrel", Vector3(g.position.x - 2.3, 0, 20.0), 1.0)
+	# lyktstolpar i garagets hörn, armen in mot plattan
+	_prop("lamp_post", Vector3(g.position.x, 0, g.position.y), -PI / 4)
+	_prop("lamp_post", Vector3(g.end.x, 0, g.position.y), -3 * PI / 4)
+	_prop("lamp_post", Vector3(g.position.x, 0, g.end.y), PI / 4)
+	_prop("lamp_post", Vector3(g.end.x, 0, g.end.y), 3 * PI / 4)
+	# vägen från lastkajen österut till uppskjutningsplatsen
+	var road_z: float = B.DELIVERY.position.y + B.DELIVERY.size.y / 2.0
+	var x0: float = B.DELIVERY.end.x + 0.4
+	var x1 := 150.0
+	var asphalt := StandardMaterial3D.new()
+	asphalt.albedo_color = Color("3b3d42")
+	asphalt.roughness = 0.95
+	var white := StandardMaterial3D.new()
+	white.albedo_color = Color("d8d8d0")
+	var yellow := StandardMaterial3D.new()
+	yellow.albedo_color = Color("d9b13a")
+	var road := MeshInstance3D.new()
+	var rm := BoxMesh.new()
+	rm.size = Vector3(x1 - x0, 0.04, 5.0)
+	road.mesh = rm
+	road.material_override = asphalt
+	road.position = Vector3((x0 + x1) / 2.0, 0.02, road_z)
+	add_child(road)
+	for side in [-1.0, 1.0]:
+		var el := MeshInstance3D.new()
+		var em := BoxMesh.new()
+		em.size = Vector3(x1 - x0, 0.045, 0.12)
+		el.mesh = em
+		el.material_override = white
+		el.position = Vector3((x0 + x1) / 2.0, 0.022, road_z + side * 2.3)
+		add_child(el)
+	var dash := MultiMesh.new()
+	dash.transform_format = MultiMesh.TRANSFORM_3D
+	var dm := BoxMesh.new()
+	dm.size = Vector3(1.3, 0.045, 0.14)
+	dm.material = yellow
+	dash.mesh = dm
+	var nd := int((x1 - x0) / 3.0)
+	dash.instance_count = nd
+	for i in nd:
+		dash.set_instance_transform(i, Transform3D(Basis(), Vector3(x0 + 1.5 + i * 3.0, 0.023, road_z)))
+	var dmi := MultiMeshInstance3D.new()
+	dmi.multimesh = dash
+	add_child(dmi)
+	# lyktstolpar längs vägen
+	for i in 6:
+		var lx := 58.0 + i * 7.0
+		if absf(lx - 72.0) < 6.5:
+			continue # uppskjutningsplattan
+		_prop("lamp_post", Vector3(lx, 0, road_z - 3.0), -PI / 2)
+		_prop("lamp_post", Vector3(lx + 3.5, 0, road_z + 3.0), PI / 2)
+	# gods och en truck vid lastkajen, utanför den byggbara världen
+	var ex: float = B.WORLD_X1 + 1.0
+	_prop("forklift", Vector3(ex + 1.2, 0, road_z + 4.6), -0.6)
+	_prop("pallet", Vector3(ex + 0.4, 0, road_z - 4.4), 0.1)
+	_prop("pallet", Vector3(ex + 1.8, 0, road_z - 4.6), -0.3)
+	_prop("crate", Vector3(ex + 3.2, 0, road_z - 4.3), 0.4)
+	_prop("crate", Vector3(ex + 3.3, 0.6, road_z - 4.3), 0.9, 0.8)
+	_prop("crate", Vector3(ex + 4.1, 0, road_z - 4.9), -0.2)
+	_prop("barrel", Vector3(ex + 0.5, 0, road_z + 5.6))
+	_prop("barrel", Vector3(ex + 1.2, 0, road_z + 6.0))
+	_prop("barrel", Vector3(ex + 3.0, 0, road_z + 4.4))
+	_prop("shelf", Vector3(ex + 3.4, 0, road_z + 6.2))
+	# staket längs östra kanten, med öppning för vägen
+	var fence := MultiMesh.new()
+	fence.transform_format = MultiMesh.TRANSFORM_3D
+	fence.mesh = Models.mesh_of("fence")
+	var spots := []
+	var fz := float(B.WORLD_Y0) + 1.0
+	while fz < B.WORLD_Y1:
+		if absf(fz - road_z) > 3.6:
+			spots.append(fz)
+		fz += 2.0
+	fence.instance_count = spots.size()
+	for i in spots.size():
+		fence.set_instance_transform(i, Transform3D(Basis(Vector3.UP, PI / 2), Vector3(B.WORLD_X1 + 0.25, 0, spots[i])))
+	var fmi := MultiMeshInstance3D.new()
+	fmi.multimesh = fence
+	add_child(fmi)
+
+## Verkstaden runt bänkens insida: golv, väggar och varmt ljus ovanför bordet.
+func _build_workshop() -> void:
+	var floor_mi := MeshInstance3D.new()
+	var pm := PlaneMesh.new()
+	pm.size = Vector2(90, 90)
+	floor_mi.mesh = pm
+	var fm := StandardMaterial3D.new()
+	fm.albedo_color = Color("4a4f57")
+	fm.roughness = 0.9
+	floor_mi.material_override = fm
+	floor_mi.position = Vector3(5, -0.42, 4)
+	bench_root.add_child(floor_mi)
+	var wm := StandardMaterial3D.new()
+	wm.albedo_color = Color("5d6672")
+	wm.roughness = 0.85
+	for w in [[Vector3(5, 3, -14), Vector3(40, 7, 0.4)], [Vector3(-14, 3, 4), Vector3(0.4, 7, 40)], [Vector3(24, 3, 4), Vector3(0.4, 7, 40)]]:
+		var mi := MeshInstance3D.new()
+		var bm := BoxMesh.new()
+		bm.size = w[1]
+		mi.mesh = bm
+		mi.material_override = wm
+		mi.position = w[0]
+		bench_root.add_child(mi)
+	var lamp := OmniLight3D.new()
+	lamp.position = Vector3(5, 9, 4)
+	lamp.omni_range = 22
+	lamp.light_energy = 1.2
+	lamp.light_color = Color("ffe8c8")
+	lamp.shadow_enabled = true
+	bench_root.add_child(lamp)
+
+func _build_mountains() -> void:
+	# en ring av låga berg runt världen, med snö på topparna
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var c := Vector2(B.WORLD_X0 + B.WORLD_W / 2.0, B.WORLD_Y0 + B.WORLD_H / 2.0)
+	var segs := 200
+	var rings := [[165.0, 0.0], [200.0, 1.7], [245.0, 0.9], [300.0, 0.0]]
+	var pts := []
+	for i in segs + 1:
+		var a := TAU * i / segs
+		var row := []
+		for rr in rings:
+			var hgt: float = rr[1] * (14.0 + 26.0 * Game.hash01(i % segs, 1, 77) + 12.0 * sin(a * 3.0 + 1.3) + 8.0 * sin(a * 7.0))
+			row.append(Vector3(c.x + cos(a) * rr[0], max(0.0, hgt), c.y + sin(a) * rr[0] * 0.8))
+		pts.append(row)
+	for i in segs:
+		for k in rings.size() - 1:
+			var q := [pts[i][k], pts[i + 1][k], pts[i + 1][k + 1], pts[i][k + 1]]
+			for tri in [[0, 2, 1], [0, 3, 2]]:
+				for j in tri:
+					var v: Vector3 = q[j]
+					var col := Color("4d6b3c").lerp(Color("6f7370"), clampf(v.y / 30.0, 0, 1))
+					if v.y > 44.0:
+						col = Color("eef2f5")
+					st.set_color(col)
+					st.add_vertex(v)
+	st.generate_normals()
+	var mi := MeshInstance3D.new()
+	mi.mesh = st.commit()
+	var m := StandardMaterial3D.new()
+	m.vertex_color_use_as_albedo = true
+	m.roughness = 0.95
+	mi.material_override = m
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(mi)
+
+func _build_grass() -> void:
+	# grästuvor och blommor på gräsytan; döljs där något byggs
+	var mat := ShaderMaterial.new()
+	mat.shader = GRASS_SHADER
+	for kind in ["grass", "flower"]:
+		var cells := []
+		for y in range(B.WORLD_Y0 - 6, B.WORLD_Y1 + 6):
+			for x in range(B.WORLD_X0 - 6, B.WORLD_X1 + 6):
+				var cc := Vector2i(x, y)
+				if s.ore.has(cc) or B.GARAGE.grow(1).has_point(cc) or (x >= 49 and y >= 13 and y < 23):
+					continue
+				var hh := Game.hash01(x, y, 41 if kind == "grass" else 42)
+				var thr := 0.72 if kind == "grass" else 0.95
+				if hh > thr:
+					cells.append(cc)
+		var mm := MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.use_colors = true
+		mm.mesh = Models.mesh_of(kind)
+		var per := 2 if kind == "grass" else 1
+		mm.instance_count = cells.size() * per
+		var idx := 0
+		for cc in cells:
+			for k in per:
+				var h1 := Game.hash01(cc.x * 3 + k, cc.y, 43)
+				var h2 := Game.hash01(cc.x, cc.y * 3 + k, 44)
+				var pos := Vector3(cc.x + 0.15 + h1 * 0.7, 0, cc.y + 0.15 + h2 * 0.7)
+				var t := Transform3D(Basis(Vector3.UP, h1 * TAU).scaled(Vector3.ONE * (0.8 + h2 * 0.7)), pos)
+				mm.set_instance_transform(idx, t)
+				var col: Color
+				if kind == "grass":
+					col = Color("3f6a28").lerp(Color("7a9a3a"), h2)
+				else:
+					col = [Color("f2e14a"), Color("f2f2f2"), Color("d65fd0"), Color("6aa0f0")][int(h1 * 4) % 4]
+				mm.set_instance_color(idx, col)
+				if not grass_cells.has(cc):
+					grass_cells[cc] = []
+				grass_cells[cc].append([mm, idx, t])
+				idx += 1
+		var mmi := MultiMeshInstance3D.new()
+		mmi.multimesh = mm
+		mmi.material_override = mat
+		mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		add_child(mmi)
+
+## Dölj gräs under det som står i världen (när världen ändras).
+func _update_grass() -> void:
+	if grass_rev == s.world.rev:
+		return
+	grass_rev = s.world.rev
+	# bara rutor som ändrats rörs: världen är stor, och det här körs vid varje bygge
+	var idx: Dictionary = s.world.index()
+	var now := {}
+	for cc in idx:
+		if grass_cells.has(cc):
+			now[cc] = true
+	for cc in grass_hidden:
+		if not now.has(cc):
+			for g in grass_cells[cc]:
+				g[0].set_instance_transform(g[1], g[2])
+	for cc in now:
+		if not grass_hidden.has(cc):
+			for g in grass_cells[cc]:
+				var t: Transform3D = g[2]
+				g[0].set_instance_transform(g[1], t.scaled_local(Vector3.ZERO))
+	grass_hidden = now
+	for cc in prop_cells:
+		var free: bool = not idx.has(cc)
+		for n in prop_cells[cc]:
+			n.visible = free
+
+func _build_landmarks() -> void:
+	# Norrsken Rymdtekniks uppskjutningsplats öster om lastkajen, en radarantenn och vindkraftverk
+	var site := Models.inst("launch_site")
+	site.position = Vector3(72, 0, 17)
+	site.rotation.y = PI / 2
+	add_child(site)
+	rocket = Models.inst("rocket")
+	rocket_home = Vector3(72, 0.4, 17)
+	rocket.position = rocket_home
+	add_child(rocket)
+	rocket_fx = CPUParticles3D.new()
+	rocket_fx.amount = 160
+	rocket_fx.lifetime = 2.2
+	rocket_fx.direction = Vector3(0, -1, 0)
+	rocket_fx.spread = 18
+	rocket_fx.initial_velocity_min = 10
+	rocket_fx.initial_velocity_max = 16
+	rocket_fx.gravity = Vector3(0, 2, 0)
+	rocket_fx.scale_amount_min = 3
+	rocket_fx.scale_amount_max = 7
+	var q := QuadMesh.new()
+	q.size = Vector2(0.4, 0.4)
+	var qm := StandardMaterial3D.new()
+	qm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	qm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	qm.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+	qm.vertex_color_use_as_albedo = true
+	q.material = qm
+	rocket_fx.mesh = q
+	var g := Gradient.new()
+	g.set_color(0, Color(1.0, 0.85, 0.4, 1))
+	g.set_color(1, Color(0.85, 0.85, 0.85, 0))
+	g.add_point(0.15, Color(1.0, 0.5, 0.2, 0.9))
+	rocket_fx.color_ramp = g
+	rocket_fx.emitting = false
+	rocket_fx.position = Vector3(0, 0.2, 0)
+	rocket.add_child(rocket_fx)
+	var dish := Models.inst("dish")
+	dish.position = Vector3(63, 0, 30)
+	add_child(dish)
+	var head: Node3D = dish.find_child("Head", true, false)
+	if head:
+		spinners.append([head, Vector3.UP, 0.15, true])
+	for p in [Vector3(-14, 0, 4), Vector3(-16, 0, 22), Vector3(26, 0, -16), Vector3(46, 0, -18), Vector3(14, 0, 50), Vector3(40, 0, 52)]:
+		var t := Models.inst("turbine")
+		t.position = p
+		t.rotation.y = 0.4
+		add_child(t)
+		var rotor: Node3D = t.find_child("Rotor", true, false)
+		if rotor:
+			spinners.append([rotor, Vector3(0, 0, 1), 0.9 + Game.hash01(int(p.x), int(p.z), 5) * 0.5, true])
+	# lastbilen vid lastkajen
+	truck = Models.inst("truck")
+	truck_home = Vector3(B.DELIVERY.end.x + 1.6, 0, B.DELIVERY.position.y + B.DELIVERY.size.y / 2.0)
+	truck.position = truck_home
+	truck.rotation.y = -PI / 2 # hytten österut, släpet mot lastkajen
+	add_child(truck)
+
+func launch_rocket() -> void:
+	if rocket_state.phase != "idle":
+		return
+	rocket_state = {"phase": "countdown", "t": 0.0}
+
+func _animate_landmarks(dt: float) -> void:
+	for sp in spinners:
+		var n: Node3D = sp[0]
+		if is_instance_valid(n):
+			n.rotate_object_local(sp[1], dt * sp[2])
+	# raketen: nedräkning, uppskjutning, ny raket rullas fram
+	var rs: Dictionary = rocket_state
+	rs.t += dt
+	match rs.phase:
+		"countdown":
+			rocket_fx.emitting = rs.t > 1.2
+			rocket.position = rocket_home + Vector3(randf_range(-0.03, 0.03), 0, randf_range(-0.03, 0.03))
+			if rs.t > 2.5:
+				rocket_state = {"phase": "flight", "t": 0.0}
+				audio.play_at("launch", rocket.position, 2.0)
+		"flight":
+			rocket.position = rocket_home + Vector3(rs.t * rs.t * 0.6, rs.t * rs.t * 5.0, 0)
+			rocket.rotation.z = -min(0.35, rs.t * 0.03)
+			if rs.t > 9.0:
+				rocket_fx.emitting = false
+				rocket.visible = false
+				rocket_state = {"phase": "away", "t": 0.0}
+		"away":
+			if rs.t > 12.0:
+				rocket.position = rocket_home
+				rocket.rotation = Vector3.ZERO
+				rocket.visible = true
+				rocket_state = {"phase": "idle", "t": 0.0}
+	# lastbilen kör iväg med var tjugonde leverans och kommer tillbaka
+	var dock = null
+	for e in s.world.entities:
+		if e.kind == "sink":
+			dock = e
+	var total := 0
+	if dock != null:
+		for k in dock.counts:
+			total += dock.counts[k]
+	var ts: Dictionary = truck_state
+	ts.t += dt
+	match ts.phase:
+		"parked":
+			if total - ts.count >= 20:
+				ts.count = total
+				ts.phase = "leaving"
+				ts.t = 0.0
+				audio.play_at("truck", truck.position, -2.0)
+		"leaving":
+			truck.position = truck_home + Vector3(ts.t * ts.t * 2.5, 0, 0)
+			if ts.t > 4.0:
+				ts.phase = "away"
+				ts.t = 0.0
+				truck.visible = false
+		"away":
+			if ts.t > 3.0:
+				ts.phase = "arriving"
+				ts.t = 0.0
+				truck.visible = true
+		"arriving":
+			var k: float = clampf(1.0 - ts.t / 3.0, 0.0, 1.0)
+			truck.position = truck_home + Vector3(30.0 * k * k, 0, 0)
+			if ts.t > 3.0:
+				truck.position = truck_home
+				ts.phase = "parked"
+
+# ---------- bänkens bord ----------
+
+func _rebuild_bench_table() -> void:
+	var fr: Vector2i = s.bench.frame
+	var key := "%d:%d:%s:%s:%s" % [fr.x, fr.y, s.phase, str(s.bench.editing), s.bench.name]
+	if key == bench_key:
+		return
+	bench_key = key
+	if bench_table:
+		bench_table.queue_free()
+	bench_table = Node3D.new()
+	bench_root.add_child(bench_table)
+	var wood := StandardMaterial3D.new()
+	wood.albedo_color = Color("8a5f38")
+	wood.roughness = 0.85
+	var top := MeshInstance3D.new()
+	var tb := BoxMesh.new()
+	tb.size = Vector3(fr.x + 3.0, 0.4, fr.y + 3.0)
+	top.mesh = tb
+	top.material_override = wood
+	top.position = Vector3(fr.x / 2.0, -0.21, fr.y / 2.0)
+	bench_table.add_child(top)
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = Color("c9d6e2")
+	mat.roughness = 0.9
+	var mat2 := StandardMaterial3D.new()
+	mat2.albedo_color = Color("b7c5d3")
+	mat2.roughness = 0.9
+	for y in fr.y:
+		for x in fr.x:
+			var c := MeshInstance3D.new()
+			var cb := BoxMesh.new()
+			cb.size = Vector3(0.96, 0.02, 0.96)
+			c.mesh = cb
+			c.material_override = mat if (x + y) % 2 == 0 else mat2
+			c.position = Vector3(x + 0.5, 0.0, y + 0.5)
+			bench_table.add_child(c)
+	var edge := StandardMaterial3D.new()
+	edge.albedo_color = Color("3a4552")
+	for x in range(-1, fr.x + 1):
+		for y in range(-1, fr.y + 1):
+			var inside := x >= 0 and y >= 0 and x < fr.x and y < fr.y
+			var corner := (x == -1 or x == fr.x) and (y == -1 or y == fr.y)
+			if inside or corner:
+				continue
+			var c := MeshInstance3D.new()
+			var cb := BoxMesh.new()
+			cb.size = Vector3(0.9, 0.02, 0.9)
+			c.mesh = cb
+			c.material_override = edge
+			c.position = Vector3(x + 0.5, -0.005, y + 0.5)
+			bench_table.add_child(c)
+	var lbl := Label3D.new()
+	lbl.text = "Arbetsbänken" if s.phase == "bench" else ("Ritbordet – " + (s.bench.name if s.bench.editing != null else "nytt utkast"))
+	lbl.font_size = 64
+	lbl.pixel_size = 0.01
+	lbl.outline_size = 10
+	lbl.position = Vector3(fr.x / 2.0, 0.05, -1.9)
+	lbl.rotation_degrees = Vector3(-90, 0, 0)
+	bench_table.add_child(lbl)
+
+## Markeringar för bänkens luckor på arbetsbänken i världen (bänkfasen).
+func _rebuild_wb_markers() -> void:
+	var key := "%s:%s:%s" % [s.phase, str(s.bench.ports), str(s.bench.frame)]
+	if key == wb_key:
+		return
+	wb_key = key
+	for c in wb_markers.get_children():
+		c.queue_free()
+	if s.phase != "bench":
+		return
+	for p in s.workbench_ports():
+		if p.dir != "in":
+			continue
+		var out := Vector3(DX[p.outward], 0, DY[p.outward])
+		var c := Vector3(p.ax + 0.5, 0, p.ay + 0.5)
+		var ar := Models.inst("arrow")
+		ar.position = c + out * 0.8 + Vector3(0, 0.06, 0)
+		ar.rotation.y = GridView.rot_y(Grid.opposite(p.outward))
+		ar.scale = Vector3(1.3, 1, 1.3)
+		Models.tint(ar, B.item_color(p.item))
+		wb_markers.add_child(ar)
+		var l := Label3D.new()
+		l.text = "%s in" % B.item_name(p.item)
+		l.font_size = 36
+		l.pixel_size = 0.005
+		l.outline_size = 8
+		l.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		l.position = c + out * 1.3 + Vector3(0, 0.6, 0)
+		wb_markers.add_child(l)
+
+# ---------- gubben ----------
+
+var pick: Node3D
+var anim_frac := 0.0
+var anim_t := 0.0
+var move_blend := 0.0
+var mine_blend := 0.0
+var gesture := 0.0 # byggrörelse: 1 -> 0
+var look_yaw := 0.0
+var look_target := 0.0
+var next_look := 0.0
+var turn_lean := 0.0
+var last_step_i := 0
+
+func _setup_player() -> void:
+	player_node = Models.inst("player")
+	add_child(player_node)
+	for nm in ["Hips", "Torso", "LegL", "LegR", "ShinL", "ShinR", "ArmL", "ArmR", "ForeL", "ForeR", "Head"]:
+		player_parts[nm] = player_node.find_child(nm, true, false)
+	# hacka i höger hand, syns bara när han bryter
+	var hand: Node3D = player_parts.ForeR if player_parts.ForeR else player_parts.ArmR
+	if hand:
+		pick = Node3D.new()
+		pick.position = Vector3(0, -0.24, 0) if player_parts.ForeR else Vector3(0, -0.47, 0)
+		var wood := StandardMaterial3D.new()
+		wood.albedo_color = Color("8a5f38")
+		var steel := StandardMaterial3D.new()
+		steel.albedo_color = Color("9aa1ab")
+		steel.metallic = 0.8
+		steel.roughness = 0.35
+		var handle := MeshInstance3D.new()
+		var hb := BoxMesh.new()
+		hb.size = Vector3(0.045, 0.55, 0.045)
+		handle.mesh = hb
+		handle.material_override = wood
+		handle.position = Vector3(0, -0.2, 0)
+		pick.add_child(handle)
+		var head := MeshInstance3D.new()
+		var hd := PrismMesh.new()
+		hd.size = Vector3(0.06, 0.06, 0.46)
+		head.mesh = hd
+		head.material_override = steel
+		head.position = Vector3(0, -0.47, -0.04)
+		pick.add_child(head)
+		pick.visible = false
+		hand.add_child(pick)
+	var lamp := SpotLight3D.new()
+	lamp.position = Vector3(0, 1.3, -0.25)
+	lamp.rotation_degrees = Vector3(-25, 0, 0)
+	lamp.spot_range = 7.0
+	lamp.spot_angle = 28
+	lamp.light_energy = 1.4
+	lamp.light_color = Color("fff2c0")
+	player_node.add_child(lamp)
+
+func _player_pos() -> Vector3:
+	return Vector3(s.player.x, 0, s.player.y)
+
+static func _ease_out(x: float) -> float:
+	return 1.0 - pow(1.0 - clampf(x, 0.0, 1.0), 3.0)
+
+static func _ease_in(x: float) -> float:
+	return pow(clampf(x, 0.0, 1.0), 2.2)
+
+func _rx(nm: String, v: float) -> void:
+	if player_parts.get(nm):
+		player_parts[nm].rotation.x = v
+
+## Gubbens rörelser: gång med knän och armbågar, viktförskjutning, andning, blickar, hackslag i takt
+## med brytningen och en byggrörelse. Allt blandas mjukt mellan lägena.
+func _update_player(dt: float, dir: Vector2) -> void:
+	player_node.position = _player_pos()
+	var walking := dir != Vector2.ZERO and view == "floor"
+	var mining_now: bool = s.mining != null and not walking
+	anim_t += dt
+	move_blend = move_toward(move_blend, 1.0 if walking else 0.0, dt * 6.0)
+	mine_blend = move_toward(mine_blend, 1.0 if mining_now else 0.0, dt * 7.0)
+	gesture = maxf(0.0, gesture - dt * 2.8)
+	var old_facing := facing
+	if walking:
+		facing = lerp_angle(facing, atan2(-dir.x, -dir.y), min(1.0, dt * 12.0))
+		walk_phase += dt * 10.5
+		var si := floori(walk_phase / PI)
+		if si != last_step_i:
+			last_step_i = si
+			var cell := Vector2i(floori(s.player.x), floori(s.player.y))
+			var concrete := B.GARAGE.has_point(cell)
+			audio.play("step_concrete" if concrete else "step_grass", -14.0)
+			if not concrete:
+				var side := 0.12 if si % 2 == 0 else -0.12
+				var off := Vector3(side, 0, 0).rotated(Vector3.UP, facing)
+				_spawn_particles(player_node.position + off + Vector3(0, 0.05, 0), Color(0.55, 0.5, 0.38), 4)
+	elif s.mining != null:
+		var c: Vector2i = s.mining.cell
+		var d: Vector2 = Vector2(c.x + 0.5, c.y + 0.5) - s.player
+		facing = lerp_angle(facing, atan2(-d.x, -d.y), min(1.0, dt * 12.0))
+	player_node.rotation.y = facing
+	var turn := wrapf(facing - old_facing, -PI, PI) / maxf(dt, 0.001)
+	turn_lean = lerp(turn_lean, clampf(turn * 0.035, -0.22, 0.22) * move_blend, min(1.0, dt * 8.0))
+
+	var w := move_blend
+	var m := mine_blend
+	var idle := (1.0 - w) * (1.0 - m)
+	var sn := sin(walk_phase)
+	var cs := cos(walk_phase)
+	var br := sin(anim_t * 2.1) # andning
+	var sway := sin(anim_t * 0.7) # viktförskjutning när han står still
+
+	# blickar när han står still
+	if anim_t > next_look:
+		next_look = anim_t + randf_range(1.6, 4.2)
+		look_target = randf_range(-0.7, 0.7) if randf() < 0.65 else 0.0
+	look_yaw = lerp(look_yaw, look_target * idle, min(1.0, dt * 3.5))
+
+	# hackslaget följer brytningens takt: lyft långsamt, slå snabbt, träff när malmen lossnar
+	var mt := 0.0
+	if s.mining != null:
+		mt = clampf((float(s.mining.prog) + anim_frac) / float(s.mine_ticks()), 0.0, 1.0)
+	var lift := _ease_out(mt / 0.62) if mt < 0.62 else 1.0 - _ease_in((mt - 0.62) / 0.38)
+	var swing := lerpf(0.55, 2.75, lift) # axelvinkel: framåt-ner -> över huvudet
+
+	# höfter: studs och gung
+	var hips: Node3D = player_parts.get("Hips")
+	if hips:
+		var bob := (1.0 - absf(cs)) * 0.055 * w - 0.03 * w
+		var crouch := (1.0 - lift) * 0.06 * m
+		hips.position.y = 0.52 * 1.0 + bob - crouch + br * 0.004 * idle
+		hips.rotation.z = sn * 0.06 * w + sway * 0.03 * idle - turn_lean
+		hips.rotation.y = sn * 0.12 * w
+	# ben och knän
+	var kneeL := 0.08 + 0.75 * maxf(0.0, cs)
+	var kneeR := 0.08 + 0.75 * maxf(0.0, -cs)
+	_rx("LegL", (sn * 0.62 + 0.1) * w + 0.22 * m * (1.0 - lift) + (sway * 0.04) * idle)
+	_rx("LegR", (-sn * 0.62 + 0.1) * w - 0.12 * m - (sway * 0.04) * idle)
+	_rx("ShinL", -kneeL * w - 0.35 * m * (1.0 - lift) - 0.05 * idle)
+	_rx("ShinR", -kneeR * w - 0.12 * m - 0.05 * idle)
+	# överkropp: lutar framåt i gång, kastar sig in i slaget, andas
+	var torso: Node3D = player_parts.get("Torso")
+	if torso:
+		torso.rotation.x = -0.14 * w + lerpf(-0.45, 0.12, lift) * m + br * 0.025 * idle - 0.25 * gesture
+		torso.rotation.y = -sn * 0.2 * w + look_yaw * 0.35
+		torso.rotation.z = turn_lean * 0.5
+	# armar: pendlar mot benen, båda händerna på hackan vid brytning
+	var armL := (-sn * 0.55 + 0.05) * w + 0.04 * br * idle
+	var armR := (sn * 0.55 + 0.05) * w - 0.04 * br * idle
+	_rx("ArmL", lerpf(armL, swing - 0.15, m))
+	_rx("ArmR", lerpf(armR, swing, m) + 1.3 * gesture)
+	_rx("ForeL", lerpf(0.25 + 0.35 * maxf(0.0, -sn) * w + 0.12 * idle, 0.35, m))
+	_rx("ForeR", lerpf(0.25 + 0.35 * maxf(0.0, sn) * w + 0.12 * idle, 0.25, m) + 0.2 * gesture)
+	if player_parts.get("ArmL"):
+		player_parts.ArmL.rotation.z = lerpf(-0.06, 0.32, m) # händerna möts på skaftet
+		player_parts.ArmR.rotation.z = lerpf(0.06, -0.22, m)
+	# huvudet: håller blicken stadig, tittar runt, följer slaget
+	var head: Node3D = player_parts.get("Head")
+	if head:
+		head.rotation.y = look_yaw * 0.65 + sn * 0.2 * w
+		head.rotation.x = 0.1 * w - 0.3 * m * (1.0 - lift) + 0.03 * br * idle
+	if pick:
+		pick.visible = m > 0.3
+
+## Kort byggrörelse (anropas när något byggs eller rivs i världen).
+func player_gesture() -> void:
+	if view == "floor":
+		gesture = 1.0
+
+func _spawn_particles(pos: Vector3, col: Color, amount := 14) -> void:
+	var p := CPUParticles3D.new()
+	p.one_shot = true
+	p.amount = amount
+	p.lifetime = 0.7
+	p.explosiveness = 0.95
+	p.direction = Vector3(0, 1, 0)
+	p.spread = 60
+	p.initial_velocity_min = 1.5
+	p.initial_velocity_max = 3.5
+	p.gravity = Vector3(0, -9, 0)
+	var bm := BoxMesh.new()
+	bm.size = Vector3(0.08, 0.08, 0.08)
+	var m := StandardMaterial3D.new()
+	m.albedo_color = col
+	bm.material = m
+	p.mesh = bm
+	p.position = pos
+	add_child(p)
+	p.emitting = true
+	get_tree().create_timer(1.2).timeout.connect(p.queue_free)
+
+# ---------- ljud (audio.gd) ----------
+
+func _setup_sounds() -> void:
+	audio = Audio.new()
+	audio.main = self
+	audio.silent = args.has("shot") or args.has("selftest") or args.has("mute")
+	add_child(audio)
+
+func play(nm: String, db := -6.0) -> void:
+	audio.play(nm, db)
+
+func _handle_events() -> void:
+	for ev in s.events:
+		match ev.kind:
+			"mined":
+				var c: Vector2i = ev.cell
+				_spawn_particles(Vector3(c.x + 0.5, 0.35, c.y + 0.5), B.item_color(ev.item))
+				audio.play_at("mine", Vector3(c.x + 0.5, 0.3, c.y + 0.5), -4.0)
+			"crafted":
+				play("load", -12.0)
+			"ore_out":
+				# rutan är tom: stenen försvinner
+				var rk = ore_rocks.get(ev.cell)
+				if rk != null:
+					rk[0].set_instance_transform(rk[1], rk[2].scaled_local(Vector3.ZERO))
+			"drill_empty":
+				play("error", -8.0)
+			"research_done":
+				play("order", -3.0)
+			"build", "copy_placed":
+				audio.play_at("build", _hover_world(), -4.0)
+				player_gesture()
+			"remove", "copy_removed":
+				audio.play_at("remove", _hover_world(), -6.0)
+				player_gesture()
+			"seal":
+				play("seal", -3.0)
+			"order_done", "goal_reached":
+				play("order", -2.0)
+				launch_rocket()
+			"upgrade":
+				var e = s.world.find_id(ev.data.get("id", -1))
+				if e != null:
+					var pos := Vector3(e.x + e.w / 2.0, 2.2, e.y + e.h / 2.0)
+					_spawn_particles(pos, Color("8fd8ff"), 30)
+					audio.play_at("upgrade", pos, -2.0)
+			"load":
+				play("load", -6.0)
+			"say":
+				hud.push_message(ev.text)
+	s.events.clear()
+
+# ---------- spöke och markering ----------
+
+func _setup_ghost() -> void:
+	ghost_ok = StandardMaterial3D.new()
+	ghost_ok.albedo_color = Color(0.4, 1.0, 0.6, 0.45)
+	ghost_ok.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	ghost_ok.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	ghost_bad = ghost_ok.duplicate()
+	ghost_bad.albedo_color = Color(1.0, 0.35, 0.3, 0.45)
+	hover_box = MeshInstance3D.new()
+	var bm := BoxMesh.new()
+	bm.size = Vector3(1, 0.04, 1)
+	hover_box.mesh = bm
+	var hm := StandardMaterial3D.new()
+	hm.albedo_color = Color(1, 1, 1, 0.25)
+	hm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	hm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	hover_box.material_override = hm
+	add_child(hover_box)
+	ghost_arrow = Models.inst("arrow")
+	Models.tint(ghost_arrow, Color(1, 0.95, 0.4))
+	ghost_arrow.scale = Vector3(2.0, 1, 2.0)
+	add_child(ghost_arrow)
+
+func _hover_world() -> Vector3:
+	if hover == null:
+		return focus
+	return _view_origin() + Vector3(hover.x + 0.5, 0.3, hover.y + 0.5)
+
+func _view_origin() -> Vector3:
+	return BENCH_ORIGIN if view == "bench" else Vector3.ZERO
+
+func _ghost_model(t: Dictionary) -> String:
+	match t.kind:
+		"belt", "bridge", "splitter", "sorter", "drill": return t.kind
+		"machine": return t.mtype
+		"copy": return "container"
+		"inport": return "hatch"
+		"outport": return "store"
+	return ""
+
+func _update_ghost() -> void:
+	var o := _view_origin()
+	hover_box.visible = hover != null
+	if hover != null:
+		hover_box.position = o + Vector3(hover.x + 0.5, 0.03, hover.y + 0.5)
+	var model := _ghost_model(tool)
+	if model == "" or hover == null or (drag != null and drag.kind == "remove"):
+		if ghost:
+			ghost.visible = false
+		ghost_arrow.visible = false
+		return
+	var key := model + str(tool.get("module_id", ""))
+	if ghost_key != key:
+		if ghost:
+			ghost.queue_free()
+		ghost = Models.inst(model)
+		add_child(ghost)
+		ghost_key = key
+	var sz := Game.tool_size(tool, rot, s)
+	ghost.visible = drag == null
+	ghost.position = o + Vector3(hover.x + sz.x / 2.0, 0.02, hover.y + sz.y / 2.0)
+	ghost.rotation.y = 0.0 if tool.kind == "bridge" else GridView.rot_y(rot)
+	if tool.kind == "copy":
+		var m = s.get_module(tool.module_id)
+		if m != null:
+			var b := Grid.box_size(m.versions[-1].frame)
+			ghost.scale = Vector3(b.x / 5.0, 1, b.y / 4.0)
+	else:
+		ghost.scale = Vector3.ONE
+	Models.set_override(ghost, ghost_ok if _would_build(hover) else ghost_bad)
+	# riktningspil: åt vilket håll varorna går eller kommer ut
+	ghost_arrow.visible = tool.kind != "bridge" and tool.kind != "copy"
+	var r := rot
+	var ap := o + Vector3(hover.x + sz.x / 2.0, 0.0, hover.y + sz.y / 2.0)
+	var fwd := Vector3(DX[r], 0, DY[r])
+	var half := (sz.y if r % 2 == 0 else sz.x) / 2.0
+	if tool.kind in ["belt", "splitter", "sorter", "inport", "outport"]:
+		ghost_arrow.position = ap + Vector3(0, 0.8, 0)
+	else:
+		ghost_arrow.position = ap + fwd * (half + 0.4) + Vector3(0, 0.3, 0)
+	ghost_arrow.rotation.y = GridView.rot_y(r)
+
+func _would_build(c: Vector2i) -> bool:
+	var t := tool
+	var sz := Game.tool_size(t, rot, s)
+	if t.kind in ["inport", "outport"]:
+		return s.phase == "floor" and s.port_at_cell(c.x, c.y) != null
+	if not s.tool_unlocked(t) or not s.in_bounds(view, c.x, c.y, sz.x, sz.y):
+		return false
+	if view == "floor" and not s.in_reach(c.x, c.y, sz.x, sz.y):
+		return false
+	var g = s.grid_of(view)
+	var under = g.at(c.x, c.y)
+	if t.kind == "bridge" and under != null and under.kind == "belt":
+		return true
+	if not g.is_free(c.x, c.y, sz.x, sz.y):
+		return false
+	if t.kind == "drill":
+		var any := false
+		for dy in 2:
+			for dx in 2:
+				if s.ore_at(c.x + dx, c.y + dy) != null:
+					any = true
+		if not any:
+			return false
+	var pays: bool = view == "floor" or s.phase == "bench"
+	return not pays or s.can_pay(s.tool_cost(t))
+
+# ---------- insyn ----------
+
+func toggle_insyn(e: Dictionary) -> void:
+	if insyn.has(e.id):
+		_close_insyn(e.id)
+		return
+	var v = s.get_version(e.module_id, e.version)
+	if v == null:
+		return
+	var g := Grid.build_test_grid(v.frame, v.entities, v.ports)
+	var root := Node3D.new()
+	root.position = Vector3(e.x + e.w / 2.0, 0.12, e.y + e.h / 2.0)
+	root.rotation.y = GridView.rot_y(e.rot)
+	var gv = GridView.new()
+	root.add_child(gv)
+	gv.scale = Vector3(0.5, 0.5, 0.5)
+	gv.position = Vector3(-v.frame.x / 4.0, 0, -v.frame.y / 4.0)
+	add_child(root)
+	gv.setup(g, s, false)
+	gv.hide_ports = true
+	var glass := MeshInstance3D.new()
+	var gb := BoxMesh.new()
+	var box := Grid.box_size(v.frame)
+	gb.size = Vector3(box.x - 0.1, 1.6, box.y - 0.1)
+	glass.mesh = gb
+	var gm := StandardMaterial3D.new()
+	gm.albedo_color = Color(0.55, 0.8, 1.0, 0.12)
+	gm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	gm.cull_mode = BaseMaterial3D.CULL_DISABLED
+	glass.material_override = gm
+	glass.position.y = 0.8
+	root.add_child(glass)
+	insyn[e.id] = {"root": root, "view": gv, "grid": g, "version": e.version}
+	_set_container_hidden(e.id, true)
+	s.log_event("insyn", {"module": e.module_id})
+	for i in 200: # värm upp så att varor redan rör sig
+		g.tick(null)
+
+func _close_insyn(id: int) -> void:
+	if not insyn.has(id):
+		return
+	insyn[id].root.queue_free()
+	insyn.erase(id)
+	_set_container_hidden(id, false)
+
+func _clear_insyn() -> void:
+	for id in insyn.keys():
+		_close_insyn(id)
+
+func _set_container_hidden(id: int, hidden: bool) -> void:
+	var n: Node3D = world_view.nodes.get(id)
+	if n:
+		var body: Node3D = n.find_child("Body", true, false)
+		if body:
+			body.visible = not hidden
+
+func _tick_insyn() -> void:
+	for id in insyn.keys():
+		var e = s.world.find_id(id)
+		if e == null or e.kind != "instance" or e.version != insyn[id].version:
+			_close_insyn(id)
+			continue
+		if e.flow.status == "work":
+			insyn[id].grid.tick(null)
+
+# ---------- kamera ----------
+
+func _update_camera(dt: float) -> void:
+	yaw = lerp_angle(yaw, yaw_target, min(1.0, dt * 8.0))
+	zoom = lerp(zoom, zoom_target, min(1.0, dt * 8.0))
+	var target: Vector3
+	var z := zoom
+	if view == "bench":
+		var fr: Vector2i = s.bench.frame
+		target = BENCH_ORIGIN + Vector3(fr.x / 2.0, 0, fr.y / 2.0)
+		z = zoom * 0.85
+	else:
+		target = _player_pos()
+	focus = focus.lerp(target, min(1.0, dt * 6.0))
+	var off := Vector3(0, 15.0, 11.5).rotated(Vector3.UP, yaw) * z
+	camera.position = focus + off
+	camera.look_at(focus + Vector3(0, 0.6, 0), Vector3.UP)
+	if cam_attr:
+		var dist := off.length()
+		cam_attr.dof_blur_far_distance = dist + 10.0
+		cam_attr.dof_blur_near_distance = max(1.0, dist - 9.0)
+
+func rotate_camera(steps: int) -> void:
+	yaw_target += steps * PI / 4
+
+func _cell_under_mouse():
+	var mp := get_viewport().get_mouse_position()
+	var o := camera.project_ray_origin(mp)
+	var d := camera.project_ray_normal(mp)
+	if abs(d.y) < 0.0001:
+		return null
+	var t := -o.y / d.y
+	if t < 0:
+		return null
+	var p := o + d * t - _view_origin()
+	var c := Vector2i(floori(p.x), floori(p.z))
+	if view == "floor" and not B.in_world(c.x, c.y):
+		return null
+	if view == "bench":
+		var fr: Vector2i = s.bench.frame
+		if c.x < -1 or c.y < -1 or c.x > fr.x or c.y > fr.y:
+			return null
+	return c
+
+## WASD i kamerans riktning.
+func _move_dir() -> Vector2:
+	var d := Vector2.ZERO
+	if args.get("demo", "") == "ga":
+		return Vector2(1, 0) # demoläget gå: gubben går österut
+	if Input.is_key_pressed(KEY_W) or Input.is_key_pressed(KEY_UP): d.y -= 1
+	if Input.is_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN): d.y += 1
+	if Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT): d.x -= 1
+	if Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT): d.x += 1
+	if d == Vector2.ZERO:
+		return d
+	var v := Vector3(d.x, 0, d.y).rotated(Vector3.UP, yaw)
+	return Vector2(v.x, v.z)
+
+# ---------- vyer ----------
+
+func _enter_bench(force := false) -> void:
+	if not force and s.phase == "bench" and not s.near_workbench():
+		err("Gå fram till arbetsbänken i garaget först.")
+		return
+	view = "bench"
+	selected_id = -1
+	s.set_mining(null)
+	if tool.kind in ["drill", "copy"]:
+		tool = {"kind": "select"}
+	play("enter", -8.0)
+	hud.refresh_all()
+
+func _leave_bench() -> void:
+	view = "floor"
+	selected_id = -1
+	if tool.kind in ["machine", "inport", "outport"]:
+		tool = {"kind": "select"}
+	play("enter", -10.0)
+	hud.refresh_all()
+
+func toggle_bench(from_tab := false) -> void:
+	if view == "bench":
+		_leave_bench()
+	elif from_tab:
+		if s.phase == "floor":
+			_enter_bench(true)
+		else:
+			err("Ritbordet öppnas efter den första förseglingen. Gå till bänken och tryck E.")
+	elif s.near_workbench() or s.phase == "floor":
+		_enter_bench(true)
+	else:
+		err("Gå fram till arbetsbänken i garaget först.")
+
+func set_tool(t: Dictionary) -> void:
+	if not s.tool_unlocked(t):
+		err("Inte upplåst ännu.")
+		return
+	tool = t
+	if t.kind != "select":
+		hud.show_help(false)
+	hud.refresh_tools()
+
+func err(m) -> void:
+	if m == null or m == "":
+		return
+	hud.push_error(m)
+	play("error", -10.0)
+
+# ---------- inmatning ----------
+
+func _unhandled_input(ev: InputEvent) -> void:
+	if preview != null:
+		return
+	if ev is InputEventKey and ev.pressed and not ev.echo:
+		_key(ev)
+	elif ev is InputEventMouseButton:
+		_mouse_button(ev)
+	elif ev is InputEventMouseMotion and mid_drag:
+		yaw_target -= ev.relative.x * 0.008
+		yaw = yaw_target
+
+func _key(ev: InputEventKey) -> void:
+	var k := ev.keycode
+	if (k >= KEY_1 and k <= KEY_9) or k == KEY_0:
+		var i: int = 9 if k == KEY_0 else k - KEY_1
+		var pal: Array = hud.palette()
+		if i < pal.size():
+			set_tool(pal[i].tool)
+		return
+	match k:
+		KEY_R:
+			rot = (rot + (3 if ev.shift_pressed else 1)) % 4
+			hud.refresh_tools()
+		KEY_Z:
+			rotate_camera(-1)
+		KEY_X:
+			rotate_camera(1)
+		KEY_N:
+			yaw_target = round(yaw_target / TAU) * TAU
+		KEY_E:
+			toggle_bench()
+		KEY_TAB:
+			toggle_bench(true)
+		KEY_ESCAPE:
+			if hud.bag_visible() or hud.research_visible() or hud.map_visible() or hud.book_visible():
+				hud.show_book(false)
+				hud.show_bag(false)
+				hud.show_research(false)
+				hud.show_map(false)
+			elif tool.kind != "select":
+				set_tool({"kind": "select"})
+			elif view == "bench":
+				_leave_bench()
+		KEY_SPACE:
+			paused = not paused
+			hud.refresh_top()
+		KEY_I:
+			if view == "floor" and hover != null:
+				var e = s.world.at(hover.x, hover.y)
+				if e != null and e.kind == "instance":
+					toggle_insyn(e)
+		KEY_Q, KEY_B:
+			hud.show_bag(not hud.bag_visible())
+		KEY_F:
+			hud.show_research(not hud.research_visible())
+		KEY_M:
+			hud.show_map(not hud.map_visible())
+		KEY_K:
+			hud.show_book(not hud.book_visible())
+		KEY_H, KEY_F1:
+			hud.show_help(not hud.help_visible())
+		KEY_DELETE:
+			if selected_id >= 0:
+				var e = s.grid_of(view).find_id(selected_id)
+				if e != null:
+					err(s.remove_at(view, e.x, e.y))
+					selected_id = -1
+
+func _mouse_button(ev: InputEventMouseButton) -> void:
+	match ev.button_index:
+		MOUSE_BUTTON_WHEEL_UP:
+			if ev.pressed:
+				zoom_target = clamp(zoom_target * 0.9, 0.35, 3.6)
+		MOUSE_BUTTON_WHEEL_DOWN:
+			if ev.pressed:
+				zoom_target = clamp(zoom_target * 1.1, 0.35, 3.6)
+		MOUSE_BUTTON_MIDDLE:
+			mid_drag = ev.pressed
+		MOUSE_BUTTON_LEFT:
+			mouse_down = ev.pressed
+			if ev.pressed:
+				hud.show_help(false)
+				var c = _cell_under_mouse()
+				if c != null:
+					left_press(c)
+			else:
+				drag = null
+				s.set_mining(null)
+		MOUSE_BUTTON_RIGHT:
+			if ev.pressed:
+				var c = _cell_under_mouse()
+				if c != null:
+					err(s.remove_at(view, c.x, c.y))
+					drag = {"kind": "remove", "last": c}
+			else:
+				drag = null
+
+## Vänsterklick på en ruta i aktiv vy (används också av självtestet).
+func left_press(c: Vector2i) -> void:
+	var t := tool
+	# en lucka på bänken fylls med ett klick oavsett vilket verktyg som är valt
+	if view == "bench" and t.kind != "select" and t.kind != "inport" and t.kind != "outport":
+		var he = s.grid_of(view).at(c.x, c.y)
+		if he != null and he.kind == "source" and he.role == "hatch":
+			if s.store.get(he.item, 0) < 1:
+				err("Ryggsäcken har ingen %s. Bryt malm i världen först." % B.item_name(he.item).to_lower())
+			s.load_hatch(c.x, c.y)
+			selected_id = he.id
+			hud.refresh_context()
+			return
+	match t.kind:
+		"select":
+			var g = s.grid_of(view)
+			var e = g.at(c.x, c.y)
+			if view == "floor":
+				if e == null and s.ore_at(c.x, c.y) != null:
+					err(s.set_mining(c))
+				elif e != null:
+					selected_id = e.id
+					if e.kind == "workbench" and s.near_workbench():
+						toggle_bench()
+				else:
+					selected_id = -1
+			else:
+				if e != null and e.kind == "source" and e.role == "hatch":
+					if s.store.get(e.item, 0) < 1:
+						err("Ryggsäcken har ingen %s. Bryt malm i världen först." % B.item_name(e.item).to_lower())
+					s.load_hatch(c.x, c.y)
+				selected_id = e.id if e != null else -1
+		"belt":
+			var g = s.grid_of(view)
+			var ex = g.at(c.x, c.y)
+			if ex != null and ex.kind == "belt":
+				s.set_rot(view, c.x, c.y, rot)
+			elif ex == null or ex.kind != "bridge":
+				err(s.build(view, t, c.x, c.y, rot))
+			drag = {"kind": "build", "last": c}
+		"inport":
+			err(s.place_port(c.x, c.y, "in", inport_item))
+		"outport":
+			err(s.place_port(c.x, c.y, "out", null))
+		_:
+			err(s.build(view, t, c.x, c.y, rot))
+	hud.refresh_context()
+
+## Dra band ruta för ruta; tvärs över ett band mitt i en linje blir det en bandbro.
+func drag_to(cell: Vector2i) -> void:
+	while drag != null and drag.last != cell:
+		var last: Vector2i = drag.last
+		var nxt := last
+		if nxt.x != cell.x:
+			nxt.x += signi(cell.x - nxt.x)
+		else:
+			nxt.y += signi(cell.y - nxt.y)
+		if drag.kind == "remove":
+			s.remove_at(view, nxt.x, nxt.y)
+			drag.last = nxt
+			continue
+		var d := nxt - last
+		var dir := 1 if d.x > 0 else (3 if d.x < 0 else (2 if d.y > 0 else 0))
+		s.set_rot(view, last.x, last.y, dir)
+		var g = s.grid_of(view)
+		var ex = g.at(nxt.x, nxt.y)
+		var mid_line: bool = ex != null and ex.kind == "belt" and int(ex.rot) % 2 != dir % 2 \
+			and g.at(ex.x - DX[ex.rot], ex.y - DY[ex.rot]) != null
+		if mid_line and s.tool_unlocked({"kind": "bridge"}):
+			var m = s.build(view, {"kind": "bridge"}, nxt.x, nxt.y, dir)
+			if m != null:
+				err(m)
+				drag = null
+				return
+		elif ex != null and ex.kind == "belt":
+			s.set_rot(view, nxt.x, nxt.y, dir)
+		elif ex == null:
+			var inside: bool = view == "floor" or s.in_bounds("bench", nxt.x, nxt.y, 1, 1)
+			if inside:
+				var m = s.build(view, {"kind": "belt"}, nxt.x, nxt.y, dir)
+				if m != null:
+					err(m)
+					drag = null
+					return
+		rot = dir
+		drag.last = nxt
+	hud.refresh_tools()
+
+# ---------- försegling (anropas från HUD) ----------
+
+func do_seal() -> void:
+	var r: Dictionary = s.seal(hud.design_name())
+	if r.has("error"):
+		err(r.error)
+		return
+	if r.has("preview"):
+		preview = r.preview
+		hud.show_preview(preview)
+		return
+	var rem: Array = r.get("removed", [])
+	if rem.size() > 0:
+		hud.push_message("%d port(ar) utan flöde togs bort från lådan." % rem.size())
+	if view == "bench" and s.free_copies > 0:
+		_leave_bench() # första förseglingen: ut i världen med containern
+	tool = {"kind": "copy", "module_id": r.module_id}
+	hud.refresh_all()
+
+func resolve_preview(choice: String) -> void:
+	if preview == null:
+		return
+	if choice == "cancel":
+		s.log_event("reseal", {"module": preview.module_id, "choice": "cancel", "copies": preview.copies})
+	else:
+		s.apply_reseal(preview, choice)
+		if choice == "update":
+			hud.push_message("Vågen sprider den nya versionen till alla kopior. Varje kopia betalar mellanskillnaden ur ryggsäcken.")
+			_clear_insyn()
+	preview = null
+	hud.hide_preview()
+	hud.refresh_all()
+
+# ---------- loop ----------
+
+func _process(dt: float) -> void:
+	frame_n += 1
+	if args.has("selftest"):
+		_selftest(frame_n)
+	var dir := _move_dir() if view == "floor" and preview == null else Vector2.ZERO
+	if not paused:
+		s.play_ms += dt * 1000.0
+		s.move_player(dir, dt)
+		acc += dt * speed
+		var steps := 0
+		while acc >= 1.0 / B.TPS and steps < 40:
+			s.tick()
+			_tick_insyn()
+			acc -= 1.0 / B.TPS
+			steps += 1
+	hover = _cell_under_mouse() if preview == null else null
+	if drag != null and hover != null:
+		drag_to(hover)
+	if mouse_down and tool.kind == "select" and view == "floor" and hover != null and s.world.at(hover.x, hover.y) == null and s.ore_at(hover.x, hover.y) != null:
+		s.set_mining(hover)
+	_handle_events()
+	_rebuild_bench_table()
+	_rebuild_wb_markers()
+	world_view.show_arrows = tool.kind != "select" and view == "floor"
+	bench_view.show_arrows = view == "bench"
+	world_view.sync()
+	bench_view.sync()
+	for id in insyn:
+		_set_container_hidden(id, true)
+	var frac: float = clampf(acc * B.TPS, 0.0, 1.0) if not paused else 0.0
+	world_view.animate(dt, frac)
+	bench_view.animate(dt, frac)
+	for id in insyn:
+		insyn[id].view.sync()
+		insyn[id].view.animate(dt, frac)
+	_update_grass()
+	_animate_landmarks(dt)
+	audio.update(dt)
+	anim_frac = frac
+	_update_player(dt, dir)
+	_update_ghost()
+	_update_camera(dt)
+	hud.update(dt)
+	save_timer += dt
+	if save_timer > 10.0:
+		save_timer = 0.0
+		_save()
+	if args.has("shot") and frame_n == int(args.get("frames", "90")):
+		print("PRESTANDA: %d bilder/s, %d ritanrop, %d trianglar" % [Performance.get_monitor(Performance.TIME_FPS), Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME), Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME)])
+		var img := get_viewport().get_texture().get_image()
+		img.save_png(args.shot)
+		print("skärmbild: ", args.shot)
+		get_tree().quit()
+
+# ---------- självtest (--selftest): spelar början och kör spelets egna funktioner utan mus ----------
+
+var selftest_log := []
+
+func _st(msg: String, ok: bool) -> void:
+	selftest_log.append(("ok   " if ok else "FEL  ") + msg)
+
+func _selftest(f: int) -> void:
+	match f:
+		5:
+			s.player = Vector2(27.5, 13.5)
+			s.set_mining(Vector2i(27, 9))
+		60:
+			s.set_mining(null)
+			_st("brytning ger metall", s.store.get("metall", 0) > 0)
+			s.store["metall"] = s.store.get("metall", 0) + 12
+			s.player = Vector2(12.5, 17.5)
+		70:
+			toggle_bench()
+			_st("E vid bänken öppnar bänken", view == "bench")
+		80:
+			var h = s.bench.grid.entities.filter(func(e): return e.kind == "source" and e.item == "metall")[0]
+			left_press(Vector2i(h.x, h.y))
+			_st("klick på luckan lägger i metall", h.stock >= 10)
+		90:
+			rotate_camera(1)
+			for i in 400:
+				s.tick()
+		200:
+			_st("plåt kommer till ryggsäcken", s.store.get("plat", 0) > 0)
+			_leave_bench()
+			s.unlocks.append_array(["drill", "montering", "recipe:motor", "splitter", "floor", "bridge"])
+			s.store = {"plat": 200, "trad": 100}
+			s.player = Vector2(26.5, 14.5)
+			set_tool({"kind": "drill"})
+			rot = 1
+			left_press(Vector2i(26, 10))
+			_st("borr på malm", s.world.at(26, 10) != null and s.world.at(26, 10).kind == "drill")
+			set_tool({"kind": "belt"})
+			left_press(Vector2i(28, 10))
+			drag_to(Vector2i(31, 10))
+			drag_to(Vector2i(31, 14))
+			drag = null
+			var corner = s.world.at(31, 10)
+			_st("dragna band svänger i en böj", corner != null and s.world.belt_shape(corner, s) != 0)
+			drag = {"kind": "build", "last": Vector2i(29, 7)}
+			s.build("floor", {"kind": "belt"}, 29, 7, 2)
+			drag_to(Vector2i(29, 13))
+			drag = null
+			_st("korsande band ger bandbro", s.world.at(29, 10) != null and s.world.at(29, 10).kind == "bridge")
+		230:
+			_st("bandets böj ritas", world_view.shapes.values().has(1) or world_view.shapes.values().has(-1))
+			var shot_dir: String = args.get("stdir", "")
+			if shot_dir != "":
+				get_viewport().get_texture().get_image().save_png(shot_dir + "/selftest-band.png")
+		260:
+			Demo.load_bench(s)
+			for e in s.bench.grid.entities:
+				if e.kind == "source":
+					e.stock = 40
+			s.order_idx = 3
+			_enter_bench(true)
+			do_seal()
+			_st("första förseglingen ger en container att ställa ut", s.phase == "floor" and tool.kind == "copy")
+			s.player = Vector2(36.5, 18.5)
+			left_press(Vector2i(38, 12))
+			var inst = s.world.at(38, 12)
+			_st("containern står i världen", inst != null and inst.kind == "instance")
+			if inst != null:
+				toggle_insyn(inst)
+				_st("insyn öppnas", insyn.size() == 1)
+		290:
+			var shot_dir: String = args.get("stdir", "")
+			if shot_dir != "":
+				get_viewport().get_texture().get_image().save_png(shot_dir + "/selftest-insyn.png")
+		300:
+			toggle_bench(true)
+			_st("Tab öppnar ritbordet", view == "bench")
+			hud.open_module("m1")
+			s.build("bench", {"kind": "machine", "mtype": "press"}, 1, 5, 1)
+			do_seal()
+			_st("omförsegling visar förhandsvisning", preview != null)
+		330:
+			var shot_dir: String = args.get("stdir", "")
+			if shot_dir != "":
+				get_viewport().get_texture().get_image().save_png(shot_dir + "/selftest-forhandsvisning.png")
+		340:
+			resolve_preview("update")
+			_st("uppdatera alla startar vågen", s.get_module("m1").versions.size() == 2)
+			_leave_bench()
+			s.player = Vector2(36.5, 18.5)
+			set_tool({"kind": "belt"})
+		400:
+			for l in selftest_log:
+				print("SJÄLVTEST ", l)
+			print("SJÄLVTEST klart: %d fel" % selftest_log.filter(func(x): return x.begins_with("FEL")).size())
+			if not args.has("shot"):
+				get_tree().quit()

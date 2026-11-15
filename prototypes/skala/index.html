@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="sv">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Skala – prototyp</title>
+  <style>
+    :root {
+      --bg: #15181c; --panel: rgba(22, 26, 32, 0.92); --line: #2f3742; --text: #eef1f5; --dim: #9aa3b0;
+      --accent: #5aa9ff; --ok: #4fd18b; --bad: #ff5d5d; --warn: #ffd84a;
+    }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); font: 13px/1.4 system-ui, sans-serif; overflow: hidden; user-select: none; }
+    #c { position: fixed; inset: 0; display: block; }
+    .overlay { top: 50%; left: 50%; transform: translate(-50%, -50%); z-index: 20; max-height: calc(100% - 40px); overflow: auto; }
+    #research { width: min(960px, calc(100% - 40px)); }
+    #research .cols { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-top: 8px; }
+    #research .card { background: rgba(255,255,255,.05); border: 1px solid var(--line); border-radius: 8px; padding: 8px; margin-bottom: 8px; }
+    #research .card.done { background: rgba(90,200,130,.12); }
+    #research .card.locked { opacity: .5; }
+    #mapCanvas { display: block; margin: 8px 0; image-rendering: pixelated; width: min(640px, 100%); aspect-ratio: 640 / 528; }
+    .panel { position: fixed; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 10px; box-shadow: 0 6px 24px rgba(0,0,0,.35); }
+    #top { top: 8px; left: 8px; right: 8px; display: flex; gap: 10px; align-items: center; padding: 6px 10px; flex-wrap: wrap; }
+    #right { top: 58px; right: 8px; width: 310px; max-height: calc(100% - 66px); overflow: auto; display: flex; flex-direction: column; gap: 8px; background: none; border: none; padding: 0; box-shadow: none; }
+    #right > div { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 10px; }
+    #toolbar { bottom: 8px; left: 50%; transform: translateX(calc(-50% - 160px)); padding: 6px 8px; max-width: calc(100% - 340px); }
+    .tbrow { display: flex; gap: 4px; flex-wrap: wrap; }
+    .tb { display: flex; flex-direction: column; align-items: center; width: 78px; padding: 4px 2px; gap: 1px; }
+    .tb .key { color: var(--dim); font-size: 10px; }
+    .tb .name { font-weight: 600; font-size: 12px; }
+    .tb .cost { color: var(--dim); font-size: 10px; white-space: nowrap; }
+    .tbextra { min-height: 22px; margin: 0 0 4px; }
+    .hint { font-size: 11px; margin-top: 4px; text-align: center; }
+    #msgs { bottom: 150px; left: 16px; width: 380px; pointer-events: none; background: none; border: none; padding: 0; box-shadow: none; }
+    #msgs div { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 7px 10px; margin-top: 4px; }
+    #msgs div.err { border-color: var(--bad); }
+    h3 { margin: 0 0 6px; font-size: 11px; text-transform: uppercase; letter-spacing: .07em; color: var(--dim); }
+    button { background: #28303b; color: var(--text); border: 1px solid #3a4352; border-radius: 6px; padding: 4px 9px; cursor: pointer; font: inherit; }
+    button:hover:not(:disabled) { border-color: var(--accent); }
+    button:disabled { opacity: .4; cursor: default; }
+    button.on { background: #2f4d73; border-color: var(--accent); }
+    button.primary { background: #2f5d3f; border-color: var(--ok); }
+    select, input { background: #1d2229; color: var(--text); border: 1px solid #3a4352; border-radius: 4px; padding: 2px 4px; font: inherit; }
+    .row { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin: 4px 0; }
+    .muted { color: var(--dim); }
+    .ok { color: var(--ok); } .bad { color: var(--bad); } .warn { color: var(--warn); }
+    .bar { height: 6px; background: #0c0f13; border-radius: 3px; overflow: hidden; margin-top: 4px; }
+    .bar > i { display: block; height: 100%; background: var(--ok); }
+    .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 3px; vertical-align: -1px; box-shadow: inset -2px -2px 0 rgba(0,0,0,.3); }
+    .store { display: flex; gap: 4px; flex-wrap: wrap; }
+    .slot { background: #1b2027; border: 1px solid #333c48; border-radius: 6px; padding: 1px 6px; }
+    .sep { width: 1px; height: 20px; background: var(--line); }
+    .lib { border-top: 1px solid var(--line); padding: 6px 0; }
+    .lib:first-of-type { border-top: none; }
+    #modal, #help { position: fixed; inset: 0; background: rgba(0,0,0,.55); display: none; align-items: center; justify-content: center; }
+    #modal .box, #help .box { background: #1b2029; border: 1px solid var(--accent); border-radius: 12px; padding: 16px 20px; width: 440px; }
+    #help .box { width: 520px; }
+    #help li { margin: 4px 0; }
+    #modal table { width: 100%; border-collapse: collapse; margin: 8px 0; }
+    #modal td { padding: 2px 4px; }
+    .spacer { flex: 1; }
+    kbd { background: #2a313c; border: 1px solid #3a4352; border-radius: 4px; padding: 0 5px; font-size: 11px; }
+  </style>
+</head>
+<body>
+  <canvas id="c"></canvas>
+  <div id="top" class="panel"></div>
+  <div id="right" class="panel">
+    <div id="order"></div>
+    <div id="design"></div>
+    <div id="library"></div>
+    <div id="inspector"></div>
+  </div>
+  <div id="toolbar" class="panel"></div>
+  <div id="msgs" class="panel"></div>
+  <div id="research" class="panel overlay" style="display:none"></div>
+  <div id="map" class="panel overlay" style="display:none"><div class="row"><h3 style="flex:1;margin:0">Karta</h3><button data-act="map">Stäng (M)</button></div><canvas id="mapCanvas" width="640" height="528"></canvas><div id="mapLegend" class="muted"></div></div>
+  <div id="modal"><div class="box" id="modalBox"></div></div>
+  <div id="help"><div class="box">
+    <h3>Skala · så spelar du</h3>
+    <p>Du är ingenjör i Kiruna, år 2041. Norrsken Rymdteknik behöver delar till en månlandare.</p>
+    <ul>
+      <li><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> går. Håll <b>vänster musknapp</b> på malm för att bryta den.</li>
+      <li>Gå till <b>arbetsbänken</b> i garaget och tryck <kbd>E</kbd>. Klicka på en lucka för att lägga i malm.</li>
+      <li><kbd>1</kbd>–<kbd>9</kbd> väljer byggdel, <kbd>R</kbd> vrider, <b>högerklick</b> river (full återbetalning). Dra med musen för att lägga band.</li>
+      <li>När bänken räcker inte längre: <b>Försegla</b>. Allt på bänken blir en container du ställer ut i världen – och ändrar du originalet ändras alla kopior.</li>
+      <li>Zooma in (scrollhjul) på en container för att se maskinerna arbeta inuti.</li>
+    </ul>
+    <div class="row" style="justify-content:flex-end"><button class="primary" data-act="closehelp">Sätt igång</button></div>
+  </div></div>
+  <script type="module" src="/src/main.ts"></script>
+</body>
+</html>

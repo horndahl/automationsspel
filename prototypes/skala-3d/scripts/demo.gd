@@ -1,0 +1,174 @@
+extends RefCounted
+## Demolägen och testfixturer: startpaket, bänkfas, golvfas med två motorcontainrar.
+
+const B = preload("res://scripts/sim/balance.gd")
+const Grid = preload("res://scripts/sim/grid.gd")
+const Game = preload("res://scripts/sim/game.gd")
+
+## En motorlinje på bänken: en press, ett dragverk och en montering (samma som webbversionens fixtur).
+static func motor_line(extra := false) -> Dictionary:
+	var g := Grid.new()
+	g.add(Grid.make_belt(0, 1, 1))
+	g.add(Grid.make_machine("press", 1, 1, 1))
+	g.add(Grid.make_belt(2, 1, 1))
+	g.add(Grid.make_belt(3, 1, 1))
+	g.add(Grid.make_machine("montering", 4, 1, 1, "motor"))
+	g.add(Grid.make_belt(0, 3, 1))
+	g.add(Grid.make_machine("dragverk", 1, 3, 1))
+	g.add(Grid.make_belt(2, 3, 1))
+	g.add(Grid.make_belt(3, 3, 0))
+	g.add(Grid.make_belt(3, 2, 1))
+	if extra:
+		g.add(Grid.make_belt(0, 5, 1))
+		g.add(Grid.make_machine("dragverk", 1, 5, 1))
+		g.add(Grid.make_belt(2, 5, 1))
+		g.add(Grid.make_belt(3, 5, 0))
+		g.add(Grid.make_belt(3, 4, 0))
+	for x in range(6, 9):
+		g.add(Grid.make_belt(x, 1, 1))
+	g.add(Grid.make_belt(9, 1, 2))
+	g.add(Grid.make_belt(9, 2, 2))
+	g.add(Grid.make_belt(9, 3, 1))
+	var ports := [
+		{"edge": 3, "offset": 1, "dir": "in", "item": "metall"},
+		{"edge": 3, "offset": 3, "dir": "in", "item": "koppar"},
+		{"edge": 1, "offset": 3, "dir": "out", "item": null},
+	]
+	if extra:
+		ports.append({"edge": 3, "offset": 5, "dir": "in", "item": "koppar"})
+	return {"frame": Vector2i(10, 8), "entities": g.entities, "ports": ports}
+
+## En stållinje: ett smältverk som matas med metall och kol (15 stål/min).
+static func steel_line() -> Dictionary:
+	var g := Grid.new()
+	g.add(Grid.make_belt(0, 1, 1))
+	g.add(Grid.make_belt(1, 1, 1))
+	g.add(Grid.make_machine("smaltverk", 2, 1, 1))
+	g.add(Grid.make_belt(0, 3, 1))
+	g.add(Grid.make_belt(1, 3, 1))
+	g.add(Grid.make_belt(2, 3, 0))
+	for x in range(4, 9):
+		g.add(Grid.make_belt(x, 1, 1))
+	g.add(Grid.make_belt(9, 1, 2))
+	g.add(Grid.make_belt(9, 2, 2))
+	g.add(Grid.make_belt(9, 3, 1))
+	var ports := [
+		{"edge": 3, "offset": 1, "dir": "in", "item": "metall"},
+		{"edge": 3, "offset": 3, "dir": "in", "item": "kol"},
+		{"edge": 1, "offset": 3, "dir": "out", "item": null},
+	]
+	return {"frame": Vector2i(10, 8), "entities": g.entities, "ports": ports}
+
+## Lägg motorlinjen (eller en annan linje) på bänken (behåller luckor och Förråd).
+static func load_bench(s, extra := false, line_def = null) -> void:
+	var l: Dictionary = line_def if line_def != null else motor_line(extra)
+	var g: Grid = s.bench.grid
+	for e in g.entities.duplicate():
+		if e.kind != "source" and e.kind != "sink":
+			g.remove(e.id)
+	for e in l.entities:
+		var c: Dictionary = e.duplicate(true)
+		c.erase("id")
+		g.add(c)
+	s.bench.ports = l.ports.duplicate(true)
+	s.sync_bench_ports()
+
+## Bänkfasen med motorlinjen och fyllda luckor.
+static func bench_phase():
+	var s = Game.new_game()
+	s.unlocks.append_array(["drill", "montering", "recipe:motor", "splitter", "floor", "bridge"])
+	s.store = {"plat": 200, "trad": 120}
+	load_bench(s)
+	for e in s.bench.grid.entities:
+		if e.kind == "source" and e.role == "hatch":
+			e.stock = 40
+	return s
+
+## Lägg ett band längs hörnpunkter; korsningar blir bandbroar och sista punkten är målet.
+static func line(s, pts: Array, view := "world") -> void:
+	var cells := []
+	for i in range(pts.size() - 1):
+		var a: Vector2i = pts[i]
+		var b: Vector2i = pts[i + 1]
+		var d := Vector2i(signi(b.x - a.x), signi(b.y - a.y))
+		var c := a
+		while c != b:
+			cells.append(c)
+			c += d
+	cells.append(pts[-1])
+	var grid = s.grid_of("bench" if view == "bench" else "floor")
+	for i in cells.size():
+		var c: Vector2i = cells[i]
+		var n: Vector2i = cells[i + 1] if i + 1 < cells.size() else c + (c - cells[i - 1])
+		var rot := _dir(n - c)
+		var ex = grid.at(c.x, c.y)
+		var view_name := "bench" if view == "bench" else "floor"
+		if ex != null and ex.kind == "belt" and int(ex.rot) % 2 != rot % 2:
+			s.build(view_name, {"kind": "bridge"}, c.x, c.y, rot, false)
+		elif ex == null:
+			s.build(view_name, {"kind": "belt"}, c.x, c.y, rot, false)
+
+static func _dir(d: Vector2i) -> int:
+	if d.x > 0: return 1
+	if d.x < 0: return 3
+	if d.y > 0: return 2
+	return 0
+
+## Golvfasen: motorlinjen förseglad, två containrar, fyra borrar, band till lastkajen och en bandbro.
+static func floor_phase():
+	var s = bench_phase()
+	s.order_idx = 3
+	var r: Dictionary = s.seal()
+	var id: String = r.module_id
+	s.store = {"plat": 400, "trad": 300}
+	s.place_copy(id, 38, 12, 0, false)
+	s.place_copy(id, 38, 19, 0, false)
+	s.build("floor", {"kind": "drill"}, 29, 9, 1, false)
+	s.build("floor", {"kind": "drill"}, 27, 11, 1, false)
+	s.build("floor", {"kind": "drill"}, 29, 24, 1, false)
+	s.build("floor", {"kind": "drill"}, 29, 26, 1, false)
+	line(s, [Vector2i(31, 9), Vector2i(34, 9), Vector2i(34, 12), Vector2i(38, 12)])
+	line(s, [Vector2i(29, 11), Vector2i(32, 11), Vector2i(32, 19), Vector2i(38, 19)])
+	line(s, [Vector2i(31, 24), Vector2i(35, 24), Vector2i(35, 13), Vector2i(38, 13)])
+	line(s, [Vector2i(31, 26), Vector2i(37, 26), Vector2i(37, 20), Vector2i(38, 20)])
+	line(s, [Vector2i(43, 13), Vector2i(48, 13), Vector2i(48, 16), Vector2i(52, 16)])
+	line(s, [Vector2i(43, 20), Vector2i(47, 20), Vector2i(47, 17), Vector2i(52, 17)])
+	s.store = {"plat": 160, "trad": 90}
+	s.player = Vector2(36.5, 16.5)
+	return s
+
+static func build(name: String):
+	match name:
+		"golv", "demo":
+			var s = floor_phase()
+			for i in B.TICKS_PER_MIN * 2:
+				s.tick()
+			return s
+		"bryt":
+			var s = Game.new_game()
+			s.player = Vector2(27.5, 12.6)
+			s.set_mining(Vector2i(27, 11))
+			return s
+		"stal":
+			var s = bench_phase()
+			s.unlocks.append_array(["kol", "smaltverk"])
+			load_bench(s, false, steel_line())
+			for e in s.bench.grid.entities:
+				if e.kind == "source" and e.role == "hatch":
+					e.stock = 40
+			s.player = Vector2(12.5, 17.0)
+			for i in B.TICKS_PER_MIN:
+				s.tick()
+			return s
+		"kol":
+			var s = Game.new_game()
+			s.player = Vector2(16.5, 7.2)
+			s.set_mining(Vector2i(16, 4))
+			return s
+		"bank":
+			var s = bench_phase()
+			s.player = Vector2(12.5, 17.0)
+			for i in B.TICKS_PER_MIN:
+				s.tick()
+			return s
+	return Game.new_game()

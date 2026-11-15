@@ -1,0 +1,593 @@
+extends RefCounted
+## Rutnätssimulering (port av src/sim/grid.ts, geometry.ts och module.ts).
+## Entiteter är Dictionary med fältet "kind". Tickordningen är listans ordning, så simuleringen är deterministisk.
+
+const B = preload("res://scripts/sim/balance.gd")
+const Grid = preload("res://scripts/sim/grid.gd")
+
+const DX := [0, 1, 0, -1]
+const DY := [-1, 0, 1, 0]
+const UTIL_A := 1.0 / 600.0
+
+var entities: Array = []
+var next_id := 1
+var rev := 0
+var _idx := {}
+var _idx_rev := -1
+
+static func opposite(d: int) -> int: return (d + 2) % 4
+static func left(d: int) -> int: return (d + 3) % 4
+static func right(d: int) -> int: return (d + 1) % 4
+
+# ---------- grund ----------
+
+func touch() -> void:
+	rev += 1
+
+func index() -> Dictionary:
+	if _idx_rev == rev:
+		return _idx
+	_idx = {}
+	for e in entities:
+		for dy in int(e.h):
+			for dx in int(e.w):
+				_idx[Vector2i(e.x + dx, e.y + dy)] = e
+	_idx_rev = rev
+	return _idx
+
+func at(x: int, y: int):
+	return index().get(Vector2i(x, y), null)
+
+func is_free(x: int, y: int, w: int, h: int, ignore_id := -1) -> bool:
+	var idx := index()
+	for dy in h:
+		for dx in w:
+			var e = idx.get(Vector2i(x + dx, y + dy), null)
+			if e != null and e.id != ignore_id:
+				return false
+	return true
+
+func add(e: Dictionary) -> Dictionary:
+	e.id = next_id
+	next_id += 1
+	entities.append(e)
+	rev += 1
+	return e
+
+func remove(id: int) -> void:
+	for i in entities.size():
+		if entities[i].id == id:
+			entities.remove_at(i)
+			rev += 1
+			return
+
+func find_id(id: int):
+	for e in entities:
+		if e.id == id:
+			return e
+	return null
+
+func to_data() -> Dictionary:
+	return {"entities": entities, "next_id": next_id}
+
+static func from_data(d: Dictionary) -> Grid:
+	var g := Grid.new()
+	g.entities = d.entities
+	g.next_id = d.next_id
+	g.rev = 1
+	return g
+
+# ---------- konstruktorer ----------
+
+static func rotated_size(w: int, h: int, rot: int) -> Vector2i:
+	return Vector2i(w, h) if rot % 2 == 0 else Vector2i(h, w)
+
+static func make_belt(x: int, y: int, rot: int) -> Dictionary:
+	return {"kind": "belt", "x": x, "y": y, "w": 1, "h": 1, "rot": rot, "item": null, "prog": 0}
+
+static func make_bridge(x: int, y: int) -> Dictionary:
+	return {"kind": "bridge", "x": x, "y": y, "w": 1, "h": 1, "rot": 0, "lanes": [null, null]}
+
+static func make_splitter(x: int, y: int, rot: int) -> Dictionary:
+	return {"kind": "splitter", "x": x, "y": y, "w": 1, "h": 1, "rot": rot, "item": null, "ptr": 0}
+
+static func make_sorter(x: int, y: int, rot: int, filter: String) -> Dictionary:
+	return {"kind": "sorter", "x": x, "y": y, "w": 1, "h": 1, "rot": rot, "item": null, "filter": filter}
+
+static func make_machine(mtype: String, x: int, y: int, rot: int, recipe = null) -> Dictionary:
+	var d: Dictionary = B.MACHINES[mtype]
+	var s := rotated_size(d.w, d.h, rot)
+	var r = d.fixed if d.fixed != "" else recipe
+	return {"kind": "machine", "mtype": mtype, "x": x, "y": y, "w": s.x, "h": s.y, "rot": rot, "recipe": r,
+		"inbuf": {}, "out": 0, "prog": -1, "util": 0.0, "status": "idle", "missing": null}
+
+static func make_source(x: int, y: int, rot: int, item: String, role: String, rate: float, cap: int, stock: float, pid := "") -> Dictionary:
+	return {"kind": "source", "x": x, "y": y, "w": 1, "h": 1, "rot": rot, "item": item, "role": role, "rate": rate,
+		"cap": cap, "stock": stock, "acc": 0.0, "emitted": 0, "port_id": pid}
+
+static func make_sink(x: int, y: int, rot: int, role: String, pid := "") -> Dictionary:
+	return {"kind": "sink", "x": x, "y": y, "w": 1, "h": 1, "rot": rot, "role": role, "counts": {}, "port_id": pid}
+
+static func make_drill(x: int, y: int, rot: int, item) -> Dictionary:
+	return {"kind": "drill", "x": x, "y": y, "w": 2, "h": 2, "rot": rot, "item": item, "prog": 0, "out": 0, "util": 0.0}
+
+static func make_workbench(x: int, y: int, w: int, h: int) -> Dictionary:
+	return {"kind": "workbench", "x": x, "y": y, "w": w, "h": h, "rot": 0}
+
+static func empty_flow() -> Dictionary:
+	return {"inbuf": {}, "outacc": {}, "util": 0.0, "status": "starve", "reason": "startar"}
+
+static func make_instance(module_id: String, version: int, x: int, y: int, rot: int, frame: Vector2i) -> Dictionary:
+	var b := box_size(frame)
+	var s := rotated_size(b.x, b.y, rot)
+	return {"kind": "instance", "module_id": module_id, "version": version, "x": x, "y": y, "w": s.x, "h": s.y, "rot": rot,
+		"flow": empty_flow(), "pending": null, "stale": false, "flash": 0}
+
+# ---------- geometri ----------
+
+static func port_id(p: Dictionary) -> String:
+	return "%d:%d" % [p.edge, p.offset]
+
+## Lådans storlek i världen: ramens mått delat med två, avrundat uppåt.
+static func box_size(frame: Vector2i) -> Vector2i:
+	return Vector2i(ceili(frame.x / 2.0), ceili(frame.y / 2.0))
+
+## Var portarna hamnar på lådan, givet ramens portar och lådans rotation.
+static func box_ports(frame: Vector2i, ports: Array, rot: int) -> Array:
+	var b := box_size(frame)
+	var out := []
+	for p in ports:
+		var o: int = int(p.offset) / 2
+		var x := 0
+		var y := 0
+		match int(p.edge):
+			0: x = o; y = 0
+			1: x = b.x - 1; y = o
+			2: x = o; y = b.y - 1
+			_: x = 0; y = o
+		var W := b.x
+		var H := b.y
+		var d: int = p.edge
+		for i in rot:
+			var nx := H - 1 - y
+			var ny := x
+			x = nx; y = ny
+			var t := W; W = H; H = t
+			d = (d + 1) % 4
+		out.append({"id": port_id(p), "dir": p.dir, "item": p.item, "cx": x, "cy": y, "outward": d})
+	return out
+
+## Portar som skulle hamna på samma ruta och sida på lådan.
+static func port_collisions(ports: Array) -> Array:
+	var seen := {}
+	var bad := []
+	for p in ports:
+		var k := "%d:%d" % [p.edge, int(p.offset) / 2]
+		if seen.has(k):
+			bad.append(seen[k]); bad.append(port_id(p))
+		else:
+			seen[k] = port_id(p)
+	return bad
+
+## Portens ruta på bänken (utanför ramen).
+static func bench_port_cell(p: Dictionary, frame: Vector2i) -> Vector2i:
+	match int(p.edge):
+		0: return Vector2i(p.offset, -1)
+		1: return Vector2i(frame.x, p.offset)
+		2: return Vector2i(p.offset, frame.y)
+	return Vector2i(-1, p.offset)
+
+static func edge_length(edge: int, frame: Vector2i) -> int:
+	return frame.x if edge % 2 == 0 else frame.y
+
+static func machine_output_cell(m: Dictionary) -> Vector2i:
+	match int(m.rot):
+		0: return Vector2i(m.x, m.y - 1)
+		1: return Vector2i(m.x + m.w, m.y)
+		2: return Vector2i(m.x, m.y + m.h)
+	return Vector2i(m.x - 1, m.y)
+
+static func instance_ports(inst: Dictionary, ctx) -> Array:
+	var v = ctx.get_version(inst.module_id, inst.version) if ctx != null else null
+	if v == null:
+		return []
+	var out := []
+	for p in box_ports(v.frame, v.ports, inst.rot):
+		p.ax = inst.x + p.cx
+		p.ay = inst.y + p.cy
+		out.append(p)
+	return out
+
+static func in_cap(rate: float) -> float: return max(3.0, rate * B.FLOW_BUFFER_SECONDS / 60.0)
+static func out_cap(rate: float) -> float: return max(2.0, rate * B.FLOW_BUFFER_SECONDS / 60.0)
+static func out_cap_of(count: int) -> int: return max(count * 2, 5)
+
+static func machine_accepts(m: Dictionary, item: String, by_hand := false) -> bool:
+	if m.recipe == null:
+		return false
+	var need = B.RECIPES[m.recipe].inputs.get(item, 0)
+	if need == 0:
+		return false
+	var have: int = m.inbuf.get(item, 0)
+	return have < (max(need * 2, 10) if by_hand else need * 2)
+
+## Bandens och borrarnas takt. Forskningen ändrar dem; Game sätter dem före varje tick och mätning.
+static var belt_step := B.BELT_STEP
+static var drill_ticks := B.TICKS_PER_MIN / B.DRILL_RATE
+
+## Recept som är låsta just nu (ritningar som inte är upplåsta). Sätts av Game före varje tick och mätning.
+static var locked := {}
+
+static func machine_empty(m: Dictionary) -> bool:
+	if m.prog >= 0 or m.out > 0:
+		return false
+	for k in m.inbuf:
+		if m.inbuf[k] > 0:
+			return false
+	return true
+
+## Formarna är verb: en tom press, ugn eller dragverk ställer om sig efter råvaran som kommer in.
+static func _switch_verb(m: Dictionary, item: String) -> void:
+	var by: Dictionary = B.MACHINES[m.mtype].get("by_input", {})
+	var rid = by.get(item, null)
+	if rid == null or rid == m.recipe or locked.has(rid) or not machine_empty(m):
+		return
+	m.recipe = rid
+	m.inbuf = {}
+
+# ---------- överlämning ----------
+
+## Lämna `item` till rutan (x,y). `dir` är riktningen varan rör sig i.
+func offer(ctx, x: int, y: int, item: String, dir: int) -> bool:
+	var e = at(x, y)
+	if e == null:
+		return false
+	match e.kind:
+		"belt":
+			if e.item != null or dir == opposite(e.rot):
+				return false
+			e.item = item; e.prog = 0
+			return true
+		"bridge":
+			var k := dir % 2
+			if e.lanes[k] != null:
+				return false
+			e.lanes[k] = {"item": item, "dir": dir, "prog": 0}
+			return true
+		"splitter", "sorter":
+			if e.item != null or dir != e.rot:
+				return false
+			e.item = item
+			return true
+		"machine":
+			_switch_verb(e, item)
+			if not machine_accepts(e, item):
+				return false
+			e.inbuf[item] = e.inbuf.get(item, 0) + 1
+			return true
+		"sink":
+			e.counts[item] = e.counts.get(item, 0) + 1
+			if ctx != null:
+				ctx.on_deliver(e, item)
+			return true
+		"workbench":
+			return ctx != null and ctx.workbench_accept(e, x, y, item, dir)
+		"instance":
+			if ctx == null:
+				return false
+			var v = ctx.get_version(e.module_id, e.version)
+			if v == null:
+				return false
+			for p in instance_ports(e, ctx):
+				if p.dir != "in" or p.ax != x or p.ay != y or p.outward != opposite(dir) or p.item != item:
+					continue
+				var inp = null
+				for i in v.card.inputs:
+					if i.port == p.id:
+						inp = i
+				if inp == null:
+					return false # porten används inte
+				var buf: float = e.flow.inbuf.get(p.id, 0.0)
+				if buf + 1.0 > in_cap(inp.rate):
+					return false
+				e.flow.inbuf[p.id] = buf + 1.0
+				return true
+			return false
+	return false
+
+# ---------- tick ----------
+
+func tick(ctx) -> void:
+	for e in entities.duplicate():
+		match e.kind:
+			"belt":
+				if e.item == null:
+					continue
+				if e.prog < belt_step:
+					e.prog += 1
+				if e.prog >= belt_step and offer(ctx, e.x + DX[e.rot], e.y + DY[e.rot], e.item, e.rot):
+					e.item = null; e.prog = 0
+			"bridge":
+				for k in 2:
+					var l = e.lanes[k]
+					if l == null:
+						continue
+					if l.prog < belt_step:
+						l.prog += 1
+					if l.prog >= belt_step and offer(ctx, e.x + DX[l.dir], e.y + DY[l.dir], l.item, l.dir):
+						e.lanes[k] = null
+			"splitter":
+				if e.item == null:
+					continue
+				var dirs := [int(e.rot), left(e.rot), right(e.rot)]
+				for k in 3:
+					var d: int = dirs[(e.ptr + k) % 3]
+					if offer(ctx, e.x + DX[d], e.y + DY[d], e.item, d):
+						e.item = null
+						e.ptr = (e.ptr + k + 1) % 3
+						break
+			"sorter":
+				if e.item == null:
+					continue
+				var d: int = left(e.rot) if e.item == e.filter else e.rot
+				if offer(ctx, e.x + DX[d], e.y + DY[d], e.item, d):
+					e.item = null
+			"machine":
+				_tick_machine(ctx, e)
+			"source":
+				var infinite: bool = e.role == "test"
+				if e.rate > 0:
+					e.acc += e.rate / B.TICKS_PER_MIN
+					while e.acc >= 1.0:
+						e.acc -= 1.0
+						if e.stock < e.cap:
+							e.stock += 1
+				if (infinite or e.stock >= 1) and offer(ctx, e.x + DX[e.rot], e.y + DY[e.rot], e.item, e.rot):
+					if not infinite:
+						e.stock -= 1
+					e.emitted += 1
+			"drill":
+				if e.item == null:
+					continue
+				var working: bool = e.out < 2 and not e.get("empty", false)
+				if working:
+					e.prog += 1
+					if e.prog >= drill_ticks:
+						e.prog = 0
+						# malmen tas ur fältet under borren; tar den slut stannar borren
+						if ctx == null or not ctx.has_method("drill_take") or ctx.drill_take(e):
+							e.out += 1
+						else:
+							working = false
+				if e.out > 0:
+					var c := machine_output_cell(e)
+					if offer(ctx, c.x, c.y, e.item, e.rot):
+						e.out -= 1
+				e.util += ((1.0 if working else 0.0) - e.util) * UTIL_A
+			"instance":
+				_tick_instance(ctx, e)
+
+func _tick_machine(ctx, m: Dictionary) -> void:
+	if m.recipe == null:
+		m.status = "idle"
+		m.util *= 1.0 - UTIL_A
+		return
+	var r: Dictionary = B.RECIPES[m.recipe]
+	var T: int = r.seconds * B.TPS
+	if m.prog >= 0:
+		m.prog += 1
+		if m.prog >= T:
+			m.out += r.count
+			m.prog = -1
+	if m.prog < 0:
+		m.missing = null
+		var ok := true
+		for it in r.inputs:
+			if m.inbuf.get(it, 0) < r.inputs[it]:
+				ok = false
+				m.missing = it
+				break
+		if ok and m.out + r.count <= out_cap_of(r.count):
+			for it in r.inputs:
+				m.inbuf[it] = m.inbuf.get(it, 0) - r.inputs[it]
+			m.prog = 0
+	if m.out > 0:
+		var c := machine_output_cell(m)
+		if offer(ctx, c.x, c.y, r.output, m.rot):
+			m.out -= 1
+	var working: bool = m.prog >= 0
+	m.status = "work" if working else ("block" if m.out + r.count > out_cap_of(r.count) else "starve")
+	m.util += ((1.0 if working else 0.0) - m.util) * UTIL_A
+
+func _tick_instance(ctx, inst: Dictionary) -> void:
+	if inst.flash > 0:
+		inst.flash -= 1
+	if ctx == null:
+		return
+	var v = ctx.get_version(inst.module_id, inst.version)
+	if v == null:
+		return
+	var card: Dictionary = v.card
+	var f: Dictionary = inst.flow
+	var ok := true
+	for inp in card.inputs:
+		var need: float = inp.rate / B.TICKS_PER_MIN
+		if f.inbuf.get(inp.port, 0.0) < need - 1e-9:
+			ok = false; f.status = "starve"; f.reason = inp.item
+			break
+	if ok:
+		for o in card.outputs:
+			if f.outacc.get(o.port + "|" + o.item, 0.0) >= out_cap(o.rate):
+				ok = false; f.status = "block"; f.reason = o.item
+				break
+	if ok:
+		for inp in card.inputs:
+			f.inbuf[inp.port] = f.inbuf.get(inp.port, 0.0) - inp.rate / B.TICKS_PER_MIN
+		for o in card.outputs:
+			var k: String = o.port + "|" + o.item
+			f.outacc[k] = f.outacc.get(k, 0.0) + o.rate / B.TICKS_PER_MIN
+		f.status = "work"; f.reason = ""
+	f.util += ((1.0 if ok else 0.0) - f.util) * UTIL_A
+	var ports := instance_ports(inst, ctx)
+	var used := {}
+	for o in card.outputs:
+		if used.has(o.port):
+			continue
+		var k: String = o.port + "|" + o.item
+		if f.outacc.get(k, 0.0) < 1.0:
+			continue
+		var p = null
+		for pp in ports:
+			if pp.id == o.port:
+				p = pp
+		if p == null:
+			continue
+		used[o.port] = true
+		if offer(ctx, p.ax + DX[p.outward], p.ay + DY[p.outward], o.item, p.outward):
+			f.outacc[k] -= 1.0
+
+# ---------- moduler: kostnad, kopia, mätning ----------
+
+static func entity_cost(e: Dictionary) -> Dictionary:
+	match e.kind:
+		"machine": return B.MACHINES[e.mtype].cost
+		"belt", "splitter", "sorter", "drill", "bridge": return B.LOGISTICS_COST[e.kind]
+	return {}
+
+static func add_cost(a: Dictionary, b: Dictionary, k := 1) -> Dictionary:
+	var r := a.duplicate()
+	for it in b:
+		r[it] = r.get(it, 0) + b[it] * k
+	return r
+
+static func bom(ents: Array) -> Dictionary:
+	var c := {}
+	for e in ents:
+		c = add_cost(c, entity_cost(e))
+	return c
+
+static func cost_diff(next: Dictionary, prev: Dictionary) -> Dictionary:
+	var r := add_cost(next, prev, -1)
+	for k in r.keys():
+		if r[k] == 0:
+			r.erase(k)
+	return r
+
+## Kopiera bänkens innehåll och nollställ allt tillstånd.
+static func clean_copy(ents: Array) -> Array:
+	var out := []
+	for e in ents:
+		if not (e.kind in ["machine", "belt", "splitter", "sorter", "bridge"]):
+			continue
+		var c: Dictionary = e.duplicate(true)
+		match c.kind:
+			"belt": c.item = null; c.prog = 0
+			"splitter": c.item = null; c.ptr = 0
+			"sorter": c.item = null
+			"bridge": c.lanes = [null, null]
+			"machine":
+				c.inbuf = {}; c.out = 0; c.prog = -1; c.util = 0.0; c.status = "idle"; c.missing = null
+		out.append(c)
+	return out
+
+## Ett fristående rutnät där inportarna matas obegränsat och utportarna tömmer obegränsat.
+static func build_test_grid(frame: Vector2i, ents: Array, ports: Array) -> Grid:
+	var g := Grid.new()
+	for e in clean_copy(ents):
+		e.erase("id")
+		g.add(e)
+	for p in ports:
+		var c := bench_port_cell(p, frame)
+		if p.dir == "in" and p.item != null:
+			g.add(make_source(c.x, c.y, opposite(p.edge), p.item, "test", 0, 0, 0, port_id(p)))
+		if p.dir == "out":
+			g.add(make_sink(c.x, c.y, p.edge, "test", port_id(p)))
+	return g
+
+## Provkör modulen i 10 simulerade minuter och räkna fram dess recept.
+static func measure(frame: Vector2i, ents: Array, ports: Array) -> Dictionary:
+	var g := build_test_grid(frame, ents, ports)
+	var sources := g.entities.filter(func(e): return e.kind == "source")
+	var sinks := g.entities.filter(func(e): return e.kind == "sink")
+	var snap_in := {}
+	var snap_out := {}
+	for t in B.MEASURE_TICKS:
+		if t == B.MEASURE_WARMUP:
+			for s in sources:
+				snap_in[s.port_id] = s.emitted
+			for s in sinks:
+				for it in s.counts:
+					snap_out[s.port_id + "|" + it] = s.counts[it]
+		g.tick(null)
+	var minutes := float(B.MEASURE_TICKS - B.MEASURE_WARMUP) / B.TICKS_PER_MIN
+	var inputs := []
+	var outputs := []
+	for s in sources:
+		var rate := snappedf((s.emitted - snap_in.get(s.port_id, 0)) / minutes, 0.01)
+		if rate > 0:
+			inputs.append({"port": s.port_id, "item": s.item, "rate": rate})
+	for s in sinks:
+		for it in s.counts:
+			var rate := snappedf((s.counts[it] - snap_out.get(s.port_id + "|" + it, 0)) / minutes, 0.01)
+			if rate > 0:
+				outputs.append({"port": s.port_id, "item": it, "rate": rate})
+	var used := {}
+	for i in inputs:
+		used[i.port] = true
+	for o in outputs:
+		used[o.port] = true
+	var clean := clean_copy(ents)
+	var unused := []
+	for p in ports:
+		if not used.has(port_id(p)):
+			unused.append(port_id(p))
+	return {
+		"card": {"inputs": inputs, "outputs": outputs, "cost": bom(clean), "box": box_size(frame),
+			"machines": clean.filter(func(e): return e.kind == "machine").size()},
+		"unused": unused,
+	}
+
+# ---------- bandens form (för grafiken) ----------
+
+## Matar entiteten `n` in i rutan c i riktning d?
+func _feeds(n, c: Vector2i, d: int, ctx) -> bool:
+	if n == null:
+		return false
+	match n.kind:
+		"belt", "splitter", "sorter":
+			if n.kind == "belt":
+				return int(n.rot) == d and Vector2i(n.x + DX[n.rot], n.y + DY[n.rot]) == c
+			return Vector2i(n.x, n.y) - c != Vector2i.ZERO # delare och sorterare kan mata åt sidan
+		"bridge":
+			return true
+		"machine", "drill":
+			return machine_output_cell(n) == c and int(n.rot) == d
+		"source":
+			return Vector2i(n.x + DX[n.rot], n.y + DY[n.rot]) == c
+		"instance":
+			for p in instance_ports(n, ctx):
+				if p.dir == "out" and Vector2i(p.ax + DX[p.outward], p.ay + DY[p.outward]) == c:
+					return true
+			return false
+	return false
+
+## 0 = rakt, 1 = böj till höger (varan kom från vänster sida sett bakifrån... se README), -1 = böj till vänster.
+## Böjen väljs när inget matar bandet bakifrån men exakt en sida gör det.
+func belt_shape(e: Dictionary, ctx) -> int:
+	var c := Vector2i(e.x, e.y)
+	var r: int = e.rot
+	var back := c - Vector2i(DX[r], DY[r])
+	var bn = at(back.x, back.y)
+	if bn != null and _feeds(bn, c, r, ctx):
+		return 0
+	var from_left := c + Vector2i(DX[left(r)], DY[left(r)])
+	var from_right := c + Vector2i(DX[right(r)], DY[right(r)])
+	var l = at(from_left.x, from_left.y)
+	var rr = at(from_right.x, from_right.y)
+	var fl: bool = l != null and l.kind == "belt" and int(l.rot) == right(r) and _feeds(l, c, right(r), ctx)
+	var fr: bool = rr != null and rr.kind == "belt" and int(rr.rot) == left(r) and _feeds(rr, c, left(r), ctx)
+	if fl and not fr:
+		return -1 # kommer från vänster, svänger vänster sett i färdriktningen in i bandet
+	if fr and not fl:
+		return 1
+	return 0

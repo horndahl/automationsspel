@@ -1,0 +1,578 @@
+extends Node3D
+## Ritar ett rutnät i 3D: entiteter som modeller, varor som MultiMesh, bandböjar och riktningspilar.
+## Används för världen, för bänkens insida och för insyn i containrar (skalad till 0,5).
+
+const B = preload("res://scripts/sim/balance.gd")
+const Grid = preload("res://scripts/sim/grid.gd")
+const Models = preload("res://scripts/models.gd")
+
+const DX := [0, 1, 0, -1]
+const DY := [-1, 0, 1, 0]
+
+var grid # Grid
+var ctx # Game (för containrarnas versioner)
+var is_world := false
+var hide_ports := false # insyn: luckor och förråd ritas inte
+var show_arrows := false
+var game # Game, för containrarnas kort och etiketter
+
+var nodes := {} # id -> Node3D
+var shapes := {} # id -> böj (-1, 0, 1)
+var built_rev := -1
+var items_mm: MultiMeshInstance3D # reserv (färgade lådor) om en varumodell saknas
+var item_mms := {} # vara -> MultiMeshInstance3D med varans egen modell
+var fx := {} # id -> {"node": GPUParticles/CPUParticles3D, ...}
+var arrows_mm: MultiMeshInstance3D
+var lamp_mats := {}
+var smoke := {} # id -> rök ur skorsten eller avgasrör
+var belt_mats := {}
+
+func setup(g, c, world := false) -> void:
+	grid = g
+	ctx = c
+	game = c
+	is_world = world
+	built_rev = -1
+	for id in nodes:
+		nodes[id].queue_free()
+	nodes.clear()
+	shapes.clear()
+
+func _ready() -> void:
+	for mode in [0, 1, -1]:
+		var m := ShaderMaterial.new()
+		m.shader = Models.BELT_SHADER
+		m.set_shader_parameter("mode", mode)
+		belt_mats[mode] = m
+	items_mm = MultiMeshInstance3D.new()
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.use_colors = true
+	mm.mesh = Models.mesh_of("item")
+	mm.instance_count = 3000
+	mm.visible_instance_count = 0
+	items_mm.multimesh = mm
+	var im := StandardMaterial3D.new()
+	im.vertex_color_use_as_albedo = true
+	im.roughness = 0.45
+	im.metallic = 0.3
+	items_mm.material_override = im
+	add_child(items_mm)
+	for it in B.ITEMS:
+		var name: String = "item_" + it
+		if not Models.SCENES.has(name):
+			continue
+		var imm := MultiMeshInstance3D.new()
+		var m2 := MultiMesh.new()
+		m2.transform_format = MultiMesh.TRANSFORM_3D
+		m2.mesh = Models.mesh_of(name)
+		m2.instance_count = 1500
+		m2.visible_instance_count = 0
+		imm.multimesh = m2
+		add_child(imm)
+		item_mms[it] = imm
+	arrows_mm = MultiMeshInstance3D.new()
+	var am := MultiMesh.new()
+	am.transform_format = MultiMesh.TRANSFORM_3D
+	am.use_colors = true
+	am.mesh = Models.mesh_of("arrow")
+	am.instance_count = 3000
+	am.visible_instance_count = 0
+	arrows_mm.multimesh = am
+	var amat := StandardMaterial3D.new()
+	amat.vertex_color_use_as_albedo = true
+	amat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	amat.no_depth_test = false
+	arrows_mm.material_override = amat
+	arrows_mm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(arrows_mm)
+
+static func cell_center(x: float, y: float) -> Vector3:
+	return Vector3(x + 0.5, 0, y + 0.5)
+
+static func rot_y(r: int) -> float:
+	return -r * PI / 2
+
+# ---------- synk ----------
+
+func sync() -> void:
+	if grid == null:
+		return
+	if built_rev == grid.rev:
+		return
+	built_rev = grid.rev
+	var alive := {}
+	for e in grid.entities:
+		alive[e.id] = true
+	for id in nodes.keys():
+		if not alive.has(id):
+			nodes[id].queue_free()
+			nodes.erase(id)
+			shapes.erase(id)
+	for e in grid.entities:
+		var shape := 0
+		if e.kind == "belt":
+			shape = grid.belt_shape(e, ctx)
+		var key := _key(e, shape)
+		if nodes.has(e.id) and nodes[e.id].get_meta("key") == key:
+			continue
+		if nodes.has(e.id):
+			nodes[e.id].queue_free()
+		var n := _make(e, shape)
+		n.set_meta("key", key)
+		nodes[e.id] = n
+		shapes[e.id] = shape
+		add_child(n)
+
+func _key(e: Dictionary, shape: int) -> String:
+	match e.kind:
+		"belt": return "belt:%d:%d" % [e.rot, shape]
+		"instance": return "inst:%s:%d:%d:%d:%d" % [e.module_id, e.version, e.rot, e.w, e.h]
+		"machine": return "mach:%s:%d:%s" % [e.mtype, e.rot, str(e.recipe)]
+		"sorter": return "sort:%d:%s" % [e.rot, e.filter]
+		"source": return "src:%s:%d:%s" % [e.role, e.rot, e.item]
+		"sink": return "sink:%s:%d" % [e.role, e.rot]
+	return "%s:%d" % [e.kind, e.rot]
+
+func _label(text: String, pos: Vector3, size := 40, px := 0.006) -> Label3D:
+	var l := Label3D.new()
+	l.text = text
+	l.position = pos
+	l.pixel_size = px
+	l.font_size = size
+	l.outline_size = 8
+	l.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	l.no_depth_test = false
+	return l
+
+func _make(e: Dictionary, shape: int) -> Node3D:
+	var n: Node3D
+	var center := Vector3(e.x + e.w / 2.0, 0, e.y + e.h / 2.0)
+	match e.kind:
+		"belt":
+			n = Models.inst("belt" if shape == 0 else ("belt_curve_r" if shape == 1 else "belt_curve_l"))
+			var s: MeshInstance3D = n.find_child("Surface", true, false)
+			if s:
+				s.material_override = belt_mats[shape]
+			n.rotation.y = rot_y(e.rot)
+		"bridge":
+			n = Models.inst("bridge")
+			for nm in ["Surface", "Under"]:
+				var s: MeshInstance3D = n.find_child(nm, true, false)
+				if s:
+					s.material_override = belt_mats[0]
+			var under: Node3D = n.find_child("Under", true, false)
+			if under:
+				under.rotation.y = PI / 2
+		"splitter":
+			n = Models.inst("splitter")
+			n.rotation.y = rot_y(e.rot)
+		"sorter":
+			n = Models.inst("sorter")
+			n.rotation.y = rot_y(e.rot)
+			var f: MeshInstance3D = n.find_child("Filter", true, false)
+			if f:
+				var m := StandardMaterial3D.new()
+				m.albedo_color = B.item_color(e.filter)
+				m.emission_enabled = true
+				m.emission = B.item_color(e.filter)
+				m.emission_energy_multiplier = 0.6
+				f.material_override = m
+		"machine":
+			n = Models.inst(e.mtype)
+			n.rotation.y = rot_y(e.rot)
+			var lamp := MeshInstance3D.new()
+			var sm := SphereMesh.new()
+			sm.radius = 0.08
+			sm.height = 0.16
+			lamp.mesh = sm
+			var lm := StandardMaterial3D.new()
+			lm.emission_enabled = true
+			lamp.material_override = lm
+			lamp.position = Vector3(0.3 * e.w / 1.0 - 0.15, 1.25 if e.mtype != "montering" else 1.55, 0.3 * e.h - 0.15)
+			lamp.name = "StatusLamp"
+			n.add_child(lamp)
+			lamp_mats[e.id] = lm
+			# skylt ovanför maskinen: vad som går in och vad som kommer ut
+			var big: bool = e.mtype == "montering" or e.mtype == "smaltverk"
+			if e.recipe == null:
+				n.add_child(_label("välj recept", Vector3(0, 1.9, 0), 40))
+			elif big or e.recipe != B.MACHINES[e.mtype].fixed:
+				if Models.icons != null:
+					var board := Sprite3D.new()
+					board.texture = Models.icons.recipe_board(e.recipe)
+					board.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+					board.shaded = false
+					board.pixel_size = 0.0062 if big else 0.0046
+					board.position = Vector3(0, 2.4 if big else 1.85, 0)
+					n.add_child(board)
+				else:
+					n.add_child(_label(B.recipe_name(e.recipe), Vector3(0, 1.9 if big else 1.6, 0), 40 if big else 34))
+			# placera modellen i fotytans mitt (modellen är byggd för rot 0)
+		"source":
+			n = Models.inst("hatch")
+			n.rotation.y = rot_y(e.rot)
+			var fill: MeshInstance3D = n.find_child("Fill", true, false)
+			if fill:
+				var m := StandardMaterial3D.new()
+				m.albedo_color = B.item_color(e.item)
+				fill.material_override = m
+			var l := _label("", Vector3(0, 0.7, 0), 36)
+			l.name = "Count"
+			n.add_child(l)
+		"sink":
+			if is_world:
+				n = Models.inst("dock")
+				n.add_child(_label("Lastkaj · Norrsken Rymdteknik", Vector3(0.2, 3.1, 0), 44))
+			else:
+				n = Models.inst("store")
+				n.add_child(_label("Förråd" if e.role == "store" else "Prov", Vector3(0, 1.0, 0), 36))
+		"drill":
+			n = Models.inst("drill")
+			n.rotation.y = rot_y(e.rot)
+		"workbench":
+			n = Models.inst("workbench")
+			n.add_child(_label("Arbetsbänken (E)", Vector3(0, 2.4, 0), 40))
+		"instance":
+			n = _make_container(e)
+		_:
+			n = Node3D.new()
+	_add_fx(e, n)
+	n.position = center
+	return n
+
+func _particles(col: Color, amount: int, life: float, vel: Vector2, grav: float, size: float, spread := 40.0) -> CPUParticles3D:
+	var p := CPUParticles3D.new()
+	p.amount = amount
+	p.lifetime = life
+	p.direction = Vector3(0, 1, 0)
+	p.spread = spread
+	p.initial_velocity_min = vel.x
+	p.initial_velocity_max = vel.y
+	p.gravity = Vector3(0, grav, 0)
+	p.scale_amount_min = size * 0.6
+	p.scale_amount_max = size * 1.3
+	var q := QuadMesh.new()
+	q.size = Vector2(0.12, 0.12)
+	var m := StandardMaterial3D.new()
+	m.albedo_color = col
+	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	m.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+	m.vertex_color_use_as_albedo = true
+	q.material = m
+	p.mesh = q
+	var g := Gradient.new()
+	g.set_color(0, Color(1, 1, 1, col.a))
+	g.set_color(1, Color(1, 1, 1, 0))
+	p.color_ramp = g
+	p.emitting = false
+	p.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	return p
+
+func _add_fx(e: Dictionary, n: Node3D) -> void:
+	match e.kind:
+		"drill":
+			var p := _particles(Color(0.55, 0.5, 0.42, 0.6), 10, 1.2, Vector2(0.3, 0.9), 0.2, 2.5, 70)
+			p.position = Vector3(0, 0.15, 0)
+			p.emission_shape = CPUParticles3D.EMISSION_SHAPE_SPHERE
+			p.emission_sphere_radius = 0.5
+			n.add_child(p)
+			fx[e.id] = p
+			var ex := _particles(Color(0.35, 0.35, 0.38, 0.45), 8, 1.6, Vector2(0.5, 0.9), 0.3, 2.2, 14)
+			ex.position = Vector3(-0.5, 2.25, 0.5)
+			n.add_child(ex)
+			smoke[e.id] = ex
+		"machine":
+			if e.mtype == "montering":
+				var p := _particles(Color(1.0, 0.8, 0.35, 1.0), 12, 0.35, Vector2(1.5, 3.0), -9.0, 0.5, 80)
+				p.position = Vector3(0.15, 0.75, 0)
+				n.add_child(p)
+				fx[e.id] = p
+			elif e.mtype == "ugn" or e.mtype == "smaltverk":
+				var l := OmniLight3D.new()
+				l.light_color = Color("ff8a3a")
+				l.omni_range = 2.2
+				l.light_energy = 0.0
+				l.position = Vector3(0, 0.7, -1.0)
+				n.add_child(l)
+				fx[e.id] = l
+				var sm := _particles(Color(0.8, 0.8, 0.84, 0.5), 16, 2.6, Vector2(0.5, 0.9), 0.3, 3.4, 12)
+				sm.position = Vector3(0.2, 2.0, 0.62) if e.mtype == "ugn" else Vector3(-0.66, 2.15, 0.7)
+				n.add_child(sm)
+				smoke[e.id] = sm
+			elif e.mtype == "press":
+				var p := _particles(Color(0.85, 0.85, 0.9, 0.5), 6, 0.5, Vector2(0.5, 1.2), -2.0, 1.0, 90)
+				p.position = Vector3(0, 0.45, 0)
+				n.add_child(p)
+				fx[e.id] = p
+		"instance":
+			var p := _particles(Color(0.92, 0.95, 1.0, 0.45), 8, 2.5, Vector2(0.4, 0.8), 0.3, 4.0, 15)
+			var v = ctx.get_version(e.module_id, e.version)
+			var box: Vector2i = Grid.box_size(v.frame) if v != null else Vector2i(5, 4)
+			p.position = Vector3(box.x * 0.24, 2.5, box.y * 0.12)
+			n.get_node("Inner").add_child(p)
+			fx[e.id] = p
+
+func _update_fx(e: Dictionary) -> void:
+	var sm = smoke.get(e.id)
+	if sm != null and is_instance_valid(sm):
+		sm.emitting = (e.util > 0.3) if e.kind == "drill" else (e.get("status", "") == "work")
+	var f = fx.get(e.id)
+	if f == null or not is_instance_valid(f):
+		return
+	match e.kind:
+		"drill":
+			f.emitting = e.util > 0.3
+		"machine":
+			var working: bool = e.status == "work"
+			if f is OmniLight3D:
+				f.light_energy = (1.6 + 0.5 * sin(Time.get_ticks_msec() / 70.0)) if working else 0.0
+			else:
+				f.emitting = working
+		"instance":
+			f.emitting = e.flow.status == "work"
+
+func _make_container(e: Dictionary) -> Node3D:
+	var root := Node3D.new()
+	var v = ctx.get_version(e.module_id, e.version)
+	var box: Vector2i = Grid.box_size(v.frame) if v != null else Vector2i(5, 4)
+	var body := Models.inst("container")
+	body.name = "Body"
+	body.scale = Vector3(box.x / 5.0, 1, box.y / 4.0)
+	var inner := Node3D.new()
+	inner.name = "Inner"
+	inner.rotation.y = rot_y(e.rot)
+	inner.add_child(body)
+	root.add_child(inner)
+	var lamp: MeshInstance3D = body.find_child("Lamp", true, false)
+	if lamp:
+		var m := StandardMaterial3D.new()
+		m.emission_enabled = true
+		m.emission_energy_multiplier = 3.0
+		lamp.material_override = m
+		lamp_mats[e.id] = m
+	var mdef = ctx.get_module(e.module_id)
+	var lbl := _label("%s v%d" % [mdef.name if mdef else "?", e.version], Vector3(0, 2.9, 0), 44)
+	lbl.name = "Label"
+	root.add_child(lbl)
+	# portmarkeringar i världskoordinater relativt containerns mitt
+	if v != null:
+		for p in Grid.box_ports(v.frame, v.ports, e.rot):
+			var used := false
+			var item = p.item
+			for f in (v.card.inputs if p.dir == "in" else v.card.outputs):
+				if f.port == p.id:
+					used = true
+					item = f.item
+			if not used:
+				continue
+			var c := Vector3(p.cx + 0.5 - e.w / 2.0, 0, p.cy + 0.5 - e.h / 2.0)
+			var out := Vector3(DX[p.outward], 0, DY[p.outward])
+			var mk := MeshInstance3D.new()
+			var bm := BoxMesh.new()
+			bm.size = Vector3(0.18 if out.x != 0 else 0.7, 0.6, 0.7 if out.x != 0 else 0.18)
+			mk.mesh = bm
+			var mm := StandardMaterial3D.new()
+			mm.albedo_color = B.item_color(item)
+			mm.emission_enabled = true
+			mm.emission = B.item_color(item)
+			mm.emission_energy_multiplier = 0.8 if p.dir == "in" else 1.6
+			mk.material_override = mm
+			mk.position = c + out * 0.5 + Vector3(0, 0.45, 0)
+			root.add_child(mk)
+			var ar := Models.inst("arrow")
+			ar.position = c + out * 0.85 + Vector3(0, 0.05, 0)
+			var d: int = p.outward if p.dir == "out" else Grid.opposite(p.outward)
+			ar.rotation.y = rot_y(d)
+			Models.tint(ar, B.item_color(item))
+			root.add_child(ar)
+			root.add_child(_label("%s %s" % [B.item_name(item), "in" if p.dir == "in" else "ut"], c + out * 1.1 + Vector3(0, 0.9, 0), 32, 0.005))
+	return root
+
+# ---------- animering ----------
+
+func animate(dt: float, frac: float) -> void:
+	if grid == null:
+		return
+	var now := Time.get_ticks_msec() / 1000.0
+	for e in grid.entities:
+		var n: Node3D = nodes.get(e.id)
+		if n == null:
+			continue
+		_update_fx(e)
+		match e.kind:
+			"drill":
+				var head: Node3D = n.find_child("Head", true, false)
+				if head:
+					head.rotation.y += dt * 6.0 * e.util
+					head.position.y = 0.05 * sin(now * 11.0) * e.util
+			"machine":
+				var spin: Node3D = n.find_child("Spin", true, false)
+				var working: bool = e.status == "work"
+				if spin:
+					if working:
+						spin.rotate_object_local(Vector3.UP, dt * (2.5 if e.mtype == "montering" else 8.0))
+				if e.mtype == "press":
+					var ram: Node3D = n.find_child("Ram", true, false)
+					if ram:
+						ram.position.y = (0.75 - 0.25 * abs(sin(now * 5.0))) if working else 0.75
+				var lm: StandardMaterial3D = lamp_mats.get(e.id)
+				if lm:
+					var col := _status_color(e.status)
+					lm.albedo_color = col
+					lm.emission = col
+			"source":
+				var fill: Node3D = n.find_child("Fill", true, false)
+				var cnt: Label3D = n.get_node_or_null("Count")
+				if e.role == "hatch":
+					var f: float = clampf(float(e.stock) / max(1, e.cap), 0.0, 1.0)
+					if fill:
+						fill.scale = Vector3(1, max(0.05, f), 1)
+					if cnt:
+						cnt.text = "%s %d" % [B.item_name(e.item), int(e.stock)]
+				else:
+					if fill:
+						fill.scale = Vector3(1, 1, 1)
+					if cnt:
+						cnt.text = "%s ∞" % B.item_name(e.item)
+			"instance":
+				var m: StandardMaterial3D = lamp_mats.get(e.id)
+				var st: String = e.flow.status
+				var col := _status_color(st)
+				if e.flash > 0:
+					col = Color("8fd8ff")
+				if m:
+					m.albedo_color = col
+					m.emission = col
+				var lbl: Label3D = n.get_node_or_null("Label")
+				if lbl:
+					var mdef = ctx.get_module(e.module_id)
+					var txt := "%s v%d" % [mdef.name if mdef else "?", e.version]
+					if e.pending != null:
+						txt += " → v%d (%s)" % [e.pending, e.flow.reason if e.flow.reason == "väntar på material" else "uppgraderas"]
+					elif e.stale:
+						txt += " · får inte plats för ny version"
+					else:
+						txt += " · " + {"work": "arbetar", "starve": "väntar på " + B.item_name(e.flow.reason).to_lower(), "block": "fullt ut"}.get(st, st)
+					lbl.text = txt
+				var body: Node3D = n.get_node_or_null("Inner")
+				if body:
+					var s := 1.0 + 0.06 * sin(e.flash * 0.5) if e.flash > 0 else 1.0
+					body.scale = Vector3(s, s, s)
+	_update_items(frac)
+	_update_arrows()
+
+static func _status_color(st: String) -> Color:
+	match st:
+		"work": return Color("5cff98")
+		"starve": return Color("ffb347")
+		"block": return Color("ff5a4a")
+	return Color("8a8f99")
+
+var _counts := {}
+
+func _update_items(frac: float) -> void:
+	var mm := items_mm.multimesh
+	_counts = {}
+	var n := 0
+	var cap := mm.instance_count - 4
+	for e in grid.entities:
+		if n >= cap:
+			break
+		match e.kind:
+			"belt":
+				if e.item == null:
+					continue
+				var t: float = min(e.prog + frac, Grid.belt_step) / Grid.belt_step
+				var shape: int = shapes.get(e.id, 0)
+				var c := cell_center(e.x, e.y)
+				var r: int = e.rot
+				var pos: Vector3
+				var ang: float
+				if shape == 0:
+					pos = c + Vector3(DX[r], 0, DY[r]) * (t - 0.5)
+					ang = rot_y(r)
+				else:
+					var din: int = (r + 3) % 4 if shape == 1 else (r + 1) % 4
+					var dout := Vector3(DX[r], 0, DY[r])
+					var dinv := Vector3(DX[din], 0, DY[din])
+					var corner := c - dinv * 0.5 + dout * 0.5
+					var a := t * PI / 2
+					pos = corner + 0.5 * (-dout * cos(a) + dinv * sin(a))
+					ang = lerp_angle(rot_y(din), rot_y(r), t)
+				_set_item(mm, n, pos + Vector3(0, 0.18, 0), e.item, ang)
+				n += 1
+			"bridge":
+				for k in 2:
+					var l = e.lanes[k]
+					if l == null:
+						continue
+					var t: float = min(l.prog + frac, Grid.belt_step) / Grid.belt_step
+					var h := 0.58 if k == 1 else 0.18
+					var pos := cell_center(e.x, e.y) + Vector3(DX[l.dir], 0, DY[l.dir]) * (t - 0.5)
+					_set_item(mm, n, pos + Vector3(0, h, 0), l.item, rot_y(l.dir))
+					n += 1
+			"splitter", "sorter":
+				if e.item != null:
+					_set_item(mm, n, cell_center(e.x, e.y) + Vector3(0, 0.5, 0), e.item, 0.0)
+					n += 1
+	mm.visible_instance_count = _counts.get("_box", 0)
+	for it in item_mms:
+		item_mms[it].multimesh.visible_instance_count = _counts.get(it, 0)
+
+func _set_item(mm: MultiMesh, _i: int, pos: Vector3, item: String, ang: float) -> void:
+	var t := Transform3D(Basis(Vector3.UP, ang), pos)
+	if item_mms.has(item):
+		var m2: MultiMesh = item_mms[item].multimesh
+		var k: int = _counts.get(item, 0)
+		if k < m2.instance_count:
+			m2.set_instance_transform(k, t)
+			_counts[item] = k + 1
+		return
+	var j: int = _counts.get("_box", 0)
+	mm.set_instance_transform(j, Transform3D(Basis(Vector3.UP, ang), pos))
+	mm.set_instance_color(j, B.item_color(item))
+	_counts["_box"] = j + 1
+
+## Pilar i byggläget: band, delare, sorterare, maskiners och borrars utgång, luckor.
+func _update_arrows() -> void:
+	var am := arrows_mm.multimesh
+	if not show_arrows:
+		am.visible_instance_count = 0
+		return
+	var n := 0
+	var cap := am.instance_count - 2
+	for e in grid.entities:
+		if n >= cap:
+			break
+		var pos: Vector3
+		var r: int = e.rot
+		var col := Color(1, 0.86, 0.3)
+		match e.kind:
+			"belt":
+				pos = cell_center(e.x, e.y) + Vector3(0, 0.24, 0)
+				col = Color(1, 0.9, 0.35, 1)
+			"splitter", "sorter":
+				pos = cell_center(e.x, e.y) + Vector3(0, 0.55, 0)
+			"machine", "drill":
+				var oc := Grid.machine_output_cell(e)
+				pos = cell_center(oc.x, oc.y) - Vector3(DX[r], 0, DY[r]) * 0.45 + Vector3(0, 0.35, 0)
+				col = Color(0.4, 1, 0.6)
+			"source":
+				if hide_ports:
+					continue
+				pos = cell_center(e.x, e.y) + Vector3(DX[r], 0, DY[r]) * 0.45 + Vector3(0, 0.35, 0)
+				col = B.item_color(e.item).lightened(0.3)
+			_:
+				continue
+		am.set_instance_transform(n, Transform3D(Basis(Vector3.UP, rot_y(r)).scaled(Vector3(1.2, 1, 1.2)), pos))
+		am.set_instance_color(n, col)
+		n += 1
+	am.visible_instance_count = n
+
+func set_visible_ports(v: bool) -> void:
+	hide_ports = not v
+	for e in grid.entities:
+		if (e.kind == "source" or e.kind == "sink") and nodes.has(e.id):
+			nodes[e.id].visible = v

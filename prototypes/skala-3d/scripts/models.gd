@@ -1,0 +1,108 @@
+extends RefCounted
+## Modeller från Blender-skriptet (models/*.glb) och delade material.
+
+const BELT_SHADER := preload("res://shaders/belt.gdshader")
+const SCENES := {
+	"player": preload("res://models/player.glb"),
+	"drill": preload("res://models/drill.glb"),
+	"belt": preload("res://models/belt.glb"),
+	"belt_curve_r": preload("res://models/belt_curve_r.glb"),
+	"belt_curve_l": preload("res://models/belt_curve_l.glb"),
+	"bridge": preload("res://models/bridge.glb"),
+	"container": preload("res://models/container.glb"),
+	"workbench": preload("res://models/workbench.glb"),
+	"dock": preload("res://models/dock.glb"),
+	"ore_metall": preload("res://models/ore_metall.glb"),
+	"ore_koppar": preload("res://models/ore_koppar.glb"),
+	"ore_kisel": preload("res://models/ore_kisel.glb"),
+	"rock": preload("res://models/rock.glb"),
+	"tree": preload("res://models/tree.glb"),
+	"item": preload("res://models/item.glb"),
+	"arrow": preload("res://models/arrow.glb"),
+	"press": preload("res://models/press.glb"),
+	"dragverk": preload("res://models/dragverk.glb"),
+	"ugn": preload("res://models/ugn.glb"),
+	"montering": preload("res://models/montering.glb"),
+	"splitter": preload("res://models/splitter.glb"),
+	"sorter": preload("res://models/sorter.glb"),
+	"hatch": preload("res://models/hatch.glb"),
+	"store": preload("res://models/store.glb"),
+	"item_metall": preload("res://models/item_metall.glb"),
+	"item_koppar": preload("res://models/item_koppar.glb"),
+	"item_kisel": preload("res://models/item_kisel.glb"),
+	"item_plat": preload("res://models/item_plat.glb"),
+	"item_trad": preload("res://models/item_trad.glb"),
+	"item_wafer": preload("res://models/item_wafer.glb"),
+	"item_motor": preload("res://models/item_motor.glb"),
+	"item_ram": preload("res://models/item_ram.glb"),
+	"item_kretskort": preload("res://models/item_kretskort.glb"),
+	"item_sensor": preload("res://models/item_sensor.glb"),
+	"item_servo": preload("res://models/item_servo.glb"),
+	"item_sondmodul": preload("res://models/item_sondmodul.glb"),
+	"ore_kol": preload("res://models/ore_kol.glb"),
+	"smaltverk": preload("res://models/smaltverk.glb"),
+	"item_kol": preload("res://models/item_kol.glb"),
+	"item_folie": preload("res://models/item_folie.glb"),
+	"item_grafit": preload("res://models/item_grafit.glb"),
+	"item_kolfiber": preload("res://models/item_kolfiber.glb"),
+	"item_stal": preload("res://models/item_stal.glb"),
+	"item_tryckkarl": preload("res://models/item_tryckkarl.glb"),
+	"birch": preload("res://models/birch.glb"),
+	"bush": preload("res://models/bush.glb"),
+	"stump": preload("res://models/stump.glb"),
+	"logs": preload("res://models/logs.glb"),
+	"crate": preload("res://models/crate.glb"),
+	"barrel": preload("res://models/barrel.glb"),
+	"pallet": preload("res://models/pallet.glb"),
+	"lamp_post": preload("res://models/lamp_post.glb"),
+	"fence": preload("res://models/fence.glb"),
+	"shelf": preload("res://models/shelf.glb"),
+	"forklift": preload("res://models/forklift.glb"),
+	"truck": preload("res://models/truck.glb"),
+	"launch_site": preload("res://models/launch_site.glb"),
+	"rocket": preload("res://models/rocket.glb"),
+	"dish": preload("res://models/dish.glb"),
+	"turbine": preload("res://models/turbine.glb"),
+	"grass": preload("res://models/grass.glb"),
+	"flower": preload("res://models/flower.glb"),
+}
+
+## Ikonmodulen (scripts/icons.gd). Sätts av main.gd innan något ritas.
+static var icons: Node
+
+static var _mesh_cache := {}
+
+static func inst(name: String) -> Node3D:
+	return SCENES[name].instantiate()
+
+static func find_mesh(n: Node) -> MeshInstance3D:
+	if n is MeshInstance3D:
+		return n
+	for c in n.get_children():
+		var r := find_mesh(c)
+		if r:
+			return r
+	return null
+
+## Första meshen i en modell (för MultiMesh).
+static func mesh_of(name: String) -> Mesh:
+	if _mesh_cache.has(name):
+		return _mesh_cache[name]
+	var n := inst(name)
+	var m: Mesh = find_mesh(n).mesh
+	n.free()
+	_mesh_cache[name] = m
+	return m
+
+static func set_override(n: Node, m: Material) -> void:
+	if n is MeshInstance3D:
+		n.material_override = m
+	for c in n.get_children():
+		set_override(c, m)
+
+static func tint(n: Node, col: Color, unshaded := true) -> void:
+	var m := StandardMaterial3D.new()
+	m.albedo_color = col
+	if unshaded:
+		m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	set_override(n, m)

@@ -1,0 +1,231 @@
+extends RefCounted
+## Alla speltal på ett ställe. Samma värden som webbversionen (src/sim/balance.ts).
+
+const TPS := 20
+const TICKS_PER_MIN := TPS * 60
+const BELT_STEP := 10 # ticks per ruta -> 120/min
+
+const ITEMS := ["metall", "koppar", "kisel", "kol", "plat", "trad", "wafer", "folie", "grafit", "kolfiber", "stal",
+	"motor", "ram", "kretskort", "tryckkarl", "sensor", "servo", "sondmodul"]
+const RAW := ["metall", "koppar", "kisel", "kol"]
+
+const ITEM_INFO := {
+	"metall": {"name": "Metall", "color": Color("8a8f99")},
+	"koppar": {"name": "Koppar", "color": Color("c8743a")},
+	"kisel": {"name": "Kisel", "color": Color("6d7fb0")},
+	"plat": {"name": "Plåt", "color": Color("c9d1dc")},
+	"trad": {"name": "Tråd", "color": Color("f0a050")},
+	"wafer": {"name": "Wafer", "color": Color("8fb3ff")},
+	"motor": {"name": "Motor", "color": Color("5cc489")},
+	"ram": {"name": "Ram", "color": Color("b0b8c4")},
+	"kretskort": {"name": "Kretskort", "color": Color("3fae5a")},
+	"sensor": {"name": "Sensor", "color": Color("d65fd0")},
+	"servo": {"name": "Servo", "color": Color("e0c640")},
+	"sondmodul": {"name": "Sondmodul", "color": Color("ff6a6a")},
+	"kol": {"name": "Kol", "color": Color("6e7480")},
+	"folie": {"name": "Folie", "color": Color("e8a070")},
+	"grafit": {"name": "Grafit", "color": Color("a0a6b0")},
+	"kolfiber": {"name": "Kolfiber", "color": Color("5b8296")},
+	"stal": {"name": "Stål", "color": Color("6f9bd0")},
+	"tryckkarl": {"name": "Tryckkärl", "color": Color("d8b04a")},
+}
+
+const RECIPES := {
+	"plat": {"inputs": {"metall": 1}, "output": "plat", "count": 1, "seconds": 2},
+	"trad": {"inputs": {"koppar": 1}, "output": "trad", "count": 2, "seconds": 2},
+	"wafer": {"inputs": {"kisel": 2}, "output": "wafer", "count": 1, "seconds": 4},
+	"motor": {"inputs": {"plat": 1, "trad": 3}, "output": "motor", "count": 1, "seconds": 5},
+	"ram": {"inputs": {"plat": 2}, "output": "ram", "count": 1, "seconds": 3},
+	"kretskort": {"inputs": {"wafer": 1, "trad": 2}, "output": "kretskort", "count": 1, "seconds": 4},
+	"sensor": {"inputs": {"kretskort": 1, "wafer": 1}, "output": "sensor", "count": 1, "seconds": 6},
+	"servo": {"inputs": {"motor": 1, "kretskort": 1}, "output": "servo", "count": 1, "seconds": 6},
+	"sondmodul": {"inputs": {"ram": 1, "servo": 2, "sensor": 1}, "output": "sondmodul", "count": 1, "seconds": 10},
+	# kolgrenen
+	"folie": {"inputs": {"koppar": 1}, "output": "folie", "count": 1, "seconds": 2},
+	"grafit": {"inputs": {"kol": 1}, "output": "grafit", "count": 1, "seconds": 2},
+	"kolfiber": {"inputs": {"kol": 1}, "output": "kolfiber", "count": 1, "seconds": 3},
+	"stal": {"inputs": {"metall": 2, "kol": 1}, "output": "stal", "count": 1, "seconds": 4},
+	"tryckkarl": {"inputs": {"stal": 2, "kolfiber": 1}, "output": "tryckkarl", "count": 1, "seconds": 6},
+	# ritningar (alternativa recept)
+	"trad_folie": {"inputs": {"folie": 1}, "output": "trad", "count": 3, "seconds": 2, "name": "Tråd av folie"},
+	"motor_stal": {"inputs": {"stal": 1, "trad": 2}, "output": "motor", "count": 1, "seconds": 5, "name": "Motor (stål)"},
+}
+
+const MACHINES := {
+	# Formarna är verb: `by_input` säger vad maskinen gör av varje råvara. `fixed` är utgångsläget.
+	"press": {"name": "Press", "w": 1, "h": 1, "fixed": "plat", "cost": {"plat": 5},
+		"by_input": {"metall": "plat", "koppar": "folie"}},
+	"dragverk": {"name": "Dragverk", "w": 1, "h": 1, "fixed": "trad", "cost": {"plat": 4, "trad": 2},
+		"by_input": {"koppar": "trad", "kol": "kolfiber", "folie": "trad_folie"}},
+	"ugn": {"name": "Ugn", "w": 1, "h": 2, "fixed": "wafer", "cost": {"plat": 6, "trad": 4},
+		"by_input": {"kisel": "wafer", "kol": "grafit"}},
+	"smaltverk": {"name": "Smältverk", "w": 2, "h": 2, "fixed": "stal", "cost": {"plat": 10, "trad": 4}},
+	"montering": {"name": "Montering", "w": 2, "h": 2, "fixed": "",
+		"recipes": ["motor", "motor_stal", "ram", "kretskort", "tryckkarl", "sensor", "servo", "sondmodul"], "cost": {"plat": 6, "trad": 6}},
+}
+
+const LOGISTICS_COST := {
+	"belt": {"plat": 1},
+	"drill": {"plat": 8, "trad": 4},
+	"splitter": {"plat": 2},
+	"sorter": {"plat": 2, "kretskort": 1},
+	"bridge": {"plat": 4},
+}
+
+# bänken
+const BENCH_W := 10
+const BENCH_H := 8
+const HATCH_CAP := 50
+
+# världen
+# Världen sträcker sig västerut, norrut och söderut från garaget. Lastkajen ligger kvar vid östra kanten,
+# och allt som byggdes i den gamla världen (0..56, 0..36) står kvar där det stod.
+const WORLD_X0 := -104
+const WORLD_Y0 := -48
+const WORLD_W := 160
+const WORLD_H := 132
+const WORLD_X1 := WORLD_X0 + WORLD_W
+const WORLD_Y1 := WORLD_Y0 + WORLD_H
+
+static func in_world(x: int, y: int, w := 1, h := 1) -> bool:
+	return x >= WORLD_X0 and y >= WORLD_Y0 and x + w <= WORLD_X1 and y + h <= WORLD_Y1
+const WORKBENCH_POS := Vector2i(10, 12)
+const GARAGE := Rect2i(6, 8, 14, 12)
+const DELIVERY := Rect2i(52, 16, 2, 4)
+const PLAYER_START := Vector2(12.5, 18.5)
+const PLAYER_SPEED := 6.0
+const PLAYER_R := 0.3
+const REACH := 10.0
+const MINE_TICKS := 12
+const DRILL_RATE := 30
+
+# Malmen tar slut. `rich` är ungefär hur mycket varje ruta innehåller. Fälten nära garaget är små och
+# magra, fälten längre bort är stora och rika.
+const ORE_PATCHES := [
+	{"item": "metall", "cx": 27.0, "cy": 9.0, "r": 4.2, "rich": 150},
+	{"item": "koppar", "cx": 28.0, "cy": 26.0, "r": 4.2, "rich": 150},
+	{"item": "kisel", "cx": 42.0, "cy": 9.0, "r": 3.8, "rich": 150},
+	{"item": "metall", "cx": 44.0, "cy": 29.0, "r": 3.2, "rich": 150},
+	{"item": "koppar", "cx": 8.0, "cy": 30.0, "r": 3.0, "rich": 150},
+	{"item": "kol", "cx": 16.0, "cy": 3.0, "r": 3.0, "rich": 150},
+	{"item": "kol", "cx": 37.0, "cy": 31.5, "r": 2.6, "rich": 150},
+	# mellanfälten
+	{"item": "metall", "cx": -12.0, "cy": 14.0, "r": 5.5, "rich": 400},
+	{"item": "metall", "cx": 20.0, "cy": -30.0, "r": 5.0, "rich": 400},
+	{"item": "koppar", "cx": -10.0, "cy": 44.0, "r": 5.5, "rich": 400},
+	{"item": "koppar", "cx": 30.0, "cy": 66.0, "r": 5.0, "rich": 400},
+	{"item": "kisel", "cx": -25.0, "cy": -12.0, "r": 5.0, "rich": 400},
+	{"item": "kisel", "cx": 44.0, "cy": -28.0, "r": 4.5, "rich": 400},
+	{"item": "kol", "cx": -30.0, "cy": 30.0, "r": 5.0, "rich": 400},
+	{"item": "kol", "cx": 5.0, "cy": 60.0, "r": 4.5, "rich": 400},
+	# de stora fälten långt bort
+	{"item": "metall", "cx": -48.0, "cy": -20.0, "r": 7.0, "rich": 700},
+	{"item": "metall", "cx": -80.0, "cy": 50.0, "r": 8.0, "rich": 900},
+	{"item": "koppar", "cx": -55.0, "cy": 20.0, "r": 7.0, "rich": 700},
+	{"item": "koppar", "cx": -85.0, "cy": -25.0, "r": 8.0, "rich": 900},
+	{"item": "kisel", "cx": -65.0, "cy": 64.0, "r": 7.0, "rich": 700},
+	{"item": "kisel", "cx": -95.0, "cy": 10.0, "r": 7.0, "rich": 900},
+	{"item": "kol", "cx": -70.0, "cy": -5.0, "r": 6.5, "rich": 700},
+	{"item": "kol", "cx": -40.0, "cy": 72.0, "r": 7.0, "rich": 900},
+]
+
+# mätning vid försegling
+const MEASURE_TICKS := 12000 # 10 minuter
+const MEASURE_WARMUP := 2400 # 2 minuter räknas inte
+const FLOW_BUFFER_SECONDS := 10.0
+
+const DEFAULT_PORTS := [
+	{"edge": 3, "offset": 1, "dir": "in", "item": "metall"},
+	{"edge": 3, "offset": 3, "dir": "in", "item": "koppar"},
+	{"edge": 3, "offset": 5, "dir": "in", "item": "kisel"},
+	{"edge": 1, "offset": 3, "dir": "out", "item": null},
+]
+
+const ORDERS := [
+	{"id": 1, "text": "Tillverka 10 plåt", "kind": "count", "item": "plat", "amount": 10,
+		"unlocks": ["drill"], "reward": {"plat": 10},
+		"flavor": "Gå till metallfältet (WASD) och håll vänster musknapp på malmen. Gå sedan till arbetsbänken i garaget, tryck E och klicka på metalluckan."},
+	{"id": 2, "text": "Tillverka 30 tråd", "kind": "count", "item": "trad", "amount": 30,
+		"unlocks": ["montering", "recipe:motor", "splitter"], "reward": {"plat": 10},
+		"flavor": "Borren är upplåst: ställ den på malm och dra band till bänkens luckor (på bänkens vänstra sida i garaget). Koppla dragverket inne i bänken."},
+	{"id": 3, "text": "Leverera 20 motorer", "kind": "count", "item": "motor", "amount": 20,
+		"unlocks": ["floor", "bridge"], "reward": {"plat": 80, "trad": 40},
+		"flavor": "Monteringen är upplåst. En motor = 1 plåt + 3 tråd."},
+	{"id": 4, "text": "Motorer 45/min i 2 min", "kind": "flow", "item": "motor", "amount": 45, "minutes": 2,
+		"unlocks": ["ugn", "recipe:kretskort", "recipe:ram", "recipe:sensor"], "reward": {"plat": 120, "trad": 80},
+		"flavor": "En montering ger 12 motorer/min. Bygg inte bara fler containrar – öppna originalet på ritbordet (Tab) och ge det fler monteringar och dragverk. När du förseglar igen uppgraderas alla kopior. Där banden måste korsa varandra lägger du en bandbro."},
+	{"id": 5, "text": "Kretskort 10/min i 2 min", "kind": "flow", "item": "kretskort", "amount": 10, "minutes": 2,
+		"unlocks": ["recipe:servo", "recipe:sondmodul", "sorter"], "reward": {"plat": 150, "trad": 100, "kretskort": 10},
+		"flavor": "Ugnen gör wafer av kisel. Kretskort = 1 wafer + 2 tråd."},
+	{"id": 6, "text": "Sondmodul 6/min i 3 min", "kind": "flow", "item": "sondmodul", "amount": 6, "minutes": 3,
+		"unlocks": [], "reward": {},
+		"flavor": "Sondmodulen ska till månlandaren. Den kräver ram, två servon och en sensor."},
+]
+
+## Forskning. Varje projekt betalas med varor ur ryggsäcken medan det är aktivt.
+## `fx` är vad projektet ändrar: nyckel -> värde. `needs` är projektet som måste vara klart först.
+const RESEARCH := [
+	{"id": "band1", "track": "Logistik", "name": "Snabbband I", "cost": {"motor": 40},
+		"text": "Banden går 150/min i stället för 120.", "fx": {"belt_step": 8}},
+	{"id": "band2", "track": "Logistik", "name": "Snabbband II", "cost": {"motor": 80, "stal": 40}, "needs": "band1",
+		"text": "Banden går 240/min.", "fx": {"belt_step": 5}},
+	{"id": "stovlar", "track": "Logistik", "name": "Stövlar och kikare", "cost": {"plat": 60, "trad": 40},
+		"text": "Du går en tredjedel fortare och når hälften så långt till.", "fx": {"speed": 8.0, "reach": 15.0}},
+	{"id": "verktyg", "track": "Utvinning", "name": "Handverktyg", "cost": {"plat": 40, "trad": 20},
+		"text": "Du bryter och förädlar för hand dubbelt så fort.", "fx": {"hand": 2}},
+	{"id": "borr1", "track": "Utvinning", "name": "Borr II", "cost": {"motor": 30},
+		"text": "Borrarna ger 45/min i stället för 30.", "fx": {"drill_rate": 45}},
+	{"id": "borr2", "track": "Utvinning", "name": "Borr III", "cost": {"motor": 60, "stal": 40}, "needs": "borr1",
+		"text": "Borrarna ger 60/min.", "fx": {"drill_rate": 60}},
+	{"id": "sparsam", "track": "Utvinning", "name": "Sparsam borrning", "cost": {"stal": 60},
+		"text": "Var tredje malm kostar ingenting av fältet. Fälten räcker hälften så länge till.", "fx": {"spare": 3}},
+	{"id": "ram1", "track": "Skala", "name": "Större ram I", "cost": {"motor": 50, "plat": 100},
+		"text": "Ritbordets ram kan bli 12 × 9 i stället för 10 × 8.", "fx": {"frame_w": 12, "frame_h": 9}},
+	{"id": "ram2", "track": "Skala", "name": "Större ram II", "cost": {"motor": 100, "stal": 60}, "needs": "ram1",
+		"text": "Ritbordets ram kan bli 14 × 10.", "fx": {"frame_w": 14, "frame_h": 10}},
+	{"id": "frikopior", "track": "Skala", "name": "Två fria kopior", "cost": {"motor": 60},
+		"text": "Du får ställa ut två containrar utan att betala.", "fx": {"free_copies": 2}},
+]
+
+static func research_def(id: String):
+	for r in RESEARCH:
+		if r.id == id:
+			return r
+	return null
+
+## Recept som kräver en ritning (upplåsning "recipe:<id>") innan en form byter till dem.
+const GATED_VERBS := ["folie", "trad_folie"]
+
+## Bergslagets beställningar. De öppnas när spelaren har hittat kol och löper bredvid Norrskens.
+const SIDE_ORDERS := [
+	{"id": 1, "text": "Leverera 20 stål", "kind": "count", "item": "stal", "amount": 20,
+		"unlocks": ["recipe:tryckkarl", "recipe:motor_stal"], "reward": {"plat": 60, "trad": 30},
+		"flavor": "Smältverket gör stål av 2 metall och 1 kol. Ställ en borr på kolet och bygg en stållinje."},
+	{"id": 2, "text": "Tryckkärl 6/min i 2 min", "kind": "flow", "item": "tryckkarl", "amount": 6, "minutes": 2,
+		"unlocks": ["recipe:folie", "recipe:trad_folie"], "reward": {"plat": 100, "trad": 60},
+		"flavor": "Tryckkärl = 2 stål + 1 kolfiber. Dragverket drar kolfiber av kol. Ritningen Motor (stål) finns nu i monteringen: 1 stål + 2 tråd."},
+]
+
+static func recipe_name(rid) -> String:
+	if rid == null or not RECIPES.has(rid):
+		return "–"
+	return RECIPES[rid].get("name", item_name(RECIPES[rid].output))
+
+const UNLOCK_NAMES := {
+	"smaltverk": "Smältverk", "kol": "Kol",
+	"belt": "Rullband", "drill": "Borr", "montering": "Montering", "splitter": "Delare", "floor": "Försegling",
+	"ugn": "Ugn", "sorter": "Sorterare", "bridge": "Bandbro",
+}
+
+static func item_name(it) -> String:
+	return ITEM_INFO[it].name if it != null and ITEM_INFO.has(it) else "–"
+
+static func item_color(it) -> Color:
+	return ITEM_INFO[it].color if it != null and ITEM_INFO.has(it) else Color.WHITE
+
+static func cost_label(c: Dictionary) -> String:
+	var parts := []
+	for it in c:
+		if c[it]:
+			parts.append("%d %s" % [c[it], item_name(it).to_lower()])
+	return ", ".join(parts) if parts.size() > 0 else "gratis"

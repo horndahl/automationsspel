@@ -1,0 +1,10 @@
+# byggda och hämtade filer
+node_modules/
+dist/
+.godot/
+tmp/
+*.log
+.DS_Store
+Thumbs.db
+.env
+.env.*

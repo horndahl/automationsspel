@@ -1,0 +1,1484 @@
+extends CanvasLayer
+## HUD: verktygsrad, ryggsäck, beställning, bänk/ritbord, bibliotek, granskare, meddelanden, hjälp och förhandsvisning.
+
+const B = preload("res://scripts/sim/balance.gd")
+const Grid = preload("res://scripts/sim/grid.gd")
+
+var main # main.gd
+var root: Control
+var top_bar: HBoxContainer
+var pack_label: RichTextLabel
+var order_label: RichTextLabel
+var context_box: VBoxContainer
+var context_panel: PanelContainer
+var inspector: RichTextLabel
+var inspector_panel: PanelContainer
+var tools_box: HBoxContainer
+var tools_info: Label
+var msg_box: VBoxContainer
+var help_panel: PanelContainer
+var preview_panel: PanelContainer
+var preview_label: RichTextLabel
+var confirm: ConfirmationDialog
+var name_edit: LineEdit
+var messages := [] # {"text", "until", "error"}
+var t_acc := 0.0
+var context_key := ""
+var sound_panel: PanelContainer
+
+func _ready() -> void:
+	root = Control.new()
+	root.set_anchors_preset(Control.PRESET_FULL_RECT)
+	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(root)
+	_build_top()
+	_build_pack()
+	_build_order()
+	_build_context()
+	_build_inspector()
+	_build_tools()
+	_build_messages()
+	_build_help()
+	_build_preview()
+	_build_sound_panel()
+	_build_bag()
+	_build_research()
+	_build_map()
+	_build_book()
+	confirm = ConfirmationDialog.new()
+	confirm.dialog_text = "Börja om från början? Det sparade spelet raderas."
+	confirm.ok_button_text = "Nytt spel"
+	confirm.cancel_button_text = "Avbryt"
+	confirm.confirmed.connect(func(): main.new_game())
+	add_child(confirm)
+	refresh_all()
+
+# ---------- byggstenar ----------
+
+func _panel(color := Color(0.08, 0.1, 0.13, 0.86)) -> PanelContainer:
+	var p := PanelContainer.new()
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = color
+	sb.set_corner_radius_all(8)
+	sb.content_margin_left = 12
+	sb.content_margin_right = 12
+	sb.content_margin_top = 8
+	sb.content_margin_bottom = 8
+	p.add_theme_stylebox_override("panel", sb)
+	return p
+
+func _rich(min_w := 300) -> RichTextLabel:
+	var r := RichTextLabel.new()
+	r.bbcode_enabled = true
+	r.fit_content = true
+	r.scroll_active = false
+	r.custom_minimum_size = Vector2(min_w, 0)
+	r.add_theme_font_size_override("normal_font_size", 15)
+	r.add_theme_font_size_override("bold_font_size", 15)
+	r.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	return r
+
+func _button(text: String, cb: Callable, tip := "") -> Button:
+	var b := Button.new()
+	b.text = text
+	b.tooltip_text = tip
+	b.focus_mode = Control.FOCUS_NONE
+	b.pressed.connect(func():
+		main.play("click", -14.0)
+		cb.call())
+	return b
+
+func _options(items: Array, current, cb: Callable) -> OptionButton:
+	# items: [[värde, text], ...]
+	var o := OptionButton.new()
+	o.focus_mode = Control.FOCUS_NONE
+	for i in items.size():
+		o.add_item(items[i][1], i)
+		if items[i][0] == current:
+			o.select(i)
+	o.item_selected.connect(func(i): cb.call(items[i][0]))
+	return o
+
+static func dot(it) -> String:
+	return "[color=#%s]■[/color]" % B.item_color(it).to_html(false)
+
+static func cost_bb(c: Dictionary) -> String:
+	var parts := []
+	for it in c:
+		if c[it]:
+			parts.append("%s%d" % [dot(it), c[it]])
+	return " ".join(parts) if parts.size() > 0 else "gratis"
+
+func _build_top() -> void:
+	var p := _panel()
+	p.position = Vector2(16, 12)
+	top_bar = HBoxContainer.new()
+	top_bar.add_theme_constant_override("separation", 6)
+	p.add_child(top_bar)
+	root.add_child(p)
+
+func refresh_top() -> void:
+	for c in top_bar.get_children():
+		c.queue_free()
+	var title := Label.new()
+	title.text = "Skala 3D  "
+	title.add_theme_font_size_override("font_size", 18)
+	top_bar.add_child(title)
+	var pb := _button("▶" if main.paused else "❚❚", func():
+		main.paused = not main.paused
+		refresh_top(), "Paus (mellanslag)")
+	top_bar.add_child(pb)
+	for sp in [1, 2, 4]:
+		var b := _button("×%d" % sp, func():
+			main.speed = sp
+			main.paused = false
+			refresh_top())
+		b.toggle_mode = true
+		b.button_pressed = main.speed == sp and not main.paused
+		top_bar.add_child(b)
+	top_bar.add_child(_button("Recept", func(): show_book(not book_visible()), "K: vad leder till vad"))
+	top_bar.add_child(_button("Forskning", func(): show_research(not research_visible()), "F"))
+	top_bar.add_child(_button("Karta", func(): show_map(not map_visible()), "M"))
+	top_bar.add_child(_button("Ljud", func(): sound_panel.visible = not sound_panel.visible, "Volym för musik, effekter och miljö"))
+	top_bar.add_child(_button("Hjälp", func(): show_help(not help_visible()), "H"))
+	top_bar.add_child(_button("Nytt spel", func(): confirm.popup_centered()))
+
+func _build_pack() -> void:
+	var p := _panel()
+	p.position = Vector2(16, 62)
+	var v := VBoxContainer.new()
+	pack_label = _rich(260)
+	v.add_child(pack_label)
+	var hb := HBoxContainer.new()
+	hb.add_child(_button("Öppna (Q)", func(): show_bag(not bag_visible()), "Visa allt i ryggsäcken"))
+	hb.add_child(_button("Pressa plåt", func(): main.err(main.s.queue_craft("plat")),
+		"Gör 5 plåt av 5 metall ur ryggsäcken, för hand (2 s styck)"))
+	hb.add_child(_button("Dra tråd", func(): main.err(main.s.queue_craft("trad")),
+		"Gör 10 tråd av 5 koppar ur ryggsäcken, för hand (2 s per 2 tråd)"))
+	v.add_child(hb)
+	p.add_child(v)
+	root.add_child(p)
+
+var right_col: VBoxContainer
+
+func _build_order() -> void:
+	right_col = VBoxContainer.new()
+	right_col.anchor_left = 1.0
+	right_col.anchor_right = 1.0
+	right_col.offset_left = -396
+	right_col.offset_right = -16
+	right_col.offset_top = 12
+	right_col.add_theme_constant_override("separation", 8)
+	right_col.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(right_col)
+	var p := _panel()
+	order_label = _rich(356)
+	p.add_child(order_label)
+	right_col.add_child(p)
+
+func _build_context() -> void:
+	context_panel = _panel()
+	context_box = VBoxContainer.new()
+	context_box.add_theme_constant_override("separation", 6)
+	context_box.custom_minimum_size = Vector2(356, 0)
+	# panelen rullar när innehållet (till exempel ett långt bibliotek) inte får plats ovanför verktygsraden
+	context_scroll = ScrollContainer.new()
+	context_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	context_scroll.add_child(context_box)
+	context_panel.add_child(context_scroll)
+	right_col.add_child(context_panel)
+
+var context_scroll: ScrollContainer
+
+func _fit_context() -> void:
+	var want: float = context_box.get_combined_minimum_size().y
+	var avail: float = root.size.y - 176.0 - context_panel.global_position.y - 20.0
+	context_scroll.custom_minimum_size = Vector2(372, minf(want, maxf(140.0, avail)))
+
+func _build_inspector() -> void:
+	inspector_panel = _panel(Color(0.08, 0.1, 0.13, 0.75))
+	inspector_panel.anchor_top = 1.0
+	inspector_panel.anchor_bottom = 1.0
+	inspector_panel.offset_left = 16
+	inspector_panel.offset_top = -16
+	inspector_panel.offset_bottom = -16
+	inspector_panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	inspector = _rich(260)
+	inspector_panel.add_child(inspector)
+	root.add_child(inspector_panel)
+
+func _build_tools() -> void:
+	var p := _panel()
+	p.anchor_left = 0.5
+	p.anchor_right = 0.5
+	p.anchor_top = 1.0
+	p.anchor_bottom = 1.0
+	p.offset_top = -150
+	p.offset_bottom = -12
+	p.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	p.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	var vb := VBoxContainer.new()
+	tools_box = HBoxContainer.new()
+	tools_box.add_theme_constant_override("separation", 5)
+	vb.add_child(tools_box)
+	tools_info = Label.new()
+	tools_info.add_theme_font_size_override("font_size", 13)
+	tools_info.add_theme_color_override("font_color", Color(1, 1, 1, 0.65))
+	tools_info.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	vb.add_child(tools_info)
+	p.add_child(vb)
+	root.add_child(p)
+
+func _build_messages() -> void:
+	msg_box = VBoxContainer.new()
+	msg_box.anchor_left = 0.5
+	msg_box.anchor_right = 0.5
+	msg_box.anchor_top = 1.0
+	msg_box.anchor_bottom = 1.0
+	msg_box.offset_left = -380
+	msg_box.offset_right = 380
+	msg_box.offset_bottom = -168
+	msg_box.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	msg_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	msg_box.alignment = BoxContainer.ALIGNMENT_END
+	root.add_child(msg_box)
+
+func _build_help() -> void:
+	help_panel = _panel(Color(0.06, 0.08, 0.1, 0.94))
+	help_panel.anchor_left = 0.5
+	help_panel.anchor_right = 0.5
+	help_panel.anchor_top = 0.3
+	help_panel.anchor_bottom = 0.3
+	help_panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	help_panel.grow_vertical = Control.GROW_DIRECTION_BOTH
+	var t := _rich(600)
+	t.add_theme_font_size_override("normal_font_size", 16)
+	t.add_theme_font_size_override("bold_font_size", 16)
+	t.text = "[font_size=24][b]Skala 3D[/b][/font_size]\n" \
+		+ "En färdig fabrik blir en maskin. Det du bygger i arbetsbänken förseglas till en container som du ställer ut i världen – och förbättrar du originalet följer alla kopior med.\n\n" \
+		+ "[b]WASD[/b] gå · håll [b]vänster musknapp[/b] på malm för att bryta · [b]E[/b] gå in i arbetsbänken\n" \
+		+ "[b]1–9, 0[/b] verktyg · [b]R[/b] vrid · [b]högerklick[/b] riv (håll och dra) · [b]hjulet[/b] zooma\n" \
+		+ "[b]Z / X[/b] eller [b]mittenknappen[/b] vrider kameran · [b]N[/b] norr upp\n" \
+		+ "[b]Q[/b] ryggsäcken (förädla plåt och tråd för hand) · [b]F[/b] forskning · [b]M[/b] karta\n" \
+		+ "[b]Tab[/b] ritbordet (efter första förseglingen) · [b]I[/b] insyn i en container · [b]mellanslag[/b] paus\n\n" \
+		+ "Gula pilar visar åt vilket håll banden och maskinerna går när du har ett byggverktyg valt.\n\n" \
+		+ "[i]Klicka för att börja. H visar hjälpen igen.[/i]"
+	help_panel.add_child(t)
+	root.add_child(help_panel)
+
+func _build_sound_panel() -> void:
+	sound_panel = _panel(Color(0.06, 0.08, 0.1, 0.95))
+	sound_panel.position = Vector2(330, 62)
+	var vb := VBoxContainer.new()
+	vb.add_theme_constant_override("separation", 6)
+	vb.add_child(_h("Ljud"))
+	var au = main.audio
+	for bus in au.BUSES:
+		var row := HBoxContainer.new()
+		var l := Label.new()
+		l.text = bus
+		l.custom_minimum_size = Vector2(80, 0)
+		row.add_child(l)
+		var sl := HSlider.new()
+		sl.min_value = 0.0
+		sl.max_value = 1.0
+		sl.step = 0.05
+		sl.value = au.vol.get(bus, 0.7)
+		sl.custom_minimum_size = Vector2(180, 0)
+		sl.focus_mode = Control.FOCUS_NONE
+		var b: String = bus
+		sl.value_changed.connect(func(v): au.set_volume(b, v))
+		row.add_child(sl)
+		vb.add_child(row)
+	var mute := CheckBox.new()
+	mute.text = "Stäng av allt ljud"
+	mute.button_pressed = au.muted
+	mute.focus_mode = Control.FOCUS_NONE
+	mute.toggled.connect(func(_on): au.toggle_mute())
+	vb.add_child(mute)
+	sound_panel.add_child(vb)
+	sound_panel.visible = false
+	root.add_child(sound_panel)
+
+func _build_preview() -> void:
+	preview_panel = _panel(Color(0.06, 0.08, 0.1, 0.96))
+	preview_panel.anchor_left = 0.5
+	preview_panel.anchor_right = 0.5
+	preview_panel.anchor_top = 0.35
+	preview_panel.anchor_bottom = 0.35
+	preview_panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	preview_panel.grow_vertical = Control.GROW_DIRECTION_BOTH
+	var vb := VBoxContainer.new()
+	vb.add_theme_constant_override("separation", 10)
+	preview_label = _rich(520)
+	vb.add_child(preview_label)
+	var hb := HBoxContainer.new()
+	hb.add_theme_constant_override("separation", 8)
+	hb.add_child(_button("Uppdatera alla", func(): main.resolve_preview("update")))
+	hb.add_child(_button("Förgrena (ny modul)", func(): main.resolve_preview("fork")))
+	hb.add_child(_button("Avbryt", func(): main.resolve_preview("cancel")))
+	vb.add_child(hb)
+	preview_panel.add_child(vb)
+	preview_panel.visible = false
+	root.add_child(preview_panel)
+
+# ---------- ryggsäcken (Q) ----------
+
+const Models = preload("res://scripts/models.gd")
+var bag_panel: PanelContainer
+var bag_slots := {} # vara -> {"panel", "count", "icon"}
+var bag_craft := {} # recept -> {"bar", "label"}
+var bag_foot: Label
+var _icons := {}
+
+## Ikon för en vara (ritas av scripts/icons.gd).
+func item_icon(it: String) -> Texture2D:
+	return Models.icons.item_icon(it)
+
+static func uses_of(it: String) -> Array:
+	var out := []
+	for rid in B.RECIPES:
+		var r: Dictionary = B.RECIPES[rid]
+		var nm: String = B.item_name(r.output).to_lower()
+		if r.inputs.has(it) and not out.has(nm):
+			out.append(nm)
+	if it == "plat" or it == "trad":
+		out.append("att bygga maskiner, band och containrar")
+	return out
+
+func _build_bag() -> void:
+	bag_panel = _panel(Color(0.06, 0.08, 0.1, 0.99))
+	bag_panel.anchor_left = 0.5
+	bag_panel.anchor_right = 0.5
+	bag_panel.anchor_top = 0.45
+	bag_panel.anchor_bottom = 0.45
+	bag_panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	bag_panel.grow_vertical = Control.GROW_DIRECTION_BOTH
+	var vb := VBoxContainer.new()
+	vb.add_theme_constant_override("separation", 10)
+	var head := HBoxContainer.new()
+	var title := Label.new()
+	title.text = "Ryggsäck"
+	title.add_theme_font_size_override("font_size", 22)
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	head.add_child(title)
+	head.add_child(_button("Stäng (Q)", func(): show_bag(false)))
+	vb.add_child(head)
+	var groups := [["Råvaror", ["metall", "koppar", "kisel", "kol"]],
+		["Material", ["plat", "trad", "wafer", "stal", "kolfiber", "grafit", "folie"]],
+		["Komponenter", ["motor", "ram", "kretskort", "tryckkarl", "sensor", "servo", "sondmodul"]]]
+	for g in groups:
+		var gl := Label.new()
+		gl.text = g[0].to_upper()
+		gl.add_theme_color_override("font_color", Color(0.65, 0.68, 0.72))
+		gl.add_theme_font_size_override("font_size", 13)
+		vb.add_child(gl)
+		var grid := GridContainer.new()
+		grid.columns = 7
+		grid.add_theme_constant_override("h_separation", 8)
+		grid.add_theme_constant_override("v_separation", 8)
+		for it in g[1]:
+			var slot := _panel(Color(0.14, 0.17, 0.21, 1.0))
+			slot.custom_minimum_size = Vector2(96, 112)
+			var u := uses_of(it)
+			slot.tooltip_text = B.item_name(it) + (("\nAnvänds till: " + ", ".join(u)) if u.size() > 0 else "\nLevereras till Norrsken Rymdteknik")
+			var sv := VBoxContainer.new()
+			sv.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			sv.add_theme_constant_override("separation", 0)
+			var icon := TextureRect.new()
+			icon.texture = item_icon(it)
+			icon.custom_minimum_size = Vector2(72, 72)
+			icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+			icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+			icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			sv.add_child(icon)
+			var nl := Label.new()
+			nl.text = B.item_name(it)
+			nl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+			nl.add_theme_font_size_override("font_size", 12)
+			nl.add_theme_color_override("font_color", B.item_color(it).lightened(0.25))
+			sv.add_child(nl)
+			var cl := Label.new()
+			cl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+			cl.add_theme_font_size_override("font_size", 17)
+			sv.add_child(cl)
+			slot.add_child(sv)
+			grid.add_child(slot)
+			bag_slots[it] = {"panel": slot, "count": cl, "icon": icon}
+		vb.add_child(grid)
+	var cl2 := Label.new()
+	cl2.text = "FÖRÄDLA FÖR HAND"
+	cl2.add_theme_color_override("font_color", Color(0.65, 0.68, 0.72))
+	cl2.add_theme_font_size_override("font_size", 13)
+	vb.add_child(cl2)
+	for rec in [["plat", "Pressa plåt", "1 metall → 1 plåt"], ["trad", "Dra tråd", "1 koppar → 2 tråd"]]:
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 8)
+		var ic := TextureRect.new()
+		ic.texture = item_icon(rec[0])
+		ic.custom_minimum_size = Vector2(34, 34)
+		ic.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		ic.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		row.add_child(ic)
+		var l := Label.new()
+		l.text = "%s  (%s, 2 s)" % [rec[1], rec[2]]
+		l.custom_minimum_size = Vector2(250, 0)
+		row.add_child(l)
+		var r0: String = rec[0]
+		row.add_child(_button("+5", func(): main.err(main.s.queue_craft(r0, 5))))
+		row.add_child(_button("Allt", func(): main.err(main.s.queue_craft(r0, 9999))))
+		var bar := ProgressBar.new()
+		bar.custom_minimum_size = Vector2(140, 18)
+		bar.show_percentage = false
+		bar.max_value = 1.0
+		bar.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		row.add_child(bar)
+		var ql := Label.new()
+		ql.custom_minimum_size = Vector2(90, 0)
+		row.add_child(ql)
+		vb.add_child(row)
+		bag_craft[r0] = {"bar": bar, "label": ql}
+	bag_foot = Label.new()
+	bag_foot.add_theme_color_override("font_color", Color(0.6, 0.63, 0.68))
+	bag_foot.add_theme_font_size_override("font_size", 13)
+	vb.add_child(bag_foot)
+	bag_panel.add_child(vb)
+	bag_panel.visible = false
+	root.add_child(bag_panel)
+
+func show_bag(v: bool) -> void:
+	bag_panel.visible = v
+	if v:
+		research_panel.visible = false
+		map_panel.visible = false
+		book_panel.visible = false
+		_update_bag()
+	main.play("click", -12.0)
+
+func bag_visible() -> bool:
+	return bag_panel.visible
+
+func _update_bag() -> void:
+	var s = main.s
+	for it in bag_slots:
+		var n: int = int(s.store.get(it, 0))
+		var sl: Dictionary = bag_slots[it]
+		sl.count.text = str(n)
+		sl.panel.modulate = Color(1, 1, 1, 1) if n > 0 else Color(1, 1, 1, 0.38)
+	var active := ""
+	for k in s.HAND_RECIPES:
+		if int(s.craft.get(k, 0)) > 0:
+			active = k
+			break
+	for k in bag_craft:
+		var q: int = int(s.craft.get(k, 0))
+		bag_craft[k].bar.value = float(s.craft_prog) / float(s.craft_ticks(k)) if k == active else 0.0
+		bag_craft[k].label.text = ("%d kvar" % (q * int(B.RECIPES[k].count))) if q > 0 else ""
+	bag_foot.text = "Brutet för hand: %d malm · plåt och tråd betalar byggen · Q öppnar och stänger" % s.mined_total
+
+# ---------- forskning (F) ----------
+
+var research_panel: PanelContainer
+var research_box: VBoxContainer
+var research_key := ""
+var research_bar: ProgressBar
+var research_paid_label: RichTextLabel
+
+func _center(p: PanelContainer, top := 0.45) -> void:
+	p.anchor_left = 0.5
+	p.anchor_right = 0.5
+	p.anchor_top = top
+	p.anchor_bottom = top
+	p.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	p.grow_vertical = Control.GROW_DIRECTION_BOTH
+
+func _build_research() -> void:
+	research_panel = _panel(Color(0.06, 0.08, 0.1, 0.99))
+	_center(research_panel)
+	research_box = VBoxContainer.new()
+	research_box.add_theme_constant_override("separation", 10)
+	research_panel.add_child(research_box)
+	research_panel.visible = false
+	root.add_child(research_panel)
+
+func show_research(v: bool) -> void:
+	research_panel.visible = v
+	if v:
+		show_bag(false)
+		show_map(false)
+		book_panel.visible = false
+		research_key = ""
+		_update_research()
+
+func research_visible() -> bool:
+	return research_panel.visible
+
+func _paid_text(r: Dictionary) -> String:
+	var s = main.s
+	var parts := []
+	for it in r.cost:
+		parts.append("%s %d/%d" % [dot(it), int(s.research_paid.get(it, 0)), int(r.cost[it])])
+	return "  ".join(parts)
+
+func _update_research() -> void:
+	var s = main.s
+	var key := "%s|%s|%s" % [str(s.research_done), s.research_active, s.phase]
+	if key != research_key:
+		research_key = key
+		_rebuild_research()
+	if research_bar != null and is_instance_valid(research_bar):
+		research_bar.value = s.research_progress()
+		var r = B.research_def(s.research_active)
+		if r != null and research_paid_label != null and is_instance_valid(research_paid_label):
+			research_paid_label.text = _paid_text(r)
+
+func _rebuild_research() -> void:
+	var s = main.s
+	for c in research_box.get_children():
+		c.queue_free()
+	research_bar = null
+	research_paid_label = null
+	var head := HBoxContainer.new()
+	var title := Label.new()
+	title.text = "Forskning"
+	title.add_theme_font_size_override("font_size", 22)
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	head.add_child(title)
+	head.add_child(_button("Stäng (F)", func(): show_research(false)))
+	research_box.add_child(head)
+	var info := Label.new()
+	info.add_theme_color_override("font_color", Color(0.7, 0.73, 0.78))
+	info.add_theme_font_size_override("font_size", 14)
+	if s.research_open():
+		info.text = "Ett projekt i taget. Varorna dras ur ryggsäcken medan projektet pågår, så det du levererar till lastkajen blir forskning."
+	else:
+		info.text = "Forskningen öppnar när du har förseglat din första container."
+	research_box.add_child(info)
+	var cols := HBoxContainer.new()
+	cols.add_theme_constant_override("separation", 12)
+	for track in ["Logistik", "Utvinning", "Skala"]:
+		var col := VBoxContainer.new()
+		col.add_theme_constant_override("separation", 8)
+		var tl := Label.new()
+		tl.text = track.to_upper()
+		tl.add_theme_color_override("font_color", Color(0.65, 0.68, 0.72))
+		tl.add_theme_font_size_override("font_size", 13)
+		col.add_child(tl)
+		for r in B.RESEARCH:
+			if r.track != track:
+				continue
+			var st: String = s.research_state(r.id)
+			var card := _panel(Color(0.14, 0.17, 0.21, 1.0) if st != "done" else Color(0.12, 0.22, 0.16, 1.0))
+			card.custom_minimum_size = Vector2(300, 0)
+			var v := VBoxContainer.new()
+			v.add_theme_constant_override("separation", 4)
+			var txt := _rich(280)
+			var needs := ""
+			if st == "locked" and r.has("needs"):
+				needs = "\n[color=#aaaaaa]Kräver %s[/color]" % B.research_def(r.needs).name
+			txt.text = "[b]%s[/b]\n[color=#bbbbbb]%s[/color]\nKostar %s%s" % [r.name, r.text, B.cost_label(r.cost), needs]
+			v.add_child(txt)
+			var rid: String = r.id
+			if st == "done":
+				var dl := Label.new()
+				dl.text = "Klar"
+				dl.add_theme_color_override("font_color", Color(0.45, 0.9, 0.6))
+				v.add_child(dl)
+			elif st == "active":
+				research_bar = ProgressBar.new()
+				research_bar.max_value = 1.0
+				research_bar.show_percentage = false
+				research_bar.custom_minimum_size = Vector2(0, 14)
+				v.add_child(research_bar)
+				research_paid_label = _rich(280)
+				v.add_child(research_paid_label)
+				v.add_child(_button("Avbryt (varorna kommer tillbaka)", func():
+					main.s.stop_research()))
+			elif st == "open" and s.research_open():
+				v.add_child(_button("Forska", func(): main.err(main.s.start_research(rid))))
+			card.add_child(v)
+			if st == "locked" or not s.research_open():
+				card.modulate = Color(1, 1, 1, 0.5)
+			col.add_child(card)
+		cols.add_child(col)
+	research_box.add_child(cols)
+
+# ---------- karta (M) ----------
+
+var map_panel: PanelContainer
+var map_rect: TextureRect
+var map_t := 0.0
+
+func _build_map() -> void:
+	map_panel = _panel(Color(0.06, 0.08, 0.1, 0.99))
+	_center(map_panel)
+	var vb := VBoxContainer.new()
+	vb.add_theme_constant_override("separation", 8)
+	var head := HBoxContainer.new()
+	var title := Label.new()
+	title.text = "Karta"
+	title.add_theme_font_size_override("font_size", 22)
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	head.add_child(title)
+	head.add_child(_button("Stäng (M)", func(): show_map(false)))
+	vb.add_child(head)
+	map_rect = TextureRect.new()
+	map_rect.custom_minimum_size = Vector2(B.WORLD_W * 4, B.WORLD_H * 4)
+	map_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	map_rect.stretch_mode = TextureRect.STRETCH_SCALE
+	map_rect.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	vb.add_child(map_rect)
+	var legend := _rich(B.WORLD_W * 4)
+	var parts := []
+	for it in B.RAW:
+		parts.append("[color=#%s]■[/color] %s" % ["70757f" if it == "kol" else _map_color(it).to_html(false), "Kol (svart)" if it == "kol" else B.item_name(it)])
+	parts.append("[color=#ffffff]■[/color] du")
+	parts.append("[color=#c8c8c0]■[/color] garaget och lastkajen")
+	parts.append("[color=#4aa0e8]■[/color] containrar")
+	parts.append("[color=#e0b040]■[/color] borrar")
+	legend.text = "   ".join(parts) + "\n[color=#aaaaaa]Fälten nära garaget är små. De stora fälten ligger i väster.[/color]"
+	vb.add_child(legend)
+	map_panel.add_child(vb)
+	map_panel.visible = false
+	root.add_child(map_panel)
+
+static func _map_color(it: String) -> Color:
+	match it:
+		"metall": return Color("c2c8d2")
+		"koppar": return Color("e08a45")
+		"kisel": return Color("7f95ff")
+		"kol": return Color("15161a")
+	return B.item_color(it)
+
+func show_map(v: bool) -> void:
+	map_panel.visible = v
+	if v:
+		show_bag(false)
+		show_research(false)
+		book_panel.visible = false
+		map_t = 0.0
+
+func map_visible() -> bool:
+	return map_panel.visible
+
+func _update_map() -> void:
+	var s = main.s
+	var img := Image.create(B.WORLD_W, B.WORLD_H, false, Image.FORMAT_RGB8)
+	img.fill(Color(0.24, 0.37, 0.18))
+	var x0: int = B.WORLD_X0
+	var y0: int = B.WORLD_Y0
+	for c in s.ore:
+		var px: int = c.x - x0
+		var py: int = c.y - y0
+		if px < 0 or py < 0 or px >= B.WORLD_W or py >= B.WORLD_H:
+			continue
+		img.set_pixel(px, py, _map_color(s.ore[c]) if s.ore_left(c.x, c.y) > 0 else Color(0.33, 0.29, 0.22))
+	for r in [B.GARAGE, B.DELIVERY]:
+		for y in range(r.position.y, r.end.y):
+			for x in range(r.position.x, r.end.x):
+				img.set_pixel(x - x0, y - y0, Color(0.6, 0.6, 0.57))
+	for e in s.world.entities:
+		var col := Color(0.16, 0.17, 0.2)
+		match e.kind:
+			"instance": col = Color("4aa0e8")
+			"drill": col = Color("e0b040")
+			"workbench": col = Color("b07a45")
+			"sink": col = Color(0.85, 0.85, 0.8)
+		for dy in int(e.h):
+			for dx in int(e.w):
+				var px: int = e.x + dx - x0
+				var py: int = e.y + dy - y0
+				if px >= 0 and py >= 0 and px < B.WORLD_W and py < B.WORLD_H:
+					img.set_pixel(px, py, col)
+	var pp := Vector2i(floori(s.player.x) - x0, floori(s.player.y) - y0)
+	for dy in range(-1, 2):
+		for dx in range(-1, 2):
+			var q := pp + Vector2i(dx, dy)
+			if q.x >= 0 and q.y >= 0 and q.x < B.WORLD_W and q.y < B.WORLD_H:
+				img.set_pixel(q.x, q.y, Color.WHITE if (dx == 0 or dy == 0) else Color(0.9, 0.2, 0.2))
+	map_rect.texture = ImageTexture.create_from_image(img)
+
+# ---------- receptbok (K) ----------
+
+var book_panel: PanelContainer
+var book_list: VBoxContainer
+var book_right: VBoxContainer
+var book_item := ""
+var book_key := ""
+
+## Grundreceptet för en vara (inte ritningarna), eller "" för råvaror.
+static func main_recipe(item: String) -> String:
+	for rid in B.RECIPES:
+		var r: Dictionary = B.RECIPES[rid]
+		if r.output == item and not r.has("name"):
+			return rid
+	return ""
+
+static func alt_recipes(item: String) -> Array:
+	var out := []
+	for rid in B.RECIPES:
+		var r: Dictionary = B.RECIPES[rid]
+		if r.output == item and r.has("name"):
+			out.append(rid)
+	return out
+
+static func machine_of(rid: String) -> String:
+	for mt in B.MACHINES:
+		var d: Dictionary = B.MACHINES[mt]
+		if d.fixed == rid or d.get("by_input", {}).values().has(rid) or d.get("recipes", []).has(rid):
+			return mt
+	return "montering"
+
+## Går receptet att använda just nu?
+func recipe_known(rid: String) -> bool:
+	var s = main.s
+	var mt := machine_of(rid)
+	if mt == "montering":
+		return s.has_unlock("montering") and s.has_unlock("recipe:" + rid)
+	if B.GATED_VERBS.has(rid):
+		return s.has_unlock("recipe:" + rid)
+	if mt == "ugn" and not s.has_unlock("ugn"):
+		return false
+	if mt == "smaltverk" and not s.has_unlock("smaltverk"):
+		return false
+	if B.RECIPES[rid].inputs.has("kol") and not s.has_unlock("kol"):
+		return false
+	return true
+
+## Råvaror som går åt för `qty` av varan, hela vägen ner.
+static func raw_need(item: String, qty: float, totals: Dictionary) -> void:
+	var rid := main_recipe(item)
+	if rid == "":
+		totals[item] = totals.get(item, 0.0) + qty
+		return
+	var r: Dictionary = B.RECIPES[rid]
+	var batches: float = qty / float(r.count)
+	for it in r.inputs:
+		raw_need(it, batches * float(r.inputs[it]), totals)
+
+func _build_book() -> void:
+	book_panel = _panel(Color(0.06, 0.08, 0.1, 0.99))
+	_center(book_panel)
+	var vb := VBoxContainer.new()
+	vb.add_theme_constant_override("separation", 8)
+	var head := HBoxContainer.new()
+	var title := Label.new()
+	title.text = "Recept: vad leder till vad"
+	title.add_theme_font_size_override("font_size", 22)
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	head.add_child(title)
+	head.add_child(_button("Stäng (K)", func(): show_book(false)))
+	vb.add_child(head)
+	var hb := HBoxContainer.new()
+	hb.add_theme_constant_override("separation", 14)
+	var sc := ScrollContainer.new()
+	sc.custom_minimum_size = Vector2(230, 600)
+	sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	book_list = VBoxContainer.new()
+	book_list.add_theme_constant_override("separation", 2)
+	book_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	sc.add_child(book_list)
+	hb.add_child(sc)
+	book_right = VBoxContainer.new()
+	book_right.custom_minimum_size = Vector2(640, 600)
+	book_right.add_theme_constant_override("separation", 8)
+	hb.add_child(book_right)
+	vb.add_child(hb)
+	book_panel.add_child(vb)
+	book_panel.visible = false
+	root.add_child(book_panel)
+
+func show_book(v: bool, item := "") -> void:
+	book_panel.visible = v
+	if not v:
+		return
+	bag_panel.visible = false
+	research_panel.visible = false
+	map_panel.visible = false
+	if item != "" and B.ITEM_INFO.has(item):
+		book_item = item
+	elif book_item == "":
+		var o = main.s.current_order()
+		book_item = o.item if o != null else "sondmodul"
+	book_key = ""
+	_update_book()
+
+func book_visible() -> bool:
+	return book_panel.visible
+
+func _update_book() -> void:
+	var key := "%s|%d" % [book_item, main.s.unlocks.size()]
+	if key == book_key:
+		return
+	book_key = key
+	_rebuild_book()
+
+func _group_label(text: String) -> Label:
+	var l := Label.new()
+	l.text = text.to_upper()
+	l.add_theme_color_override("font_color", Color(0.65, 0.68, 0.72))
+	l.add_theme_font_size_override("font_size", 13)
+	return l
+
+func _item_button(it: String, selected := false) -> Button:
+	var b := Button.new()
+	b.text = "  " + B.item_name(it)
+	b.icon = item_icon(it)
+	b.add_theme_constant_override("icon_max_width", 26)
+	b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	b.focus_mode = Control.FOCUS_NONE
+	b.flat = not selected
+	b.toggle_mode = true
+	b.button_pressed = selected
+	var rid := main_recipe(it)
+	if rid != "" and not recipe_known(rid):
+		b.modulate = Color(1, 1, 1, 0.5)
+		b.tooltip_text = "Inte upplåst än"
+	b.pressed.connect(func():
+		main.play("click", -14.0)
+		show_book(true, it))
+	return b
+
+func _book_tree_add(tree: Tree, parent: TreeItem, item: String, count: int) -> void:
+	var ti := tree.create_item(parent)
+	ti.set_icon(0, item_icon(item))
+	ti.set_icon_max_width(0, 26)
+	ti.set_selectable(0, false)
+	var rid := main_recipe(item)
+	if rid == "":
+		ti.set_text(0, "%d × %s   ·   råvara: bryts för hand eller med borr" % [count, B.item_name(item)])
+		return
+	var r: Dictionary = B.RECIPES[rid]
+	var known := recipe_known(rid)
+	ti.set_text(0, "%d × %s   ·   %s, %d s%s%s" % [count, B.item_name(item), B.MACHINES[machine_of(rid)].name.to_lower(), r.seconds,
+		(", ger %d åt gången" % r.count) if int(r.count) > 1 else "", "   (inte upplåst än)" if not known else ""])
+	if not known:
+		ti.set_custom_color(0, Color(0.6, 0.62, 0.66))
+	for it in r.inputs:
+		_book_tree_add(tree, ti, it, int(r.inputs[it]))
+
+func _rebuild_book() -> void:
+	for c in book_list.get_children():
+		c.queue_free()
+	for c in book_right.get_children():
+		c.queue_free()
+	var groups := [["Slutprodukter och aggregat", ["sondmodul", "servo", "sensor"]],
+		["Delar", ["motor", "ram", "kretskort", "tryckkarl"]],
+		["Material", ["plat", "trad", "wafer", "stal", "kolfiber", "grafit", "folie"]],
+		["Råvaror", ["metall", "koppar", "kisel", "kol"]]]
+	for g in groups:
+		book_list.add_child(_group_label(g[0]))
+		for it in g[1]:
+			book_list.add_child(_item_button(it, it == book_item))
+	var item := book_item
+	var rid := main_recipe(item)
+	# rubrik
+	var head := HBoxContainer.new()
+	head.add_theme_constant_override("separation", 12)
+	var ic := TextureRect.new()
+	ic.texture = item_icon(item)
+	ic.custom_minimum_size = Vector2(64, 64)
+	ic.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	ic.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	head.add_child(ic)
+	var hv := VBoxContainer.new()
+	var nm := Label.new()
+	nm.text = B.item_name(item)
+	nm.add_theme_font_size_override("font_size", 24)
+	hv.add_child(nm)
+	var sub := Label.new()
+	sub.add_theme_color_override("font_color", Color(0.72, 0.75, 0.8))
+	if rid == "":
+		sub.text = "Råvara. Bryts för hand eller med borr. Fälten syns på kartan (M)."
+	else:
+		var r: Dictionary = B.RECIPES[rid]
+		sub.text = "Görs i %s · %d s · %.0f/min per maskin%s" % [B.MACHINES[machine_of(rid)].name.to_lower(), r.seconds,
+			60.0 / r.seconds * r.count, "" if recipe_known(rid) else " · inte upplåst än"]
+	hv.add_child(sub)
+	head.add_child(hv)
+	book_right.add_child(head)
+	if rid != "":
+		book_right.add_child(Models.icons.recipe_row(rid, 40, 20))
+		# hela kedjan ner till råvarorna
+		book_right.add_child(_group_label("Hela kedjan"))
+		var tree := Tree.new()
+		tree.hide_root = false
+		tree.custom_minimum_size = Vector2(640, 300)
+		tree.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		tree.focus_mode = Control.FOCUS_NONE
+		tree.add_theme_font_size_override("font_size", 15)
+		_book_tree_add(tree, null, item, 1)
+		book_right.add_child(tree)
+		var totals := {}
+		raw_need(item, 1.0, totals)
+		var parts := []
+		for it in B.RAW:
+			if totals.has(it):
+				var q: float = totals[it]
+				parts.append("%s %s %s" % [dot(it), ("%d" % int(q)) if is_equal_approx(q, round(q)) else ("%.1f" % q).replace(".", ","), B.item_name(it).to_lower()])
+		book_right.add_child(_p("[b]Råvaror per styck:[/b]  " + "   ".join(parts)))
+	# ritningar
+	for alt in alt_recipes(item):
+		book_right.add_child(_group_label("Ritning: %s%s" % [B.recipe_name(alt), "" if recipe_known(alt) else " (inte upplåst än)"]))
+		book_right.add_child(Models.icons.recipe_row(alt, 32, 17))
+	# vad varan används till
+	var uses := []
+	for r2 in B.RECIPES:
+		var rr: Dictionary = B.RECIPES[r2]
+		if rr.inputs.has(item) and not uses.has(rr.output):
+			uses.append(rr.output)
+	book_right.add_child(_group_label("Används till"))
+	if uses.is_empty():
+		book_right.add_child(_p("Levereras till Norrsken Rymdteknik." if item == "sondmodul" else ("Levereras till Bergslaget." if item == "tryckkarl" else "Ingenting än.")))
+	else:
+		var flow := HFlowContainer.new()
+		for u in uses:
+			flow.add_child(_item_button(u))
+		book_right.add_child(flow)
+	if item == "plat" or item == "trad" or item == "motor" or item == "stal" or item == "kretskort":
+		var extra := {"plat": "byggen: maskiner, band, borrar och containrar", "trad": "byggen: maskiner och borrar",
+			"motor": "forskning", "stal": "forskning", "kretskort": "sorterare"}
+		book_right.add_child(_p("[color=#bbbbbb]Också: %s.[/color]" % extra[item]))
+
+# ---------- publikt ----------
+
+func show_help(v: bool) -> void:
+	help_panel.visible = v
+
+func help_visible() -> bool:
+	return help_panel.visible
+
+func push_message(t: String) -> void:
+	if t == "":
+		return
+	for o in B.ORDERS:
+		if o.flavor == t:
+			return # beställningens text står redan i panelen
+	for m in messages:
+		if m.text == t:
+			return
+	messages.append({"text": t, "until": Time.get_ticks_msec() + 10000, "error": false})
+	while messages.size() > 2:
+		messages.pop_front()
+	_render_messages()
+
+func push_error(t: String) -> void:
+	messages = messages.filter(func(m): return not (m.error and m.text == t))
+	messages.append({"text": t, "until": Time.get_ticks_msec() + 3500, "error": true})
+	while messages.size() > 3:
+		messages.pop_front()
+	_render_messages()
+
+func design_name() -> String:
+	return name_edit.text if name_edit != null and is_instance_valid(name_edit) else ""
+
+func open_module(id: String) -> void:
+	var s = main.s
+	if s.bench_has_content() and s.bench.editing != id:
+		push_message("Ritbordet hade ett osparat utkast – det ersattes.")
+	s.open_module(id)
+	if main.view != "bench":
+		main.toggle_bench(true)
+	refresh_all()
+
+func show_preview(pv: Dictionary) -> void:
+	var lines := ["[font_size=20][b]Försegla igen – %s[/b][/font_size]" % main.s.get_module(pv.module_id).name]
+	for r in pv.rates:
+		var col := "#5cc489" if r.after > r.before + 0.01 else ("#ff7a6a" if r.after < r.before - 0.01 else "#cccccc")
+		lines.append("%s %s: %.1f/min → [color=%s][b]%.1f/min[/b][/color]" % [dot(r.item), B.item_name(r.item), r.before, col, r.after])
+	lines.append("Kopior i världen: [b]%d[/b]" % pv.copies)
+	lines.append("Kostnad per kopia: %s" % cost_bb(pv.cost_per_copy))
+	if pv.port_changes.size() > 0:
+		lines.append("[color=#ffb347]%d port(ar) flyttas eller försvinner – band i världen kan behöva dras om.[/color]" % pv.port_changes.size())
+	if pv.new_ports > 0:
+		lines.append("[color=#ffb347]%d ny(a) port(ar) – kopiorna behöver nya band dit.[/color]" % pv.new_ports)
+	if pv.blocked > 0:
+		lines.append("[color=#ff7a6a]%d kopior får inte plats och stannar på den gamla versionen.[/color]" % pv.blocked)
+	if pv.removed.size() > 0:
+		lines.append("[color=#aaaaaa]%d port(ar) utan flöde tas bort.[/color]" % pv.removed.size())
+	lines.append("\n[i]Uppdatera alla:[/i] en våg går över kopiorna och varje kopia betalar mellanskillnaden. [i]Förgrena:[/i] en ny modul, kopiorna lämnas orörda.")
+	preview_label.text = "\n".join(lines)
+	preview_panel.visible = true
+
+func hide_preview() -> void:
+	preview_panel.visible = false
+
+func refresh_all() -> void:
+	refresh_top()
+	refresh_tools()
+	context_key = ""
+	refresh_context()
+	_update_texts()
+
+# ---------- verktygsrad ----------
+
+func palette() -> Array:
+	var s = main.s
+	var out := []
+	if main.view == "floor":
+		out.append({"label": "Välj / bryt", "tool": {"kind": "select"}})
+		out.append({"label": "Rullband", "tool": {"kind": "belt"}})
+		out.append({"label": "Bandbro", "tool": {"kind": "bridge"}})
+		out.append({"label": "Delare", "tool": {"kind": "splitter"}})
+		out.append({"label": "Sorterare", "tool": {"kind": "sorter", "filter": main.sorter_filter}})
+		out.append({"label": "Borr", "tool": {"kind": "drill"}})
+		for m in s.library:
+			if out.size() >= 10:
+				break
+			out.append({"label": m.name, "tool": {"kind": "copy", "module_id": m.id}})
+	else:
+		out.append({"label": "Välj / fyll lucka", "tool": {"kind": "select"}})
+		out.append({"label": "Rullband", "tool": {"kind": "belt"}})
+		out.append({"label": "Delare", "tool": {"kind": "splitter"}})
+		out.append({"label": "Sorterare", "tool": {"kind": "sorter", "filter": main.sorter_filter}})
+		out.append({"label": "Bandbro", "tool": {"kind": "bridge"}})
+		var mts := ["press", "dragverk", "ugn", "montering"]
+		if s.has_unlock("smaltverk"):
+			mts.insert(3, "smaltverk")
+		for mt in mts:
+			var t := {"kind": "machine", "mtype": mt}
+			if mt == "montering":
+				t.recipe = main.recipe
+			out.append({"label": B.MACHINES[mt].name, "tool": t})
+		if s.phase == "floor":
+			out.append({"label": "Inport", "tool": {"kind": "inport"}})
+			out.append({"label": "Utport", "tool": {"kind": "outport"}})
+	return out
+
+func _same_tool(a: Dictionary, b: Dictionary) -> bool:
+	return a.kind == b.kind and a.get("mtype", "") == b.get("mtype", "") and a.get("module_id", "") == b.get("module_id", "")
+
+func refresh_tools() -> void:
+	if tools_box == null:
+		return
+	for c in tools_box.get_children():
+		c.queue_free()
+	var s = main.s
+	var pal := palette()
+	for i in pal.size():
+		var p: Dictionary = pal[i]
+		var unlocked: bool = s.tool_unlocked(p.tool)
+		var cost := ""
+		if unlocked:
+			var c: Dictionary = s.tool_cost(p.tool)
+			if p.tool.kind == "copy" and s.free_copies > 0:
+				cost = "gratis"
+			elif not c.is_empty():
+				cost = B.cost_label(c)
+		var b := Button.new()
+		b.focus_mode = Control.FOCUS_NONE
+		var key := "" if i >= 10 else str((i + 1) % 10)
+		b.text = "%s  %s\n%s" % [key, p.label, cost if unlocked else "låst"]
+		b.disabled = not unlocked
+		b.toggle_mode = true
+		b.button_pressed = _same_tool(main.tool, p.tool)
+		b.add_theme_font_size_override("font_size", 13)
+		b.custom_minimum_size = Vector2(96, 96)
+		b.icon = Models.icons.tool_icon(p.tool)
+		b.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		b.vertical_icon_alignment = VERTICAL_ALIGNMENT_TOP
+		b.expand_icon = true
+		b.add_theme_constant_override("icon_max_width", 54)
+		if not unlocked:
+			b.modulate = Color(1, 1, 1, 0.55)
+		b.tooltip_text = p.label
+		var t: Dictionary = p.tool
+		b.pressed.connect(func():
+			main.play("click", -14.0)
+			main.set_tool(t))
+		tools_box.add_child(b)
+	var dirs := ["norr", "öster", "söder", "väster"]
+	var where := "Arbetsbänken" if main.view == "bench" and s.phase == "bench" else ("Ritbordet" if main.view == "bench" else "Världen")
+	tools_info.text = "%s · riktning: %s · WASD gå · vänster bygg/bryt · högerklick riv · R vrid · Z/X kamera · Q ryggsäck · K recept · F forskning · M karta · E bänken%s · I insyn · H hjälp" % [
+		where, dirs[main.rot], " · Tab ritbord" if s.phase == "floor" else ""]
+
+# ---------- sammanhangspanel ----------
+
+func refresh_context() -> void:
+	if context_box == null:
+		return
+	var s = main.s
+	var sel = s.grid_of(main.view).find_id(main.selected_id) if main.selected_id >= 0 else null
+	var key := "%s|%s|%s|%s|%d|%s|%s|%s|%d|%s" % [main.view, s.phase, str(s.bench.editing), s.bench.name, s.library.size(),
+		str(sel.id if sel else -1), str(sel.get("recipe", "") if sel else ""), main.tool.kind, s.unlocks.size(), str(s.bench.frame)]
+	for m in s.library:
+		key += "|%s%d" % [m.name, m.versions.size()]
+	key += "|%d|%d" % [s.free_copies, s.world.entities.filter(func(e): return e.kind == "instance").size()]
+	if key == context_key:
+		return
+	context_key = key
+	for c in context_box.get_children():
+		c.queue_free()
+	name_edit = null
+	if main.view == "bench":
+		_context_bench(sel)
+	else:
+		_context_floor(sel)
+	context_panel.visible = context_box.get_child_count() > 0
+
+func _h(text: String) -> Label:
+	var l := Label.new()
+	l.text = text
+	l.add_theme_font_size_override("font_size", 17)
+	return l
+
+func _p(text: String) -> RichTextLabel:
+	var r := _rich(356)
+	r.text = text
+	r.add_theme_font_size_override("normal_font_size", 14)
+	r.add_theme_font_size_override("bold_font_size", 14)
+	return r
+
+## Vad en form (press, dragverk, ugn) gör av olika råvaror.
+func _verbs_text(mtype: String) -> String:
+	var by: Dictionary = B.MACHINES[mtype].get("by_input", {})
+	var parts := []
+	for it in by:
+		var rid: String = by[it]
+		if B.GATED_VERBS.has(rid) and not main.s.has_unlock("recipe:" + rid):
+			continue
+		if it == "kol" and not main.s.has_unlock("kol"):
+			continue
+		var r: Dictionary = B.RECIPES[rid]
+		parts.append("%s → %s" % [B.item_name(it).to_lower(), B.item_name(r.output).to_lower()])
+	if parts.size() < 2:
+		return ""
+	return "\n[color=#aaaaaa]Ställer om sig efter råvaran: %s[/color]" % ", ".join(parts)
+
+func _recipe_options() -> Array:
+	var s = main.s
+	var items := []
+	for r in B.MACHINES.montering.recipes:
+		if s.has_unlock("recipe:" + r):
+			items.append([r, "%s  (%s)" % [B.recipe_name(r), recipe_text(r)]])
+	return items
+
+## Receptets insatsvaror som text: "1 plåt + 3 tråd".
+static func recipe_text(rid: String) -> String:
+	var r: Dictionary = B.RECIPES[rid]
+	var parts := []
+	for it in r.inputs:
+		parts.append("%d %s" % [r.inputs[it], B.item_name(it).to_lower()])
+	return " + ".join(parts)
+
+## Receptet med ikoner och takt, för sammanhangspanelen.
+func _recipe_block(rid) -> void:
+	if rid == null or not B.RECIPES.has(rid):
+		return
+	var r: Dictionary = B.RECIPES[rid]
+	context_box.add_child(Models.icons.recipe_row(rid, 30, 16))
+	context_box.add_child(_p("[color=#bbbbbb]Kräver %s. Ger %d %s på %d s, alltså %.0f/min.[/color]" % [
+		recipe_text(rid), r.count, B.item_name(r.output).to_lower(), r.seconds, 60.0 / r.seconds * r.count]))
+	context_box.add_child(_button("Visa i receptboken (K)", func(): show_book(true, r.output)))
+
+func _item_options(only_raw := false) -> Array:
+	var items := []
+	for it in (B.RAW if only_raw else B.ITEMS):
+		items.append([it, B.item_name(it)])
+	return items
+
+func _context_bench(sel) -> void:
+	var s = main.s
+	if s.phase == "bench":
+		context_box.add_child(_h("Arbetsbänken"))
+		context_box.add_child(_p("Klicka på en lucka för att lägga i malm ur ryggsäcken. Band från borrar i världen kan också mata luckorna (pilarna på bänkens vänstra sida). Det som når [b]Förråd[/b] hamnar i ryggsäcken."))
+		if s.has_unlock("floor"):
+			context_box.add_child(_button("Försegla bänken", func(): main.do_seal(), "Allt på bänken blir en container"))
+		else:
+			context_box.add_child(_p("[color=#aaaaaa]Försegling låses upp när 20 motorer är levererade.[/color]"))
+	else:
+		context_box.add_child(_h("Ritbordet – " + (s.bench.name if s.bench.editing != null else "nytt utkast")))
+		var hb := HBoxContainer.new()
+		hb.add_child(Label.new())
+		hb.get_child(0).text = "Namn:"
+		name_edit = LineEdit.new()
+		name_edit.text = s.bench.name
+		name_edit.custom_minimum_size = Vector2(220, 0)
+		name_edit.text_submitted.connect(func(t):
+			if s.bench.editing != null:
+				s.rename_module(s.bench.editing, t)
+			refresh_all())
+		hb.add_child(name_edit)
+		context_box.add_child(hb)
+		var row := HBoxContainer.new()
+		row.add_child(_button("Försegla" if s.bench.editing == null else "Försegla igen", func(): main.do_seal()))
+		row.add_child(_button("Nytt utkast", func():
+			s.new_design()
+			refresh_all()))
+		context_box.add_child(row)
+		var fr: Vector2i = s.bench.frame
+		var frow := HBoxContainer.new()
+		var fl := Label.new()
+		fl.text = "Ram %d×%d  →  låda %d×%d   " % [fr.x, fr.y, Grid.box_size(fr).x, Grid.box_size(fr).y]
+		frow.add_child(fl)
+		frow.add_child(_button("B−", func(): main.err(s.set_frame(fr.x - 1, fr.y)), "Smalare ram"))
+		frow.add_child(_button("B+", func(): main.err(s.set_frame(fr.x + 1, fr.y)), "Bredare ram"))
+		frow.add_child(_button("H−", func(): main.err(s.set_frame(fr.x, fr.y - 1)), "Lägre ram"))
+		frow.add_child(_button("H+", func(): main.err(s.set_frame(fr.x, fr.y + 1)), "Högre ram"))
+		context_box.add_child(frow)
+		var prow := HBoxContainer.new()
+		var pl := Label.new()
+		pl.text = "Inport:"
+		prow.add_child(pl)
+		prow.add_child(_options(_item_options(), main.inport_item, func(v):
+			main.inport_item = v
+			main.set_tool({"kind": "inport"})))
+		context_box.add_child(prow)
+		context_box.add_child(_p("[color=#aaaaaa]Portar sitter i den mörka kanten runt ramen. Inport/utport-verktyget placerar dem; högerklick tar bort. Provkörningen matar inportarna obegränsat.[/color]"))
+	# recept för monteringsverktyget och filter för sorteraren
+	if main.tool.kind == "machine" and main.tool.mtype == "montering":
+		var r := HBoxContainer.new()
+		var l := Label.new()
+		l.text = "Recept:"
+		r.add_child(l)
+		r.add_child(_options(_recipe_options(), main.recipe, func(v):
+			main.recipe = v
+			main.set_tool({"kind": "machine", "mtype": "montering", "recipe": v})))
+		context_box.add_child(r)
+		_recipe_block(main.recipe)
+	if main.tool.kind == "sorter":
+		context_box.add_child(_sorter_row(null))
+	if sel != null:
+		_selected_block(sel)
+
+func _sorter_row(sel) -> HBoxContainer:
+	var r := HBoxContainer.new()
+	var l := Label.new()
+	l.text = "Sorterarens filter:"
+	r.add_child(l)
+	var cur = sel.filter if sel != null else main.sorter_filter
+	r.add_child(_options(_item_options(), cur, func(v):
+		if sel != null:
+			main.s.set_sorter_filter(main.view, sel.id, v)
+		else:
+			main.sorter_filter = v
+			main.set_tool({"kind": "sorter", "filter": v})))
+	return r
+
+func _selected_block(sel: Dictionary) -> void:
+	var s = main.s
+	match sel.kind:
+		"machine":
+			context_box.add_child(_h("Vald: " + B.MACHINES[sel.mtype].name))
+			if B.MACHINES[sel.mtype].fixed == "":
+				var r := HBoxContainer.new()
+				var l := Label.new()
+				l.text = "Recept:"
+				r.add_child(l)
+				r.add_child(_options(_recipe_options(), sel.recipe, func(v):
+					s.set_recipe(sel.id, v)
+					context_key = ""
+					refresh_context()))
+				context_box.add_child(r)
+			_recipe_block(sel.recipe)
+		"sorter":
+			context_box.add_child(_h("Vald: Sorterare"))
+			context_box.add_child(_sorter_row(sel))
+		"instance":
+			var m = s.get_module(sel.module_id)
+			context_box.add_child(_h("Vald: %s v%d" % [m.name, sel.version]))
+			var row := HBoxContainer.new()
+			row.add_child(_button("Insyn (I)", func(): main.toggle_insyn(sel)))
+			row.add_child(_button("Öppna på ritbordet", func(): open_module(sel.module_id)))
+			if sel.stale:
+				row.add_child(_button("Försök uppgradera", func(): s.retry_upgrade(sel.id)))
+			context_box.add_child(row)
+
+func _context_floor(sel) -> void:
+	var s = main.s
+	if s.library.size() > 0:
+		context_box.add_child(_h("Bibliotek"))
+		for m in s.library:
+			var v: Dictionary = m.versions[-1]
+			var outs := []
+			for o in v.card.outputs:
+				outs.append("%s%.0f/min" % [dot(o.item), o.rate])
+			var ins := []
+			for i in v.card.inputs:
+				ins.append("%s%.0f" % [dot(i.item), i.rate])
+			var copies: int = s.world.entities.filter(func(e): return e.kind == "instance" and e.module_id == m.id).size()
+			context_box.add_child(_p("[b]%s[/b] v%d · %d kopior\nut %s · in %s\nkostar %s" % [m.name, m.versions.size(), copies, " ".join(outs), " ".join(ins),
+				"gratis (första)" if s.free_copies > 0 else cost_bb(v.card.cost)]))
+			var row := HBoxContainer.new()
+			var mid: String = m.id
+			row.add_child(_button("Ställ ut", func(): main.set_tool({"kind": "copy", "module_id": mid})))
+			row.add_child(_button("Öppna på ritbordet", func(): open_module(mid)))
+			context_box.add_child(row)
+	if main.tool.kind == "sorter":
+		context_box.add_child(_sorter_row(null))
+	if sel != null:
+		_selected_block(sel)
+
+# ---------- texter som uppdateras löpande ----------
+
+func update(dt: float) -> void:
+	_fit_context()
+	if bag_panel.visible:
+		_update_bag()
+	if research_panel.visible:
+		_update_research()
+	if book_panel.visible:
+		_update_book()
+	if map_panel.visible:
+		map_t -= dt
+		if map_t <= 0.0:
+			map_t = 0.5
+			_update_map()
+	t_acc += dt
+	if t_acc < 0.15:
+		return
+	t_acc = 0.0
+	_update_texts()
+	refresh_context()
+	var now := Time.get_ticks_msec()
+	var n := messages.size()
+	messages = messages.filter(func(m): return m.until > now)
+	if messages.size() != n:
+		_render_messages()
+
+func _render_messages() -> void:
+	for c in msg_box.get_children():
+		c.queue_free()
+	for m in messages:
+		var p := _panel(Color(0.35, 0.08, 0.06, 0.88) if m.error else Color(0.08, 0.1, 0.13, 0.82))
+		var l := _rich(700)
+		l.text = ("[color=#ffd27a]%s[/color]" if m.error else "%s") % m.text
+		l.add_theme_font_size_override("normal_font_size", 15)
+		p.add_child(l)
+		msg_box.add_child(p)
+
+func _update_texts() -> void:
+	var s = main.s
+	# ryggsäcken
+	var parts := []
+	for it in B.ITEMS:
+		var n: int = int(s.store.get(it, 0))
+		if n > 0 or it in ["metall", "koppar", "plat"]:
+			parts.append("%s %s [b]%d[/b]" % [dot(it), B.item_name(it), n])
+	for k in s.HAND_RECIPES:
+		var q: int = int(s.craft.get(k, 0))
+		if q > 0:
+			parts.append("[color=#aaaaaa]För hand: %d %s kvar[/color]" % [q * int(B.RECIPES[k].count), B.item_name(k).to_lower()])
+	pack_label.text = "[b]Ryggsäck[/b]\n" + "\n".join(parts)
+	# beställningen
+	var o = s.current_order()
+	if o == null:
+		var r: Dictionary = s.records
+		order_label.text = "[b]Alla beställningar klara![/b]\nSondmoduler: %.0f/min\nRekord: bäst %.1f/min · minsta yta %s · lägsta kostnad %s" % [
+			s.flow_rate("sondmodul"), r.best_rate, str(r.min_area if r.min_area != null else "–"), str(r.min_cost if r.min_cost != null else "–")]
+	else:
+		var prog := ""
+		if o.kind == "count":
+			prog = "%d / %d" % [s.order_count, o.amount]
+			prog += "\n" + _bar(float(s.order_count) / o.amount)
+		else:
+			var rate: float = s.flow_rate(o.item)
+			prog = "Vid lastkajen: [b]%.0f/min[/b] av %d/min\n%s\nHållen tid: %.1f av %d min" % [rate, o.amount, _bar(rate / o.amount), s.flow_hold / 1200.0, o.minutes]
+			if s.phase != "floor":
+				prog += "\n[color=#aaaaaa]Räknas när golvet är öppet.[/color]"
+		var un := []
+		for u in o.unlocks:
+			un.append("recept " + B.recipe_name(u.substr(7)).to_lower() if u.begins_with("recipe:") else B.UNLOCK_NAMES.get(u, u))
+		order_label.text = "[color=#aaaaaa]BESTÄLLNING %d AV %d · NORRSKEN RYMDTEKNIK[/color]\n%s [b]%s[/b]\n%s\n[color=#bbbbbb]%s[/color]%s" % [
+			o.id, B.ORDERS.size(), dot(o.item), o.text, prog, o.flavor,
+			("\n[color=#aaaaaa]Låser upp: %s[/color]" % ", ".join(un)) if un.size() > 0 else ""]
+	# Bergslagets beställning (kolgrenen)
+	var so = s.current_side_order()
+	if so != null:
+		var sp := ""
+		if so.kind == "count":
+			sp = "%d / %d\n%s" % [s.side_count, so.amount, _bar(float(s.side_count) / so.amount)]
+			if s.phase == "floor":
+				sp += "\n[color=#aaaaaa]Räknas vid lastkajen.[/color]"
+		else:
+			var srate: float = s.flow_rate(so.item)
+			sp = "Vid lastkajen: [b]%.0f/min[/b] av %d/min\n%s\nHållen tid: %.1f av %d min" % [srate, so.amount, _bar(srate / so.amount), s.side_hold / 1200.0, so.minutes]
+			if s.phase != "floor":
+				sp += "\n[color=#aaaaaa]Räknas när golvet är öppet.[/color]"
+		var sun := []
+		for u in so.unlocks:
+			sun.append("ritning " + B.recipe_name(u.substr(7)).to_lower() if u.begins_with("recipe:") else B.UNLOCK_NAMES.get(u, u))
+		order_label.text += "\n\n[color=#aaaaaa]BERGSLAGET %d AV %d[/color]\n%s [b]%s[/b]\n%s\n[color=#bbbbbb]%s[/color]\n[color=#aaaaaa]Ger: %s[/color]" % [
+			so.id, B.SIDE_ORDERS.size(), dot(so.item), so.text, sp, so.flavor, ", ".join(sun)]
+	elif s.has_unlock("kol"):
+		order_label.text += "\n\n[color=#aaaaaa]BERGSLAGET[/color]\nAlla beställningar klara."
+	# granskaren: det musen pekar på
+	inspector.text = _inspect()
+	inspector_panel.visible = inspector.text != ""
+
+func _bar(f: float) -> String:
+	var n := int(clamp(f, 0.0, 1.0) * 24)
+	return "[color=#5cc489]%s[/color][color=#3a3f47]%s[/color]" % ["█".repeat(n), "█".repeat(24 - n)]
+
+func _inspect() -> String:
+	var s = main.s
+	var h = main.hover
+	if h == null:
+		return ""
+	var g = s.grid_of(main.view)
+	var e = g.at(h.x, h.y)
+	if e == null:
+		if main.view == "floor":
+			var it = s.ore_at(h.x, h.y)
+			if it != null:
+				return "%s [b]%s[/b]-malm · %d kvar i rutan\nHåll vänster musknapp för att bryta%s" % [dot(it), B.item_name(it), s.ore_left(h.x, h.y), "" if s.in_reach(h.x, h.y) else " (gå närmare)"]
+			elif s.ore.has(Vector2i(h.x, h.y)):
+				return "[color=#aaaaaa]Här är malmen slut.[/color]"
+		elif s.phase == "floor" and s.port_at_cell(h.x, h.y) != null:
+			return "Kant: här kan en port sitta (Inport / Utport)."
+		return ""
+	match e.kind:
+		"belt":
+			return "[b]Rullband[/b]\n120 varor/min%s" % ("\nBär: %s %s" % [dot(e.item), B.item_name(e.item)] if e.item != null else "")
+		"bridge":
+			return "[b]Bandbro[/b]\nTvå band korsar utan att blandas."
+		"splitter":
+			return "[b]Delare[/b]\nFördelar rakt fram, vänster och höger i tur och ordning."
+		"sorter":
+			return "[b]Sorterare[/b]\n%s %s går åt vänster, allt annat rakt fram." % [dot(e.filter), B.item_name(e.filter)]
+		"drill":
+			var left := 0
+			for dy in int(e.h):
+				for dx in int(e.w):
+					if s.ore.get(Vector2i(e.x + dx, e.y + dy), null) == e.item:
+						left += s.ore_left(e.x + dx, e.y + dy)
+			if e.get("empty", false) or left <= 0:
+				return "[b]Borr[/b] på %s %s\n[color=#ffb060]Fältet under borren är tomt. Riv den och ställ den på ny malm.[/color]" % [dot(e.item), B.item_name(e.item)]
+			return "[b]Borr[/b] på %s %s\n%d/min · %d%% i arbete\n%d malm kvar under borren (räcker cirka %d min)" % [
+				dot(e.item), B.item_name(e.item), B.TICKS_PER_MIN / Grid.drill_ticks, int(e.util * 100), left, int(left * Grid.drill_ticks / float(B.TICKS_PER_MIN))]
+		"machine":
+			var st: String = {"work": "arbetar", "starve": "väntar på " + B.item_name(e.missing).to_lower() if e.missing != null else "väntar", "block": "utgången är full", "idle": "inget recept"}.get(e.status, e.status)
+			var r = B.RECIPES.get(e.recipe) if e.recipe != null else null
+			var rtxt := ""
+			if r != null:
+				var ins := []
+				for it in r.inputs:
+					ins.append("%d %s" % [r.inputs[it], B.item_name(it).to_lower()])
+				rtxt = "\n%s → %d %s på %d s (%.0f/min)" % [", ".join(ins), r.count, B.item_name(r.output).to_lower(), r.seconds, 60.0 / r.seconds * r.count]
+			return "[b]%s[/b] · %s%s\n%d%% i arbete%s" % [B.MACHINES[e.mtype].name, st, rtxt, int(e.util * 100), _verbs_text(e.mtype)]
+		"source":
+			if e.role == "hatch":
+				return "[b]Lucka[/b] %s %s\n%d av %d · klicka för att fylla på ur ryggsäcken" % [dot(e.item), B.item_name(e.item), int(e.stock), e.cap]
+			return "[b]Inport[/b] %s %s (provkörning: obegränsat)" % [dot(e.item), B.item_name(e.item)]
+		"sink":
+			if main.view == "floor":
+				var o = s.current_order()
+				return "[b]Lastkajen[/b] till Norrsken Rymdteknik%s" % ("\n%s: %.0f/min" % [B.item_name(o.item), s.flow_rate(o.item)] if o != null else "")
+			return "[b]Förråd[/b] → ryggsäcken" if e.role == "store" else "[b]Utport[/b] (provkörning)"
+		"workbench":
+			return "[b]Arbetsbänken[/b]\nTryck E när du står vid den."
+		"instance":
+			var m = s.get_module(e.module_id)
+			var v = s.get_version(e.module_id, e.version)
+			var lines := ["[b]%s[/b] v%d" % [m.name, e.version]]
+			for o in v.card.outputs:
+				lines.append("ut %s %s %.1f/min" % [dot(o.item), B.item_name(o.item), o.rate])
+			for i in v.card.inputs:
+				lines.append("in %s %s %.1f/min (buffert %.0f)" % [dot(i.item), B.item_name(i.item), i.rate, e.flow.inbuf.get(i.port, 0.0)])
+			lines.append("%d%% i arbete · I = insyn" % int(e.flow.util * 100))
+			if e.pending != null:
+				lines.append("[color=#8fd8ff]väntar på uppgradering till v%d (%s)[/color]" % [e.pending, e.flow.reason])
+			if e.stale:
+				lines.append("[color=#ff7a6a]får inte plats för den nya versionen[/color]")
+			return "\n".join(lines)
+	return ""
