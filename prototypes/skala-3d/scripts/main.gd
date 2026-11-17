@@ -14,8 +14,10 @@ const GROUND_SHADER := preload("res://shaders/ground.gdshader")
 const SKY_SHADER := preload("res://shaders/sky.gdshader")
 const GRASS_SHADER := preload("res://shaders/grass.gdshader")
 const Audio = preload("res://scripts/audio.gd")
+const Net = preload("res://scripts/net.gd")
 
 const SAVE_PATH := "user://skala3d.sav"
+const BACKUP_PATH := "user://skala3d.fore-natspel.sav" # kopia av sparningen från precis innan du blev värd
 const BENCH_ORIGIN := Vector3(28, 0, -400) # bänkens insida ritas långt norr om världen, bortom bergen
 const DX := [0, 1, 0, -1]
 const DY := [-1, 0, 1, 0]
@@ -38,6 +40,10 @@ var sorter_filter := "metall"
 var inport_item := "metall"
 var selected_id := -1
 var drag = null # {"kind": "build"|"remove", "last": Vector2i}
+var undo := [] # det jag har rivit och kan ställa tillbaka: {"g": gest, "cmd": {"op", "a"}}
+var undo_pending := {} # "vy|x|y" -> {"id", "cmd"} tills rivningen har gått igenom
+var undo_gesture := 0 # ett högerdrag är en gest: Ctrl+Z ställer tillbaka hela draget
+var undo_hint := false
 var mouse_down := false
 var hover = null # Vector2i i aktiv vy
 var preview = null # förhandsvisning av omförsegling
@@ -66,6 +72,21 @@ var facing := 0.0
 var ghost: Node3D
 var ghost_key := ""
 var ghost_arrow: Node3D
+# bilen
+var car_node: Node3D
+var car_parts := {}
+var car_facing := 0.0
+var car_last := Vector3.ZERO
+var car_body_base := Vector3.ZERO
+var car_zoom := 1.0
+var car_dust_t := 0.0
+var car_hint: Label3D
+var car_lights := []
+var ghost_ports: Node3D # in- och utgångar på det man håller på att ställa ut
+var ghost_ports_key := ""
+var ghost_reach: MeshInstance3D # ytan en elstolpe eller ett kraftverk försörjer
+var wires: MeshInstance3D # elledningarna
+var wires_key := ""
 var ghost_ok: StandardMaterial3D
 var ghost_bad: StandardMaterial3D
 var hover_box: MeshInstance3D
@@ -91,12 +112,19 @@ var rocket_state := {"phase": "idle", "t": 0.0}
 var rocket_fx: CPUParticles3D
 var spinners := [] # [Node3D, axel, fart]
 var audio
+var net # nätspelet (net.gd)
+var save_path := SAVE_PATH # --save=fil byter sparfil (för kontroll av nätspelet utan att röra den riktiga sparningen)
+var own_saving := false # om mitt eget spel sparades innan jag gick med hos någon
+var car_pending := false # ett bilköp är på väg
 
 func _ready() -> void:
 	for a in OS.get_cmdline_user_args():
 		var kv: PackedStringArray = a.trim_prefix("--").split("=", true, 1)
 		args[kv[0]] = kv[1] if kv.size() > 1 else "1"
-	saving = not (args.has("demo") or args.has("selftest") or args.has("shot") or args.has("load"))
+	saving = not (args.has("demo") or args.has("selftest") or args.has("shot") or args.has("load") or args.has("host") or args.has("join"))
+	if args.has("save"):
+		save_path = args.save
+		saving = true
 	if args.has("load"):
 		# visa en kopia av en sparning utan att spara något (för kontroll och skärmbilder)
 		var lf := FileAccess.open(args.load, FileAccess.READ)
@@ -105,7 +133,11 @@ func _ready() -> void:
 			s = Game.new_game()
 	elif args.has("demo"):
 		s = Demo.build(args.demo if args.demo != "1" else "golv")
-	elif args.has("new") or args.has("selftest") or args.has("shot"):
+	elif args.has("save"):
+		s = _load()
+		if s == null:
+			s = Game.new_game()
+	elif args.has("new") or args.has("selftest") or args.has("shot") or args.has("host") or args.has("join"):
 		s = Game.new_game()
 	else:
 		s = _load()
@@ -156,6 +188,23 @@ func _ready() -> void:
 		hud.show_map(true)
 	if args.has("book"):
 		hud.show_book(true, args.get("book", ""))
+	if args.has("car"):
+		# för skärmbilder: ge gubben en bil. --car=in sätter honom i den.
+		s.store = Grid.add_cost(s.store, B.CAR_COST)
+		s.build_car()
+		if args.car == "in":
+			s.toggle_car()
+	if args.has("ghost"):
+		# för skärmbilder: håll ett verktyg i handen. copy = första modulen i biblioteket, drill, eller en maskintyp
+		if args.ghost == "copy" and not s.library.is_empty():
+			tool = {"kind": "copy", "module_id": s.library[0].id}
+		elif args.ghost == "drill":
+			tool = {"kind": "drill"}
+		elif B.POWER.has(args.ghost):
+			tool = {"kind": "power", "ptype": args.ghost}
+		else:
+			tool = {"kind": "machine", "mtype": args.ghost}
+		rot = int(args.get("rot", 1))
 	if args.has("select"):
 		# för skärmbilder: markera första maskinen av den typen i aktiv vy
 		for e in s.grid_of(view).entities:
@@ -163,6 +212,18 @@ func _ready() -> void:
 				selected_id = e.id
 				break
 		hud.refresh_context()
+	net = Net.new()
+	net.name = "Net"
+	net.main = self
+	add_child(net)
+	if args.has("name"):
+		net.my_name = Net.clean_name(args.name)
+	if args.has("host"):
+		host_game(args.host == "lan")
+	elif args.has("join"):
+		join_game(args.join if args.join != "1" else "127.0.0.1")
+	if args.has("net"):
+		hud.show_net(true)
 	_update_camera(1.0)
 
 func _notification(what: int) -> void:
@@ -172,9 +233,9 @@ func _notification(what: int) -> void:
 # ---------- sparning ----------
 
 func _load():
-	if not FileAccess.file_exists(SAVE_PATH):
+	if not FileAccess.file_exists(save_path):
 		return null
-	var f := FileAccess.open(SAVE_PATH, FileAccess.READ)
+	var f := FileAccess.open(save_path, FileAccess.READ)
 	if f == null:
 		return null
 	return Game.from_text(f.get_as_text())
@@ -182,11 +243,14 @@ func _load():
 func _save() -> void:
 	if not saving:
 		return
-	var f := FileAccess.open(SAVE_PATH, FileAccess.WRITE)
+	var f := FileAccess.open(save_path, FileAccess.WRITE)
 	if f:
 		f.store_string(s.to_text())
 
 func new_game() -> void:
+	if net.active:
+		err("Lämna nätspelet först (Tillsammans, P).")
+		return
 	s = Game.new_game()
 	world_view.setup(s.world, s, true)
 	bench_view.setup(s.bench.grid, s, false)
@@ -198,6 +262,240 @@ func new_game() -> void:
 	wb_key = ""
 	_save()
 	hud.refresh_all()
+
+# ---------- nätspel ----------
+
+## Byter till en annan värld: den som värden skickade, eller min egen igen när jag lämnar.
+## `keep` behåller vyn och verktyget (när världen bara hämtas om).
+func adopt(g, keep := false) -> void:
+	s = g
+	world_view.setup(s.world, s, true)
+	bench_view.setup(s.bench.grid, s, false)
+	_clear_insyn()
+	if not keep:
+		view = "floor"
+		tool = {"kind": "select"}
+		focus = _player_pos()
+	preview = null
+	hud.hide_preview()
+	drag = null
+	undo.clear()
+	undo_pending.clear()
+	selected_id = -1
+	bench_key = ""
+	wb_key = ""
+	wires_key = ""
+	grass_rev = -1
+	for c in ore_rocks:
+		# stenarna på tömda rutor
+		var rk = ore_rocks[c]
+		rk[0].set_instance_transform(rk[1], rk[2] if s.ore_left(c.x, c.y) > 0 else rk[2].scaled_local(Vector3.ZERO))
+	hud.refresh_all()
+
+## Blir värd för spelet som är igång. Sparningen kopieras först, och värden fortsätter spara som vanligt.
+func host_game(lan := true) -> void:
+	if net.active:
+		return
+	if saving:
+		_save()
+		var bak := BACKUP_PATH if save_path == SAVE_PATH else save_path + ".fore-natspel"
+		DirAccess.copy_absolute(ProjectSettings.globalize_path(save_path), ProjectSettings.globalize_path(bak))
+	var m: String = net.start_host(lan)
+	err(m)
+	if m == "":
+		_save_net_cfg()
+		hud.push_message("Du är värd. Den som ska vara med ansluter till din adress (Tillsammans, P).")
+	hud.refresh_all()
+
+## Går med i någon annans spel. Mitt eget spel sparas först och rörs inte medan jag är gäst.
+func join_game(addr: String) -> void:
+	if net.active:
+		return
+	_save()
+	own_saving = saving
+	saving = false
+	paused = false
+	var m: String = net.start_join(addr)
+	err(m)
+	if m != "":
+		saving = own_saving
+	else:
+		_save_net_cfg()
+	hud.refresh_all()
+
+## Namnet och adressen minns till nästa gång, men inte när spelet startades med argument för kontroll.
+func _save_net_cfg() -> void:
+	if not (args.has("host") or args.has("join") or args.has("name")):
+		net.save_cfg()
+
+## Lämnar nätspelet. En gäst får tillbaka sitt eget spel; en värd spelar vidare ensam.
+func leave_net() -> void:
+	if not net.active:
+		return
+	var was_guest: bool = not net.is_host
+	net.stop()
+	car_pending = false
+	if was_guest and own_saving:
+		var g = _load()
+		if g != null:
+			adopt(g)
+			saving = true # först nu, när det är mitt eget spel igen
+		else:
+			hud.push_error("Ditt eget spel gick inte att läsa in. Ingenting sparas förrän du startar om spelet.")
+	own_saving = false
+	hud.refresh_all()
+
+## Nätspelet tog slut utan att jag bad om det (värden försvann, fel version, fel adress).
+func net_ended(why: String) -> void:
+	leave_net()
+	hud.push_error(why)
+	hud.show_net(true)
+
+## En handling som ändrar världen. Ensam körs den direkt; i nätspel blir den ett kommando som körs
+## på nästa steg hos alla. Svaret tas om hand i _done.
+func act(op: String, a := []) -> void:
+	var c := {"op": op, "a": a}
+	if net.active:
+		err(net.send(c))
+	else:
+		c.pos = s.player
+		c.car = s.in_car
+		_done(c, s.exec_cmd(c))
+
+## Bygga, riva och vrida (från musen).
+func do_build(v: String, t: Dictionary, x: int, y: int, r: int) -> void:
+	act("build", [v, t.duplicate(), x, y, r])
+
+func do_remove(v: String, x: int, y: int) -> void:
+	var e = s.grid_of(v).at(x, y)
+	var back = _restore_cmd(v, e)
+	if back != null and not undo_pending.values().any(func(u): return u.id == e.id and u.view == v):
+		undo_pending["%s|%d|%d" % [v, x, y]] = {"id": e.id, "view": v, "cmd": back}
+	act("remove_at", [v, x, y])
+
+## Kommandot som bygger tillbaka `e` som den stod. null om den inte går att bygga igen.
+func _restore_cmd(v: String, e):
+	if e == null:
+		return null
+	if e.kind == "source" or (e.kind == "sink" and e.role != "depot"):
+		if v != "bench" or s.phase != "floor":
+			return null
+		for p in s.bench.ports:
+			if Grid.port_id(p) == e.get("port_id", ""):
+				return {"op": "place_port", "a": [int(e.x), int(e.y), p.dir, p.item]}
+		return null
+	var t = null
+	match e.kind:
+		"belt", "bridge", "splitter", "drill": t = {"kind": e.kind}
+		"sorter": t = {"kind": "sorter", "filter": e.filter}
+		"power": t = {"kind": "power", "ptype": e.ptype}
+		"machine": t = {"kind": "machine", "mtype": e.mtype, "recipe": e.recipe}
+		"instance": t = {"kind": "copy", "module_id": e.module_id}
+		"sink": t = {"kind": "lager"}
+	if t == null:
+		return null
+	return {"op": "build", "a": [v, t, int(e.x), int(e.y), int(e.rot)]}
+
+## Ctrl+Z: ställ tillbaka det som revs i den senaste gesten. Rivningen gav materialet tillbaka och
+## bygget betalar det igen, så det går jämnt ut.
+func undo_remove() -> void:
+	if undo.is_empty():
+		err("Det finns inget rivet att ställa tillbaka.")
+		return
+	var g: int = undo[-1].g
+	var n := 0
+	while not undo.is_empty() and undo[-1].g == g:
+		var c: Dictionary = undo.pop_back().cmd
+		act(c.op, c.a)
+		n += 1
+	hud.push_message("Ställde tillbaka det du rev (%d)." % n)
+	play("click", -10.0)
+
+func do_rot(v: String, x: int, y: int, r: int) -> void:
+	act("set_rot", [v, x, y, r])
+
+func _run_cmds(cmds: Array) -> void:
+	for c in cmds:
+		_done(c, s.exec_cmd(c))
+
+## Efter ett kört kommando: felmeddelanden och följder för den som gjorde det, och uppdaterad HUD för alla.
+func _done(c: Dictionary, r) -> void:
+	net.cmds_run += 1
+	if r == null or (typeof(r) == TYPE_STRING and r == "") or (typeof(r) == TYPE_BOOL and r) or (typeof(r) == TYPE_DICTIONARY and not r.has("error")):
+		net.cmds_ok += 1
+	var own: bool = c.get("from", s.me) == s.me
+	var msg = r if typeof(r) == TYPE_STRING else null
+	if own and c.op == "remove_at":
+		var uk := "%s|%d|%d" % c.a
+		if undo_pending.has(uk):
+			if r == null:
+				undo.append({"g": undo_gesture, "cmd": undo_pending[uk].cmd})
+				if undo.size() > 500:
+					undo.pop_front()
+				if not undo_hint:
+					undo_hint = true
+					hud.push_message("Rivet. Ctrl+Z ställer tillbaka det du rev senast.")
+			undo_pending.erase(uk)
+	match c.op:
+		"build", "remove_at", "set_rot", "mine", "load_hatch", "queue_craft", "set_sorter_filter":
+			if own:
+				err(msg)
+				if msg != null and c.op == "build" and drag != null and drag.kind == "build":
+					drag = null
+		"load_coal":
+			if own:
+				err(msg)
+				if msg == null:
+					play("click", -10.0)
+		"seal":
+			if own:
+				_sealed(r)
+			else:
+				hud.refresh_all()
+		"reseal":
+			if own:
+				err(msg)
+				if msg == null and c.a[0] == "update":
+					hud.push_message("Vågen sprider den nya versionen till alla kopior. Varje kopia betalar mellanskillnaden ur ryggsäcken.")
+			if msg == null and c.a[0] == "update":
+				_clear_insyn()
+			hud.refresh_all()
+		"buy_car":
+			if own:
+				car_pending = false
+				err(msg)
+				if msg == null:
+					var spot = s.car_spot()
+					s.place_car(spot if spot != null else s.player)
+					play("enter", -8.0)
+			hud.refresh_all()
+		"open_module":
+			if own and view != "bench":
+				toggle_bench(true)
+			hud.refresh_all()
+		_:
+			if own:
+				err(msg)
+			hud.refresh_all()
+
+func toggle_pause() -> void:
+	if net.active and not net.is_host:
+		err("Bara värden kan pausa och ändra farten.")
+		return
+	paused = not paused
+	hud.refresh_top()
+
+func set_speed(sp: int) -> void:
+	if net.active and not net.is_host:
+		err("Bara värden kan pausa och ändra farten.")
+		return
+	speed = sp
+	paused = false
+	hud.refresh_top()
+
+## Sant när man skriver i ett textfält: då ska tangenterna inte flytta gubben.
+func _typing() -> bool:
+	return get_viewport().gui_get_focus_owner() is LineEdit
 
 # ---------- miljö ----------
 
@@ -797,7 +1095,7 @@ func _animate_landmarks(dt: float) -> void:
 	# lastbilen kör iväg med var tjugonde leverans och kommer tillbaka
 	var dock = null
 	for e in s.world.entities:
-		if e.kind == "sink":
+		if e.kind == "sink" and e.role == "store":
 			dock = e
 	var total := 0
 	if dock != null:
@@ -1023,6 +1321,76 @@ static func _ease_in(x: float) -> float:
 func _rx(nm: String, v: float) -> void:
 	if player_parts.get(nm):
 		player_parts[nm].rotation.x = v
+
+## Bilen: står där gubben lämnade den, eller följer gubben när han kör. Hjulen snurrar med farten,
+## framhjulen styr mot körriktningen, karossen gungar och det dammar om bakhjulen på gräs.
+func _update_car(dt: float) -> void:
+	if s.car == null:
+		if car_node:
+			car_node.visible = false
+		return
+	if car_node == null:
+		car_node = Models.inst("car")
+		add_child(car_node)
+		for nm in ["Body", "Driver", "SteerL", "SteerR", "WheelFL", "WheelFR", "WheelRL", "WheelRR"]:
+			car_parts[nm] = car_node.find_child(nm, true, false)
+		car_body_base = car_parts.Body.position
+		car_facing = s.car.dir
+		car_last = Vector3(s.car.x, 0, s.car.y)
+		car_hint = Label3D.new()
+		car_hint.text = "G: kliv i"
+		car_hint.font_size = 40
+		car_hint.pixel_size = 0.006
+		car_hint.outline_size = 10
+		car_hint.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		car_hint.no_depth_test = true
+		car_hint.position = Vector3(0, 2.3, 0)
+		car_node.add_child(car_hint)
+		for sx in [-0.4, 0.4]:
+			var sl := SpotLight3D.new()
+			sl.position = Vector3(sx, 0.66, -1.35)
+			sl.rotation_degrees = Vector3(-8, 0, 0)
+			sl.spot_range = 14.0
+			sl.spot_angle = 32.0
+			sl.light_energy = 2.2
+			sl.light_color = Color("fff0d0")
+			car_node.add_child(sl)
+			car_lights.append(sl)
+	car_node.visible = true
+	var pos := Vector3(s.car.x, 0, s.car.y)
+	car_node.position = pos
+	var steer: float = s.car.get("steer", 0.0) * B.CAR_STEER_MAX
+	var cv: float = s.car.get("v", 0.0) if s.in_car else 0.0
+	var moved := (pos - car_last).length() * (-1.0 if cv < 0.0 else 1.0) # backar den snurrar hjulen bakåt
+	car_last = pos
+	car_facing = s.car.dir
+	car_node.rotation.y = car_facing
+	var frac := clampf(absf(moved) / maxf(dt, 0.001) / B.CAR_SPEED, 0.0, 1.0)
+	for nm in ["WheelFL", "WheelFR", "WheelRL", "WheelRR"]:
+		var w: Node3D = car_parts[nm]
+		if w:
+			w.rotate_object_local(Vector3.UP, -moved / 0.3)
+	for nm in ["SteerL", "SteerR"]:
+		var st: Node3D = car_parts[nm]
+		if st:
+			st.rotation.y = lerp_angle(st.rotation.y, steer, min(1.0, dt * 10.0))
+	var body: Node3D = car_parts.Body
+	if body:
+		body.position = car_body_base + Vector3(0, 0.014 * sin(anim_t * 19.0) * frac + 0.006 * sin(anim_t * 31.0) * frac, 0)
+		body.rotation.z = lerp(body.rotation.z, -steer * 0.09 * frac, min(1.0, dt * 8.0))
+		body.rotation.x = lerp(body.rotation.x, 0.02 * frac, min(1.0, dt * 4.0))
+	if car_parts.Driver:
+		car_parts.Driver.visible = s.in_car
+	for sl in car_lights:
+		sl.visible = s.in_car
+	car_hint.visible = not s.in_car and s.near_car() and view == "floor"
+	player_node.visible = not s.in_car
+	car_dust_t -= dt
+	if frac > 0.3 and car_dust_t <= 0.0 and not B.GARAGE.has_point(Vector2i(floori(s.car.x), floori(s.car.y))):
+		car_dust_t = 0.07
+		for sx in [-0.66, 0.66]:
+			var off := Vector3(sx, 0.08, 0.95).rotated(Vector3.UP, car_facing)
+			_spawn_particles(pos + off, Color(0.6, 0.54, 0.42), 3)
 
 ## Gubbens rörelser: gång med knän och armbågar, viktförskjutning, andning, blickar, hackslag i takt
 ## med brytningen och en byggrörelse. Allt blandas mjukt mellan lägena.
@@ -1348,11 +1716,17 @@ func _handle_events() -> void:
 			"research_done":
 				play("order", -3.0)
 			"build", "copy_placed":
-				audio.play_at("build", _hover_world(), -4.0)
-				player_gesture()
+				if ev.get("own", true):
+					audio.play_at("build", _hover_world(), -4.0)
+					player_gesture()
+				elif ev.get("data", {}).get("view", "floor") == "floor":
+					audio.play_at("build", Vector3(ev.at.x, 0.5, ev.at.y), -6.0) # någon annan bygger
 			"remove", "copy_removed":
-				audio.play_at("remove", _hover_world(), -6.0)
-				player_gesture()
+				if ev.get("own", true):
+					audio.play_at("remove", _hover_world(), -6.0)
+					player_gesture()
+				elif ev.get("data", {}).get("view", "floor") == "floor":
+					audio.play_at("remove", Vector3(ev.at.x, 0.5, ev.at.y), -8.0)
 			"seal":
 				play("seal", -3.0)
 			"order_done", "goal_reached":
@@ -1365,7 +1739,8 @@ func _handle_events() -> void:
 					_spawn_particles(pos, Color("8fd8ff"), 30)
 					audio.play_at("upgrade", pos, -2.0)
 			"load":
-				play("load", -6.0)
+				if ev.get("own", true):
+					play("load", -6.0)
 			"say":
 				hud.push_message(ev.text)
 	s.events.clear()
@@ -1393,6 +1768,91 @@ func _setup_ghost() -> void:
 	Models.tint(ghost_arrow, Color(1, 0.95, 0.4))
 	ghost_arrow.scale = Vector3(2.0, 1, 2.0)
 	add_child(ghost_arrow)
+	ghost_ports = Node3D.new()
+	add_child(ghost_ports)
+
+## In- och utgångar på spökbilden: en ruta på marken där bandet ska ligga, en pil i varornas riktning
+## och en skylt med varan och IN eller UT. Byggs om när verktyget eller rotationen ändras.
+func _rebuild_ghost_ports(sz: Vector2i) -> void:
+	var key := "%s:%s:%d:%s" % [tool.kind, str(tool.get("module_id", tool.get("mtype", ""))), rot, view]
+	if key == ghost_ports_key:
+		return
+	ghost_ports_key = key
+	for c in ghost_ports.get_children():
+		c.queue_free()
+	var marks := []
+	if tool.kind == "copy":
+		var m = s.get_module(tool.module_id)
+		if m == null:
+			return
+		var v = m.versions[-1]
+		for p in Grid.box_ports(v.frame, v.ports, rot):
+			var used := false
+			var item = p.item
+			for f in (v.card.inputs if p.dir == "in" else v.card.outputs):
+				if f.port == p.id:
+					used = true
+					item = f.item
+			if used:
+				marks.append({"cx": p.cx, "cy": p.cy, "outward": p.outward, "dir": p.dir, "item": item})
+	elif tool.kind in ["machine", "drill"]:
+		var c := Grid.machine_output_cell({"x": 0, "y": 0, "w": sz.x, "h": sz.y, "rot": rot})
+		marks.append({"cx": c.x - DX[rot], "cy": c.y - DY[rot], "outward": rot, "dir": "out", "item": ""})
+	var side_n := {}
+	for mk in marks:
+		var is_in: bool = mk.dir == "in"
+		var col: Color = Color("4fc8ff") if is_in else Color("ffb040")
+		var out := Vector3(DX[mk.outward], 0, DY[mk.outward])
+		var cell := Vector3(mk.cx + 0.5, 0, mk.cy + 0.5) + out # rutan utanför, där bandet ska ligga
+		var tile := MeshInstance3D.new()
+		var bm := BoxMesh.new()
+		bm.size = Vector3(0.92, 0.05, 0.92)
+		tile.mesh = bm
+		var tm := StandardMaterial3D.new()
+		tm.albedo_color = Color(col.r, col.g, col.b, 0.6)
+		tm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		tm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		tm.no_depth_test = true # syns också bakom spökbilden
+		tm.render_priority = 4
+		tile.material_override = tm
+		tile.position = cell + Vector3(0, 0.05, 0)
+		ghost_ports.add_child(tile)
+		# platt pil på rutan, i varornas riktning
+		var st := SurfaceTool.new()
+		st.begin(Mesh.PRIMITIVE_TRIANGLES)
+		for v2 in [Vector2(0, -0.42), Vector2(0.34, 0.02), Vector2(-0.34, 0.02), Vector2(-0.13, 0.02), Vector2(0.13, 0.02), Vector2(0.13, 0.4), Vector2(-0.13, 0.02), Vector2(0.13, 0.4), Vector2(-0.13, 0.4)]:
+			st.add_vertex(Vector3(v2.x, 0, v2.y))
+		var ar := MeshInstance3D.new()
+		ar.mesh = st.commit()
+		var am := StandardMaterial3D.new()
+		am.albedo_color = Color.WHITE
+		am.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		am.cull_mode = BaseMaterial3D.CULL_DISABLED
+		am.no_depth_test = true
+		am.render_priority = 5
+		ar.material_override = am
+		ar.position = cell + Vector3(0, 0.1, 0)
+		ar.rotation.y = GridView.rot_y(Grid.opposite(mk.outward) if is_in else mk.outward)
+		ghost_ports.add_child(ar)
+		var l := Label3D.new()
+		var nm: String = B.item_name(mk.item) + " " if mk.item != "" else ""
+		l.text = nm + ("IN" if is_in else "UT")
+		l.font_size = 48
+		l.fixed_size = true # lika stor på skärmen oavsett zoom
+		l.pixel_size = 0.0004
+		l.outline_size = 16
+		l.modulate = col
+		l.outline_modulate = Color(0.05, 0.06, 0.08)
+		l.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		l.no_depth_test = true
+		l.render_priority = 7
+		l.outline_render_priority = 6
+		# skyltar på samma sida staplas på höjden så att de inte täcker varandra
+		var nth: int = side_n.get(mk.outward, 0)
+		side_n[mk.outward] = nth + 1
+		l.offset = Vector2(0, 40 + nth * 62)
+		l.position = cell + out * 0.3 + Vector3(0, 0.5, 0)
+		ghost_ports.add_child(l)
 
 func _hover_world() -> Vector3:
 	if hover == null:
@@ -1405,10 +1865,11 @@ func _view_origin() -> Vector3:
 func _ghost_model(t: Dictionary) -> String:
 	match t.kind:
 		"belt", "bridge", "splitter", "sorter", "drill": return t.kind
+		"power": return "power_" + t.ptype
 		"machine": return t.mtype
 		"copy": return "container"
 		"inport": return "hatch"
-		"outport": return "store"
+		"outport", "lager": return "store"
 	return ""
 
 func _update_ghost() -> void:
@@ -1421,6 +1882,9 @@ func _update_ghost() -> void:
 		if ghost:
 			ghost.visible = false
 		ghost_arrow.visible = false
+		ghost_ports.visible = false
+		if ghost_reach:
+			ghost_reach.visible = false
 		return
 	var key := model + str(tool.get("module_id", ""))
 	if ghost_key != key:
@@ -1442,7 +1906,27 @@ func _update_ghost() -> void:
 		ghost.scale = Vector3.ONE
 	Models.set_override(ghost, ghost_ok if _would_build(hover) else ghost_bad)
 	# riktningspil: åt vilket håll varorna går eller kommer ut
-	ghost_arrow.visible = tool.kind != "bridge" and tool.kind != "copy"
+	ghost_arrow.visible = not (tool.kind in ["bridge", "copy", "machine", "drill", "power"])
+	# el: visa ytan som stolpen eller kraftverket försörjer
+	if ghost_reach == null:
+		ghost_reach = MeshInstance3D.new()
+		var rb := BoxMesh.new()
+		rb.size = Vector3(1, 0.04, 1)
+		ghost_reach.mesh = rb
+		var rm := StandardMaterial3D.new()
+		rm.albedo_color = Color(1.0, 0.86, 0.25, 0.22)
+		rm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		rm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		rm.no_depth_test = true
+		ghost_reach.material_override = rm
+		add_child(ghost_reach)
+	ghost_reach.visible = tool.kind == "power" and drag == null
+	if ghost_reach.visible:
+		ghost_reach.position = o + Vector3(hover.x + sz.x / 2.0, 0.06, hover.y + sz.y / 2.0)
+		ghost_reach.scale = Vector3(sz.x + 2 * B.POWER_REACH, 1, sz.y + 2 * B.POWER_REACH)
+	_rebuild_ghost_ports(sz)
+	ghost_ports.visible = drag == null
+	ghost_ports.position = o + Vector3(hover.x, 0, hover.y)
 	var r := rot
 	var ap := o + Vector3(hover.x + sz.x / 2.0, 0.0, hover.y + sz.y / 2.0)
 	var fwd := Vector3(DX[r], 0, DY[r])
@@ -1478,6 +1962,64 @@ func _would_build(c: Vector2i) -> bool:
 			return false
 	var pays: bool = view == "floor" or s.phase == "bench"
 	return not pays or s.can_pay(s.tool_cost(t))
+
+# ---------- elledningar ----------
+
+## Var ledningen fäster på en stolpe, ett kraftverk, en borr eller en container.
+func _wire_point(e: Dictionary) -> Vector3:
+	var c := Vector3(e.x + e.w / 2.0, 0, e.y + e.h / 2.0)
+	if e.kind == "power":
+		match e.ptype:
+			"pole": return c + Vector3(0, 2.95, 0)
+			"vind": return c + Vector3(0.45, 0.85, 0.45)
+			"kolkraft": return c + Vector3(0.72, 1.68, -0.75)
+	if e.kind == "drill":
+		return c + Vector3(0, 1.5, 0)
+	return c + Vector3(0, 2.3, 0)
+
+## Ledningarna ritas om när näten har ändrats: svarta mellan stolpar och kraftverk, kopparfärgade ner till
+## borrar och containrar. Varje ledning hänger lite.
+func _update_wires() -> void:
+	var key := "%d:%d" % [s.get_instance_id(), s.power_rev]
+	if key == wires_key:
+		return
+	wires_key = key
+	if wires == null:
+		wires = MeshInstance3D.new()
+		var wm := StandardMaterial3D.new()
+		wm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		wm.vertex_color_use_as_albedo = true
+		wm.cull_mode = BaseMaterial3D.CULL_DISABLED
+		wires.material_override = wm
+		wires.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		add_child(wires)
+	if s.power_links.is_empty():
+		wires.mesh = null
+		return
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for l in s.power_links:
+		var a := _wire_point(l[0])
+		var b := _wire_point(l[1])
+		var col := Color("d08a4a") if l[2] else Color("16171b")
+		var w := 0.03 if l[2] else 0.04
+		var along := (b - a)
+		var side := Vector3(along.z, 0, -along.x).normalized() * w
+		if side == Vector3.ZERO:
+			side = Vector3(w, 0, 0)
+		var up := Vector3(0, w, 0)
+		var sag := minf(0.7, along.length() * 0.07)
+		var prev := a
+		var n := 8
+		for i in range(1, n + 1):
+			var f := float(i) / n
+			var q := a.lerp(b, f) - Vector3(0, sag * 4.0 * f * (1.0 - f), 0)
+			for off in [up, side]:
+				st.set_color(col)
+				for v in [prev - off, prev + off, q + off, prev - off, q + off, q - off]:
+					st.add_vertex(v)
+			prev = q
+	wires.mesh = st.commit()
 
 # ---------- insyn ----------
 
@@ -1558,7 +2100,8 @@ func _update_camera(dt: float) -> void:
 	else:
 		target = _player_pos()
 	focus = focus.lerp(target, min(1.0, dt * 6.0))
-	var off := Vector3(0, 15.0, 11.5).rotated(Vector3.UP, yaw) * z
+	car_zoom = lerp(car_zoom, 1.3 if (s.in_car and view == "floor") else 1.0, min(1.0, dt * 2.5)) # längre sikt i bilen
+	var off := Vector3(0, 15.0, 11.5).rotated(Vector3.UP, yaw) * z * car_zoom
 	camera.position = focus + off
 	camera.look_at(focus + Vector3(0, 0.6, 0), Vector3.UP)
 	if cam_attr:
@@ -1602,6 +2145,21 @@ func _move_dir() -> Vector2:
 	var v := Vector3(d.x, 0, d.y).rotated(Vector3.UP, yaw)
 	return Vector2(v.x, v.z)
 
+## Bilens reglage: x är ratten (1 = vänster), y är gasen (1 = framåt, -1 = back).
+func _car_input() -> Vector2:
+	if args.get("demo", "") == "bil":
+		# demoläget bil: kör rakt fram, svänger vänster, höger och backar till sist
+		var f := frame_n % 420
+		if f > 340:
+			return Vector2(1, -1)
+		return Vector2(1.0 if (f > 90 and f < 150) else (-1.0 if (f > 210 and f < 270) else 0.0), 1)
+	var d := Vector2.ZERO
+	if Input.is_key_pressed(KEY_W) or Input.is_key_pressed(KEY_UP): d.y += 1
+	if Input.is_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN): d.y -= 1
+	if Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT): d.x += 1
+	if Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT): d.x -= 1
+	return d
+
 # ---------- vyer ----------
 
 func _enter_bench(force := false) -> void:
@@ -1611,7 +2169,7 @@ func _enter_bench(force := false) -> void:
 	view = "bench"
 	selected_id = -1
 	s.set_mining(null)
-	if tool.kind in ["drill", "copy"]:
+	if tool.kind in ["drill", "copy", "power"]:
 		tool = {"kind": "select"}
 	play("enter", -8.0)
 	hud.refresh_all()
@@ -1646,6 +2204,24 @@ func set_tool(t: Dictionary) -> void:
 		hud.show_help(false)
 	hud.refresh_tools()
 
+## Knappen under ryggsäcken: bygger bilen första gången, sedan kliver gubben i och ur.
+func car_button() -> void:
+	if s.car == null:
+		# bilen betalas ur ryggsäcken, som är gemensam i nätspel
+		if car_pending:
+			return
+		if s.car_spot() == null:
+			err(Game.NO_CAR_SPOT)
+			return
+		car_pending = net.active
+		act("buy_car")
+		return
+	var r = s.toggle_car()
+	err(r)
+	if r == null:
+		play("enter", -8.0)
+		hud.refresh_all()
+
 func err(m) -> void:
 	if m == null or m == "":
 		return
@@ -1673,6 +2249,9 @@ func _key(ev: InputEventKey) -> void:
 		if i < pal.size():
 			set_tool(pal[i].tool)
 		return
+	if k == KEY_Z and ev.ctrl_pressed:
+		undo_remove()
+		return
 	match k:
 		KEY_R:
 			rot = (rot + (3 if ev.shift_pressed else 1)) % 4
@@ -1688,7 +2267,8 @@ func _key(ev: InputEventKey) -> void:
 		KEY_TAB:
 			toggle_bench(true)
 		KEY_ESCAPE:
-			if hud.bag_visible() or hud.research_visible() or hud.map_visible() or hud.book_visible():
+			if hud.bag_visible() or hud.research_visible() or hud.map_visible() or hud.book_visible() or hud.net_visible():
+				hud.show_net(false)
 				hud.show_book(false)
 				hud.show_bag(false)
 				hud.show_research(false)
@@ -1698,13 +2278,19 @@ func _key(ev: InputEventKey) -> void:
 			elif view == "bench":
 				_leave_bench()
 		KEY_SPACE:
-			paused = not paused
-			hud.refresh_top()
+			toggle_pause()
 		KEY_I:
 			if view == "floor" and hover != null:
 				var e = s.world.at(hover.x, hover.y)
 				if e != null and e.kind == "instance":
 					toggle_insyn(e)
+		KEY_G:
+			if view == "floor":
+				var cr = s.toggle_car()
+				err(cr)
+				if cr == null:
+					play("enter", -8.0)
+					hud.refresh_all()
 		KEY_Q, KEY_B:
 			hud.show_bag(not hud.bag_visible())
 		KEY_F:
@@ -1713,13 +2299,16 @@ func _key(ev: InputEventKey) -> void:
 			hud.show_map(not hud.map_visible())
 		KEY_K:
 			hud.show_book(not hud.book_visible())
+		KEY_P:
+			hud.show_net(not hud.net_visible())
 		KEY_H, KEY_F1:
 			hud.show_help(not hud.help_visible())
 		KEY_DELETE:
 			if selected_id >= 0:
 				var e = s.grid_of(view).find_id(selected_id)
 				if e != null:
-					err(s.remove_at(view, e.x, e.y))
+					undo_gesture += 1
+					do_remove(view, e.x, e.y)
 					selected_id = -1
 
 func _mouse_button(ev: InputEventMouseButton) -> void:
@@ -1746,7 +2335,8 @@ func _mouse_button(ev: InputEventMouseButton) -> void:
 			if ev.pressed:
 				var c = _cell_under_mouse()
 				if c != null:
-					err(s.remove_at(view, c.x, c.y))
+					undo_gesture += 1
+					do_remove(view, c.x, c.y)
 					drag = {"kind": "remove", "last": c}
 			else:
 				drag = null
@@ -1760,7 +2350,7 @@ func left_press(c: Vector2i) -> void:
 		if he != null and he.kind == "source" and he.role == "hatch":
 			if s.store.get(he.item, 0) < 1:
 				err("Ryggsäcken har ingen %s. Bryt malm i världen först." % B.item_name(he.item).to_lower())
-			s.load_hatch(c.x, c.y)
+			act("load_hatch", [c.x, c.y])
 			selected_id = he.id
 			hud.refresh_context()
 			return
@@ -1775,28 +2365,30 @@ func left_press(c: Vector2i) -> void:
 					selected_id = e.id
 					if e.kind == "workbench" and s.near_workbench():
 						toggle_bench()
+					elif e.kind == "power" and e.ptype == "kolkraft":
+						act("load_coal", [c.x, c.y]) # ett klick lägger i kol ur ryggsäcken
 				else:
 					selected_id = -1
 			else:
 				if e != null and e.kind == "source" and e.role == "hatch":
 					if s.store.get(e.item, 0) < 1:
 						err("Ryggsäcken har ingen %s. Bryt malm i världen först." % B.item_name(e.item).to_lower())
-					s.load_hatch(c.x, c.y)
+					act("load_hatch", [c.x, c.y])
 				selected_id = e.id if e != null else -1
 		"belt":
 			var g = s.grid_of(view)
 			var ex = g.at(c.x, c.y)
 			if ex != null and ex.kind == "belt":
-				s.set_rot(view, c.x, c.y, rot)
+				do_rot(view, c.x, c.y, rot)
 			elif ex == null or ex.kind != "bridge":
-				err(s.build(view, t, c.x, c.y, rot))
+				do_build(view, t, c.x, c.y, rot)
 			drag = {"kind": "build", "last": c}
 		"inport":
-			err(s.place_port(c.x, c.y, "in", inport_item))
+			act("place_port", [c.x, c.y, "in", inport_item])
 		"outport":
-			err(s.place_port(c.x, c.y, "out", null))
+			act("place_port", [c.x, c.y, "out", null])
 		_:
-			err(s.build(view, t, c.x, c.y, rot))
+			do_build(view, t, c.x, c.y, rot)
 	hud.refresh_context()
 
 ## Dra band ruta för ruta; tvärs över ett band mitt i en linje blir det en bandbro.
@@ -1809,31 +2401,27 @@ func drag_to(cell: Vector2i) -> void:
 		else:
 			nxt.y += signi(cell.y - nxt.y)
 		if drag.kind == "remove":
-			s.remove_at(view, nxt.x, nxt.y)
+			do_remove(view, nxt.x, nxt.y)
 			drag.last = nxt
 			continue
 		var d := nxt - last
 		var dir := 1 if d.x > 0 else (3 if d.x < 0 else (2 if d.y > 0 else 0))
-		s.set_rot(view, last.x, last.y, dir)
+		do_rot(view, last.x, last.y, dir)
 		var g = s.grid_of(view)
 		var ex = g.at(nxt.x, nxt.y)
 		var mid_line: bool = ex != null and ex.kind == "belt" and int(ex.rot) % 2 != dir % 2 \
 			and g.at(ex.x - DX[ex.rot], ex.y - DY[ex.rot]) != null
 		if mid_line and s.tool_unlocked({"kind": "bridge"}):
-			var m = s.build(view, {"kind": "bridge"}, nxt.x, nxt.y, dir)
-			if m != null:
-				err(m)
-				drag = null
+			do_build(view, {"kind": "bridge"}, nxt.x, nxt.y, dir)
+			if drag == null: # bygget nekades
 				return
 		elif ex != null and ex.kind == "belt":
-			s.set_rot(view, nxt.x, nxt.y, dir)
+			do_rot(view, nxt.x, nxt.y, dir)
 		elif ex == null:
 			var inside: bool = view == "floor" or s.in_bounds("bench", nxt.x, nxt.y, 1, 1)
 			if inside:
-				var m = s.build(view, {"kind": "belt"}, nxt.x, nxt.y, dir)
-				if m != null:
-					err(m)
-					drag = null
+				do_build(view, {"kind": "belt"}, nxt.x, nxt.y, dir)
+				if drag == null: # bygget nekades
 					return
 		rot = dir
 		drag.last = nxt
@@ -1842,7 +2430,9 @@ func drag_to(cell: Vector2i) -> void:
 # ---------- försegling (anropas från HUD) ----------
 
 func do_seal() -> void:
-	var r: Dictionary = s.seal(hud.design_name())
+	act("seal", [hud.design_name().left(40)])
+
+func _sealed(r: Dictionary) -> void:
 	if r.has("error"):
 		err(r.error)
 		return
@@ -1864,10 +2454,7 @@ func resolve_preview(choice: String) -> void:
 	if choice == "cancel":
 		s.log_event("reseal", {"module": preview.module_id, "choice": "cancel", "copies": preview.copies})
 	else:
-		s.apply_reseal(preview, choice)
-		if choice == "update":
-			hud.push_message("Vågen sprider den nya versionen till alla kopior. Varje kopia betalar mellanskillnaden ur ryggsäcken.")
-			_clear_insyn()
+		act("reseal", [choice])
 	preview = null
 	hud.hide_preview()
 	hud.refresh_all()
@@ -1878,18 +2465,42 @@ func _process(dt: float) -> void:
 	frame_n += 1
 	if args.has("selftest"):
 		_selftest(frame_n)
-	var dir := _move_dir() if view == "floor" and preview == null else Vector2.ZERO
+	var dir := _move_dir() if view == "floor" and preview == null and not _typing() else Vector2.ZERO
 	if not paused:
 		s.play_ms += dt * 1000.0
-		s.move_player(dir, dt)
-		acc += dt * speed
-		var steps := 0
-		while acc >= 1.0 / B.TPS and steps < 40:
-			s.tick()
-			_tick_insyn()
-			acc -= 1.0 / B.TPS
-			steps += 1
+		if s.in_car:
+			var ci := _car_input() if view == "floor" and preview == null else Vector2.ZERO
+			s.drive_car(ci.y, ci.x, dt)
+		else:
+			s.move_player(dir, dt)
+		if net.active and not net.is_host:
+			# gästen kör stegen när de kommer från värden
+			acc = minf(acc + dt, 1.0 / B.TPS)
+			for st in net.take_steps():
+				_run_cmds(st.cmds)
+				s.tick()
+				_tick_insyn()
+				net.verify(st)
+				_send_outbox()
+				acc = 0.0
+		else:
+			acc += dt * speed
+			var steps := 0
+			while acc >= 1.0 / B.TPS and steps < 40:
+				var cmds: Array = net.take_cmds() if net.is_host else []
+				_run_cmds(cmds)
+				s.tick()
+				_tick_insyn()
+				if net.is_host:
+					net.sent_step(cmds)
+					_send_outbox()
+				acc -= 1.0 / B.TPS
+				steps += 1
 	hover = _cell_under_mouse() if preview == null else null
+	if args.has("hover"):
+		# för skärmbilder: håll muspekaren på en ruta, t.ex. --hover=24,18
+		var hxy: PackedStringArray = str(args.hover).split(",")
+		hover = Vector2i(int(hxy[0]), int(hxy[1]))
 	if drag != null and hover != null:
 		drag_to(hover)
 	if mouse_down and tool.kind == "select" and view == "floor" and hover != null and s.world.at(hover.x, hover.y) == null and s.ore_at(hover.x, hover.y) != null:
@@ -1913,10 +2524,13 @@ func _process(dt: float) -> void:
 	_animate_landmarks(dt)
 	audio.update(dt)
 	anim_frac = frac
-	_update_player(dt, dir)
+	_update_player(dt, Vector2.ZERO if s.in_car else dir)
+	_update_car(dt)
+	_update_wires()
 	_update_ghost()
 	_update_camera(dt)
 	hud.update(dt)
+	net.update(dt)
 	save_timer += dt
 	if save_timer > 10.0:
 		save_timer = 0.0
@@ -1926,7 +2540,18 @@ func _process(dt: float) -> void:
 		var img := get_viewport().get_texture().get_image()
 		img.save_png(args.shot)
 		print("skärmbild: ", args.shot)
+		if net.active:
+			print(net.stats())
 		get_tree().quit()
+
+## Det reglerna själva vill skicka i nätspel (färdiga hackslag).
+func _send_outbox() -> void:
+	if s.outbox.is_empty():
+		return
+	var out: Array = s.outbox
+	s.outbox = []
+	for c in out:
+		act(c.op, c.a)
 
 # ---------- självtest (--selftest): spelar början och kör spelets egna funktioner utan mus ----------
 
@@ -2019,6 +2644,22 @@ func _selftest(f: int) -> void:
 			_st("uppdatera alla startar vågen", s.get_module("m1").versions.size() == 2)
 			_leave_bench()
 			s.player = Vector2(36.5, 18.5)
+			set_tool({"kind": "belt"})
+		350:
+			set_tool({"kind": "lager"})
+			left_press(Vector2i(36, 22))
+			var lg = s.world.at(36, 22)
+			_st("lagret går att ställa ut", lg != null and lg.kind == "sink" and lg.role == "depot")
+			undo_gesture += 1
+			do_remove("floor", 36, 22)
+			var gone: bool = s.world.at(36, 22) == null
+			undo_remove()
+			_st("Ctrl+Z ställer tillbaka det rivna", gone and s.world.at(36, 22) != null)
+			undo_gesture += 1
+			do_remove("floor", 38, 12)
+			var gone2: bool = s.world.at(38, 12) == null
+			undo_remove()
+			_st("Ctrl+Z ställer tillbaka en riven container", gone2 and s.world.at(38, 12) != null and s.world.at(38, 12).kind == "instance")
 			set_tool({"kind": "belt"})
 		400:
 			for l in selftest_log:

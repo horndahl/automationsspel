@@ -111,6 +111,28 @@ static func make_sink(x: int, y: int, rot: int, role: String, pid := "") -> Dict
 static func make_drill(x: int, y: int, rot: int, item) -> Dictionary:
 	return {"kind": "drill", "x": x, "y": y, "w": 2, "h": 2, "rot": rot, "item": item, "prog": 0, "out": 0, "util": 0.0}
 
+## Elstolpe eller kraftverk. `ptype` är en nyckel i B.POWER.
+static func make_power(ptype: String, x: int, y: int) -> Dictionary:
+	var d: Dictionary = B.POWER[ptype]
+	return {"kind": "power", "ptype": ptype, "x": x, "y": y, "w": d.w, "h": d.h, "rot": 0, "fuel": 0, "burn": 0.0, "lit": false}
+
+## Antal tomma rutor mellan två fotytor (0 om de ligger kant i kant eller överlappar).
+static func gap(a: Dictionary, b: Dictionary) -> int:
+	return maxi(maxi(maxi(a.x - (b.x + b.w), b.x - (a.x + a.w)), maxi(a.y - (b.y + b.h), b.y - (a.y + a.h))), 0)
+
+## Arbetssteg den här ticken: 1 med full el, 0 utan. `pw` 0.5 ger ett steg varannan tick.
+## Spelet sätter `pw` på borrar och containrar i världen. Saknas det (bänken, tester utan spel) går allt som vanligt.
+static func power_steps(e: Dictionary) -> int:
+	var p: float = e.get("pw", 1.0)
+	if p >= 1.0:
+		return 1
+	if p <= 0.0:
+		return 0
+	var a: float = e.get("pacc", 0.0) + p
+	var n := int(a)
+	e.pacc = a - n
+	return n
+
 static func make_workbench(x: int, y: int, w: int, h: int) -> Dictionary:
 	return {"kind": "workbench", "x": x, "y": y, "w": w, "h": h, "rot": 0}
 
@@ -272,6 +294,11 @@ func offer(ctx, x: int, y: int, item: String, dir: int) -> bool:
 			return true
 		"workbench":
 			return ctx != null and ctx.workbench_accept(e, x, y, item, dir)
+		"power":
+			if e.ptype != "kolkraft" or item != "kol" or e.fuel >= B.COAL_CAP:
+				return false
+			e.fuel += 1
+			return true
 		"instance":
 			if ctx == null:
 				return false
@@ -349,7 +376,7 @@ func tick(ctx) -> void:
 			"drill":
 				if e.item == null:
 					continue
-				var working: bool = e.out < 2 and not e.get("empty", false)
+				var working: bool = e.out < 2 and not e.get("empty", false) and power_steps(e) > 0
 				if working:
 					e.prog += 1
 					if e.prog >= drill_ticks:
@@ -410,23 +437,30 @@ func _tick_instance(ctx, inst: Dictionary) -> void:
 	var card: Dictionary = v.card
 	var f: Dictionary = inst.flow
 	var ok := true
-	for inp in card.inputs:
-		var need: float = inp.rate / B.TICKS_PER_MIN
-		if f.inbuf.get(inp.port, 0.0) < need - 1e-9:
-			ok = false; f.status = "starve"; f.reason = inp.item
-			break
-	if ok:
-		for o in card.outputs:
-			if f.outacc.get(o.port + "|" + o.item, 0.0) >= out_cap(o.rate):
-				ok = false; f.status = "block"; f.reason = o.item
-				break
+	if inst.get("pw", 1.0) <= 0.0:
+		ok = false; f.status = "noel"; f.reason = ""
+	elif power_steps(inst) < 1:
+		# elen räcker inte till full fart: containern hoppar över den här ticken men räknas som i arbete
+		f.util += (1.0 - f.util) * UTIL_A
+		ok = false
 	if ok:
 		for inp in card.inputs:
-			f.inbuf[inp.port] = f.inbuf.get(inp.port, 0.0) - inp.rate / B.TICKS_PER_MIN
-		for o in card.outputs:
-			var k: String = o.port + "|" + o.item
-			f.outacc[k] = f.outacc.get(k, 0.0) + o.rate / B.TICKS_PER_MIN
-		f.status = "work"; f.reason = ""
+			var need: float = inp.rate / B.TICKS_PER_MIN
+			if f.inbuf.get(inp.port, 0.0) < need - 1e-9:
+				ok = false; f.status = "starve"; f.reason = inp.item
+				break
+		if ok:
+			for o in card.outputs:
+				if f.outacc.get(o.port + "|" + o.item, 0.0) >= out_cap(o.rate):
+					ok = false; f.status = "block"; f.reason = o.item
+					break
+		if ok:
+			for inp in card.inputs:
+				f.inbuf[inp.port] = f.inbuf.get(inp.port, 0.0) - inp.rate / B.TICKS_PER_MIN
+			for o in card.outputs:
+				var k: String = o.port + "|" + o.item
+				f.outacc[k] = f.outacc.get(k, 0.0) + o.rate / B.TICKS_PER_MIN
+			f.status = "work"; f.reason = ""
 	f.util += ((1.0 if ok else 0.0) - f.util) * UTIL_A
 	var ports := instance_ports(inst, ctx)
 	var used := {}
@@ -452,6 +486,8 @@ static func entity_cost(e: Dictionary) -> Dictionary:
 	match e.kind:
 		"machine": return B.MACHINES[e.mtype].cost
 		"belt", "splitter", "sorter", "drill", "bridge": return B.LOGISTICS_COST[e.kind]
+		"power": return B.POWER[e.ptype].cost
+		"sink": return B.LOGISTICS_COST.lager if e.role == "depot" else {}
 	return {}
 
 static func add_cost(a: Dictionary, b: Dictionary, k := 1) -> Dictionary:

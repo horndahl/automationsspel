@@ -6,7 +6,7 @@ const Grid = preload("res://scripts/sim/grid.gd")
 const Game = preload("res://scripts/sim/game.gd")
 
 const SAVE_VERSION := 3
-const SOLID := {"drill": true, "instance": true, "workbench": true, "sink": true}
+const SOLID := {"drill": true, "instance": true, "workbench": true, "sink": true, "power": true}
 const ACTIONS := {"build": 1, "remove": 1, "load": 1, "seal": 1, "reseal": 1, "copy_placed": 1, "copy_removed": 1,
 	"port": 1, "frame": 1, "recipe": 1, "open_module": 1, "new_design": 1, "insyn": 1}
 
@@ -27,6 +27,8 @@ var library := [] # {id, name, versions: [{frame, entities, ports, card}]}
 var next_module_id := 1
 var player := B.PLAYER_START
 var mining = null # {cell, prog, count}
+var car = null # {x, y, dir}: bilen. dir är körriktningen i radianer, 0 = norrut
+var in_car := false
 var mined_total := 0
 var side_idx := 0 # Bergslagets beställningar
 var side_count := 0
@@ -41,6 +43,14 @@ var research_active := ""
 var research_paid := {}
 var free_copies := 0
 var records := {"best_rate": 0.0, "min_area": null, "min_cost": null}
+var net_mode := false # nätspel: allt som ändrar den delade världen går som kommandon (exec_cmd)
+var me := 0 # mitt nummer i nätspelet. 0 när jag spelar ensam.
+var outbox := [] # nätspel: kommandon som reglerna själva vill skicka (brytningen)
+var crew := {} # namn -> {"pos", "car", "in_car"}: var de andra spelarna stod sist. Värden sparar det.
+var power_nets := [] # elnäten: {nodes, gens, cons, demand, supply, sat}. Räknas fram, sparas inte.
+var _power_key := ""
+var power_links := [] # [från, till, är_anslutning]: ledningar mellan noder och ner till förbrukare
+var power_rev := 0
 var log := []
 var last_action_ms := 0.0
 var messages := []
@@ -102,6 +112,9 @@ func has_unlock(u: String) -> bool:
 	return u in unlocks
 
 func on_deliver(sink: Dictionary, item: String) -> void:
+	if sink.role == "depot": # lagret sparar i ryggsäcken men räknas inte som levererat
+		store[item] = store.get(item, 0) + 1
+		return
 	if sink.role != "store":
 		return
 	store[item] = store.get(item, 0) + 1
@@ -329,24 +342,124 @@ func workbench_ports() -> Array:
 
 # ---------- gubben ----------
 
-func _blocked(p: Vector2) -> bool:
-	var r := B.PLAYER_R
+func _blocked(p: Vector2, r := B.PLAYER_R) -> bool:
 	if p.x - r < B.WORLD_X0 or p.y - r < B.WORLD_Y0 or p.x + r > B.WORLD_X1 or p.y + r > B.WORLD_Y1:
 		return true
-	for o in [Vector2(-r, -r), Vector2(r, -r), Vector2(-r, r), Vector2(r, r)]:
+	for o in [Vector2(-r, -r), Vector2(r, -r), Vector2(-r, r), Vector2(r, r), Vector2.ZERO]:
 		var e = world.at(floori(p.x + o.x), floori(p.y + o.y))
 		if e != null and SOLID.has(e.kind):
 			return true
 	return false
 
 func move_player(dir: Vector2, dt: float) -> void:
-	if dir == Vector2.ZERO:
+	if dir == Vector2.ZERO or in_car:
 		return
-	var step := dir.normalized() * float(fx("speed", B.PLAYER_SPEED)) * dt
-	if not _blocked(Vector2(player.x + step.x, player.y)):
+	var sp := float(fx("speed", B.PLAYER_SPEED))
+	var r: float = B.PLAYER_R
+	var step := dir.normalized() * sp * dt
+	if not _blocked(Vector2(player.x + step.x, player.y), r):
 		player.x += step.x
-	if not _blocked(Vector2(player.x, player.y + step.y)):
+	if not _blocked(Vector2(player.x, player.y + step.y), r):
 		player.y += step.y
+
+# ---------- bilen ----------
+
+static func cost_text(c: Dictionary) -> String:
+	var parts := []
+	for it in c:
+		parts.append("%d %s" % [c[it], B.item_name(it).to_lower()])
+	return ", ".join(parts)
+
+## Bygger bilen av varor ur ryggsäcken och ställer den bredvid gubben. null om det gick.
+func build_car():
+	if car != null:
+		return "Du har redan en bil."
+	var spot = car_spot()
+	if spot == null:
+		return NO_CAR_SPOT
+	var r = buy_car()
+	if r == null:
+		place_car(spot)
+	return r
+
+const NO_CAR_SPOT := "Det finns ingen plats för bilen här. Gå ut på öppen mark."
+
+## En ledig plats för bilen bredvid gubben, eller null.
+func car_spot():
+	for o in [Vector2(1.8, 0), Vector2(-1.8, 0), Vector2(0, 1.8), Vector2(0, -1.8), Vector2(2.6, 0), Vector2(0, 2.6), Vector2(-2.6, 0), Vector2(0, -2.6)]:
+		if not _blocked(player + o, B.CAR_R):
+			return player + o
+	return null
+
+## Betalar bilen ur ryggsäcken. I nätspel är ryggsäcken gemensam, så det här är ett kommando;
+## bilen själv ställs ut hos den som köpte den (place_car).
+func buy_car():
+	if not can_pay(B.CAR_COST):
+		return "Bilen kostar %s. Det finns inte i ryggsäcken." % cost_text(B.CAR_COST)
+	pay(B.CAR_COST)
+	log_event("car_built")
+	return null
+
+func place_car(p: Vector2) -> void:
+	car = {"x": p.x, "y": p.y, "dir": 0.0}
+	events.append({"kind": "car_built"})
+
+## Kör bilen. `throttle` är 1 (gas), -1 (back) eller 0. `steer` är 1 (vänster), -1 (höger) eller 0.
+## Bilen svänger bara när den rullar, och åt andra hållet när den backar.
+func drive_car(throttle: float, steer: float, dt: float) -> void:
+	if not in_car or car == null:
+		return
+	var v: float = car.get("v", 0.0)
+	var st: float = move_toward(car.get("steer", 0.0), clampf(steer, -1.0, 1.0), dt * B.CAR_STEER_RATE)
+	var target: float = throttle * (B.CAR_SPEED if throttle > 0.0 else B.CAR_REVERSE)
+	var braking: bool = throttle == 0.0 or (v != 0.0 and signf(v) != signf(target))
+	v = move_toward(v, target, dt * (B.CAR_BRAKE if braking else B.CAR_ACCEL))
+	var omega := clampf(v / B.CAR_WHEELBASE * tan(st * B.CAR_STEER_MAX), -B.CAR_TURN_MAX, B.CAR_TURN_MAX)
+	car.dir = wrapf(car.dir + omega * dt, -PI, PI)
+	var step := Vector2(-sin(car.dir), -cos(car.dir)) * v * dt
+	var hit := 0
+	if not _blocked(Vector2(player.x + step.x, player.y), B.CAR_R):
+		player.x += step.x
+	elif absf(step.x) > 1e-6:
+		hit += 1
+	if not _blocked(Vector2(player.x, player.y + step.y), B.CAR_R):
+		player.y += step.y
+	elif absf(step.y) > 1e-6:
+		hit += 1
+	if hit > 0:
+		# skrapar mot något: farten går ner. Står den rakt emot stannar den.
+		v = 0.0 if (hit == 2 or absf(step.x) < 1e-6 or absf(step.y) < 1e-6) else move_toward(v, 0.0, dt * B.CAR_BRAKE * 1.5)
+	car.x = player.x
+	car.y = player.y
+	car.v = v
+	car.steer = st
+
+func near_car() -> bool:
+	return car != null and Vector2(car.x, car.y).distance_to(player) <= 2.6
+
+## Kliver i eller ur bilen. null om det gick.
+func toggle_car():
+	if car == null:
+		return "Du har ingen bil. Bygg en i ryggsäcken (Q)."
+	if not in_car:
+		if not near_car():
+			return "Gå fram till bilen först."
+		in_car = true
+		mining = null
+		player = Vector2(car.x, car.y)
+		events.append({"kind": "car_enter"})
+		return null
+	var left := Vector2(-cos(car.dir), sin(car.dir))
+	var fwd := Vector2(-sin(car.dir), -cos(car.dir))
+	for o in [left * 1.3, -left * 1.3, -fwd * 2.0, fwd * 2.0]:
+		if not _blocked(player + o):
+			in_car = false
+			car.v = 0.0
+			car.steer = 0.0
+			player = player + o
+			events.append({"kind": "car_exit"})
+			return null
+	return "Det finns ingen plats att kliva ur här."
 
 func in_reach(x: int, y: int, w := 1, h := 1) -> bool:
 	return Vector2(x + w / 2.0, y + h / 2.0).distance_to(player) <= reach()
@@ -365,6 +478,9 @@ func set_mining(cell) -> String:
 	if cell == null:
 		mining = null
 		return ""
+	if in_car:
+		mining = null
+		return "Kliv ur bilen för att bryta (G)."
 	if ore_at(cell.x, cell.y) == null or world.at(cell.x, cell.y) != null:
 		mining = null
 		return ""
@@ -387,28 +503,52 @@ func _tick_mining() -> void:
 	if mining.prog >= mine_ticks():
 		mining.prog = 0
 		mining.count += 1
-		mined_total += 1
-		_take_ore(c)
-		store[it] = store.get(it, 0) + 1
-		last_action_ms = play_ms
-		events.append({"kind": "mined", "cell": c, "item": it})
-		if mined_total % 10 == 1:
-			log_event("mine", {"item": it, "total": mined_total})
+		if net_mode:
+			outbox.append({"op": "mine", "a": [c]}) # hackslaget räknas hos alla på samma steg
+		else:
+			mine(c)
 
-## Handförädling: gör plåt eller tråd av malm i ryggsäcken, långsamt (samma tid som maskinen).
-## Räknas inte till beställningarna – den finns så att man aldrig fastnar utan byggmaterial.
+## Ett färdigt hackslag: en malm ur rutan till ryggsäcken.
+func mine(c: Vector2i):
+	var it = ore_at(c.x, c.y)
+	if it == null or world.at(c.x, c.y) != null or not in_reach(c.x, c.y):
+		return null
+	mined_total += 1
+	_take_ore(c)
+	store[it] = store.get(it, 0) + 1
+	last_action_ms = play_ms
+	events.append({"kind": "mined", "cell": c, "item": it})
+	if mined_total % 10 == 1:
+		log_event("mine", {"item": it, "total": mined_total})
+	return null
+
+## Handförädling: gör en vara av det som finns i ryggsäcken, långsamt (samma tid som en maskin).
+## Räknas inte till beställningarna – den finns så att man aldrig fastnar utan material.
 func queue_craft(recipe: String, n := 5) -> String:
 	if not HAND_RECIPES.has(recipe):
 		return ""
+	if not hand_unlocked(recipe):
+		return "Inte upplåst ännu."
 	var r: Dictionary = B.RECIPES[recipe]
-	var raw: String = r.inputs.keys()[0]
-	var have := int(store.get(raw, 0)) / int(r.inputs[raw]) - int(craft.get(recipe, 0))
+	var have := 999999
+	var short := ""
+	for it in r.inputs:
+		var k := int(store.get(it, 0)) / int(r.inputs[it])
+		if k < have:
+			have = k
+			short = it
+	have -= int(craft.get(recipe, 0))
 	if have < 1:
-		return "Ryggsäcken har för lite %s. Bryt malm först." % B.item_name(raw).to_lower()
+		return "Ryggsäcken har för lite %s.%s" % [B.item_name(short).to_lower(), " Bryt malm först." if short in B.RAW else ""]
 	craft[recipe] = int(craft.get(recipe, 0)) + mini(n, have)
 	return ""
 
-const HAND_RECIPES := ["plat", "trad"]
+const HAND_RECIPES := B.HAND_RECIPES
+
+## Sant om varan går att förädla för hand nu: samma upplåsning som maskinen eller receptet kräver.
+func hand_unlocked(recipe: String) -> bool:
+	var need: String = B.HAND_NEEDS.get(recipe, "")
+	return need == "" or has_unlock(need)
 
 func craft_ticks(recipe: String) -> int:
 	return maxi(1, int(B.RECIPES[recipe].seconds * B.TPS) / int(fx("hand", 1)))
@@ -423,15 +563,16 @@ func _tick_craft() -> void:
 		craft_prog = 0
 		return
 	var r: Dictionary = B.RECIPES[rec]
-	var raw: String = r.inputs.keys()[0]
-	if int(store.get(raw, 0)) < int(r.inputs[raw]):
-		craft.erase(rec)
-		craft_prog = 0
-		return
+	for it in r.inputs:
+		if int(store.get(it, 0)) < int(r.inputs[it]):
+			craft.erase(rec)
+			craft_prog = 0
+			return
 	craft_prog += 1
 	if craft_prog >= craft_ticks(rec):
 		craft_prog = 0
-		store[raw] = int(store[raw]) - int(r.inputs[raw])
+		for it in r.inputs:
+			store[it] = int(store[it]) - int(r.inputs[it])
 		store[r.output] = int(store.get(r.output, 0)) + int(r.count)
 		craft[rec] = int(craft[rec]) - 1
 		if craft[rec] <= 0:
@@ -476,6 +617,7 @@ func _complete_order() -> void:
 	var nxt = current_order()
 	if "floor" in o.unlocks:
 		say("Bänken räcker inte längre. Gå in i den (E) och tryck Försegla – det du byggt blir en container du kan ställa ut i världen.")
+		say("Från och med nu behöver borrar och containrar el. Ställ en vindsnurra intill dem, eller dra elstolpar dit.")
 	elif nxt != null:
 		say("Klart: %s. %s" % [o.text, nxt.flavor])
 	if nxt == null:
@@ -662,11 +804,244 @@ func _tick_wave() -> void:
 	world.touch()
 	log_event("upgrade", {"module": inst.module_id, "version": target, "id": inst.id})
 
+# ---------- nätspel: kommandon och kontrollsumma ----------
+
+## Allt en spelare kan göra med den delade världen. Värdet är argumentens typer; TYPE_NIL = text eller null.
+const CMD_ARGS := {
+	"build": [TYPE_STRING, TYPE_DICTIONARY, TYPE_INT, TYPE_INT, TYPE_INT],
+	"remove_at": [TYPE_STRING, TYPE_INT, TYPE_INT],
+	"set_rot": [TYPE_STRING, TYPE_INT, TYPE_INT, TYPE_INT],
+	"mine": [TYPE_VECTOR2I],
+	"queue_craft": [TYPE_STRING, TYPE_INT],
+	"start_research": [TYPE_STRING],
+	"stop_research": [],
+	"load_coal": [TYPE_INT, TYPE_INT],
+	"load_hatch": [TYPE_INT, TYPE_INT],
+	"set_recipe": [TYPE_INT, TYPE_STRING],
+	"set_sorter_filter": [TYPE_STRING, TYPE_INT, TYPE_STRING],
+	"place_port": [TYPE_INT, TYPE_INT, TYPE_STRING, TYPE_NIL],
+	"set_frame": [TYPE_INT, TYPE_INT],
+	"seal": [TYPE_STRING],
+	"reseal": [TYPE_STRING],
+	"retry_upgrade": [TYPE_INT],
+	"new_design": [],
+	"open_module": [TYPE_STRING],
+	"rename_module": [TYPE_STRING, TYPE_STRING],
+	"buy_car": [],
+}
+const VIEWS := ["floor", "bench"]
+
+## Kör ett kommando från en spelare: {"op", "a": [argument], "pos", "car", "from"}.
+## I nätspel kör alla datorer samma kommandon på samma steg. Kommandot bär avsändarens läge och om
+## hen sitter i bilen, så att räckvidden bedöms lika hos alla. Returnerar det metoden returnerar.
+func exec_cmd(c: Dictionary):
+	var keep_player := player
+	var keep_in_car := in_car
+	player = c.get("pos", player)
+	in_car = c.get("car", in_car)
+	var n0 := events.size()
+	var r = callv(c.op, c.a)
+	var at := player
+	player = keep_player
+	in_car = keep_in_car
+	var own: bool = c.get("from", me) == me
+	for i in range(n0, events.size()):
+		events[i]["own"] = own
+		events[i]["at"] = at
+	return r
+
+## Sant om kommandot går att köra utan att reglerna kraschar. Värden kontrollerar allt gästerna skickar.
+static func valid_cmd(c) -> bool:
+	if typeof(c) != TYPE_DICTIONARY or typeof(c.get("op")) != TYPE_STRING or not CMD_ARGS.has(c.op):
+		return false
+	if typeof(c.get("a")) != TYPE_ARRAY or typeof(c.get("pos")) != TYPE_VECTOR2 or typeof(c.get("car")) != TYPE_BOOL:
+		return false
+	var sig: Array = CMD_ARGS[c.op]
+	var a: Array = c.a
+	if a.size() != sig.size():
+		return false
+	for i in sig.size():
+		var ty := typeof(a[i])
+		if sig[i] == TYPE_NIL:
+			if ty != TYPE_NIL and ty != TYPE_STRING:
+				return false
+		elif ty != sig[i]:
+			return false
+		if ty == TYPE_STRING and a[i].length() > 40:
+			return false
+	match c.op:
+		"build": return a[0] in VIEWS and a[4] >= 0 and a[4] <= 3 and _valid_tool(a[1])
+		"remove_at": return a[0] in VIEWS
+		"set_rot": return a[0] in VIEWS and a[3] >= 0 and a[3] <= 3
+		"queue_craft": return a[1] > 0
+		"start_research": return B.research_def(a[0]) != null
+		"set_recipe": return B.RECIPES.has(a[1])
+		"set_sorter_filter": return a[0] in VIEWS and a[2] in B.ITEMS
+		"place_port": return a[2] in ["in", "out"] and (a[3] == null or a[3] in B.ITEMS)
+		"reseal": return a[0] in ["update", "fork"]
+	return true
+
+static func _valid_tool(t: Dictionary) -> bool:
+	match t.get("kind", ""):
+		"belt", "bridge", "splitter", "drill", "lager":
+			return true
+		"sorter":
+			return t.get("filter", "metall") in B.ITEMS
+		"machine":
+			var rc = t.get("recipe")
+			return B.MACHINES.has(t.get("mtype", "")) and (rc == null or B.RECIPES.has(rc))
+		"power":
+			return B.POWER.has(t.get("ptype", ""))
+		"copy":
+			return typeof(t.get("module_id")) == TYPE_STRING
+	return false
+
+## Det av spelet som ska vara lika på alla datorer. Gubbarna, bilarna, loggen och meddelandena hör inte dit.
+func net_state() -> Dictionary:
+	return {"tick": tick_n, "phase": phase, "store": store, "unlocks": unlocks,
+		"orders": [order_idx, order_count, flow_hold, side_idx, side_count, side_hold],
+		"ore_used": ore_used, "research": [research_done, research_active, research_paid],
+		"library": library.map(func(m): return [m.id, m.name, m.versions.size()]), "next_module": next_module_id,
+		"free_copies": free_copies, "craft": [craft, craft_prog],
+		"bench_meta": [bench.frame, bench.ports, bench.editing, bench.name],
+		"world": world.to_data(), "bench": bench.grid.to_data()}
+
+func checksum() -> int:
+	return hash(var_to_bytes(net_state()))
+
+# ---------- el ----------
+
+## Så mycket el en borr eller container vill ha, i kW.
+func power_demand_of(e: Dictionary) -> float:
+	if e.kind == "drill":
+		return B.POWER_DRILL_KW
+	if e.kind == "instance":
+		var v = get_version(e.module_id, e.version)
+		var n := 0
+		if v != null:
+			for m in v.entities:
+				if m.kind == "machine":
+					n += 1
+		return maxi(n, 1) * B.POWER_MACHINE_KW
+	return 0.0
+
+## El är ett krav när förseglingen är upplåst. Före det (i garaget) går borrarna utan el.
+func power_required() -> bool:
+	return has_unlock("floor")
+
+## Bygger näten på nytt när något i världen har byggts eller rivits.
+func _rebuild_power() -> void:
+	power_nets = []
+	power_links = []
+	power_rev += 1
+	var nodes := []
+	var cons := []
+	var pw0 := 0.0 if power_required() else 1.0
+	for e in world.entities:
+		if e.kind == "power":
+			e.net = -1
+			nodes.append(e)
+		elif e.kind == "drill" or e.kind == "instance":
+			e.pw = pw0
+			e.net = -1
+			cons.append(e)
+	for start in nodes:
+		if start.net >= 0:
+			continue
+		var idx := power_nets.size()
+		var net := {"nodes": [], "gens": [], "cons": [], "demand": 0.0, "supply": 0.0, "sat": 0.0}
+		var queue := [start]
+		start.net = idx
+		while not queue.is_empty():
+			var n: Dictionary = queue.pop_back()
+			net.nodes.append(n)
+			if B.POWER[n.ptype].kw > 0:
+				net.gens.append(n)
+			for o in nodes:
+				if o.net < 0 and Grid.gap(n, o) <= B.POWER_WIRE:
+					o.net = idx
+					queue.append(o)
+					power_links.append([n, o, false])
+		power_nets.append(net)
+	for c in cons:
+		for n in nodes:
+			if Grid.gap(c, n) < B.POWER_REACH:
+				c.net = n.net
+				power_links.append([n, c, true])
+				power_nets[n.net].cons.append(c)
+				power_nets[n.net].demand += power_demand_of(c)
+				break
+
+func _tick_power() -> void:
+	var key := "%d:%d:%s" % [world.get_instance_id(), world.rev, power_required()]
+	if key != _power_key:
+		_power_key = key
+		_rebuild_power()
+	for net in power_nets:
+		var wind := 0.0
+		var coal := []
+		for g in net.gens:
+			if g.ptype == "kolkraft":
+				coal.append(g)
+			else:
+				wind += B.POWER[g.ptype].kw
+		# kolkraftverken tänds bara när vinden inte räcker
+		var need: float = net.demand - wind
+		var coal_kw := 0.0
+		for g in coal:
+			if g.burn <= 0.0 and g.fuel > 0 and need > 0.0:
+				g.fuel -= 1
+				g.burn = float(B.COAL_BURN_TICKS)
+			g.lit = g.burn > 0.0
+			if g.lit:
+				coal_kw += B.POWER.kolkraft.kw
+		var load := clampf(need / coal_kw, B.COAL_IDLE, 1.0) if coal_kw > 0.0 else 0.0
+		for g in coal:
+			if g.lit:
+				g.burn -= load
+		net.supply = wind + coal_kw
+		net.sat = 0.0 if net.demand <= 0.0 else minf(1.0, net.supply / net.demand)
+		if power_required():
+			for c in net.cons:
+				c.pw = net.sat
+
+## Summan över alla nät, för panelen.
+func power_summary() -> Dictionary:
+	var out := {"supply": 0.0, "demand": 0.0, "nodes": 0, "cons": 0, "dark": 0, "dark_kw": 0.0}
+	if power_required():
+		for e in world.entities:
+			if (e.kind == "drill" or e.kind == "instance") and e.get("net", -1) < 0:
+				out.dark += 1
+				out.dark_kw += power_demand_of(e)
+	for net in power_nets:
+		out.supply += net.supply
+		out.demand += net.demand
+		out.nodes += net.nodes.size()
+		out.cons += net.cons.size()
+	return out
+
+## Lägger kol ur ryggsäcken i kraftverket på rutan. null om det gick.
+func load_coal(x: int, y: int, n := 10):
+	var e = world.at(x, y)
+	if e == null or e.kind != "power" or e.ptype != "kolkraft":
+		return "Det är inget kraftverk."
+	if not in_reach(e.x, e.y, e.w, e.h):
+		return "För långt bort – gå närmare."
+	var k := mini(mini(n, int(store.get("kol", 0))), B.COAL_CAP - int(e.fuel))
+	if int(store.get("kol", 0)) < 1:
+		return "Ryggsäcken har inget kol."
+	if k < 1:
+		return "Kraftverket är fullt."
+	store.kol -= k
+	e.fuel += k
+	return null
+
 # ---------- tick ----------
 
 func tick() -> void:
 	tick_n += 1
 	sync_locks()
+	_tick_power() # före världen, så att borrar och containrar vet hur mycket el de har
 	bench.grid.tick(self)
 	world.tick(self) # borrar och band i världen matar bänken redan i bänkfasen
 	if phase == "floor" and tick_n % 10 == 0:
@@ -711,11 +1086,15 @@ func tool_unlocked(t: Dictionary) -> bool:
 	match t.kind:
 		"belt", "splitter", "bridge", "drill", "sorter":
 			return has_unlock(t.kind)
+		"lager":
+			return has_unlock("drill")
 		"machine":
 			if t.mtype == "ugn": return has_unlock("ugn")
 			if t.mtype == "smaltverk": return has_unlock("smaltverk")
 			if t.mtype == "montering": return has_unlock("montering")
 			return true
+		"power":
+			return has_unlock("floor")
 		"inport", "outport", "copy":
 			return phase == "floor"
 	return true
@@ -734,6 +1113,7 @@ func in_bounds(view: String, x: int, y: int, w: int, h: int) -> bool:
 static func tool_size(t: Dictionary, rot: int, s = null) -> Vector2i:
 	match t.kind:
 		"drill": return Vector2i(2, 2)
+		"power": return Vector2i(B.POWER[t.ptype].w, B.POWER[t.ptype].h)
 		"machine":
 			var d: Dictionary = B.MACHINES[t.mtype]
 			return Grid.rotated_size(d.w, d.h, rot)
@@ -747,8 +1127,9 @@ static func tool_size(t: Dictionary, rot: int, s = null) -> Vector2i:
 
 func tool_cost(t: Dictionary) -> Dictionary:
 	match t.kind:
-		"belt", "splitter", "sorter", "drill", "bridge": return B.LOGISTICS_COST[t.kind]
+		"belt", "splitter", "sorter", "drill", "bridge", "lager": return B.LOGISTICS_COST[t.kind]
 		"machine": return B.MACHINES[t.mtype].cost
+		"power": return B.POWER[t.ptype].cost
 		"copy":
 			var m = get_module(t.module_id)
 			if m != null and free_copies <= 0:
@@ -759,6 +1140,8 @@ func tool_cost(t: Dictionary) -> Dictionary:
 func build(view: String, t: Dictionary, x: int, y: int, rot: int, check_reach := true):
 	if not tool_unlocked(t):
 		return "Inte upplåst ännu."
+	if view == "floor" and in_car:
+		return "Kliv ur bilen för att bygga (G)."
 	if t.kind == "copy":
 		return place_copy(t.module_id, x, y, rot, check_reach)
 	var grid := grid_of(view)
@@ -784,6 +1167,14 @@ func build(view: String, t: Dictionary, x: int, y: int, rot: int, check_reach :=
 				if best == null or counts[it] > counts[best]:
 					best = it
 			e = Grid.make_drill(x, y, rot, best)
+		"power":
+			if view != "floor":
+				return "Elstolpar och kraftverk ställs i världen."
+			e = Grid.make_power(t.ptype, x, y)
+		"lager":
+			if view != "floor":
+				return "Lagret ställs i världen."
+			e = Grid.make_sink(x, y, 0, "depot")
 		"machine":
 			if view == "floor":
 				return "Maskiner byggs inne i arbetsbänken (E). I världen finns borrar, band och containrar."
@@ -840,7 +1231,7 @@ func remove_at(view: String, x: int, y: int, check_reach := true):
 		return "För långt bort – gå närmare."
 	if e.kind == "workbench":
 		return "Arbetsbänken står kvar."
-	if e.kind == "source" or e.kind == "sink":
+	if e.kind == "source" or (e.kind == "sink" and e.role != "depot"):
 		if view == "bench" and e.get("port_id", "") != "" and phase == "floor":
 			return remove_port(e.port_id)
 		return "Den går inte att riva."
@@ -1033,6 +1424,17 @@ func apply_reseal(pv: Dictionary, choice: String) -> String:
 	log_event("reseal", {"module": d.id, "choice": choice, "version": n, "copies": pv.copies, "blocked": pv.blocked})
 	return d.id
 
+## Omförsegling som ett enda kommando: mäter bänken som den är just nu och uppdaterar eller förgrenar.
+## null om det gick, annars ett felmeddelande.
+func reseal(choice: String):
+	if bench.editing == null:
+		return "Det finns ingen modul att försegla om."
+	var r := seal()
+	if not r.has("preview"):
+		return r.get("error", "Det gick inte att försegla om.")
+	apply_reseal(r.preview, choice)
+	return null
+
 func retry_upgrade(inst_id: int) -> void:
 	var e = world.find_id(inst_id)
 	if e == null or e.kind != "instance":
@@ -1115,18 +1517,33 @@ func bench_has_content() -> bool:
 # ---------- sparning ----------
 
 const FIELDS := ["tick_n", "play_ms", "phase", "store", "unlocks", "order_idx", "order_count", "flow_hold", "flow_buckets",
-	"flow_cur", "side_idx", "side_count", "side_hold", "ore_used", "research_done", "research_active", "research_paid", "library", "next_module_id", "player", "mined_total", "free_copies", "records", "log", "last_action_ms", "messages"]
+	"flow_cur", "side_idx", "side_count", "side_hold", "ore_used", "research_done", "research_active", "research_paid", "library", "next_module_id", "player", "car", "in_car", "mined_total", "free_copies", "records", "log", "last_action_ms", "messages", "craft", "craft_prog", "crew"]
 
 func to_text() -> String:
+	return var_to_str(to_dict())
+
+## För nätet: binärt, så att decimaltalen kommer fram exakt. Text avrundar dem i sista siffran,
+## och då går två datorer isär.
+func to_bytes() -> PackedByteArray:
+	var d := to_dict()
+	d.log = [] # speltestloggen är värdens egen
+	return var_to_bytes(d)
+
+static func from_bytes(b: PackedByteArray):
+	return from_dict(bytes_to_var(b))
+
+func to_dict() -> Dictionary:
 	var d := {"save_version": SAVE_VERSION}
 	for f in FIELDS:
 		d[f] = get(f)
 	d.bench = {"frame": bench.frame, "grid": bench.grid.to_data(), "ports": bench.ports, "editing": bench.editing, "name": bench.name}
 	d.world = world.to_data()
-	return var_to_str(d)
+	return d
 
 static func from_text(txt: String):
-	var d = str_to_var(txt)
+	return from_dict(str_to_var(txt))
+
+static func from_dict(d):
 	if typeof(d) != TYPE_DICTIONARY or d.get("save_version", 0) != SAVE_VERSION:
 		return null
 	var s := Game.new()

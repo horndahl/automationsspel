@@ -22,9 +22,11 @@ func tool_icon(t: Dictionary) -> Texture2D:
 		"splitter": return model_icon("tool_splitter", "splitter", 30.0)
 		"sorter": return model_icon("tool_sorter", "sorter", 30.0)
 		"drill": return model_icon("tool_drill", "drill", 35.0)
+		"power": return model_icon("tool_power_" + t.ptype, "power_" + t.ptype, 35.0)
 		"copy": return model_icon("tool_copy", "container", 35.0)
 		"inport": return model_icon("tool_inport", "hatch", 200.0)
 		"outport": return model_icon("tool_outport", "store", 200.0)
+		"lager": return model_icon("tool_lager", "store", 200.0)
 		"machine": return model_icon("tool_" + t.mtype, t.mtype, 150.0)
 	return null
 

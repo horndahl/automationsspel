@@ -115,7 +115,8 @@ static func _dir(d: Vector2i) -> int:
 	return 0
 
 ## Golvfasen: motorlinjen förseglad, två containrar, fyra borrar, band till lastkajen och en bandbro.
-static func floor_phase():
+## `power` false lämnar fabriken utan el (demot el bygger sitt eget nät).
+static func floor_phase(power := true):
 	var s = bench_phase()
 	s.order_idx = 3
 	var r: Dictionary = s.seal()
@@ -133,9 +134,41 @@ static func floor_phase():
 	line(s, [Vector2i(31, 26), Vector2i(37, 26), Vector2i(37, 20), Vector2i(38, 20)])
 	line(s, [Vector2i(43, 13), Vector2i(48, 13), Vector2i(48, 16), Vector2i(52, 16)])
 	line(s, [Vector2i(43, 20), Vector2i(47, 20), Vector2i(47, 17), Vector2i(52, 17)])
+	if power:
+		power_all(s)
 	s.store = {"plat": 160, "trad": 90}
 	s.player = Vector2(36.5, 16.5)
 	return s
+
+## Ställer vindsnurror intill borrar och containrar tills alla har full el.
+static func power_all(s) -> void:
+	var keep: Dictionary = s.store
+	for i in 24:
+		s._tick_power()
+		var c = null
+		for e in s.world.entities:
+			if (e.kind == "drill" or e.kind == "instance") and e.get("pw", 1.0) < 1.0:
+				c = e
+				break
+		if c == null:
+			break
+		s.store = B.POWER.vind.cost.duplicate()
+		var done := false
+		for dy in range(-4, int(c.h) + 3):
+			for dx in range(-4, int(c.w) + 3):
+				if not done and s.build("floor", {"kind": "power", "ptype": "vind"}, c.x + dx, c.y + dy, 0, false) == null:
+					done = true
+		if not done:
+			break
+	s.store = keep
+
+## Ställer en stolpe eller ett kraftverk på första lediga plats vid (x, y).
+static func _near(s, ptype: String, x: int, y: int) -> void:
+	for r in 5:
+		for dy in range(-r, r + 1):
+			for dx in range(-r, r + 1):
+				if s.build("floor", {"kind": "power", "ptype": ptype}, x + dx, y + dy, 0, false) == null:
+					return
 
 static func build(name: String):
 	match name:
@@ -143,6 +176,33 @@ static func build(name: String):
 			var s = floor_phase()
 			for i in B.TICKS_PER_MIN * 2:
 				s.tick()
+			return s
+		"el":
+			# en vindsnurra, ett kolkraftverk och stolpar till borrarna och containrarna
+			var s = floor_phase(false)
+			s.store = {"plat": 400, "trad": 300, "motor": 20, "stal": 20, "kol": 40}
+			_near(s, "kolkraft", 33, 5)
+			_near(s, "vind", 31, 13)
+			_near(s, "pole", 26, 9)
+			_near(s, "pole", 36, 10)
+			_near(s, "pole", 36, 17)
+			_near(s, "pole", 30, 21)
+			_near(s, "pole", 27, 25)
+			for e in s.world.entities:
+				if e.kind == "power" and e.ptype == "kolkraft":
+					e.fuel = B.COAL_CAP
+			s.player = Vector2(32.5, 16.5)
+			for i in B.TICKS_PER_MIN:
+				s.tick()
+			return s
+		"bil":
+			# gubben kör bilen västerut över gräset
+			var s = floor_phase()
+			s.player = Vector2(2.0, 24.0)
+			s.store = Grid.add_cost(s.store, B.CAR_COST)
+			s.build_car()
+			s.toggle_car()
+			s.car.dir = PI / 2 # nosen västerut
 			return s
 		"bryt":
 			var s = Game.new_game()

@@ -39,7 +39,13 @@ Spelet sparas automatiskt var tionde sekund och när fönstret stängs. Filen he
 
 **Ryggsäcken** öppnas med **Q** (eller *Öppna* under ryggsäcken). Där syns allt du bär med en bild av varje vara, och hovrar du över en vara står det vad den används till.
 
-**Förädla för hand:** knapparna *Pressa plåt* och *Dra tråd* (under ryggsäcken och i ryggsäcksfönstret, där *Allt* förädlar all malm) gör plåt och tråd av malm du har brutit, långsamt (2 s styck). Det räknas inte till beställningarna, men du kan aldrig fastna utan byggmaterial.
+**Förädla för hand:** i ryggsäcksfönstret finns en rad för varje vara du kan göra för hand, med knapparna *+5* och *Allt*. Från början är det plåt och tråd. Fler rader kommer när maskinen eller receptet låses upp: wafer, stål, grafit, kolfiber, folie och alla komponenter upp till sondmodulen. Det tar lika lång tid som i en maskin och räknas inte till beställningarna. Knapparna *Pressa plåt* och *Dra tråd* finns kvar under ryggsäcken.
+
+**Spara överskott:** ryggsäcken rymmer hur mycket som helst. Det som når **lastkajen** hamnar i ryggsäcken och räknas som levererat. Verktyget **Lager** (6 plåt, sist i verktygsraden) ställer ut en låda i världen: det som kommer dit på band hamnar också i ryggsäcken, men räknas inte som levererat. Lagret går att riva.
+
+**Ångra rivning:** **Ctrl+Z** ställer tillbaka det du rev senast. Ett högerdrag räknas som en rivning, så hela draget kommer tillbaka. Tryck igen för rivningen före den. Du måste stå inom räckhåll, och det som låg på banden kommer inte tillbaka.
+
+**Biblioteket** i panelen till höger visar varje modul med bilder av vad den ger, vad den drar och vad den kostar. Knappen *Dölj* fäller ihop det, *Visa* fäller ut det.
 
 Beställningarna 1–6 leder fram till sondmodulen. Efter det räknas rekord: bästa takt, minsta yta och lägsta kostnad.
 
@@ -96,6 +102,7 @@ Designen bakom står i `coordination/projects/automationsspel/design/foradlingss
 | W A S D / pilar | gå (i kamerans riktning) |
 | vänster musknapp | bygga, välja, bryta malm (håll), fylla en lucka; dra för att lägga band |
 | högerklick | riva (håll och dra för att riva flera), full återbetalning |
+| Ctrl+Z | ställa tillbaka det du rev senast |
 | 1–9, 0 | välja verktyg |
 | R / Shift+R | vrida det du bygger |
 | **Z / X**, mittenknappen | vrida kameran; **N** ställer norr uppåt |
@@ -127,6 +134,40 @@ Designen bakom står i `coordination/projects/automationsspel/design/foradlingss
   - **Nära malmen** slår han med en hacka: bredbent ställning, kroppen vrids bakåt i uppsvinget och följer med i slaget. Stenen trycks ihop och skakar, det flyger flisor, gnistor och damm, och malmbiten flyger i en båge upp i ryggsäcken, som rycker till.
   - **På avstånd** (mer än två rutor) använder han en malmskärare. Strålen går från mynningen till malmen med glöd och gnistor vid träffen.
   - Stenarna krymper i takt med att rutan töms.
+- **Bilen:**
+  - Knappen "Bygg bil" under ryggsäcken bygger en terrängbil av 30 plåt, 6 motorer och 20 tråd. Den ställs bredvid dig. Du kan ha en bil.
+  - **G** kliver i och ur när du står intill bilen. Knappen under ryggsäcken gör samma sak.
+  - I bilen är **W** gas, **A** och **D** ratt och **S** broms och back. Bilen svänger bara när den rullar. Toppfarten är 16 rutor per sekund framåt och 7 bakåt (till fots går du 6). Kameran backar lite så att du ser längre.
+  - Du kan inte bryta eller bygga från bilen. Kliv ur först.
+  - Bilen kör över band men stannar mot borrar, containrar, arbetsbänken och lastkajen.
+  - Bilen syns som en orange ruta på kartan och följer med i sparningen.
+- **El:**
+  - El är ett krav från den första förseglingen: utan el står borrar och containrar i världen still. Före förseglingen går borrarna utan el. Maskinerna på arbetsbänken drar ingen el.
+  - Tre nya verktyg i världen, upplåsta efter den första förseglingen:
+    - **Vindsnurra** (2 plåt, 4 motorer, 10 tråd): 40 kW, går alltid.
+    - **Kolkraftverk** (20 plåt, 10 stål, 4 motorer, 20 tråd): 240 kW när det eldar. Klicka på det för att lägga i kol ur ryggsäcken, eller dra ett band med kol dit. Det rymmer 20 kol. Ett kol räcker 5 sekunder vid full last och längre när lasten är liten. Det tänds bara när vinden inte räcker.
+    - **Elstolpe** (4 tråd): för elen vidare.
+  - Stolpar och kraftverk hänger ihop om det är högst 8 rutor mellan dem. Då dras en svart ledning.
+  - En borr eller container får el om den står inom 3 rutor från en stolpe eller ett kraftverk. Då dras en kopparfärgad ledning till den. När du håller ett elverktyg visar en gul yta hur långt det når.
+  - En borr vill ha 20 kW. En container vill ha 10 kW per maskin i den.
+  - Räcker elen inte delas den lika: med 40 kW till 60 kW behov går alla i två tredjedelar av farten.
+  - Ryggsäckspanelen visar hur mycket el som används och hur många borrar och containrar som står utan el. Peka på en borr, container, stolpe eller ett kraftverk för att se nätet.
+- **Spela tillsammans (P eller knappen Tillsammans):**
+  - Upp till fyra spelar i samma värld. Ryggsäcken, forskningen, handförädlingen och ritbordet är gemensamma. Var och en har sin egen gubbe och sin egen bil.
+  - **Värd:** tryck Starta som värd. De andra går med i världen du spelar nu. Världen sparas hos värden, som vanligt. En kopia av sparningen från precis innan läggs i `skala3d.fore-natspel.sav` bredvid sparfilen.
+  - **Gäst:** skriv adressen som värden ser i sin ruta och tryck Anslut. Ditt eget spel sparas först och väntar på dig tills du lämnar.
+  - Det fungerar i samma nätverk. Över internet behöver ni ett gemensamt VPN-nätverk, eller port 3220 (UDP) öppnad i värdens router. Första gången frågar Windows om spelet får ta emot anslutningar.
+  - Ni måste ha samma version av spelet. Annars nekas gästen med ett meddelande.
+  - Bara värden kan pausa och ändra farten. Nytt spel går inte medan nätspelet är igång.
+  - En gäst som kommer tillbaka med samma namn står där hen stod sist, med bilen kvar.
+  - Raden överst på skärmen visar läget. Var 40:e steg jämför gästen en kontrollsumma med värden; skiljer den sig hämtas världen om, och raden säger hur många gånger det har hänt.
+  - Inte provat: två olika datorer, fördröjning över ett riktigt nät, och mus och tangentbord i två fönster samtidigt. Det som är provat är två och tre fönster på samma dator som spelar efter ett manus.
+  - För kontroll utan att röra sparningen: `spela.cmd -- --host --demo=golv` och `spela.cmd -- --join` i två fönster. `--host=lan` öppnar för hela nätverket, `--join=adress` ansluter till en annan dator, `--name=namn` sätter namnet, `--save=fil` använder en annan sparfil och `--netdemo` låter båda spela efter ett manus.
+  - Så fungerar det: värden är klockan. Allt som ändrar världen är ett kommando (`Game.exec_cmd`) som alla kör på samma steg. Gubbarnas och bilarnas lägen skickas vid sidan av och påverkar inte reglerna.
+- **In- och utgångar när du ställer ut något:**
+  - En container visar alla sina portar på spökbilden: en blå ruta med pil in och skylten "Metall IN", en orange ruta med pil ut och skylten "Motor UT". Rutan ligger där bandet ska ligga.
+  - Maskiner och borrar visar på samma sätt rutan där varorna kommer ut. Maskiner tar emot varor från alla sidor.
+  - Markeringarna följer med när du vrider (R) och syns också bakom spökbilden.
 - **Grafik:**
   - Maskinerna har detaljer: pressen har pelare, hydraulcylinder, slangar och styrskåp, dragverket har motor med kylflänsar och en trådrulle med ekrar, ugnen har stålband, nitar, lucka och skorsten, monteringen har robotarm med gripklo, verktygslådor och signaltorn, och smältverket har degel med ribbor, fläkt och slaggkärl.
   - Borren har kryssstag, bränsletank, avgasrör, stege och varningsljus. Banden har rullar, kantskydd och bultar.
@@ -166,6 +207,8 @@ scripts/audio.gd         ljudbussar, effekter i världen, loopar för brum, band
 scripts/demo.gd          demolägen och testfixturer
 shaders/                 mark och rullband (raka och böjda, chevroner som rör sig)
 blender/make_models.py   skapar alla modeller (.glb); models_v3.py, models_kol.py och models_v4.py körs sist i den
+blender/models_bil.py    bilen (SKALA_SKIP=bil bygger bara den)
+blender/models_el.py     elstolpe, vindsnurra och kolkraftverk (SKALA_SKIP=el bygger bara dem)
 blender/models_v4.py     de detaljerade maskinerna och föremålen till världen (SKALA_SKIP=v4 bygger bara dem)
 tools/make_sounds.py     syntetiserar ljuden (.wav) med Pythons standardbibliotek
 tests/run_tests.gd       77 tester
@@ -173,12 +216,13 @@ tests/run_tests.gd       77 tester
 
 Spelets argument skrivs efter `--`:
 
-- `--demo[=golv|bank|bryt|ga|kol|stal|skar]` startar ett demoläge (`bryt`: gubben bryter malm, `ga`: gubben går österut, `kol`: gubben bryter kol, `stal`: bänken med en stållinje, `skar`: gubben bryter på avstånd med malmskäraren).
+- `--demo[=golv|bank|bryt|ga|kol|stal|skar|bil|el]` startar ett demoläge (`bryt`: gubben bryter malm, `ga`: gubben går österut, `kol`: gubben bryter kol, `stal`: bänken med en stållinje, `skar`: gubben bryter på avstånd med malmskäraren, `bil`: gubben kör bilen, `el`: en fabrik med vindsnurra, kolkraftverk och stolpar).
 - `--bag`, `--research`, `--map` och `--book[=vara]` öppnar ryggsäcken, forskningen, kartan eller receptboken direkt. `--select=montering` markerar första maskinen av den typen.
 - `--new` startar ett nytt spel.
 - `--selftest` spelar igenom brytning, bänken, borr, böjar, bandbro, försegling, insyn, ritbordet och vågen utan mus och skriver ut resultatet.
 - `--shot=fil.png --frames=N` sparar en skärmbild och avslutar.
-- `--zoom=Z` och `--yaw=grader` sätter kamerans startläge. `--at=x,y` ställer gubben på en plats.
+- `--zoom=Z` och `--yaw=grader` sätter kamerans startläge. `--at=x,y` ställer gubben på en plats. `--car` ger honom en bil, `--car=in` sätter honom i den.
+- `--ghost=copy|drill|pole|vind|kolkraft|maskintyp`, `--hover=x,y` och `--rot=0..3` håller ett verktyg över en ruta, för skärmbilder av spökbilden.
 - `--load=fil` visar en kopia av en sparning utan att spara något.
 
 ## Kända begränsningar

@@ -221,15 +221,17 @@ func _make(e: Dictionary, shape: int) -> Node3D:
 			l.name = "Count"
 			n.add_child(l)
 		"sink":
-			if is_world:
+			if is_world and e.role != "depot":
 				n = Models.inst("dock")
 				n.add_child(_label("Lastkaj · Norrsken Rymdteknik", Vector3(0.2, 3.1, 0), 44))
 			else:
 				n = Models.inst("store")
-				n.add_child(_label("Förråd" if e.role == "store" else "Prov", Vector3(0, 1.0, 0), 36))
+				n.add_child(_label("Lager" if e.role == "depot" else ("Förråd" if e.role == "store" else "Prov"), Vector3(0, 1.0, 0), 36))
 		"drill":
 			n = Models.inst("drill")
 			n.rotation.y = rot_y(e.rot)
+		"power":
+			n = Models.inst("power_" + e.ptype)
 		"workbench":
 			n = Models.inst("workbench")
 			n.add_child(_label("Arbetsbänken (E)", Vector3(0, 2.4, 0), 40))
@@ -306,6 +308,19 @@ func _add_fx(e: Dictionary, n: Node3D) -> void:
 				p.position = Vector3(0, 0.45, 0)
 				n.add_child(p)
 				fx[e.id] = p
+		"power":
+			if e.ptype == "kolkraft":
+				var sm := _particles(Color(0.3, 0.3, 0.32, 0.6), 18, 3.0, Vector2(0.6, 1.1), 0.35, 4.0, 12)
+				sm.position = Vector3(-0.55, 3.85, -0.5)
+				n.add_child(sm)
+				smoke[e.id] = sm
+				var l := OmniLight3D.new()
+				l.light_color = Color("ff8a3a")
+				l.omni_range = 2.4
+				l.light_energy = 0.0
+				l.position = Vector3(-0.35, 0.5, 0.75)
+				n.add_child(l)
+				fx[e.id] = l
 		"instance":
 			var p := _particles(Color(0.92, 0.95, 1.0, 0.45), 8, 2.5, Vector2(0.4, 0.8), 0.3, 4.0, 15)
 			var v = ctx.get_version(e.module_id, e.version)
@@ -317,13 +332,15 @@ func _add_fx(e: Dictionary, n: Node3D) -> void:
 func _update_fx(e: Dictionary) -> void:
 	var sm = smoke.get(e.id)
 	if sm != null and is_instance_valid(sm):
-		sm.emitting = (e.util > 0.3) if e.kind == "drill" else (e.get("status", "") == "work")
+		sm.emitting = (e.util > 0.3) if e.kind == "drill" else (e.get("lit", false) if e.kind == "power" else e.get("status", "") == "work")
 	var f = fx.get(e.id)
 	if f == null or not is_instance_valid(f):
 		return
 	match e.kind:
 		"drill":
 			f.emitting = e.util > 0.3
+		"power":
+			f.light_energy = (1.8 + 0.5 * sin(Time.get_ticks_msec() / 70.0)) if e.get("lit", false) else 0.0
 		"machine":
 			var working: bool = e.status == "work"
 			if f is OmniLight3D:
@@ -407,6 +424,15 @@ func animate(dt: float, frac: float) -> void:
 				if head:
 					head.rotation.y += dt * 6.0 * e.util
 					head.position.y = 0.05 * sin(now * 11.0) * e.util
+			"power":
+				if e.ptype == "vind":
+					var rotor: Node3D = n.find_child("Rotor", true, false)
+					if rotor:
+						rotor.rotate_object_local(Vector3(0, 0, 1), dt * (2.2 + hash(e.id) % 7 * 0.1))
+				elif e.ptype == "kolkraft":
+					var glow: Node3D = n.find_child("Glow", true, false)
+					if glow:
+						glow.visible = e.get("lit", false)
 			"machine":
 				var spin: Node3D = n.find_child("Spin", true, false)
 				var working: bool = e.status == "work"
@@ -454,7 +480,7 @@ func animate(dt: float, frac: float) -> void:
 					elif e.stale:
 						txt += " · får inte plats för ny version"
 					else:
-						txt += " · " + {"work": "arbetar", "starve": "väntar på " + B.item_name(e.flow.reason).to_lower(), "block": "fullt ut"}.get(st, st)
+						txt += " · " + {"work": "arbetar", "starve": "väntar på " + B.item_name(e.flow.reason).to_lower(), "block": "fullt ut", "noel": "ingen el"}.get(st, st)
 					lbl.text = txt
 				var body: Node3D = n.get_node_or_null("Inner")
 				if body:
@@ -468,6 +494,7 @@ static func _status_color(st: String) -> Color:
 		"work": return Color("5cff98")
 		"starve": return Color("ffb347")
 		"block": return Color("ff5a4a")
+		"noel": return Color("3a3d44")
 	return Color("8a8f99")
 
 var _counts := {}

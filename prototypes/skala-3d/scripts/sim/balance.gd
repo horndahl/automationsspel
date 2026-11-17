@@ -70,7 +70,32 @@ const LOGISTICS_COST := {
 	"splitter": {"plat": 2},
 	"sorter": {"plat": 2, "kretskort": 1},
 	"bridge": {"plat": 4},
+	"lager": {"plat": 6},
 }
+
+## Det som går att förädla för hand, i den ordning kön betas av. Värdet är vad som måste vara upplåst först.
+const HAND_RECIPES := ["plat", "trad", "wafer", "folie", "grafit", "kolfiber", "stal",
+	"motor", "ram", "kretskort", "tryckkarl", "sensor", "servo", "sondmodul"]
+const HAND_NEEDS := {"wafer": "ugn", "folie": "recipe:folie", "grafit": "kol", "kolfiber": "kol", "stal": "smaltverk",
+	"motor": "recipe:motor", "ram": "recipe:ram", "kretskort": "recipe:kretskort", "tryckkarl": "recipe:tryckkarl",
+	"sensor": "recipe:sensor", "servo": "recipe:servo", "sondmodul": "recipe:sondmodul"}
+
+# el. Stolpar och kraftverk är noder i ett nät. Två noder hänger ihop om det är högst POWER_WIRE rutor
+# mellan dem. En nod försörjer borrar och containrar som har någon ruta inom POWER_REACH rutor från noden.
+# El är ett krav från den första förseglingen: utan el står borrar och containrar i världen still.
+# Räcker elen inte går de saktare, i samma andel som elen räcker. Maskinerna på arbetsbänken drar ingen el.
+const POWER := {
+	"pole": {"name": "Elstolpe", "w": 1, "h": 1, "kw": 0, "cost": {"trad": 4}},
+	"vind": {"name": "Vindsnurra", "w": 2, "h": 2, "kw": 40, "cost": {"plat": 2, "motor": 4, "trad": 10}},
+	"kolkraft": {"name": "Kolkraftverk", "w": 2, "h": 2, "kw": 240, "cost": {"plat": 20, "stal": 10, "motor": 4, "trad": 20}},
+}
+const POWER_WIRE := 8
+const POWER_REACH := 3
+const POWER_DRILL_KW := 20
+const POWER_MACHINE_KW := 10 # per maskin i containern
+const COAL_BURN_TICKS := 100 # ett kol räcker 5 sekunder vid full last
+const COAL_CAP := 20
+const COAL_IDLE := 0.1 # tomgång: så stor del av full förbrukning drar ett tänt verk som minst
 
 # bänken
 const BENCH_W := 10
@@ -96,6 +121,17 @@ const PLAYER_START := Vector2(12.5, 18.5)
 const PLAYER_SPEED := 6.0
 const PLAYER_R := 0.3
 const REACH := 10.0
+# bilen
+const CAR_COST := {"plat": 30, "motor": 6, "trad": 20}
+const CAR_SPEED := 16.0 # rutor per sekund; gubben går 6
+const CAR_R := 0.7
+const CAR_REVERSE := 7.0 # backfart
+const CAR_ACCEL := 22.0 # rutor per sekund i kvadrat
+const CAR_BRAKE := 34.0
+const CAR_WHEELBASE := 2.2
+const CAR_STEER_MAX := 0.5 # framhjulens största utslag i radianer
+const CAR_STEER_RATE := 4.0 # hur fort ratten vrids, utslag per sekund
+const CAR_TURN_MAX := 2.4 # radianer per sekund
 const MINE_TICKS := 12
 const DRILL_RATE := 30
 
@@ -214,7 +250,7 @@ static func recipe_name(rid) -> String:
 const UNLOCK_NAMES := {
 	"smaltverk": "Smältverk", "kol": "Kol",
 	"belt": "Rullband", "drill": "Borr", "montering": "Montering", "splitter": "Delare", "floor": "Försegling",
-	"ugn": "Ugn", "sorter": "Sorterare", "bridge": "Bandbro",
+	"ugn": "Ugn", "sorter": "Sorterare", "bridge": "Bandbro", "el": "Elförsörjning",
 }
 
 static func item_name(it) -> String:

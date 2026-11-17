@@ -32,6 +32,9 @@ func _init() -> void:
 	_game_tests()
 	_kol_tests()
 	_map_tests()
+	_car_tests()
+	_power_tests()
+	_net_tests()
 	_shape_tests()
 	print("%d ok, %d fel" % [passed, failed])
 	quit(1 if failed > 0 else 0)
@@ -183,6 +186,316 @@ func _kol_tests() -> void:
 	var s2 = Game.from_text(txt)
 	check("Bergslagets steg sparas", s2 != null and s2.side_idx == 1 and s2.has_unlock("kol"))
 
+func _car_tests() -> void:
+	print("bilen")
+	var s = Game.new_game()
+	s.player = Vector2(0.5, 24.5)
+	check("utan varor går bilen inte att bygga", s.build_car() != null and s.car == null)
+	check("utan bil går det inte att kliva i", s.toggle_car() != null)
+	s.store = {"plat": 30, "motor": 6, "trad": 20}
+	check("bilen byggs av varor ur ryggsäcken", s.build_car() == null and s.car != null and s.store.plat == 0 and s.store.motor == 0)
+	check("bara en bil", s.build_car() != null)
+	check("bilen står bredvid gubben", s.near_car() and not s.in_car)
+	check("gubben kliver i", s.toggle_car() == null and s.in_car and s.player == Vector2(s.car.x, s.car.y))
+	s.car.dir = PI / 2 # nosen västerut
+	var x0: float = s.player.x
+	s.move_player(Vector2(-1, 0), 0.5)
+	check("i bilen går gubben inte till fots", s.player.x == x0)
+	s.drive_car(0, 1, 1.0)
+	check("ratten vrider inte bilen när den står still", s.player.x == x0 and absf(s.car.dir - PI / 2) < 0.001 and s.car.steer == 1.0)
+	s.drive_car(0, 0, 1.0)
+	for i in 40:
+		s.drive_car(1, 0, 0.05)
+	check("gasen kör bilen rakt fram i nosens riktning", s.player.x < x0 - 20.0 and absf(s.player.y - 24.5) < 0.01 and s.car.x == s.player.x, s.player)
+	check("bilen når 16 rutor i sekunden", absf(s.car.v - 16.0) < 0.01, s.car.v)
+	for i in 10:
+		s.drive_car(1, 1, 0.05)
+	check("A svänger vänster: från väst mot söder", s.car.dir > PI / 2 + 0.3 and s.player.y > 24.6, s.car.dir)
+	var d1: float = s.car.dir
+	for i in 10:
+		s.drive_car(1, -1, 0.05)
+	check("D svänger höger", s.car.dir < d1, s.car.dir)
+	for i in 40:
+		s.drive_car(-1, 0, 0.05)
+	check("S bromsar och backar sedan i 7 rutor i sekunden", absf(s.car.v + 7.0) < 0.01, s.car.v)
+	var p1: Vector2 = s.player
+	var d2: float = s.car.dir
+	s.drive_car(-1, 0, 0.5)
+	var back: Vector2 = s.player - p1
+	check("backen går mot bilens bakände", back.dot(Vector2(-sin(d2), -cos(d2))) < -3.0, back)
+	for i in 40:
+		s.drive_car(0, 0, 0.05)
+	check("utan gas rullar bilen ut och stannar", s.car.v == 0.0)
+	check("i bilen går det inte att bryta", s.set_mining(Vector2i(-12, 14)) != "" and s.mining == null)
+	s.store = {"plat": 5}
+	check("i bilen går det inte att bygga", s.build("floor", {"kind": "belt"}, floori(s.player.x) + 2, 24, 1) != null)
+	var cx: float = s.car.x
+	check("gubben kliver ur bredvid bilen", s.toggle_car() == null and not s.in_car and s.player.distance_to(Vector2(s.car.x, s.car.y)) > 1.0 and s.near_car())
+	for i in 40:
+		s.move_player(Vector2(1, 0), 0.05)
+	check("till fots står bilen kvar", s.car.x == cx and not s.near_car())
+	check("långt från bilen går det inte att kliva i", s.toggle_car() != null and not s.in_car)
+	# bilen kör inte genom containrar och borrar
+	s = Game.new_game()
+	s.player = Vector2(-20.5, 24.5)
+	s.store = {"plat": 38, "motor": 6, "trad": 24}
+	s.build_car()
+	s.toggle_car()
+	s.car.dir = PI / 2
+	s.world.add(Grid.make_drill(floori(s.player.x) - 6, 24, 1, "metall"))
+	for i in 40:
+		s.drive_car(1, 0, 0.05)
+	check("bilen stannar mot en borr", s.player.x > floori(-20.5 + 1.8) - 6 + 2 and s.car.v == 0.0)
+	# sparning
+	var s2 = Game.from_text(s.to_text())
+	check("bilen följer med i sparningen", s2 != null and s2.car != null and s2.in_car and absf(s2.car.x - s.car.x) < 0.001)
+	s = Game.new_game()
+	var s3 = Game.from_text(s.to_text())
+	check("en sparning utan bil laddas utan bil", s3 != null and s3.car == null and not s3.in_car)
+
+func _power_tests() -> void:
+	print("el")
+	var s = Game.new_game()
+	s.store = {"plat": 500, "trad": 500, "motor": 50, "stal": 50, "kol": 30}
+	s.unlocks.append("drill")
+	check("el är låst före förseglingen", s.build("floor", {"kind": "power", "ptype": "vind"}, 30, 6, 0, false) != null)
+	check("borren ställs på malm", s.build("floor", {"kind": "drill"}, 26, 8, 1, false) == null)
+	var d1 = s.world.at(26, 8)
+	var p0: int = d1.prog
+	ticks(s, 10)
+	check("före förseglingen går borren utan el", d1.prog - p0 == 10 and not s.power_required(), d1.prog - p0)
+	s.unlocks.append("floor")
+	p0 = d1.prog
+	ticks(s, 10)
+	check("efter förseglingen står borren still utan el", d1.prog == p0 and d1.pw == 0.0 and s.power_nets.is_empty() and s.power_summary().dark == 1, d1.prog - p0)
+	var plat0: int = s.store.plat
+	check("vindsnurran byggs i världen och kostar varor", s.build("floor", {"kind": "power", "ptype": "vind"}, 30, 6, 0, false) == null and s.store.plat == plat0 - 2 and s.store.motor == 46)
+	check("kraftverk går inte att ställa på bänken", s.build("bench", {"kind": "power", "ptype": "vind"}, 1, 1, 0, false) != null)
+	s.tick()
+	check("en borr inom tre rutor från snurran får el", d1.pw == 1.0 and s.power_nets.size() == 1 and s.power_nets[0].demand == 20.0 and s.power_nets[0].supply == 40.0 and s.power_summary().dark == 0, s.power_nets)
+	p0 = d1.prog
+	ticks(s, 10)
+	check("med full el går borren i full fart", d1.prog - p0 == 10, d1.prog - p0)
+	# en borr längre bort nås inte förrän en stolpe står emellan
+	check("andra borren", s.build("floor", {"kind": "drill"}, 26, 12, 1, false) == null)
+	var d2 = s.world.at(26, 12)
+	s.tick()
+	check("en borr utom räckhåll får ingen el", d2.pw == 0.0)
+	check("stolpen byggs", s.build("floor", {"kind": "power", "ptype": "pole"}, 29, 12, 0, false) == null)
+	s.tick()
+	check("stolpen hänger ihop med snurran och försörjer borren", d2.pw == 1.0 and s.power_nets.size() == 1 and s.power_nets[0].nodes.size() == 2, s.power_nets.size())
+	check("tredje borren", s.build("floor", {"kind": "drill"}, 28, 10, 1, false) == null)
+	s.tick()
+	check("räcker elen inte delas den lika: 40 av 60 kW", absf(d1.pw - 40.0 / 60.0) < 0.001 and absf(s.power_nets[0].sat - 2.0 / 3.0) < 0.001, d1.pw)
+	d1.out = 0
+	d1.prog = 0
+	p0 = 0
+	ticks(s, 30)
+	check("med två tredjedelar av elen går borren två tredjedelar så fort", d1.prog + d1.out * Grid.drill_ticks >= 19 and d1.prog + d1.out * Grid.drill_ticks <= 21, d1.prog)
+	# kolkraftverket
+	check("kolkraftverket byggs", s.build("floor", {"kind": "power", "ptype": "kolkraft"}, 31, 11, 0, false) == null)
+	var kk = s.world.at(31, 11)
+	s.tick()
+	check("utan kol ger kraftverket ingenting", not kk.lit and s.power_nets[0].supply == 40.0)
+	s.player = Vector2(30.5, 13.5)
+	check("kol läggs i för hand ur ryggsäcken", s.load_coal(31, 11) == null and kk.fuel == 10 and s.store.kol == 20)
+	s.tick()
+	check("med kol tänds verket och elen räcker", kk.lit and kk.fuel == 9 and s.power_nets[0].supply == 280.0 and d1.pw == 1.0)
+	ticks(s, 1200)
+	check("verket drar lite kol när lasten är liten", kk.fuel >= 7 and kk.fuel < 9, kk.fuel)
+	check("kol tas emot från band", s.world.offer(s, 31, 11, "kol", 1) and not s.world.offer(s, 31, 11, "metall", 1))
+	check("en stolpe tar inte emot kol", not s.world.offer(s, 29, 12, "kol", 1))
+	var n_plat: int = s.store.plat
+	check("snurran rivs och varorna kommer tillbaka", s.remove_at("floor", 30, 6, false) == null and s.store.plat == n_plat + 2)
+	s.tick()
+	check("utan snurran bär kolkraftverket nätet", s.power_nets[0].supply == 240.0 and d1.pw == 1.0 and d2.pw == 1.0, [d1.pw, d2.pw])
+	var s2 = Game.from_text(s.to_text())
+	s2.tick()
+	check("elnätet byggs upp igen efter laddning", s2 != null and s2.power_nets.size() == 1 and s2.world.at(26, 12).pw == 1.0 and s2.world.at(31, 11).fuel == s.world.at(31, 11).fuel)
+	s.remove_at("floor", 29, 12, false)
+	s.tick()
+	check("utan stolpen når kraftverket bara borren intill", d1.pw == 0.0 and d2.pw == 0.0 and s.power_nets[0].cons.size() == 1 and s.power_links.size() == 1, [d1.pw, d2.pw])
+	kk.fuel = 0
+	kk.burn = 0.0
+	ticks(s, 2)
+	check("när kolet tar slut slocknar verket och nätet står still", not kk.lit and s.power_nets[0].sat == 0.0 and s.world.at(28, 10).pw == 0.0)
+	# containrar
+	s = Demo.floor_phase(false)
+	var inst = null
+	for e in s.world.entities:
+		if e.kind == "instance":
+			inst = e
+	check("demot har en container", inst != null)
+	if inst != null:
+		ticks(s, 5)
+		check("en container utan el står still", inst.flow.status == "noel" and inst.pw == 0.0, inst.flow.status)
+		Demo.power_all(s)
+		ticks(s, 200)
+		var machines := 0
+		for m in s.get_version(inst.module_id, inst.version).entities:
+			if m.kind == "machine":
+				machines += 1
+		check("en container drar 10 kW per maskin och går med el", machines > 0 and s.power_demand_of(inst) == machines * 10.0 and inst.pw == 1.0 and inst.flow.status != "noel", [machines, inst.pw, inst.flow.status])
+		check("alla i demot får el av snurrorna", s.power_summary().dark == 0 and s.power_summary().supply >= s.power_summary().demand, s.power_summary())
+
+## Ett kommando som det ser ut på nätet.
+func cmd(op: String, a: Array, pos: Vector2, from := 1, car := false) -> Dictionary:
+	return {"op": op, "a": a, "pos": pos, "car": car, "from": from}
+
+func _net_tests() -> void:
+	print("nätspel")
+	var a = Demo.floor_phase()
+	ticks(a, 137)
+	a.craft = {"plat": 2}
+	var b = Game.from_bytes(a.to_bytes())
+	check("en kopia över nätet har samma kontrollsumma", b != null and a.checksum() == b.checksum())
+	check("handförädlingens kö följer med över nätet", b.craft.get("plat", 0) == 2)
+	var a2 = Demo.build("golv")
+	ticks(a2, 53)
+	var b2 = Game.from_bytes(a2.to_bytes())
+	ticks(a2, 400)
+	ticks(b2, 400)
+	check("en binär kopia mitt i gången håller takten (text avrundar decimaltalen)", a2.checksum() == b2.checksum())
+	# de två spelarna står på olika ställen: det får inte påverka reglerna
+	var pa: Vector2 = a.player
+	var pb: Vector2 = a.player + Vector2(1.5, 1.0)
+	b.player = pb
+	a.net_mode = true
+	b.net_mode = true
+	a.me = 1
+	b.me = 2
+	a.store = Grid.add_cost(a.store, Grid.add_cost(B.CAR_COST, {"metall": 30}))
+	b.store = Grid.add_cost(b.store, Grid.add_cost(B.CAR_COST, {"metall": 30}))
+	var f := [] # lediga rutor intill gubbarna
+	for dy in range(-2, 3):
+		for dx in range(-2, 3):
+			var fx := int(a.player.x) + dx
+			var fy := int(a.player.y) + dy
+			if a.world.is_free(fx, fy, 1, 1) and a.ore_at(fx, fy) == null and not a.covers_player(fx, fy, 1, 1) and not b.covers_player(fx, fy, 1, 1):
+				f.append(Vector2i(fx, fy))
+	var oc := Vector2i.ZERO # en malmruta utan något på
+	for c in a.ore:
+		if a.ore_left(c.x, c.y) > 0 and a.world.at(c.x, c.y) == null:
+			oc = c
+			break
+	var po := Vector2(oc.x + 0.5, oc.y + 1.5)
+	var mid: String = a.library[0].id
+	var fr: Vector2i = a.library[0].versions[-1].frame
+	var cmds := {
+		3: [cmd("build", ["floor", {"kind": "belt"}, f[0].x, f[0].y, 1], pa)],
+		4: [cmd("build", ["floor", {"kind": "belt"}, f[1].x, f[1].y, 1], pb, 2),
+			cmd("build", ["floor", {"kind": "belt"}, f[1].x, f[1].y, 2], pa)],
+		50: [cmd("set_rot", ["floor", f[0].x, f[0].y, 2], pa)],
+		90: [cmd("build", ["floor", {"kind": "power", "ptype": "pole"}, f[2].x, f[2].y, 0], pb, 2)],
+		200: [cmd("remove_at", ["floor", 38, 12], pb, 2)],
+		400: [cmd("build", ["floor", {"kind": "belt"}, 2, 2, 1], pa)],
+		410: [cmd("build", ["floor", {"kind": "belt"}, f[3].x, f[3].y, 1], pa, 1, true)], # sitter i bilen
+		420: [cmd("mine", [oc], po, 2), cmd("mine", [oc], pa)], # den andra står för långt bort
+		430: [cmd("queue_craft", ["plat", 3], pb, 2)],
+		440: [cmd("start_research", [B.RESEARCH[0].id], pa)],
+		425: [cmd("buy_car", [], pb, 2)],
+		600: [cmd("open_module", [mid], pb, 2)],
+		610: [cmd("set_frame", [fr.x, fr.y], pa)],
+		620: [cmd("rename_module", [mid, "Gemensam linje"], pb, 2)],
+		700: [cmd("seal", [""], pa)],
+		710: [cmd("reseal", ["fork"], pa)],
+		800: [cmd("new_design", [], pb, 2)],
+		810: [cmd("reseal", ["update"], pb, 2)], # nekas: inget är öppet
+		900: [cmd("stop_research", [], pb, 2)],
+	}
+	var same := true
+	var res := {}
+	var first_bad := -1
+	var valid := true
+	var ore0: int = a.ore_left(oc.x, oc.y)
+	var lib0: int = a.library.size()
+	var active_at_450 := ""
+	for i in 2400:
+		for c in cmds.get(i, []):
+			if not Game.valid_cmd(c):
+				valid = false
+			var ra = a.exec_cmd(c)
+			var rb = b.exec_cmd(c.duplicate(true))
+			if not res.has(i):
+				res[i] = []
+			res[i].append(ra)
+			if var_to_str(ra) != var_to_str(rb):
+				same = false
+		a.tick()
+		b.tick()
+		if i == 450:
+			active_at_450 = a.research_active
+		if i % 40 == 0 and a.checksum() != b.checksum() and first_bad < 0:
+			first_bad = i
+	check("alla kommandon i testet godkänns av värdens kontroll", valid)
+	check("kommandon ger samma svar på båda datorerna", same, res)
+	check("två simuleringar med samma kommandon är lika efter 2400 steg", first_bad < 0 and a.checksum() == b.checksum(), first_bad)
+	check("bygga och riva: band byggt, dubbelbygget nekat, containern riven, för långt bort nekat, nekat från bilen",
+		res[3][0] == null and res[4][0] == null and res[4][1] != null and res[90][0] == null and res[200][0] == null and res[400][0] != null
+		and res[410][0] != null and a.world.at(f[0].x, f[0].y).rot == 2 and a.world.at(f[2].x, f[2].y).kind == "power" and a.world.at(38, 12) == null, res)
+	check("brytning: ett hackslag tar en malm, och bara för den som står nära", ore0 - a.ore_left(oc.x, oc.y) == 1 and ore0 - b.ore_left(oc.x, oc.y) == 1)
+	check("handförädling och forskning går som kommandon", res[430][0] == "" and res[440][0] == "" and active_at_450 == B.RESEARCH[0].id and a.research_active == "")
+	check("bilköpet går igenom hos båda, och ingen får en bil av sig själv", res[425][0] == null and a.car == null and b.car == null)
+	check("ritbordet är gemensamt: öppna, ändra ramen, döpa om, försegla om som förgrening",
+		res[700][0].has("preview") and res[710][0] == null and a.library.size() == lib0 + 1 and b.library.size() == lib0 + 1
+		and a.get_module(mid).name == "Gemensam linje" and res[610][0] == null and res[810][0] != null, [res[700], res[710], res[810]])
+	check("gubbarna flyttas inte av kommandon", a.player == pa and b.player == pb and not a.in_car)
+	a.world.at(f[0].x, f[0].y).rot = 3
+	check("kontrollsumman märker en skillnad", a.checksum() != b.checksum())
+	# brytning i nätspel: hackan ger ett kommando, inte malm direkt
+	var m = Game.new_game()
+	var mc := Vector2i.ZERO
+	for c in m.ore:
+		if m.world.at(c.x, c.y) == null:
+			mc = c
+			break
+	m.player = Vector2(mc.x + 0.5, mc.y + 1.5)
+	m.net_mode = true
+	m.set_mining(mc)
+	ticks(m, m.mine_ticks() + 1)
+	var raw: String = m.ore[mc]
+	check("brytning i nätspel väntar på kommandot", m.outbox.size() == 1 and m.outbox[0].op == "mine" and int(m.store.get(raw, 0)) == 0)
+	var mcmd := cmd(m.outbox[0].op, m.outbox[0].a, m.player)
+	check("och hackslaget är ett giltigt kommando som ger malmen", Game.valid_cmd(mcmd) and m.exec_cmd(mcmd) == null and int(m.store.get(raw, 0)) == 1)
+	# värdens kontroll av det gästerna skickar
+	var bad := [
+		{"op": "tick", "a": [], "pos": pa, "car": false},
+		{"op": "build", "a": ["floor", {"kind": "machine", "mtype": "finns_inte"}, 1, 1, 0], "pos": pa, "car": false},
+		{"op": "build", "a": ["floor", {"kind": "belt"}, 1, 1, 7], "pos": pa, "car": false},
+		{"op": "build", "a": ["tak", {"kind": "belt"}, 1, 1, 0], "pos": pa, "car": false},
+		{"op": "build", "a": ["floor", {"kind": "belt"}, 1.5, 1, 0], "pos": pa, "car": false},
+		{"op": "start_research", "a": ["finns_inte"], "pos": pa, "car": false},
+		{"op": "set_recipe", "a": [1, "finns_inte"], "pos": pa, "car": false},
+		{"op": "seal", "a": [], "pos": pa, "car": false},
+		{"op": "pay", "a": [{"metall": -999}], "pos": pa, "car": false},
+		{"op": "mine", "a": [oc], "car": false},
+		{"op": "rename_module", "a": ["m1", "x".repeat(200)], "pos": pa, "car": false},
+		"build",
+	]
+	var let_in := 0
+	for c in bad:
+		if Game.valid_cmd(c):
+			let_in += 1
+	check("värden släpper inte igenom trasiga kommandon", let_in == 0, let_in)
+	# de andra spelarnas lägen sparas hos värden
+	var h = Demo.floor_phase()
+	h.crew["Kim"] = {"pos": Vector2(20.5, 14.5), "car": {"x": 22.0, "y": 14.0, "dir": 0.5}, "in_car": false}
+	var h2 = Game.from_text(h.to_text())
+	check("värdens sparning minns var de andra stod och deras bilar", h2 != null and h2.crew.has("Kim") and h2.crew.Kim.pos == Vector2(20.5, 14.5) and h2.crew.Kim.car.x == 22.0)
+	var k = Game.new_game()
+	k.store = Grid.add_cost(k.store, B.CAR_COST)
+	var k0: Dictionary = k.store.duplicate()
+	var kr = k.exec_cmd(cmd("buy_car", [], k.player, 2))
+	var paid := true
+	for it in B.CAR_COST:
+		if int(k0[it]) - int(k.store[it]) != int(B.CAR_COST[it]):
+			paid = false
+	check("bilköpet dras ur den gemensamma ryggsäcken, och utan varor nekas det", kr == null and paid and k.car == null and k.exec_cmd(cmd("buy_car", [], k.player, 2)) != null)
+	# ensam fungerar bilen som förut
+	var solo = Game.new_game()
+	solo.store = Grid.add_cost(solo.store, B.CAR_COST)
+	check("ensam: bilen byggs direkt", solo.build_car() == null and solo.car != null and solo.build_car() != null)
+
 func _map_tests() -> void:
 	print("karta och forskning")
 	var s = Game.new_game()
@@ -195,6 +508,16 @@ func _map_tests() -> void:
 	s.store = {"plat": 50}
 	check("det går att bygga väster om den gamla världen", s.build("floor", {"kind": "belt"}, -30, 5, 1, false) == null)
 	check("utanför världen går det inte att bygga", s.build("floor", {"kind": "belt"}, 60, 5, 1, false) != null)
+
+	# gubben kan gå till de stora fälten
+	s = Game.new_game()
+	var goal := Vector2(-80.0, 50.0)
+	var walked := 0
+	while s.player.distance_to(goal) > 1.0 and walked < 2000:
+		s.move_player(goal - s.player, 0.05)
+		walked += 1
+	check("gubben kan gå från garaget till det stora metallfältet längst i väster", s.player.distance_to(goal) <= 1.0 and s.ore_at(-80, 50) != null, walked)
+	check("vägen dit tar under en halv minut", walked * 0.05 < 30.0, walked * 0.05)
 
 	# brytning för hand tar av rutan
 	s = Game.new_game()
@@ -309,6 +632,33 @@ func _game_tests() -> void:
 	check("handförädling i golvfasen: 3 metall -> 3 plåt, 2 koppar -> 4 tråd",
 		s.store.plat == 3 and s.store.metall == 0 and s.store.trad == 4 and s.store.koppar == 0 and s.craft.is_empty(), s.store)
 	check("handförädling räknas inte till beställningen", s.order_count == oc)
+	s.store = {"metall": 4, "kol": 2}
+	s.unlocks.erase("smaltverk")
+	check("stål för hand är låst tills smältverket finns", s.queue_craft("stal") != "" and s.craft.is_empty())
+	s.unlocks.append("smaltverk")
+	check("stål för hand tar två råvaror: 2 metall + 1 kol", s.queue_craft("stal", 9999) == "" and s.craft.stal == 2)
+	ticks(s, 80 * 2 + 5)
+	check("och ger 2 stål av 4 metall och 2 kol", s.store.get("stal", 0) == 2 and s.store.metall == 0 and s.store.kol == 0 and s.craft.is_empty(), s.store)
+	s.store = {"plat": 1, "trad": 2}
+	s.unlocks.append("recipe:motor")
+	check("komponenter går för hand när receptet är upplåst, och säger vad som saknas",
+		s.queue_craft("motor").contains("tråd") and s.queue_craft("sondmodul") == "Inte upplåst ännu.")
+	# lagret: sparar i ryggsäcken utan att räknas som levererat
+	if not s.has_unlock("drill"):
+		s.unlocks.append("drill")
+	s.store = {"plat": 7}
+	var lr = s.build("floor", {"kind": "lager"}, 31, 18, 0, false)
+	var br = s.build("floor", {"kind": "belt"}, 30, 18, 1, false)
+	check("lagret byggs i världen och kostar 6 plåt", lr == null and br == null and s.store.plat == 0, [lr, br])
+	check("lagret byggs inte på ritbordet", s.build("bench", {"kind": "lager"}, 1, 1, 0) != null)
+	s.world.at(30, 18).item = "motor"
+	oc = s.order_count
+	var fl: int = int(s.flow_cur.get("motor", 0))
+	ticks(s, 30)
+	check("det som når lagret hamnar i ryggsäcken", s.store.get("motor", 0) == 1 and s.world.at(30, 18).item == null, s.store)
+	check("lagret räknas inte som leverans", s.order_count == oc and int(s.flow_cur.get("motor", 0)) == fl)
+	check("lagret går att riva och ger plåten tillbaka", s.remove_at("floor", 31, 18, false) == null and s.world.at(31, 18) == null and s.store.plat == 6, s.store)
+	check("lastkajen går fortfarande inte att riva", s.remove_at("floor", B.DELIVERY.position.x, B.DELIVERY.position.y, false) != null)
 
 	s = Demo.floor_phase()
 	check("demovärlden har en bandbro", s.world.entities.any(func(e): return e.kind == "bridge"))

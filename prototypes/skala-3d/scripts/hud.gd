@@ -8,6 +8,7 @@ var main # main.gd
 var root: Control
 var top_bar: HBoxContainer
 var pack_label: RichTextLabel
+var car_btn: Button
 var order_label: RichTextLabel
 var context_box: VBoxContainer
 var context_panel: PanelContainer
@@ -45,6 +46,7 @@ func _ready() -> void:
 	_build_research()
 	_build_map()
 	_build_book()
+	_build_net()
 	confirm = ConfirmationDialog.new()
 	confirm.dialog_text = "Börja om från början? Det sparade spelet raderas."
 	confirm.ok_button_text = "Nytt spel"
@@ -124,21 +126,18 @@ func refresh_top() -> void:
 	title.text = "Skala 3D  "
 	title.add_theme_font_size_override("font_size", 18)
 	top_bar.add_child(title)
-	var pb := _button("▶" if main.paused else "❚❚", func():
-		main.paused = not main.paused
-		refresh_top(), "Paus (mellanslag)")
+	var pb := _button("▶" if main.paused else "❚❚", func(): main.toggle_pause(), "Paus (mellanslag)")
 	top_bar.add_child(pb)
 	for sp in [1, 2, 4]:
-		var b := _button("×%d" % sp, func():
-			main.speed = sp
-			main.paused = false
-			refresh_top())
+		var b := _button("×%d" % sp, func(): main.set_speed(sp))
 		b.toggle_mode = true
 		b.button_pressed = main.speed == sp and not main.paused
 		top_bar.add_child(b)
 	top_bar.add_child(_button("Recept", func(): show_book(not book_visible()), "K: vad leder till vad"))
 	top_bar.add_child(_button("Forskning", func(): show_research(not research_visible()), "F"))
 	top_bar.add_child(_button("Karta", func(): show_map(not map_visible()), "M"))
+	top_bar.add_child(_button("Bil", func(): main.car_button(), "Bygg en bil, eller kliv i och ur den (G)"))
+	top_bar.add_child(_button("Tillsammans", func(): show_net(not net_visible()), "P: spela i samma värld med någon annan"))
 	top_bar.add_child(_button("Ljud", func(): sound_panel.visible = not sound_panel.visible, "Volym för musik, effekter och miljö"))
 	top_bar.add_child(_button("Hjälp", func(): show_help(not help_visible()), "H"))
 	top_bar.add_child(_button("Nytt spel", func(): confirm.popup_centered()))
@@ -151,11 +150,23 @@ func _build_pack() -> void:
 	v.add_child(pack_label)
 	var hb := HBoxContainer.new()
 	hb.add_child(_button("Öppna (Q)", func(): show_bag(not bag_visible()), "Visa allt i ryggsäcken"))
-	hb.add_child(_button("Pressa plåt", func(): main.err(main.s.queue_craft("plat")),
+	hb.add_child(_button("Pressa plåt", func(): main.act("queue_craft", ["plat", 5]),
 		"Gör 5 plåt av 5 metall ur ryggsäcken, för hand (2 s styck)"))
-	hb.add_child(_button("Dra tråd", func(): main.err(main.s.queue_craft("trad")),
+	hb.add_child(_button("Dra tråd", func(): main.act("queue_craft", ["trad", 5]),
 		"Gör 10 tråd av 5 koppar ur ryggsäcken, för hand (2 s per 2 tråd)"))
 	v.add_child(hb)
+	car_btn = _button("Bygg bil", func(): main.car_button(), "Bilen går nästan tre gånger så fort som du. G kliver i och ur.")
+	car_btn.icon = Models.icons.model_icon("car", "car", 35.0, 44)
+	car_btn.expand_icon = false
+	var cs := StyleBoxFlat.new()
+	cs.bg_color = Color("c9701f")
+	cs.set_corner_radius_all(6)
+	cs.set_content_margin_all(6)
+	car_btn.add_theme_stylebox_override("normal", cs)
+	var ch := cs.duplicate()
+	ch.bg_color = Color("e58a2f")
+	car_btn.add_theme_stylebox_override("hover", ch)
+	v.add_child(car_btn)
 	p.add_child(v)
 	root.add_child(p)
 
@@ -259,7 +270,9 @@ func _build_help() -> void:
 		+ "[b]WASD[/b] gå · håll [b]vänster musknapp[/b] på malm för att bryta · [b]E[/b] gå in i arbetsbänken\n" \
 		+ "[b]1–9, 0[/b] verktyg · [b]R[/b] vrid · [b]högerklick[/b] riv (håll och dra) · [b]hjulet[/b] zooma\n" \
 		+ "[b]Z / X[/b] eller [b]mittenknappen[/b] vrider kameran · [b]N[/b] norr upp\n" \
-		+ "[b]Q[/b] ryggsäcken (förädla plåt och tråd för hand) · [b]F[/b] forskning · [b]M[/b] karta\n" \
+		+ "[b]Q[/b] ryggsäcken (förädla plåt och tråd för hand) · [b]F[/b] forskning · [b]M[/b] karta · [b]G[/b] kliv i och ur bilen\n" \
+		+ "I bilen: [b]W[/b] gas · [b]A / D[/b] ratt · [b]S[/b] broms och back\n" \
+		+ "El: ställ en vindsnurra eller ett kolkraftverk och dra elstolpar till borrar och containrar. Utan el står de still.\n" \
 		+ "[b]Tab[/b] ritbordet (efter första förseglingen) · [b]I[/b] insyn i en container · [b]mellanslag[/b] paus\n\n" \
 		+ "Gula pilar visar åt vilket håll banden och maskinerna går när du har ett byggverktyg valt.\n\n" \
 		+ "[i]Klicka för att börja. H visar hjälpen igen.[/i]"
@@ -411,33 +424,33 @@ func _build_bag() -> void:
 	cl2.add_theme_color_override("font_color", Color(0.65, 0.68, 0.72))
 	cl2.add_theme_font_size_override("font_size", 13)
 	vb.add_child(cl2)
-	for rec in [["plat", "Pressa plåt", "1 metall → 1 plåt"], ["trad", "Dra tråd", "1 koppar → 2 tråd"]]:
+	var cg := GridContainer.new()
+	cg.columns = 2
+	cg.add_theme_constant_override("h_separation", 22)
+	cg.add_theme_constant_override("v_separation", 4)
+	for r0 in B.HAND_RECIPES:
+		var rd: Dictionary = B.RECIPES[r0]
 		var row := HBoxContainer.new()
-		row.add_theme_constant_override("separation", 8)
-		var ic := TextureRect.new()
-		ic.texture = item_icon(rec[0])
-		ic.custom_minimum_size = Vector2(34, 34)
-		ic.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-		ic.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-		row.add_child(ic)
-		var l := Label.new()
-		l.text = "%s  (%s, 2 s)" % [rec[1], rec[2]]
-		l.custom_minimum_size = Vector2(250, 0)
-		row.add_child(l)
-		var r0: String = rec[0]
-		row.add_child(_button("+5", func(): main.err(main.s.queue_craft(r0, 5))))
-		row.add_child(_button("Allt", func(): main.err(main.s.queue_craft(r0, 9999))))
+		row.add_theme_constant_override("separation", 6)
+		var rr: HBoxContainer = Models.icons.recipe_row(r0, 28, 14)
+		rr.custom_minimum_size = Vector2(196, 0)
+		row.add_child(rr)
+		var tip := "%s: %s ger %d på %d s" % [B.item_name(r0), recipe_text(r0), rd.count, rd.seconds]
+		row.add_child(_button("+5", func(): main.act("queue_craft", [r0, 5]), tip))
+		row.add_child(_button("Allt", func(): main.act("queue_craft", [r0, 9999]), tip))
 		var bar := ProgressBar.new()
-		bar.custom_minimum_size = Vector2(140, 18)
+		bar.custom_minimum_size = Vector2(64, 14)
 		bar.show_percentage = false
 		bar.max_value = 1.0
 		bar.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		row.add_child(bar)
 		var ql := Label.new()
-		ql.custom_minimum_size = Vector2(90, 0)
+		ql.custom_minimum_size = Vector2(62, 0)
+		ql.add_theme_font_size_override("font_size", 13)
 		row.add_child(ql)
-		vb.add_child(row)
-		bag_craft[r0] = {"bar": bar, "label": ql}
+		cg.add_child(row)
+		bag_craft[r0] = {"bar": bar, "label": ql, "row": row}
+	vb.add_child(cg)
 	bag_foot = Label.new()
 	bag_foot.add_theme_color_override("font_color", Color(0.6, 0.63, 0.68))
 	bag_foot.add_theme_font_size_override("font_size", 13)
@@ -471,10 +484,11 @@ func _update_bag() -> void:
 			active = k
 			break
 	for k in bag_craft:
+		bag_craft[k].row.visible = s.hand_unlocked(k)
 		var q: int = int(s.craft.get(k, 0))
 		bag_craft[k].bar.value = float(s.craft_prog) / float(s.craft_ticks(k)) if k == active else 0.0
 		bag_craft[k].label.text = ("%d kvar" % (q * int(B.RECIPES[k].count))) if q > 0 else ""
-	bag_foot.text = "Brutet för hand: %d malm · plåt och tråd betalar byggen · Q öppnar och stänger" % s.mined_total
+	bag_foot.text = "Brutet för hand: %d malm · plåt och tråd betalar byggen · nya recept för hand kommer när maskinen eller receptet låses upp · Q öppnar och stänger" % s.mined_total
 
 # ---------- forskning (F) ----------
 
@@ -593,9 +607,9 @@ func _rebuild_research() -> void:
 				research_paid_label = _rich(280)
 				v.add_child(research_paid_label)
 				v.add_child(_button("Avbryt (varorna kommer tillbaka)", func():
-					main.s.stop_research()))
+					main.act("stop_research")))
 			elif st == "open" and s.research_open():
-				v.add_child(_button("Forska", func(): main.err(main.s.start_research(rid))))
+				v.add_child(_button("Forska", func(): main.act("start_research", [rid])))
 			card.add_child(v)
 			if st == "locked" or not s.research_open():
 				card.modulate = Color(1, 1, 1, 0.5)
@@ -633,6 +647,7 @@ func _build_map() -> void:
 	for it in B.RAW:
 		parts.append("[color=#%s]■[/color] %s" % ["70757f" if it == "kol" else _map_color(it).to_html(false), "Kol (svart)" if it == "kol" else B.item_name(it)])
 	parts.append("[color=#ffffff]■[/color] du")
+	parts.append("[color=#ff9a2e]■[/color] bilen")
 	parts.append("[color=#c8c8c0]■[/color] garaget och lastkajen")
 	parts.append("[color=#4aa0e8]■[/color] containrar")
 	parts.append("[color=#e0b040]■[/color] borrar")
@@ -682,6 +697,7 @@ func _update_map() -> void:
 		match e.kind:
 			"instance": col = Color("4aa0e8")
 			"drill": col = Color("e0b040")
+			"power": col = Color("fff06a")
 			"workbench": col = Color("b07a45")
 			"sink": col = Color(0.85, 0.85, 0.8)
 		for dy in int(e.h):
@@ -690,6 +706,12 @@ func _update_map() -> void:
 				var py: int = e.y + dy - y0
 				if px >= 0 and py >= 0 and px < B.WORLD_W and py < B.WORLD_H:
 					img.set_pixel(px, py, col)
+	if s.car != null:
+		for dy in 2:
+			for dx in 2:
+				var q := Vector2i(floori(s.car.x) - x0 + dx - 1, floori(s.car.y) - y0 + dy - 1)
+				if q.x >= 0 and q.y >= 0 and q.x < B.WORLD_W and q.y < B.WORLD_H:
+					img.set_pixel(q.x, q.y, Color("ff9a2e"))
 	var pp := Vector2i(floori(s.player.x) - x0, floori(s.player.y) - y0)
 	for dy in range(-1, 2):
 		for dx in range(-1, 2):
@@ -697,6 +719,21 @@ func _update_map() -> void:
 			if q.x >= 0 and q.y >= 0 and q.x < B.WORLD_W and q.y < B.WORLD_H:
 				img.set_pixel(q.x, q.y, Color.WHITE if (dx == 0 or dy == 0) else Color(0.9, 0.2, 0.2))
 	map_rect.texture = ImageTexture.create_from_image(img)
+
+## Raden om el för en borr eller container.
+func _power_text(e: Dictionary) -> String:
+	var s = main.s
+	if not s.power_required():
+		return ""
+	var kw: float = s.power_demand_of(e)
+	if e.get("net", -1) < 0:
+		return "\n[color=#ff7a6a][b]Ingen el – står still.[/b] Vill ha %d kW. Ställ en elstolpe eller ett kraftverk inom %d rutor.[/color]" % [kw, B.POWER_REACH]
+	var p: float = e.get("pw", 0.0)
+	if p <= 0.0:
+		return "\n[color=#ff7a6a][b]Nätet har ingen el – står still.[/b] Vill ha %d kW. Bygg en vindsnurra eller lägg kol i kraftverket.[/color]" % kw
+	if p < 0.999:
+		return "\n[color=#ffb060]El: %d kW, men nätet räcker bara till %d %% av farten.[/color]" % [kw, roundi(p * 100)]
+	return "\n[color=#ffe14a]El: %d kW[/color]" % kw
 
 # ---------- receptbok (K) ----------
 
@@ -942,6 +979,111 @@ func _rebuild_book() -> void:
 
 # ---------- publikt ----------
 
+# ---------- nätspel ----------
+
+var net_panel: PanelContainer
+var net_box: VBoxContainer
+var net_key := "-"
+
+func _build_net() -> void:
+	net_panel = _panel(Color(0.06, 0.08, 0.1, 0.99))
+	_center(net_panel)
+	var vb := VBoxContainer.new()
+	vb.custom_minimum_size = Vector2(540, 0)
+	vb.add_theme_constant_override("separation", 8)
+	var head := HBoxContainer.new()
+	var title := Label.new()
+	title.text = "Spela tillsammans"
+	title.add_theme_font_size_override("font_size", 22)
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	head.add_child(title)
+	head.add_child(_button("Stäng (P)", func(): show_net(false)))
+	vb.add_child(head)
+	net_box = VBoxContainer.new()
+	net_box.add_theme_constant_override("separation", 8)
+	vb.add_child(net_box)
+	net_panel.add_child(vb)
+	net_panel.visible = false
+	root.add_child(net_panel)
+
+func show_net(v: bool) -> void:
+	net_panel.visible = v
+	if v:
+		show_bag(false)
+		show_research(false)
+		show_map(false)
+		book_panel.visible = false
+		net_key = "-"
+		_update_net()
+	else:
+		get_viewport().gui_release_focus() # annars tror spelet att man fortfarande skriver
+
+func net_visible() -> bool:
+	return net_panel.visible
+
+func _update_net() -> void:
+	var n = main.net
+	var key := "%s|%s|%s|%d" % [n.active, n.is_host, n.joined, n.rev]
+	if key == net_key:
+		return
+	net_key = key
+	for c in net_box.get_children():
+		c.queue_free()
+	if not n.active:
+		net_box.add_child(_p("Upp till fyra spelar i samma värld. Ryggsäcken, forskningen och ritbordet är gemensamma. Den som är värd har världen och sparar den."))
+		var nrow := HBoxContainer.new()
+		var nl := Label.new()
+		nl.text = "Ditt namn:"
+		nrow.add_child(nl)
+		var ne := LineEdit.new()
+		ne.text = n.my_name
+		ne.max_length = 16
+		ne.custom_minimum_size = Vector2(200, 0)
+		ne.text_changed.connect(func(tx): n.my_name = n.clean_name(tx, "Spelare"))
+		nrow.add_child(ne)
+		net_box.add_child(nrow)
+		net_box.add_child(_h("Var värd"))
+		net_box.add_child(_p("De andra går med i världen du spelar nu. En kopia av din sparning läggs undan först."))
+		var hrow := HBoxContainer.new()
+		hrow.add_child(_button("Starta som värd", func(): main.host_game()))
+		net_box.add_child(hrow)
+		net_box.add_child(_h("Gå med"))
+		net_box.add_child(_p("Skriv adressen som värden ser i den här rutan. Ditt eget spel sparas och väntar på dig tills du lämnar."))
+		var arow := HBoxContainer.new()
+		var ae := LineEdit.new()
+		ae.text = n.last_addr
+		ae.placeholder_text = "t.ex. 192.168.1.20"
+		ae.max_length = 60
+		ae.custom_minimum_size = Vector2(260, 0)
+		ae.text_submitted.connect(func(tx): main.join_game(tx))
+		arow.add_child(ae)
+		arow.add_child(_button("Anslut", func(): main.join_game(ae.text)))
+		net_box.add_child(arow)
+	elif n.is_host:
+		net_box.add_child(_h("Du är värd"))
+		var addrs: Array = n.local_addresses()
+		if addrs.is_empty():
+			net_box.add_child(_p("Hittar ingen adress i det lokala nätverket. Är datorn ansluten?"))
+		else:
+			net_box.add_child(_p("Din adress: [b]%s[/b]" % "[/b] eller [b]".join(addrs)))
+		net_box.add_child(_p("[color=#aaaaaa]Det fungerar i samma nätverk. Över internet behöver ni ett gemensamt VPN-nätverk, eller port %d (UDP) öppnad i routern. Första gången frågar Windows om spelet får ta emot anslutningar.[/color]" % n.PORT))
+		net_box.add_child(_p("Med just nu: %s" % ", ".join(n.players())))
+		var srow := HBoxContainer.new()
+		srow.add_child(_button("Sluta vara värd", func(): main.leave_net(), "De andra kopplas från. Du spelar vidare ensam."))
+		net_box.add_child(srow)
+	elif n.joined:
+		net_box.add_child(_h("Du är med hos %s" % n.host_name))
+		net_box.add_child(_p("Med just nu: %s" % ", ".join(n.players())))
+		net_box.add_child(_p("[color=#aaaaaa]Världen sparas hos värden. Bara värden kan pausa och ändra farten.[/color]"))
+		var lrow := HBoxContainer.new()
+		lrow.add_child(_button("Lämna", func(): main.leave_net(), "Tillbaka till ditt eget spel"))
+		net_box.add_child(lrow)
+	else:
+		net_box.add_child(_p(n.note))
+		var crow := HBoxContainer.new()
+		crow.add_child(_button("Avbryt", func(): main.leave_net()))
+		net_box.add_child(crow)
+
 func show_help(v: bool) -> void:
 	help_panel.visible = v
 
@@ -976,10 +1118,7 @@ func open_module(id: String) -> void:
 	var s = main.s
 	if s.bench_has_content() and s.bench.editing != id:
 		push_message("Ritbordet hade ett osparat utkast – det ersattes.")
-	s.open_module(id)
-	if main.view != "bench":
-		main.toggle_bench(true)
-	refresh_all()
+	main.act("open_module", [id]) # main._done går in i ritbordet när modulen är öppnad
 
 func show_preview(pv: Dictionary) -> void:
 	var lines := ["[font_size=20][b]Försegla igen – %s[/b][/font_size]" % main.s.get_module(pv.module_id).name]
@@ -1022,10 +1161,13 @@ func palette() -> Array:
 		out.append({"label": "Delare", "tool": {"kind": "splitter"}})
 		out.append({"label": "Sorterare", "tool": {"kind": "sorter", "filter": main.sorter_filter}})
 		out.append({"label": "Borr", "tool": {"kind": "drill"}})
+		for pt in ["pole", "vind", "kolkraft"]:
+			out.append({"label": B.POWER[pt].name, "tool": {"kind": "power", "ptype": pt}})
 		for m in s.library:
-			if out.size() >= 10:
+			if out.size() >= 12:
 				break
 			out.append({"label": m.name, "tool": {"kind": "copy", "module_id": m.id}})
+		out.append({"label": "Lager", "tool": {"kind": "lager"}})
 	else:
 		out.append({"label": "Välj / fyll lucka", "tool": {"kind": "select"}})
 		out.append({"label": "Rullband", "tool": {"kind": "belt"}})
@@ -1046,7 +1188,7 @@ func palette() -> Array:
 	return out
 
 func _same_tool(a: Dictionary, b: Dictionary) -> bool:
-	return a.kind == b.kind and a.get("mtype", "") == b.get("mtype", "") and a.get("module_id", "") == b.get("module_id", "")
+	return a.kind == b.kind and a.get("mtype", "") == b.get("mtype", "") and a.get("ptype", "") == b.get("ptype", "") and a.get("module_id", "") == b.get("module_id", "")
 
 func refresh_tools() -> void:
 	if tools_box == null:
@@ -1089,7 +1231,7 @@ func refresh_tools() -> void:
 		tools_box.add_child(b)
 	var dirs := ["norr", "öster", "söder", "väster"]
 	var where := "Arbetsbänken" if main.view == "bench" and s.phase == "bench" else ("Ritbordet" if main.view == "bench" else "Världen")
-	tools_info.text = "%s · riktning: %s · WASD gå · vänster bygg/bryt · högerklick riv · R vrid · Z/X kamera · Q ryggsäck · K recept · F forskning · M karta · E bänken%s · I insyn · H hjälp" % [
+	tools_info.text = "%s · riktning: %s · WASD gå · vänster bygg/bryt · högerklick riv · Ctrl+Z ångra rivning · R vrid · Z/X kamera · Q ryggsäck · K recept · F forskning · M karta · G bil · E bänken%s · I insyn · H hjälp" % [
 		where, dirs[main.rot], " · Tab ritbord" if s.phase == "floor" else ""]
 
 # ---------- sammanhangspanel ----------
@@ -1101,6 +1243,7 @@ func refresh_context() -> void:
 	var sel = s.grid_of(main.view).find_id(main.selected_id) if main.selected_id >= 0 else null
 	var key := "%s|%s|%s|%s|%d|%s|%s|%s|%d|%s" % [main.view, s.phase, str(s.bench.editing), s.bench.name, s.library.size(),
 		str(sel.id if sel else -1), str(sel.get("recipe", "") if sel else ""), main.tool.kind, s.unlocks.size(), str(s.bench.frame)]
+	key += "|%s" % lib_open
 	for m in s.library:
 		key += "|%s%d" % [m.name, m.versions.size()]
 	key += "|%d|%d" % [s.free_copies, s.world.entities.filter(func(e): return e.kind == "instance").size()]
@@ -1115,6 +1258,14 @@ func refresh_context() -> void:
 	else:
 		_context_floor(sel)
 	context_panel.visible = context_box.get_child_count() > 0
+
+var lib_open := true # biblioteket i sammanhangspanelen: utfällt eller hopfällt
+
+func _small(text: String) -> Label:
+	var l := Label.new()
+	l.text = text
+	l.add_theme_font_size_override("font_size", 14)
+	return l
 
 func _h(text: String) -> Label:
 	var l := Label.new()
@@ -1196,25 +1347,24 @@ func _context_bench(sel) -> void:
 		name_edit.custom_minimum_size = Vector2(220, 0)
 		name_edit.text_submitted.connect(func(t):
 			if s.bench.editing != null:
-				s.rename_module(s.bench.editing, t)
-			refresh_all())
+				main.act("rename_module", [s.bench.editing, t.left(40)])
+			else:
+				refresh_all())
 		hb.add_child(name_edit)
 		context_box.add_child(hb)
 		var row := HBoxContainer.new()
 		row.add_child(_button("Försegla" if s.bench.editing == null else "Försegla igen", func(): main.do_seal()))
-		row.add_child(_button("Nytt utkast", func():
-			s.new_design()
-			refresh_all()))
+		row.add_child(_button("Nytt utkast", func(): main.act("new_design")))
 		context_box.add_child(row)
 		var fr: Vector2i = s.bench.frame
 		var frow := HBoxContainer.new()
 		var fl := Label.new()
 		fl.text = "Ram %d×%d  →  låda %d×%d   " % [fr.x, fr.y, Grid.box_size(fr).x, Grid.box_size(fr).y]
 		frow.add_child(fl)
-		frow.add_child(_button("B−", func(): main.err(s.set_frame(fr.x - 1, fr.y)), "Smalare ram"))
-		frow.add_child(_button("B+", func(): main.err(s.set_frame(fr.x + 1, fr.y)), "Bredare ram"))
-		frow.add_child(_button("H−", func(): main.err(s.set_frame(fr.x, fr.y - 1)), "Lägre ram"))
-		frow.add_child(_button("H+", func(): main.err(s.set_frame(fr.x, fr.y + 1)), "Högre ram"))
+		frow.add_child(_button("B−", func(): main.act("set_frame", [fr.x - 1, fr.y]), "Smalare ram"))
+		frow.add_child(_button("B+", func(): main.act("set_frame", [fr.x + 1, fr.y]), "Bredare ram"))
+		frow.add_child(_button("H−", func(): main.act("set_frame", [fr.x, fr.y - 1]), "Lägre ram"))
+		frow.add_child(_button("H+", func(): main.act("set_frame", [fr.x, fr.y + 1]), "Högre ram"))
 		context_box.add_child(frow)
 		var prow := HBoxContainer.new()
 		var pl := Label.new()
@@ -1249,7 +1399,7 @@ func _sorter_row(sel) -> HBoxContainer:
 	var cur = sel.filter if sel != null else main.sorter_filter
 	r.add_child(_options(_item_options(), cur, func(v):
 		if sel != null:
-			main.s.set_sorter_filter(main.view, sel.id, v)
+			main.act("set_sorter_filter", [main.view, sel.id, v])
 		else:
 			main.sorter_filter = v
 			main.set_tool({"kind": "sorter", "filter": v})))
@@ -1266,9 +1416,7 @@ func _selected_block(sel: Dictionary) -> void:
 				l.text = "Recept:"
 				r.add_child(l)
 				r.add_child(_options(_recipe_options(), sel.recipe, func(v):
-					s.set_recipe(sel.id, v)
-					context_key = ""
-					refresh_context()))
+					main.act("set_recipe", [sel.id, v])))
 				context_box.add_child(r)
 			_recipe_block(sel.recipe)
 		"sorter":
@@ -1281,24 +1429,44 @@ func _selected_block(sel: Dictionary) -> void:
 			row.add_child(_button("Insyn (I)", func(): main.toggle_insyn(sel)))
 			row.add_child(_button("Öppna på ritbordet", func(): open_module(sel.module_id)))
 			if sel.stale:
-				row.add_child(_button("Försök uppgradera", func(): s.retry_upgrade(sel.id)))
+				row.add_child(_button("Försök uppgradera", func(): main.act("retry_upgrade", [sel.id])))
 			context_box.add_child(row)
 
 func _context_floor(sel) -> void:
 	var s = main.s
 	if s.library.size() > 0:
-		context_box.add_child(_h("Bibliotek"))
-		for m in s.library:
+		var head := HBoxContainer.new()
+		var hl := _h("Bibliotek (%d)" % s.library.size())
+		hl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		head.add_child(hl)
+		head.add_child(_button("Dölj ▴" if lib_open else "Visa ▾", func():
+			lib_open = not lib_open
+			refresh_context(), "Fäll ihop eller fäll ut biblioteket"))
+		context_box.add_child(head)
+		for m in (s.library if lib_open else []):
 			var v: Dictionary = m.versions[-1]
-			var outs := []
-			for o in v.card.outputs:
-				outs.append("%s%.0f/min" % [dot(o.item), o.rate])
-			var ins := []
-			for i in v.card.inputs:
-				ins.append("%s%.0f" % [dot(i.item), i.rate])
 			var copies: int = s.world.entities.filter(func(e): return e.kind == "instance" and e.module_id == m.id).size()
-			context_box.add_child(_p("[b]%s[/b] v%d · %d kopior\nut %s · in %s\nkostar %s" % [m.name, m.versions.size(), copies, " ".join(outs), " ".join(ins),
-				"gratis (första)" if s.free_copies > 0 else cost_bb(v.card.cost)]))
+			context_box.add_child(_p("[b]%s[/b] v%d · %d kopior" % [m.name, m.versions.size(), copies]))
+			var flow := HFlowContainer.new()
+			flow.add_theme_constant_override("h_separation", 3)
+			flow.add_child(_small("ut"))
+			for o in v.card.outputs:
+				flow.add_child(Models.icons._icon_rect(o.item, 26))
+				flow.add_child(_small("%.0f/min  " % o.rate))
+			flow.add_child(_small("in"))
+			for i in v.card.inputs:
+				flow.add_child(Models.icons._icon_rect(i.item, 26))
+				flow.add_child(_small("%.0f  " % i.rate))
+			context_box.add_child(flow)
+			var cflow := HFlowContainer.new()
+			cflow.add_theme_constant_override("h_separation", 3)
+			cflow.add_child(_small("kostar" if s.free_copies <= 0 else "kostar ingenting (fri kopia)"))
+			if s.free_copies <= 0:
+				for it in v.card.cost:
+					if v.card.cost[it]:
+						cflow.add_child(Models.icons._icon_rect(it, 26))
+						cflow.add_child(_small("%d  " % v.card.cost[it]))
+			context_box.add_child(cflow)
 			var row := HBoxContainer.new()
 			var mid: String = m.id
 			row.add_child(_button("Ställ ut", func(): main.set_tool({"kind": "copy", "module_id": mid})))
@@ -1319,6 +1487,8 @@ func update(dt: float) -> void:
 		_update_research()
 	if book_panel.visible:
 		_update_book()
+	if net_panel.visible:
+		_update_net()
 	if map_panel.visible:
 		map_t -= dt
 		if map_t <= 0.0:
@@ -1359,7 +1529,22 @@ func _update_texts() -> void:
 		var q: int = int(s.craft.get(k, 0))
 		if q > 0:
 			parts.append("[color=#aaaaaa]För hand: %d %s kvar[/color]" % [q * int(B.RECIPES[k].count), B.item_name(k).to_lower()])
+	var pw: Dictionary = s.power_summary()
+	if pw.nodes > 0:
+		parts.append("[color=#ffe14a]El:[/color] [b]%d[/b] av %d kW används" % [minf(pw.demand, pw.supply), pw.supply]
+			+ ("\n[color=#ff9a6a]Elen räcker inte: %d kW behövs[/color]" % pw.demand if pw.demand > pw.supply else ""))
+	if pw.dark > 0:
+		parts.append("[color=#ff7a6a][b]%d utan el[/b] (borrar och containrar, %d kW) står still[/color]" % [pw.dark, pw.dark_kw])
 	pack_label.text = "[b]Ryggsäck[/b]\n" + "\n".join(parts)
+	if car_btn:
+		if s.car == null:
+			car_btn.text = "Bygg bil · " + s.cost_text(B.CAR_COST)
+			car_btn.disabled = false # går alltid att trycka på; saknas varor säger spelet vad som fattas
+			car_btn.modulate = Color.WHITE if s.can_pay(B.CAR_COST) else Color(1, 1, 1, 0.75)
+		else:
+			car_btn.text = "Kliv ur bilen (G)" if s.in_car else "Kliv i bilen (G)"
+			car_btn.disabled = false
+			car_btn.modulate = Color.WHITE
 	# beställningen
 	var o = s.current_order()
 	if o == null:
@@ -1444,8 +1629,9 @@ func _inspect() -> String:
 						left += s.ore_left(e.x + dx, e.y + dy)
 			if e.get("empty", false) or left <= 0:
 				return "[b]Borr[/b] på %s %s\n[color=#ffb060]Fältet under borren är tomt. Riv den och ställ den på ny malm.[/color]" % [dot(e.item), B.item_name(e.item)]
-			return "[b]Borr[/b] på %s %s\n%d/min · %d%% i arbete\n%d malm kvar under borren (räcker cirka %d min)" % [
-				dot(e.item), B.item_name(e.item), B.TICKS_PER_MIN / Grid.drill_ticks, int(e.util * 100), left, int(left * Grid.drill_ticks / float(B.TICKS_PER_MIN))]
+			var drate: float = B.TICKS_PER_MIN / float(Grid.drill_ticks) * maxf(e.get("pw", 1.0), 0.01)
+			return "[b]Borr[/b] på %s %s\n%d/min · %d%% i arbete\n%d malm kvar under borren (räcker cirka %d min)%s" % [
+				dot(e.item), B.item_name(e.item), drate, int(e.util * 100), left, int(left / drate), _power_text(e)]
 		"machine":
 			var st: String = {"work": "arbetar", "starve": "väntar på " + B.item_name(e.missing).to_lower() if e.missing != null else "väntar", "block": "utgången är full", "idle": "inget recept"}.get(e.status, e.status)
 			var r = B.RECIPES.get(e.recipe) if e.recipe != null else null
@@ -1461,9 +1647,14 @@ func _inspect() -> String:
 				return "[b]Lucka[/b] %s %s\n%d av %d · klicka för att fylla på ur ryggsäcken" % [dot(e.item), B.item_name(e.item), int(e.stock), e.cap]
 			return "[b]Inport[/b] %s %s (provkörning: obegränsat)" % [dot(e.item), B.item_name(e.item)]
 		"sink":
+			if e.role == "depot":
+				var tot := 0
+				for it in e.counts:
+					tot += int(e.counts[it])
+				return "[b]Lager[/b] → ryggsäcken\nDet som kommer hit på band sparas i ryggsäcken. Räknas inte som levererat.\n%d varor hittills" % tot
 			if main.view == "floor":
 				var o = s.current_order()
-				return "[b]Lastkajen[/b] till Norrsken Rymdteknik%s" % ("\n%s: %.0f/min" % [B.item_name(o.item), s.flow_rate(o.item)] if o != null else "")
+				return "[b]Lastkajen[/b] till Norrsken Rymdteknik\nDet som levereras hamnar också i ryggsäcken.%s" % ("\n%s: %.0f/min" % [B.item_name(o.item), s.flow_rate(o.item)] if o != null else "")
 			return "[b]Förråd[/b] → ryggsäcken" if e.role == "store" else "[b]Utport[/b] (provkörning)"
 		"workbench":
 			return "[b]Arbetsbänken[/b]\nTryck E när du står vid den."
@@ -1480,5 +1671,21 @@ func _inspect() -> String:
 				lines.append("[color=#8fd8ff]väntar på uppgradering till v%d (%s)[/color]" % [e.pending, e.flow.reason])
 			if e.stale:
 				lines.append("[color=#ff7a6a]får inte plats för den nya versionen[/color]")
-			return "\n".join(lines)
+			return "\n".join(lines) + _power_text(e)
+		"power":
+			var d: Dictionary = B.POWER[e.ptype]
+			var net = s.power_nets[e.net] if e.get("net", -1) >= 0 and e.net < s.power_nets.size() else null
+			var nt := ""
+			if net != null:
+				nt = "\nNätet: %d kW finns, %d kW behövs · %d förbrukare" % [net.supply, net.demand, net.cons.size()]
+				if net.supply <= 0.0:
+					nt += "\n[color=#ffb060]Nätet har inget kraftverk som går.[/color]"
+			match e.ptype:
+				"pole":
+					return "[b]Elstolpe[/b]\nFörsörjer borrar och containrar inom %d rutor. Hänger ihop med stolpar och kraftverk inom %d rutor.%s" % [B.POWER_REACH, B.POWER_WIRE, nt]
+				"vind":
+					return "[b]Vindsnurra[/b] · %d kW\nGår alltid och behöver inget bränsle.%s" % [d.kw, nt]
+				"kolkraft":
+					return "[b]Kolkraftverk[/b] · %d kW · %s\n%s Kol: %d av %d\nKlicka: lägg i kol. Eller dra ett band hit.%s" % [
+						d.kw, "[color=#ffb060]eldar[/color]" if e.get("lit", false) else "släckt", dot("kol"), e.fuel, B.COAL_CAP, nt]
 	return ""
