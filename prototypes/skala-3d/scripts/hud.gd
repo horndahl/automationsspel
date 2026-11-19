@@ -534,9 +534,15 @@ func _paid_text(r: Dictionary) -> String:
 		parts.append("%s %d/%d" % [dot(it), int(s.research_paid.get(it, 0)), int(r.cost[it])])
 	return "  ".join(parts)
 
+var research_sel := "" # projektet som visas i rutan under trädet
+const RES_W := 128.0
+const RES_H := 104.0
+const RES_GX := 8.0
+const RES_GY := 30.0
+
 func _update_research() -> void:
 	var s = main.s
-	var key := "%s|%s|%s" % [str(s.research_done), s.research_active, s.phase]
+	var key := "%s|%s|%s|%d|%s" % [str(s.research_done), s.research_active, s.phase, s.unlocks.size(), research_sel]
 	if key != research_key:
 		research_key = key
 		_rebuild_research()
@@ -546,12 +552,67 @@ func _update_research() -> void:
 		if r != null and research_paid_label != null and is_instance_valid(research_paid_label):
 			research_paid_label.text = _paid_text(r)
 
+func _research_icon(spec: String) -> Texture2D:
+	var p := spec.split(":")
+	match p[0]:
+		"item": return item_icon(p[1])
+		"machine": return Models.icons.tool_icon({"kind": "machine", "mtype": p[1]})
+		"power": return Models.icons.tool_icon({"kind": "power", "ptype": p[1]})
+		"model": return Models.icons.model_icon("res_" + p[1], p[1], 35.0)
+	return Models.icons.tool_icon({"kind": p[1]})
+
+## Lägger ut trädet: löven får var sin kolumn och varje projekt hamnar mitt över sina barn.
+func _research_place(id: String, depth: int, kids: Dictionary, pos: Dictionary, next: Array) -> float:
+	var ch: Array = kids.get(id, [])
+	var x := 0.0
+	if ch.is_empty():
+		x = next[0]
+		next[0] += 1.0
+	else:
+		var first := 0.0
+		var last := 0.0
+		for i in ch.size():
+			var cx := _research_place(ch[i], depth + 1, kids, pos, next)
+			if i == 0:
+				first = cx
+			last = cx
+		x = (first + last) / 2.0
+	pos[id] = Vector2(x * (RES_W + RES_GX), depth * (RES_H + RES_GY))
+	return x
+
+func _research_card(title: String, sub: String, icon: Texture2D, bg: Color, selected: bool, dim: bool) -> Button:
+	var b := Button.new()
+	b.focus_mode = Control.FOCUS_NONE
+	b.text = "%s\n%s" % [title, sub]
+	b.icon = icon
+	b.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	b.vertical_icon_alignment = VERTICAL_ALIGNMENT_TOP
+	b.expand_icon = true
+	b.add_theme_constant_override("icon_max_width", 44)
+	b.add_theme_font_size_override("font_size", 13)
+	b.clip_text = true
+	for st in ["normal", "hover", "pressed"]:
+		var sb := StyleBoxFlat.new()
+		sb.bg_color = bg.lightened(0.08) if st == "hover" else bg
+		sb.set_corner_radius_all(8)
+		sb.set_border_width_all(3 if selected else 1)
+		sb.border_color = Color(1.0, 0.85, 0.3) if selected else Color(1, 1, 1, 0.18)
+		sb.content_margin_top = 6
+		sb.content_margin_bottom = 4
+		b.add_theme_stylebox_override(st, sb)
+	if dim:
+		b.modulate = Color(1, 1, 1, 0.5)
+	b.size = Vector2(RES_W, RES_H)
+	return b
+
 func _rebuild_research() -> void:
 	var s = main.s
 	for c in research_box.get_children():
 		c.queue_free()
 	research_bar = null
 	research_paid_label = null
+	if B.research_def(research_sel) == null:
+		research_sel = s.research_active
 	var head := HBoxContainer.new()
 	var title := Label.new()
 	title.text = "Forskning"
@@ -564,58 +625,129 @@ func _rebuild_research() -> void:
 	info.add_theme_color_override("font_color", Color(0.7, 0.73, 0.78))
 	info.add_theme_font_size_override("font_size", 14)
 	if s.research_open():
-		info.text = "Ett projekt i taget. Varorna dras ur ryggsäcken medan projektet pågår, så det du levererar till lastkajen blir forskning."
+		info.text = "Välj ett projekt i trädet. Ett i taget: varorna dras ur ryggsäcken medan det pågår. Det som ligger längre ner kräver det ovanför."
+		if s.research_active != "":
+			info.text += "  Pågår: %s." % B.research_def(s.research_active).name
 	else:
 		info.text = "Forskningen öppnar när du har förseglat din första container."
 	research_box.add_child(info)
-	var cols := HBoxContainer.new()
-	cols.add_theme_constant_override("separation", 12)
-	for track in ["Logistik", "Utvinning", "Skala"]:
-		var col := VBoxContainer.new()
-		col.add_theme_constant_override("separation", 8)
-		var tl := Label.new()
-		tl.text = track.to_upper()
-		tl.add_theme_color_override("font_color", Color(0.65, 0.68, 0.72))
-		tl.add_theme_font_size_override("font_size", 13)
-		col.add_child(tl)
+	# trädet
+	var kids := {}
+	for r in B.RESEARCH:
+		var par: String = r.get("needs", "")
+		if not kids.has(par):
+			kids[par] = []
+		kids[par].append(r.id)
+	var pos := {}
+	var next := [0.0]
+	_research_place("", 0, kids, pos, next)
+	var depth := 0.0
+	for id in pos:
+		depth = maxf(depth, pos[id].y)
+	var tree := Control.new()
+	tree.custom_minimum_size = Vector2(next[0] * (RES_W + RES_GX) - RES_GX, depth + RES_H)
+	var open_now: bool = s.research_open()
+	tree.draw.connect(func():
 		for r in B.RESEARCH:
-			if r.track != track:
-				continue
-			var st: String = s.research_state(r.id)
-			var card := _panel(Color(0.14, 0.17, 0.21, 1.0) if st != "done" else Color(0.12, 0.22, 0.16, 1.0))
-			card.custom_minimum_size = Vector2(300, 0)
-			var v := VBoxContainer.new()
-			v.add_theme_constant_override("separation", 4)
-			var txt := _rich(280)
-			var needs := ""
-			if st == "locked" and r.has("needs"):
-				needs = "\n[color=#aaaaaa]Kräver %s[/color]" % B.research_def(r.needs).name
-			txt.text = "[b]%s[/b]\n[color=#bbbbbb]%s[/color]\nKostar %s%s" % [r.name, r.text, B.cost_label(r.cost), needs]
-			v.add_child(txt)
-			var rid: String = r.id
-			if st == "done":
-				var dl := Label.new()
-				dl.text = "Klar"
-				dl.add_theme_color_override("font_color", Color(0.45, 0.9, 0.6))
-				v.add_child(dl)
-			elif st == "active":
-				research_bar = ProgressBar.new()
-				research_bar.max_value = 1.0
-				research_bar.show_percentage = false
-				research_bar.custom_minimum_size = Vector2(0, 14)
-				v.add_child(research_bar)
-				research_paid_label = _rich(280)
-				v.add_child(research_paid_label)
-				v.add_child(_button("Avbryt (varorna kommer tillbaka)", func():
-					main.act("stop_research")))
-			elif st == "open" and s.research_open():
-				v.add_child(_button("Forska", func(): main.act("start_research", [rid])))
-			card.add_child(v)
-			if st == "locked" or not s.research_open():
-				card.modulate = Color(1, 1, 1, 0.5)
-			col.add_child(card)
-		cols.add_child(col)
-	research_box.add_child(cols)
+			var par: String = r.get("needs", "")
+			var a: Vector2 = pos[par] + Vector2(RES_W / 2.0, RES_H)
+			var b: Vector2 = pos[r.id] + Vector2(RES_W / 2.0, 0)
+			var mid := (a.y + b.y) / 2.0
+			var lit: bool = open_now and (par == "" or s.research_is_done(par))
+			var col := Color(0.45, 0.9, 0.6, 0.9) if lit else Color(1, 1, 1, 0.22)
+			tree.draw_line(a, Vector2(a.x, mid), col, 2.0)
+			tree.draw_line(Vector2(a.x, mid), Vector2(b.x, mid), col, 2.0)
+			tree.draw_line(Vector2(b.x, mid), b, col, 2.0))
+	var root_card := _research_card("Försegling", "Klar" if open_now else "Beställning 3", Models.icons.tool_icon({"kind": "copy"}),
+		Color(0.12, 0.26, 0.17) if open_now else Color(0.14, 0.17, 0.21), false, not open_now)
+	root_card.position = pos[""]
+	root_card.tooltip_text = "Forskningen öppnar när du har förseglat din första container."
+	tree.add_child(root_card)
+	for r in B.RESEARCH:
+		var st: String = s.research_state(r.id)
+		var sub := B.cost_label(r.cost)
+		var bg := Color(0.16, 0.2, 0.26)
+		match st:
+			"done":
+				sub = "Klar"
+				bg = Color(0.12, 0.26, 0.17)
+			"active":
+				sub = "Forskas nu"
+				bg = Color(0.14, 0.24, 0.4)
+			"locked":
+				bg = Color(0.11, 0.13, 0.16)
+		var card := _research_card(r.name, sub, _research_icon(r.icon), bg, r.id == research_sel, st == "locked" or not open_now)
+		card.position = pos[r.id]
+		card.tooltip_text = r.text
+		var rid: String = r.id
+		card.pressed.connect(func():
+			research_sel = rid
+			main.play("click", -14.0)
+			_update_research())
+		tree.add_child(card)
+	var sc := ScrollContainer.new()
+	sc.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	var vw: float = get_viewport().get_visible_rect().size.x
+	sc.custom_minimum_size = Vector2(minf(tree.custom_minimum_size.x + 4.0, vw - 90.0), tree.custom_minimum_size.y + 16.0)
+	sc.add_child(tree)
+	research_box.add_child(sc)
+	# det valda projektet
+	var det := _panel(Color(0.1, 0.13, 0.17, 1.0))
+	var dv := VBoxContainer.new()
+	dv.add_theme_constant_override("separation", 6)
+	var r = B.research_def(research_sel)
+	if r == null:
+		dv.add_child(_small("Klicka på ett projekt i trädet för att se vad det ger och vad det kostar."))
+	else:
+		var st: String = s.research_state(r.id)
+		var dh := HBoxContainer.new()
+		dh.add_theme_constant_override("separation", 10)
+		var ic := TextureRect.new()
+		ic.texture = _research_icon(r.icon)
+		ic.custom_minimum_size = Vector2(56, 56)
+		ic.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		ic.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		dh.add_child(ic)
+		var txt := _rich(620)
+		txt.text = "[b]%s[/b]\n[color=#cccccc]%s[/color]" % [r.name, r.text]
+		dh.add_child(txt)
+		dv.add_child(dh)
+		var crow := HBoxContainer.new()
+		crow.add_theme_constant_override("separation", 4)
+		crow.add_child(_small("Kostar"))
+		for it in r.cost:
+			crow.add_child(Models.icons._icon_rect(it, 26))
+			crow.add_child(_small("%d %s   " % [r.cost[it], B.item_name(it).to_lower()]))
+		dv.add_child(crow)
+		var rid2: String = r.id
+		if st == "done":
+			var dl := _small("Klar")
+			dl.add_theme_color_override("font_color", Color(0.45, 0.9, 0.6))
+			dv.add_child(dl)
+		elif st == "active":
+			research_bar = ProgressBar.new()
+			research_bar.max_value = 1.0
+			research_bar.show_percentage = false
+			research_bar.custom_minimum_size = Vector2(0, 14)
+			dv.add_child(research_bar)
+			research_paid_label = _rich(620)
+			dv.add_child(research_paid_label)
+			var brow := HBoxContainer.new()
+			brow.add_child(_button("Avbryt (varorna kommer tillbaka)", func(): main.act("stop_research")))
+			dv.add_child(brow)
+		elif not open_now:
+			dv.add_child(_small("Forskningen öppnar när du har förseglat din första container."))
+		elif st == "locked":
+			var ll := _small(s.research_block(r.id))
+			ll.add_theme_color_override("font_color", Color(1.0, 0.7, 0.45))
+			dv.add_child(ll)
+		else:
+			var brow := HBoxContainer.new()
+			brow.add_child(_button("Forska", func(): main.act("start_research", [rid2]),
+				"Byter du projekt kommer det som var betalt på det förra tillbaka" if s.research_active != "" else ""))
+			dv.add_child(brow)
+	det.add_child(dv)
+	research_box.add_child(det)
 
 # ---------- karta (M) ----------
 
@@ -1164,10 +1296,11 @@ func palette() -> Array:
 		for pt in ["pole", "vind", "kolkraft"]:
 			out.append({"label": B.POWER[pt].name, "tool": {"kind": "power", "ptype": pt}})
 		for m in s.library:
-			if out.size() >= 12:
+			if out.size() >= 11:
 				break
 			out.append({"label": m.name, "tool": {"kind": "copy", "module_id": m.id}})
 		out.append({"label": "Lager", "tool": {"kind": "lager"}})
+		out.append({"label": "Lärling", "tool": {"kind": "robot"}})
 	else:
 		out.append({"label": "Välj / fyll lucka", "tool": {"kind": "select"}})
 		out.append({"label": "Rullband", "tool": {"kind": "belt"}})
@@ -1243,7 +1376,7 @@ func refresh_context() -> void:
 	var sel = s.grid_of(main.view).find_id(main.selected_id) if main.selected_id >= 0 else null
 	var key := "%s|%s|%s|%s|%d|%s|%s|%s|%d|%s" % [main.view, s.phase, str(s.bench.editing), s.bench.name, s.library.size(),
 		str(sel.id if sel else -1), str(sel.get("recipe", "") if sel else ""), main.tool.kind, s.unlocks.size(), str(s.bench.frame)]
-	key += "|%s" % lib_open
+	key += "|%s|%s" % [lib_open, main.robot_key()]
 	for m in s.library:
 		key += "|%s%d" % [m.name, m.versions.size()]
 	key += "|%d|%d" % [s.free_copies, s.world.entities.filter(func(e): return e.kind == "instance").size()]
@@ -1432,8 +1565,51 @@ func _selected_block(sel: Dictionary) -> void:
 				row.add_child(_button("Försök uppgradera", func(): main.act("retry_upgrade", [sel.id])))
 			context_box.add_child(row)
 
+func _context_robot() -> void:
+	var s = main.s
+	if main.teach != null:
+		context_box.add_child(_h("Visar en syssla för lärling %d" % main.teach.robot))
+		context_box.add_child(_p("Gör sysslan själv nu: bryt malm (håll vänster musknapp på malmen) eller klicka på ett kolkraftverk för att fylla på det. Lärlingen upprepar det du gjorde, i samma ordning, om och om igen."))
+		var done: String = s.steps_text(main.teach.steps)
+		context_box.add_child(_p("[b]Hittills:[/b] %s" % (done if done != "" else "ingenting än")))
+		var trow := HBoxContainer.new()
+		trow.add_child(_button("Klar", func(): main.finish_teach(), "Lärlingen börjar arbeta"))
+		trow.add_child(_button("Avbryt", func(): main.cancel_teach()))
+		context_box.add_child(trow)
+		return
+	var rb = s.robot_by_id(main.selected_robot) if main.selected_robot >= 0 else null
+	if rb == null:
+		return
+	var id: int = int(rb.id)
+	context_box.add_child(_h("Lärling %d" % id))
+	var ch = s.chore_by_id(rb.chore) if rb.chore != "" else null
+	if ch == null:
+		context_box.add_child(_p("Har ingen syssla. Visa den en: du gör arbetet en gång, sedan upprepar den det."))
+		var r0 := HBoxContainer.new()
+		r0.add_child(_button("Visa en syssla", func(): main.start_teach(id)))
+		context_box.add_child(r0)
+	else:
+		var n: int = s.chore_users(ch.id)
+		context_box.add_child(_p("[b]%s[/b] · %d %s\n%s" % [ch.name, n, "lärling" if n == 1 else "lärlingar", s.steps_text(ch.steps)]))
+		var r1 := HBoxContainer.new()
+		r1.add_child(_button("Visa om sysslan", func(): main.start_teach(id),
+			"Ändrar sysslan för alla %d som har den" % n if n > 1 else "Byter ut stegen mot det du visar nu"))
+		r1.add_child(_button("Egen syssla" if n > 1 else "Sluta", func(): main.act("assign_chore", [id, ""]),
+			"Lärlingen lämnar den delade sysslan och väntar på en egen" if n > 1 else "Lärlingen slutar arbeta och glömmer sysslan"))
+		context_box.add_child(r1)
+	for other in s.chores:
+		if ch == null or other.id != ch.id:
+			var oid: String = other.id
+			var r2 := HBoxContainer.new()
+			r2.add_child(_button("Gör som %s" % other.name, func(): main.act("assign_chore", [id, oid]), s.steps_text(other.steps)))
+			context_box.add_child(r2)
+	var r3 := HBoxContainer.new()
+	r3.add_child(_button("Skrota", func(): main.act("scrap_robot", [id]), "Ger tillbaka %s" % B.cost_label(B.ROBOT_COST)))
+	context_box.add_child(r3)
+
 func _context_floor(sel) -> void:
 	var s = main.s
+	_context_robot()
 	if s.library.size() > 0:
 		var head := HBoxContainer.new()
 		var hl := _h("Bibliotek (%d)" % s.library.size())

@@ -38,6 +38,11 @@ var craft_prog := 0
 var ore := {}
 var ore_cap := {} # ruta -> hur mycket malm rutan hade från början (räknas fram, sparas inte)
 var ore_used := {} # ruta -> hur mycket som är taget
+var robots := [] # lärlingar: {id, x, y, chore, step, prog, n, tc, state}
+var chores := [] # sysslor: {id, name, steps: [{k, c, p, n, it}]}. Flera lärlingar kan dela en syssla.
+var next_robot_id := 1
+var next_chore_id := 1
+var tree := 1 # forskningsträdets version; sparningar utan fältet är från före trädet
 var research_done := []
 var research_active := ""
 var research_paid := {}
@@ -239,17 +244,38 @@ func fx(key: String, default_value):
 func research_open() -> bool:
 	return phase == "floor"
 
-func research_state(id: String) -> String:
+## Klart är det som är forskat, och det som redan är upplåst på annat sätt (äldre sparningar, demolägen).
+func research_is_done(id: String) -> bool:
 	if id in research_done:
+		return true
+	var r = B.research_def(id)
+	if r == null:
+		return false
+	var u: Array = r.get("unlocks", [])
+	return not u.is_empty() and u.all(func(x): return x in unlocks)
+
+func research_state(id: String) -> String:
+	if research_is_done(id):
 		return "done"
 	if research_active == id:
 		return "active"
 	var r = B.research_def(id)
 	if r == null:
 		return "locked"
-	if r.has("needs") and not (r.needs in research_done):
+	if r.has("needs") and not research_is_done(r.needs):
+		return "locked"
+	if r.has("when") and not has_unlock(r.when):
 		return "locked"
 	return "open"
+
+## Varför projektet är låst, eller "" om det inte är det.
+func research_block(id: String) -> String:
+	var r = B.research_def(id)
+	if r == null or research_state(id) != "locked":
+		return ""
+	if r.has("needs") and not research_is_done(r.needs):
+		return "Forska fram %s först." % B.research_def(r.needs).name
+	return r.get("when_text", "Inte upplåst ännu.")
 
 func start_research(id: String) -> String:
 	if not research_open():
@@ -258,8 +284,10 @@ func start_research(id: String) -> String:
 	if st == "done":
 		return ""
 	if st == "locked":
-		return "Forska fram %s först." % B.research_def(B.research_def(id).needs).name
+		return research_block(id)
 	if research_active != id:
+		if research_active != "":
+			stop_research() # det som var betalt på det förra projektet kommer tillbaka
 		research_active = id
 		research_paid = {}
 		log_event("research_start", {"id": id})
@@ -299,6 +327,9 @@ func _tick_research() -> void:
 			done = false
 	if done:
 		research_done.append(r.id)
+		for u in r.get("unlocks", []):
+			if not (u in unlocks):
+				unlocks.append(u)
 		research_active = ""
 		research_paid = {}
 		if r.fx.has("free_copies"):
@@ -394,6 +425,8 @@ func car_spot():
 ## Betalar bilen ur ryggsäcken. I nätspel är ryggsäcken gemensam, så det här är ett kommando;
 ## bilen själv ställs ut hos den som köpte den (place_car).
 func buy_car():
+	if not has_unlock("bil"):
+		return "Forska fram Bilen först (F)."
 	if not can_pay(B.CAR_COST):
 		return "Bilen kostar %s. Det finns inte i ryggsäcken." % cost_text(B.CAR_COST)
 	pay(B.CAR_COST)
@@ -411,7 +444,7 @@ func drive_car(throttle: float, steer: float, dt: float) -> void:
 		return
 	var v: float = car.get("v", 0.0)
 	var st: float = move_toward(car.get("steer", 0.0), clampf(steer, -1.0, 1.0), dt * B.CAR_STEER_RATE)
-	var target: float = throttle * (B.CAR_SPEED if throttle > 0.0 else B.CAR_REVERSE)
+	var target: float = throttle * (float(fx("car_speed", B.CAR_SPEED)) if throttle > 0.0 else B.CAR_REVERSE)
 	var braking: bool = throttle == 0.0 or (v != 0.0 and signf(v) != signf(target))
 	v = move_toward(v, target, dt * (B.CAR_BRAKE if braking else B.CAR_ACCEL))
 	var omega := clampf(v / B.CAR_WHEELBASE * tan(st * B.CAR_STEER_MAX), -B.CAR_TURN_MAX, B.CAR_TURN_MAX)
@@ -618,6 +651,7 @@ func _complete_order() -> void:
 	if "floor" in o.unlocks:
 		say("Bänken räcker inte längre. Gå in i den (E) och tryck Försegla – det du byggt blir en container du kan ställa ut i världen.")
 		say("Från och med nu behöver borrar och containrar el. Ställ en vindsnurra intill dem, eller dra elstolpar dit.")
+		say("Forskningen öppnar när du har förseglat (F). Där låser du upp nya byggnader, farkoster och uppgraderingar.")
 	elif nxt != null:
 		say("Klart: %s. %s" % [o.text, nxt.flavor])
 	if nxt == null:
@@ -644,14 +678,14 @@ func _complete_side_order() -> void:
 	if nxt != null:
 		say("Bergslaget: klart, %s. %s" % [o.text.to_lower(), nxt.flavor])
 	else:
-		say("Bergslaget är nöjda. Ritningen Tråd av folie är din: pressen gör folie av koppar, och dragverket drar 3 tråd av varje folie.")
+		say("Bergslaget är nöjda. I forskningen (F) finns fler ritningar under Smältverket.")
 
 func _tick_side_orders() -> void:
 	# upptäckt: första kolet i ryggsäcken öppnar kolgrenen
 	if not has_unlock("kol") and int(store.get("kol", 0)) > 0:
-		unlocks.append_array(["kol", "smaltverk"])
+		unlocks.append("kol")
 		log_event("discover", {"item": "kol"})
-		say("Du har hittat kol. Smältverket gör stål av 2 metall + 1 kol, dragverket drar kolfiber och ugnen bränner grafit. Bergslaget vill köpa stål.")
+		say("Du har hittat kol. Nu går Smältverket att forska fram (F): det gör stål av 2 metall + 1 kol. Dragverket drar kolfiber och ugnen bränner grafit. Bergslaget vill köpa stål.")
 	var o = current_side_order()
 	if o == null:
 		return
@@ -828,6 +862,10 @@ const CMD_ARGS := {
 	"open_module": [TYPE_STRING],
 	"rename_module": [TYPE_STRING, TYPE_STRING],
 	"buy_car": [],
+	"buy_robot": [TYPE_INT, TYPE_INT],
+	"scrap_robot": [TYPE_INT],
+	"teach_robot": [TYPE_INT, TYPE_ARRAY],
+	"assign_chore": [TYPE_INT, TYPE_STRING],
 }
 const VIEWS := ["floor", "bench"]
 
@@ -879,6 +917,19 @@ static func valid_cmd(c) -> bool:
 		"set_sorter_filter": return a[0] in VIEWS and a[2] in B.ITEMS
 		"place_port": return a[2] in ["in", "out"] and (a[3] == null or a[3] in B.ITEMS)
 		"reseal": return a[0] in ["update", "fork"]
+		"teach_robot": return _valid_steps(a[1])
+	return true
+
+static func _valid_steps(steps: Array) -> bool:
+	if steps.size() > 20:
+		return false
+	for st in steps:
+		if typeof(st) != TYPE_DICTIONARY or not (st.get("k") in ["mine", "coal"]):
+			return false
+		if typeof(st.get("c")) != TYPE_VECTOR2I or typeof(st.get("p")) != TYPE_VECTOR2:
+			return false
+		if st.k == "mine" and (typeof(st.get("n")) != TYPE_INT or st.n < 1 or st.n > 50):
+			return false
 	return true
 
 static func _valid_tool(t: Dictionary) -> bool:
@@ -902,7 +953,7 @@ func net_state() -> Dictionary:
 		"orders": [order_idx, order_count, flow_hold, side_idx, side_count, side_hold],
 		"ore_used": ore_used, "research": [research_done, research_active, research_paid],
 		"library": library.map(func(m): return [m.id, m.name, m.versions.size()]), "next_module": next_module_id,
-		"free_copies": free_copies, "craft": [craft, craft_prog],
+		"free_copies": free_copies, "craft": [craft, craft_prog], "robots": [robots, chores, next_robot_id, next_chore_id],
 		"bench_meta": [bench.frame, bench.ports, bench.editing, bench.name],
 		"world": world.to_data(), "bench": bench.grid.to_data()}
 
@@ -1036,6 +1087,188 @@ func load_coal(x: int, y: int, n := 10):
 	e.fuel += k
 	return null
 
+# ---------- lärlingar ----------
+# En lärling är en robot som upprepar en syssla. Sysslan visar man för hand: det man själv gör medan
+# lärlingen tittar blir stegen. Flera lärlingar kan dela en syssla, och visar man om den ändras alla.
+
+func robot_by_id(id: int):
+	for r in robots:
+		if int(r.id) == id:
+			return r
+	return null
+
+func chore_by_id(id: String):
+	for c in chores:
+		if c.id == id:
+			return c
+	return null
+
+func chore_users(id: String) -> int:
+	return robots.filter(func(r): return r.chore == id).size()
+
+func buy_robot(x: int, y: int):
+	if not has_unlock("robot"):
+		return "Forska fram Lärling först (F)."
+	if not B.in_world(x, y):
+		return "Utanför världen."
+	if not in_reach(x, y):
+		return "För långt bort – gå närmare."
+	if robots.size() >= B.ROBOT_MAX:
+		return "Du kan ha högst %d lärlingar." % B.ROBOT_MAX
+	if not can_pay(B.ROBOT_COST):
+		return "Ryggsäcken räcker inte (%s)." % B.cost_label(B.ROBOT_COST)
+	pay(B.ROBOT_COST)
+	robots.append({"id": next_robot_id, "x": x + 0.5, "y": y + 0.5, "chore": "", "step": 0, "prog": 0, "n": 0, "tc": null, "state": "idle"})
+	next_robot_id += 1
+	log_event("robot_built")
+	events.append({"kind": "robot_built"})
+	return null
+
+func scrap_robot(id: int):
+	var r = robot_by_id(id)
+	if r == null:
+		return "Lärlingen finns inte."
+	robots.erase(r)
+	refund(B.ROBOT_COST)
+	_prune_chores()
+	return null
+
+func _reset_robot(r: Dictionary) -> void:
+	r.step = 0
+	r.prog = 0
+	r.n = 0
+	r.tc = null
+
+func _prune_chores() -> void:
+	chores = chores.filter(func(c): return chore_users(c.id) > 0)
+
+## Lärlingen får stegen som sin syssla. Har den redan en syssla skrivs den över, för alla som delar den.
+func teach_robot(id: int, steps: Array):
+	var r = robot_by_id(id)
+	if r == null:
+		return "Lärlingen finns inte."
+	var clean := []
+	for st in steps:
+		if st.k == "mine":
+			var it = ore.get(st.c, null)
+			if it != null:
+				clean.append({"k": "mine", "c": st.c, "p": st.p, "n": int(st.n), "it": it})
+		else:
+			clean.append({"k": "coal", "c": st.c, "p": st.p})
+	if clean.is_empty():
+		return "Du visade ingenting. Bryt malm eller fyll på ett kolkraftverk medan lärlingen tittar."
+	var ch = chore_by_id(r.chore) if r.chore != "" else null
+	if ch == null:
+		ch = {"id": "s%d" % next_chore_id, "name": "Syssla %d" % next_chore_id, "steps": []}
+		next_chore_id += 1
+		chores.append(ch)
+		r.chore = ch.id
+	ch.steps = clean
+	for o in robots:
+		if o.chore == ch.id:
+			_reset_robot(o)
+	log_event("robot_taught", {"steps": clean.size()})
+	return null
+
+## Ge lärlingen en syssla som redan finns, eller ingen ("").
+func assign_chore(id: int, chore: String):
+	var r = robot_by_id(id)
+	if r == null:
+		return "Lärlingen finns inte."
+	if chore != "" and chore_by_id(chore) == null:
+		return "Sysslan finns inte."
+	r.chore = chore
+	_reset_robot(r)
+	_prune_chores()
+	return null
+
+func steps_text(steps: Array) -> String:
+	var parts := []
+	for st in steps:
+		if st.k == "mine":
+			parts.append("bryter %d %s" % [st.n, B.item_name(st.get("it", ore.get(st.c, null))).to_lower()])
+		else:
+			parts.append("fyller på kraftverket")
+	return " → ".join(parts)
+
+func _robot_next(r: Dictionary, ch: Dictionary) -> void:
+	r.step = (int(r.step) + 1) % ch.steps.size()
+	r.prog = 0
+	r.n = 0
+	r.tc = null
+
+func _robot_ore_ok(c: Vector2i, it) -> bool:
+	return ore.get(c, null) == it and ore_left(c.x, c.y) > 0 and world.at(c.x, c.y) == null
+
+## Närmaste ruta med samma malm som den visade, när den visade är slut eller överbyggd.
+func _robot_find_ore(from: Vector2i, it):
+	var best = null
+	var bd := 999999
+	for dy in range(-B.ROBOT_SEEK, B.ROBOT_SEEK + 1):
+		for dx in range(-B.ROBOT_SEEK, B.ROBOT_SEEK + 1):
+			var c := from + Vector2i(dx, dy)
+			var d := dx * dx + dy * dy
+			if d < bd and _robot_ore_ok(c, it):
+				bd = d
+				best = c
+	return best
+
+func _tick_robots() -> void:
+	if robots.is_empty():
+		return
+	var quick := int(fx("robot_speed", 1))
+	var spd: float = B.ROBOT_SPEED * quick / B.TPS
+	for r in robots:
+		var ch = chore_by_id(r.chore) if r.chore != "" else null
+		if ch == null or ch.steps.is_empty():
+			r.state = "idle"
+			continue
+		var st: Dictionary = ch.steps[int(r.step) % ch.steps.size()]
+		var c: Vector2i = st.c
+		var stand: Vector2 = st.p
+		if st.k == "mine":
+			if r.tc != null:
+				c = r.tc
+			if not _robot_ore_ok(c, st.it):
+				var alt = _robot_find_ore(st.c, st.it)
+				if alt == null:
+					r.state = "empty" # ingen malm kvar i närheten: går vidare till nästa steg
+					_robot_next(r, ch)
+				else:
+					r.tc = alt
+				continue
+			stand = st.p + Vector2(c - st.c) # står likadant mot den nya rutan som du stod mot den visade
+		var to := stand - Vector2(r.x, r.y)
+		var d := to.length()
+		if d > 0.05:
+			var m := minf(d, spd)
+			r.x += to.x / d * m
+			r.y += to.y / d * m
+			r.state = "walk"
+			r.prog = 0
+			continue
+		r.prog = int(r.prog) + 1
+		if st.k == "mine":
+			r.state = "mine"
+			if int(r.prog) >= B.ROBOT_MINE_TICKS / quick:
+				r.prog = 0
+				_take_ore(c)
+				store[st.it] = int(store.get(st.it, 0)) + 1
+				r.n = int(r.n) + 1
+				events.append({"kind": "robot_mined", "cell": c, "item": st.it})
+				if int(r.n) >= int(st.n):
+					_robot_next(r, ch)
+		else:
+			r.state = "coal"
+			if int(r.prog) >= B.ROBOT_ACT_TICKS / quick:
+				var e = world.at(c.x, c.y)
+				if e != null and e.kind == "power" and e.ptype == "kolkraft":
+					var k := mini(mini(10, int(store.get("kol", 0))), B.COAL_CAP - int(e.fuel))
+					if k > 0:
+						store.kol -= k
+						e.fuel += k
+				_robot_next(r, ch)
+
 # ---------- tick ----------
 
 func tick() -> void:
@@ -1048,6 +1281,7 @@ func tick() -> void:
 		_tick_wave()
 	_tick_mining()
 	_tick_craft()
+	_tick_robots()
 	if tick_n % 10 == 0:
 		_tick_research()
 	if tick_n % 20 == 0:
@@ -1087,14 +1321,16 @@ func tool_unlocked(t: Dictionary) -> bool:
 		"belt", "splitter", "bridge", "drill", "sorter":
 			return has_unlock(t.kind)
 		"lager":
-			return has_unlock("drill")
+			return has_unlock("lager")
+		"robot":
+			return has_unlock("robot")
 		"machine":
 			if t.mtype == "ugn": return has_unlock("ugn")
 			if t.mtype == "smaltverk": return has_unlock("smaltverk")
 			if t.mtype == "montering": return has_unlock("montering")
 			return true
 		"power":
-			return has_unlock("floor")
+			return has_unlock("kolkraft") if t.ptype == "kolkraft" else has_unlock("floor")
 		"inport", "outport", "copy":
 			return phase == "floor"
 	return true
@@ -1130,6 +1366,7 @@ func tool_cost(t: Dictionary) -> Dictionary:
 		"belt", "splitter", "sorter", "drill", "bridge", "lager": return B.LOGISTICS_COST[t.kind]
 		"machine": return B.MACHINES[t.mtype].cost
 		"power": return B.POWER[t.ptype].cost
+		"robot": return B.ROBOT_COST
 		"copy":
 			var m = get_module(t.module_id)
 			if m != null and free_copies <= 0:
@@ -1517,7 +1754,7 @@ func bench_has_content() -> bool:
 # ---------- sparning ----------
 
 const FIELDS := ["tick_n", "play_ms", "phase", "store", "unlocks", "order_idx", "order_count", "flow_hold", "flow_buckets",
-	"flow_cur", "side_idx", "side_count", "side_hold", "ore_used", "research_done", "research_active", "research_paid", "library", "next_module_id", "player", "car", "in_car", "mined_total", "free_copies", "records", "log", "last_action_ms", "messages", "craft", "craft_prog", "crew"]
+	"flow_cur", "side_idx", "side_count", "side_hold", "ore_used", "research_done", "research_active", "research_paid", "library", "next_module_id", "player", "car", "in_car", "mined_total", "free_copies", "records", "log", "last_action_ms", "messages", "craft", "craft_prog", "crew", "tree", "robots", "chores", "next_robot_id", "next_chore_id"]
 
 func to_text() -> String:
 	return var_to_str(to_dict())
@@ -1552,6 +1789,19 @@ static func from_dict(d):
 			s.set(f, d[f])
 	s.bench = {"frame": d.bench.frame, "grid": Grid.from_data(d.bench.grid), "ports": d.bench.ports, "editing": d.bench.editing, "name": d.bench.name}
 	s.world = Grid.from_data(d.world)
+	if not d.has("tree"):
+		# sparning från före forskningsträdet: det som redan är byggt räknas som upplåst
+		var had := []
+		if s.car != null or not s.crew.is_empty():
+			had.append("bil")
+		for e in s.world.entities:
+			if e.kind == "sink" and e.role == "depot":
+				had.append("lager")
+			if e.kind == "power" and e.ptype == "kolkraft":
+				had.append("kolkraft")
+		for u in had:
+			if not (u in s.unlocks):
+				s.unlocks.append(u)
 	s.ore = gen_ore()
 	s.ore_cap = gen_ore_cap()
 	s.mining = null

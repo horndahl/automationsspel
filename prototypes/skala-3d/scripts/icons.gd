@@ -4,6 +4,7 @@ extends Node
 
 const B = preload("res://scripts/sim/balance.gd")
 const Models = preload("res://scripts/models.gd")
+const Robot = preload("res://scripts/robot.gd")
 
 var _icons := {}
 var _boards := {}
@@ -27,10 +28,15 @@ func tool_icon(t: Dictionary) -> Texture2D:
 		"inport": return model_icon("tool_inport", "hatch", 200.0)
 		"outport": return model_icon("tool_outport", "store", 200.0)
 		"lager": return model_icon("tool_lager", "store", 200.0)
+		"robot": return robot_icon()
 		"machine": return model_icon("tool_" + t.mtype, t.mtype, 150.0)
 	return null
 
-func model_icon(key: String, model: String, yaw := 35.0, px := 128) -> Texture2D:
+## Lärlingen byggs av enkla former (scripts/robot.gd) och har ingen modellfil.
+func robot_icon() -> Texture2D:
+	return model_icon("tool_robot", "", 205.0, 128, Robot.build())
+
+func model_icon(key: String, model: String, yaw := 35.0, px := 128, node: Node3D = null) -> Texture2D:
 	if _icons.has(key):
 		return _icons[key]
 	var vp := SubViewport.new()
@@ -39,7 +45,7 @@ func model_icon(key: String, model: String, yaw := 35.0, px := 128) -> Texture2D
 	vp.transparent_bg = true
 	vp.render_target_update_mode = SubViewport.UPDATE_ONCE
 	add_child(vp)
-	var m: Node3D = Models.inst(model)
+	var m: Node3D = node if node != null else Models.inst(model)
 	m.rotation_degrees = Vector3(0, yaw, 0)
 	vp.add_child(m)
 	var aabb := AABB()

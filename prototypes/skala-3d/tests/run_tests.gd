@@ -176,12 +176,18 @@ func _kol_tests() -> void:
 	s.player = Vector2(16.5, 7.2)
 	s.set_mining(Vector2i(16, 4))
 	ticks(s, B.MINE_TICKS + 2)
-	check("första kolet öppnar smältverket och Bergslaget", s.has_unlock("smaltverk") and s.current_side_order() != null and s.current_side_order().item == "stal", s.unlocks)
-	check("smältverket går att välja som verktyg", s.tool_unlocked({"kind": "machine", "mtype": "smaltverk"}))
+	check("första kolet öppnar Bergslaget och gör smältverket forskningsbart",
+		not s.has_unlock("smaltverk") and s.research_state("smaltverk") == "open" and s.current_side_order() != null and s.current_side_order().item == "stal", s.unlocks)
+	s.phase = "floor"
+	s.store["motor"] = 30
+	check("smältverket forskas fram", s.start_research("smaltverk") == "")
+	ticks(s, 200)
+	check("och går sedan att välja som verktyg", s.research_state("smaltverk") == "done" and s.tool_unlocked({"kind": "machine", "mtype": "smaltverk"}), s.unlocks)
+	s.phase = "bench"
 	for i in 20:
 		s.on_deliver({"role": "store"}, "stal")
 	ticks(s, 2)
-	check("20 stål ger ritningarna tryckkärl och motor (stål)", s.side_idx == 1 and s.has_unlock("recipe:tryckkarl") and s.has_unlock("recipe:motor_stal"), s.unlocks)
+	check("20 stål klarar Bergslagets första steg utan att ge ritningar", s.side_idx == 1 and not s.has_unlock("recipe:tryckkarl"), s.unlocks)
 	var txt: String = s.to_text()
 	var s2 = Game.from_text(txt)
 	check("Bergslagets steg sparas", s2 != null and s2.side_idx == 1 and s2.has_unlock("kol"))
@@ -190,6 +196,10 @@ func _car_tests() -> void:
 	print("bilen")
 	var s = Game.new_game()
 	s.player = Vector2(0.5, 24.5)
+	s.store = {"plat": 30, "motor": 6, "trad": 20}
+	check("bilen måste forskas fram", s.build_car() == "Forska fram Bilen först (F)." and s.car == null and s.store.plat == 30)
+	s.store = {}
+	s.unlocks.append("bil")
 	check("utan varor går bilen inte att bygga", s.build_car() != null and s.car == null)
 	check("utan bil går det inte att kliva i", s.toggle_car() != null)
 	s.store = {"plat": 30, "motor": 6, "trad": 20}
@@ -239,6 +249,7 @@ func _car_tests() -> void:
 	s = Game.new_game()
 	s.player = Vector2(-20.5, 24.5)
 	s.store = {"plat": 38, "motor": 6, "trad": 24}
+	s.unlocks.append("bil")
 	s.build_car()
 	s.toggle_car()
 	s.car.dir = PI / 2
@@ -293,6 +304,8 @@ func _power_tests() -> void:
 	ticks(s, 30)
 	check("med två tredjedelar av elen går borren två tredjedelar så fort", d1.prog + d1.out * Grid.drill_ticks >= 19 and d1.prog + d1.out * Grid.drill_ticks <= 21, d1.prog)
 	# kolkraftverket
+	check("kolkraftverket måste forskas fram", s.build("floor", {"kind": "power", "ptype": "kolkraft"}, 31, 11, 0, false) != null)
+	s.unlocks.append("kolkraft")
 	check("kolkraftverket byggs", s.build("floor", {"kind": "power", "ptype": "kolkraft"}, 31, 11, 0, false) == null)
 	var kk = s.world.at(31, 11)
 	s.tick()
@@ -483,6 +496,7 @@ func _net_tests() -> void:
 	var h2 = Game.from_text(h.to_text())
 	check("värdens sparning minns var de andra stod och deras bilar", h2 != null and h2.crew.has("Kim") and h2.crew.Kim.pos == Vector2(20.5, 14.5) and h2.crew.Kim.car.x == 22.0)
 	var k = Game.new_game()
+	k.unlocks.append("bil")
 	k.store = Grid.add_cost(k.store, B.CAR_COST)
 	var k0: Dictionary = k.store.duplicate()
 	var kr = k.exec_cmd(cmd("buy_car", [], k.player, 2))
@@ -493,6 +507,7 @@ func _net_tests() -> void:
 	check("bilköpet dras ur den gemensamma ryggsäcken, och utan varor nekas det", kr == null and paid and k.car == null and k.exec_cmd(cmd("buy_car", [], k.player, 2)) != null)
 	# ensam fungerar bilen som förut
 	var solo = Game.new_game()
+	solo.unlocks.append("bil")
 	solo.store = Grid.add_cost(solo.store, B.CAR_COST)
 	check("ensam: bilen byggs direkt", solo.build_car() == null and solo.car != null and solo.build_car() != null)
 
@@ -583,6 +598,88 @@ func _map_tests() -> void:
 	check("Två fria kopior ger två fria kopior", s.free_copies == fc + 2)
 	s2 = Game.from_text(s.to_text())
 	check("forskningen sparas", s2 != null and "ram1" in s2.research_done and s2.max_frame() == Vector2i(12, 9))
+	# forskningsträdet
+	var ids := B.RESEARCH.map(func(r): return r.id)
+	var whole := true
+	for r in B.RESEARCH:
+		if (r.has("needs") and not (r.needs in ids)) or not r.has("fx") or not r.has("icon") or r.cost.is_empty():
+			whole = false
+	check("trädet hänger ihop: varje projekt har en förälder som finns, ikon och kostnad", whole and ids.size() >= 20)
+	var t3 = Game.new_game()
+	t3.phase = "floor"
+	t3.store = {"plat": 200, "trad": 100, "motor": 100}
+	check("lagret är låst under bandbron", t3.research_state("lager") == "locked" and t3.start_research("lager").contains("Bandbro") and not t3.tool_unlocked({"kind": "lager"}))
+	check("smältverket är låst tills kolet är hittat", t3.research_state("smaltverk") == "locked" and t3.start_research("smaltverk").contains("kol"))
+	t3.start_research("bro")
+	ticks(t3, 30)
+	var paid: int = int(t3.research_paid.get("plat", 0))
+	t3.start_research("bil")
+	check("byter man projekt kommer det betalda tillbaka", paid > 0 and t3.research_active == "bil" and t3.store.plat == 200, t3.store)
+	ticks(t3, 300)
+	check("Bilen låser upp bilen", t3.has_unlock("bil") and t3.research_state("bil") == "done" and t3.research_state("bil2") == "open" and t3.store.plat == 170)
+	t3.start_research("bro")
+	ticks(t3, 300)
+	t3.start_research("lager")
+	ticks(t3, 300)
+	check("Bandbro och Lager låser upp byggnaderna", t3.tool_unlocked({"kind": "bridge"}) and t3.tool_unlocked({"kind": "lager"}) and t3.research_state("sorterare") == "open")
+	t3.unlocks.append_array(["ugn", "recipe:kretskort", "recipe:ram"])
+	check("det som redan är upplåst räknas som klart i trädet", t3.research_state("ugn") == "done" and t3.research_state("sensor") == "open")
+	# en sparning från före trädet: det som redan är byggt följer med
+	var old = Game.new_game()
+	old.car = {"x": 1.0, "y": 1.0, "dir": 0.0}
+	old.world.add(Grid.make_sink(40, 40, 0, "depot"))
+	old.world.add(Grid.make_power("kolkraft", 44, 40))
+	var od: Dictionary = str_to_var(old.to_text())
+	od.erase("tree")
+	var old2 = Game.from_dict(od)
+	check("äldre sparning behåller bil, lager och kolkraftverk", old2 != null and old2.has_unlock("bil") and old2.has_unlock("lager") and old2.has_unlock("kolkraft"), old2.unlocks if old2 != null else null)
+	var fresh = Game.from_text(Game.new_game().to_text())
+	check("en ny sparning får ingenting gratis", fresh != null and not fresh.has_unlock("bil") and not fresh.has_unlock("lager"))
+	# lärlingar
+	var rg = Game.new_game()
+	rg.phase = "floor"
+	rg.store = {"plat": 30, "motor": 6, "trad": 30}
+	var roc := Vector2i.ZERO
+	for c in rg.ore:
+		if rg.ore[c] == "metall" and rg.world.at(c.x, c.y) == null:
+			roc = c
+			break
+	rg.player = Vector2(roc.x + 0.5, roc.y + 1.5)
+	check("lärlingen måste forskas fram", rg.buy_robot(roc.x, roc.y + 3) == "Forska fram Lärling först (F)." and rg.robots.is_empty())
+	rg.unlocks.append("robot")
+	check("lärlingen byggs av varor ur ryggsäcken", rg.buy_robot(roc.x, roc.y + 3) == null and rg.robots.size() == 1 and rg.store.plat == 20 and rg.store.motor == 4)
+	var rid: int = rg.robots[0].id
+	check("en syssla utan steg nekas", rg.teach_robot(rid, []) != null and rg.chores.is_empty())
+	var rsteps := [{"k": "mine", "c": roc, "p": rg.player, "n": 3}]
+	check("stegen godkänns som kommando", Game.valid_cmd(cmd("teach_robot", [rid, rsteps], rg.player)))
+	check("trasiga steg nekas", not Game.valid_cmd(cmd("teach_robot", [rid, [{"k": "dansa", "c": roc, "p": rg.player}]], rg.player)) and not Game.valid_cmd(cmd("teach_robot", [rid, [{"k": "mine", "c": roc, "p": rg.player, "n": 999}]], rg.player)))
+	check("lärlingen får en syssla", rg.teach_robot(rid, rsteps) == null and rg.chores.size() == 1 and rg.robots[0].chore == "s1" and rg.steps_text(rg.chores[0].steps) == "bryter 3 metall")
+	var left0: int = rg.ore_left(roc.x, roc.y)
+	var rcopy = Game.from_bytes(rg.to_bytes())
+	ticks(rg, 400)
+	ticks(rcopy, 400)
+	var got: int = int(rg.store.get("metall", 0))
+	check("lärlingen går till malmen och bryter om och om igen", got >= 9 and left0 - rg.ore_left(roc.x, roc.y) == got and rg.mined_total == 0, got)
+	check("lärlingarna går likadant på två datorer", rg.checksum() == rcopy.checksum())
+	rg.buy_robot(roc.x, roc.y + 3)
+	var rid2: int = rg.robots[1].id
+	check("en andra lärling kan dela sysslan", rg.assign_chore(rid2, "s1") == null and rg.chore_users("s1") == 2 and rg.assign_chore(rid2, "finns_inte") != null)
+	rg.teach_robot(rid2, [{"k": "mine", "c": roc, "p": rg.player, "n": 1}])
+	check("visar man om sysslan ändras den för alla som delar den", rg.chores.size() == 1 and rg.chores[0].steps[0].n == 1 and rg.robots[0].step == 0 and rg.robots[0].chore == "s1")
+	check("en lärling kan lämna sysslan", rg.assign_chore(rid2, "") == null and rg.chore_users("s1") == 1 and rg.robots[1].chore == "")
+	rg.ore_used[roc] = rg.ore_cap[roc]
+	got = int(rg.store.get("metall", 0))
+	ticks(rg, 200)
+	check("är rutan slut letar lärlingen upp samma malm intill", rg.robots[0].tc != null and int(rg.store.get("metall", 0)) > got, rg.robots[0])
+	rg.world.add(Grid.make_power("kolkraft", roc.x + 8, roc.y + 8))
+	rg.store["kol"] = 15
+	rg.teach_robot(rid2, [{"k": "coal", "c": Vector2i(roc.x + 8, roc.y + 8), "p": Vector2(roc.x + 7.5, roc.y + 8.5)}])
+	ticks(rg, 200)
+	check("lärlingen fyller på kolkraftverket", rg.world.at(roc.x + 8, roc.y + 8).fuel > 0 and rg.chores.size() == 2, rg.store)
+	var rg2 = Game.from_text(rg.to_text())
+	check("lärlingar och sysslor sparas", rg2 != null and rg2.robots.size() == 2 and rg2.chores.size() == 2 and rg2.chores[0].steps[0].c == roc and rg2.next_robot_id == 3)
+	var pl: int = rg.store.plat
+	check("skrotad lärling ger kostnaden tillbaka och sysslan försvinner", rg.scrap_robot(rid2) == null and rg.robots.size() == 1 and rg.store.plat == pl + 10 and rg.chores.size() == 1)
 	# nollställ takterna för testerna efter det här
 	Game.new_game().sync_locks()
 
@@ -732,7 +829,8 @@ func _game_tests() -> void:
 		if s.order_idx == 4:
 			done = true
 			break
-	check("beställning 4 klaras när 45/min hålls i 2 minuter", done and s.has_unlock("ugn"), [s.order_idx, s.flow_hold, s.flow_rate("motor")])
+	check("beställning 4 klaras när 45/min hålls i 2 minuter", done, [s.order_idx, s.flow_hold, s.flow_rate("motor")])
+	check("beställningen låser inte upp ugnen: den forskas fram", not s.has_unlock("ugn") and s.research_state("ugn") == "open")
 
 	# sparning
 	s = Demo.floor_phase()

@@ -133,6 +133,13 @@ const CAR_STEER_MAX := 0.5 # framhjulens största utslag i radianer
 const CAR_STEER_RATE := 4.0 # hur fort ratten vrids, utslag per sekund
 const CAR_TURN_MAX := 2.4 # radianer per sekund
 const MINE_TICKS := 12
+# lärlingar: robotar som upprepar en syssla du har visat dem
+const ROBOT_COST := {"plat": 10, "motor": 2, "trad": 10}
+const ROBOT_SPEED := 4.0 # rutor per sekund; gubben går 6
+const ROBOT_MINE_TICKS := 30 # ett hackslag: 40 malm i minuten när den står still vid malmen
+const ROBOT_ACT_TICKS := 20 # att fylla på ett kraftverk
+const ROBOT_MAX := 12
+const ROBOT_SEEK := 6 # så långt från den visade rutan letar den ny malm av samma slag
 const DRILL_RATE := 30
 
 # Malmen tar slut. `rich` är ungefär hur mycket varje ruta innehåller. Fälten nära garaget är små och
@@ -185,41 +192,80 @@ const ORDERS := [
 		"unlocks": ["montering", "recipe:motor", "splitter"], "reward": {"plat": 10},
 		"flavor": "Borren är upplåst: ställ den på malm och dra band till bänkens luckor (på bänkens vänstra sida i garaget). Koppla dragverket inne i bänken."},
 	{"id": 3, "text": "Leverera 20 motorer", "kind": "count", "item": "motor", "amount": 20,
-		"unlocks": ["floor", "bridge"], "reward": {"plat": 80, "trad": 40},
+		"unlocks": ["floor"], "reward": {"plat": 80, "trad": 40},
 		"flavor": "Monteringen är upplåst. En motor = 1 plåt + 3 tråd."},
 	{"id": 4, "text": "Motorer 45/min i 2 min", "kind": "flow", "item": "motor", "amount": 45, "minutes": 2,
-		"unlocks": ["ugn", "recipe:kretskort", "recipe:ram", "recipe:sensor"], "reward": {"plat": 120, "trad": 80},
-		"flavor": "En montering ger 12 motorer/min. Bygg inte bara fler containrar – öppna originalet på ritbordet (Tab) och ge det fler monteringar och dragverk. När du förseglar igen uppgraderas alla kopior. Där banden måste korsa varandra lägger du en bandbro."},
+		"unlocks": [], "reward": {"plat": 120, "trad": 80},
+		"flavor": "En montering ger 12 motorer/min. Bygg inte bara fler containrar – öppna originalet på ritbordet (Tab) och ge det fler monteringar och dragverk. När du förseglar igen uppgraderas alla kopior. Forskningen (F) är öppen: där låser du upp bandbron, bilen och nya byggnader."},
 	{"id": 5, "text": "Kretskort 10/min i 2 min", "kind": "flow", "item": "kretskort", "amount": 10, "minutes": 2,
-		"unlocks": ["recipe:servo", "recipe:sondmodul", "sorter"], "reward": {"plat": 150, "trad": 100, "kretskort": 10},
-		"flavor": "Ugnen gör wafer av kisel. Kretskort = 1 wafer + 2 tråd."},
+		"unlocks": [], "reward": {"plat": 150, "trad": 100, "kretskort": 10},
+		"flavor": "Forska fram Ugnen (F). Den gör wafer av kisel. Kretskort = 1 wafer + 2 tråd."},
 	{"id": 6, "text": "Sondmodul 6/min i 3 min", "kind": "flow", "item": "sondmodul", "amount": 6, "minutes": 3,
 		"unlocks": [], "reward": {},
-		"flavor": "Sondmodulen ska till månlandaren. Den kräver ram, två servon och en sensor."},
+		"flavor": "Sondmodulen ska till månlandaren. Den kräver ram, två servon och en sensor. Forska fram Sensor, Servo och Sondmodul (F)."},
 ]
 
-## Forskning. Varje projekt betalas med varor ur ryggsäcken medan det är aktivt.
-## `fx` är vad projektet ändrar: nyckel -> värde. `needs` är projektet som måste vara klart först.
+## Forskningsträdet. Roten är förseglingen (beställning 3). Varje projekt betalas med varor ur ryggsäcken
+## medan det är aktivt. `needs` är projektet ovanför i trädet. `unlocks` är byggnader, farkoster och recept
+## som projektet låser upp. `fx` är uppgraderingar: nyckel -> värde. `when` är en upplåsning som måste
+## finnas innan projektet går att starta (kolet måste vara hittat).
 const RESEARCH := [
-	{"id": "band1", "track": "Logistik", "name": "Snabbband I", "cost": {"motor": 40},
+	{"id": "band1", "name": "Snabbband I", "icon": "tool:belt", "cost": {"motor": 40},
 		"text": "Banden går 150/min i stället för 120.", "fx": {"belt_step": 8}},
-	{"id": "band2", "track": "Logistik", "name": "Snabbband II", "cost": {"motor": 80, "stal": 40}, "needs": "band1",
+	{"id": "band2", "name": "Snabbband II", "icon": "tool:belt", "cost": {"motor": 80, "stal": 40}, "needs": "band1",
 		"text": "Banden går 240/min.", "fx": {"belt_step": 5}},
-	{"id": "stovlar", "track": "Logistik", "name": "Stövlar och kikare", "cost": {"plat": 60, "trad": 40},
-		"text": "Du går en tredjedel fortare och når hälften så långt till.", "fx": {"speed": 8.0, "reach": 15.0}},
-	{"id": "verktyg", "track": "Utvinning", "name": "Handverktyg", "cost": {"plat": 40, "trad": 20},
-		"text": "Du bryter och förädlar för hand dubbelt så fort.", "fx": {"hand": 2}},
-	{"id": "borr1", "track": "Utvinning", "name": "Borr II", "cost": {"motor": 30},
+	{"id": "bro", "name": "Bandbro", "icon": "tool:bridge", "cost": {"plat": 40},
+		"text": "Ny byggnad: bandbron. Band kan korsa varandra.", "fx": {}, "unlocks": ["bridge"]},
+	{"id": "lager", "name": "Lager", "icon": "tool:lager", "cost": {"plat": 30, "trad": 20}, "needs": "bro",
+		"text": "Ny byggnad: lagret. Det som kommer dit på band sparas i ryggsäcken.", "fx": {}, "unlocks": ["lager"]},
+	{"id": "sorterare", "name": "Sorterare", "icon": "tool:sorter", "cost": {"kretskort": 20}, "needs": "lager",
+		"text": "Ny byggnad: sorteraren. En vara går åt vänster, allt annat rakt fram.", "fx": {}, "unlocks": ["sorter"]},
+	{"id": "borr1", "name": "Borr II", "icon": "tool:drill", "cost": {"motor": 30},
 		"text": "Borrarna ger 45/min i stället för 30.", "fx": {"drill_rate": 45}},
-	{"id": "borr2", "track": "Utvinning", "name": "Borr III", "cost": {"motor": 60, "stal": 40}, "needs": "borr1",
+	{"id": "borr2", "name": "Borr III", "icon": "tool:drill", "cost": {"motor": 60, "stal": 40}, "needs": "borr1",
 		"text": "Borrarna ger 60/min.", "fx": {"drill_rate": 60}},
-	{"id": "sparsam", "track": "Utvinning", "name": "Sparsam borrning", "cost": {"stal": 60},
+	{"id": "sparsam", "name": "Sparsam borrning", "icon": "item:metall", "cost": {"stal": 60}, "needs": "borr2",
 		"text": "Var tredje malm kostar ingenting av fältet. Fälten räcker hälften så länge till.", "fx": {"spare": 3}},
-	{"id": "ram1", "track": "Skala", "name": "Större ram I", "cost": {"motor": 50, "plat": 100},
+	{"id": "verktyg", "name": "Handverktyg", "icon": "tool:select", "cost": {"plat": 40, "trad": 20}, "needs": "borr1",
+		"text": "Du bryter och förädlar för hand dubbelt så fort.", "fx": {"hand": 2}},
+	{"id": "stovlar", "name": "Stövlar och kikare", "icon": "tool:select", "cost": {"plat": 60, "trad": 40}, "needs": "verktyg",
+		"text": "Du går en tredjedel fortare och når hälften så långt till.", "fx": {"speed": 8.0, "reach": 15.0}},
+	{"id": "ugn", "name": "Ugn", "icon": "machine:ugn", "cost": {"motor": 20},
+		"text": "Ny byggnad: ugnen, som gör wafer av kisel. Monteringen kan bygga kretskort och ramar.", "fx": {},
+		"unlocks": ["ugn", "recipe:kretskort", "recipe:ram"]},
+	{"id": "sensor", "name": "Sensor", "icon": "item:sensor", "cost": {"kretskort": 20}, "needs": "ugn",
+		"text": "Nytt recept i monteringen: sensor = 1 kretskort + 1 wafer.", "fx": {}, "unlocks": ["recipe:sensor"]},
+	{"id": "servo", "name": "Servo", "icon": "item:servo", "cost": {"motor": 20, "kretskort": 20}, "needs": "sensor",
+		"text": "Nytt recept i monteringen: servo = 1 motor + 1 kretskort.", "fx": {}, "unlocks": ["recipe:servo"]},
+	{"id": "sond", "name": "Sondmodul", "icon": "item:sondmodul", "cost": {"servo": 10, "sensor": 10}, "needs": "servo",
+		"text": "Nytt recept i monteringen: sondmodul = 1 ram + 2 servon + 1 sensor.", "fx": {}, "unlocks": ["recipe:sondmodul"]},
+	{"id": "smaltverk", "name": "Smältverk", "icon": "machine:smaltverk", "cost": {"motor": 30}, "when": "kol",
+		"when_text": "Hitta kol först: bryt det för hand eller ställ en borr på det.",
+		"text": "Ny byggnad: smältverket, som gör stål av 2 metall och 1 kol.", "fx": {}, "unlocks": ["smaltverk"]},
+	{"id": "kolkraft", "name": "Kolkraftverk", "icon": "power:kolkraft", "cost": {"stal": 20, "motor": 10}, "needs": "smaltverk",
+		"text": "Ny byggnad: kolkraftverket. Det eldas med kol och ger 240 kW, sex gånger så mycket som en vindsnurra.", "fx": {},
+		"unlocks": ["kolkraft"]},
+	{"id": "tryck", "name": "Tryckkärl", "icon": "item:tryckkarl", "cost": {"stal": 20}, "needs": "smaltverk",
+		"text": "Nytt recept i monteringen: tryckkärl = 2 stål + 1 kolfiber.", "fx": {}, "unlocks": ["recipe:tryckkarl"]},
+	{"id": "motorstal", "name": "Motor av stål", "icon": "item:motor", "cost": {"stal": 30}, "needs": "tryck",
+		"text": "Nytt recept i monteringen: motor = 1 stål + 2 tråd.", "fx": {}, "unlocks": ["recipe:motor_stal"]},
+	{"id": "folie", "name": "Tråd av folie", "icon": "item:folie", "cost": {"tryckkarl": 10}, "needs": "motorstal",
+		"text": "Pressen gör folie av koppar, och dragverket drar 3 tråd av varje folie.", "fx": {},
+		"unlocks": ["recipe:folie", "recipe:trad_folie"]},
+	{"id": "bil", "name": "Bilen", "icon": "model:car", "cost": {"plat": 30, "trad": 20},
+		"text": "Ny farkost: en bil att bygga och köra. Den går nästan tre gånger så fort som du.", "fx": {}, "unlocks": ["bil"]},
+	{"id": "bil2", "name": "Starkare motor", "icon": "model:car", "cost": {"motor": 30, "stal": 10}, "needs": "bil",
+		"text": "Bilen går 22 rutor i sekunden i stället för 16.", "fx": {"car_speed": 22.0}},
+	{"id": "robot", "name": "Lärling", "icon": "tool:robot", "cost": {"plat": 40, "motor": 10}, "needs": "bil",
+		"text": "Ny hjälpare: lärlingen. Visa den en syssla för hand, så upprepar den den tills du säger något annat.", "fx": {},
+		"unlocks": ["robot"]},
+	{"id": "robot2", "name": "Snabbare lärlingar", "icon": "tool:robot", "cost": {"motor": 30, "kretskort": 10}, "needs": "robot",
+		"text": "Lärlingarna går och arbetar dubbelt så fort.", "fx": {"robot_speed": 2}},
+	{"id": "ram1", "name": "Större ram I", "icon": "tool:copy", "cost": {"motor": 50, "plat": 100},
 		"text": "Ritbordets ram kan bli 12 × 9 i stället för 10 × 8.", "fx": {"frame_w": 12, "frame_h": 9}},
-	{"id": "ram2", "track": "Skala", "name": "Större ram II", "cost": {"motor": 100, "stal": 60}, "needs": "ram1",
+	{"id": "ram2", "name": "Större ram II", "icon": "tool:copy", "cost": {"motor": 100, "stal": 60}, "needs": "ram1",
 		"text": "Ritbordets ram kan bli 14 × 10.", "fx": {"frame_w": 14, "frame_h": 10}},
-	{"id": "frikopior", "track": "Skala", "name": "Två fria kopior", "cost": {"motor": 60},
+	{"id": "frikopior", "name": "Två fria kopior", "icon": "tool:copy", "cost": {"motor": 60}, "needs": "ram1",
 		"text": "Du får ställa ut två containrar utan att betala.", "fx": {"free_copies": 2}},
 ]
 
@@ -235,11 +281,11 @@ const GATED_VERBS := ["folie", "trad_folie"]
 ## Bergslagets beställningar. De öppnas när spelaren har hittat kol och löper bredvid Norrskens.
 const SIDE_ORDERS := [
 	{"id": 1, "text": "Leverera 20 stål", "kind": "count", "item": "stal", "amount": 20,
-		"unlocks": ["recipe:tryckkarl", "recipe:motor_stal"], "reward": {"plat": 60, "trad": 30},
-		"flavor": "Smältverket gör stål av 2 metall och 1 kol. Ställ en borr på kolet och bygg en stållinje."},
+		"unlocks": [], "reward": {"plat": 60, "trad": 30},
+		"flavor": "Forska fram Smältverket (F). Det gör stål av 2 metall och 1 kol. Ställ en borr på kolet och bygg en stållinje."},
 	{"id": 2, "text": "Tryckkärl 6/min i 2 min", "kind": "flow", "item": "tryckkarl", "amount": 6, "minutes": 2,
-		"unlocks": ["recipe:folie", "recipe:trad_folie"], "reward": {"plat": 100, "trad": 60},
-		"flavor": "Tryckkärl = 2 stål + 1 kolfiber. Dragverket drar kolfiber av kol. Ritningen Motor (stål) finns nu i monteringen: 1 stål + 2 tråd."},
+		"unlocks": [], "reward": {"plat": 100, "trad": 60},
+		"flavor": "Forska fram Tryckkärl (F). Tryckkärl = 2 stål + 1 kolfiber. Dragverket drar kolfiber av kol."},
 ]
 
 static func recipe_name(rid) -> String:
@@ -251,6 +297,7 @@ const UNLOCK_NAMES := {
 	"smaltverk": "Smältverk", "kol": "Kol",
 	"belt": "Rullband", "drill": "Borr", "montering": "Montering", "splitter": "Delare", "floor": "Försegling",
 	"ugn": "Ugn", "sorter": "Sorterare", "bridge": "Bandbro", "el": "Elförsörjning",
+	"bil": "Bilen", "lager": "Lager", "kolkraft": "Kolkraftverk", "robot": "Lärling",
 }
 
 static func item_name(it) -> String:

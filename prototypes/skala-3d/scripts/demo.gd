@@ -76,7 +76,7 @@ static func load_bench(s, extra := false, line_def = null) -> void:
 ## Bänkfasen med motorlinjen och fyllda luckor.
 static func bench_phase():
 	var s = Game.new_game()
-	s.unlocks.append_array(["drill", "montering", "recipe:motor", "splitter", "floor", "bridge"])
+	s.unlocks.append_array(["drill", "montering", "recipe:motor", "splitter", "floor", "bridge", "bil", "lager", "kolkraft"])
 	s.store = {"plat": 200, "trad": 120}
 	load_bench(s)
 	for e in s.bench.grid.entities:
@@ -203,6 +203,26 @@ static func build(name: String):
 			s.build_car()
 			s.toggle_car()
 			s.car.dir = PI / 2 # nosen västerut
+			return s
+		"larling":
+			# två lärlingar delar en syssla vid metallfältet, en tredje väntar på att få en
+			var s = floor_phase()
+			s.unlocks.append("robot")
+			s.store = Grid.add_cost(s.store, {"plat": 40, "motor": 8, "trad": 40})
+			var oc := Vector2i(24, 9)
+			for c in s.ore:
+				if s.ore[c] == "metall" and c.y >= 11 and c.x <= 26 and s.world.at(c.x, c.y) == null and s.world.at(c.x, c.y + 1) == null:
+					oc = c
+					break
+			s.player = Vector2(oc.x + 0.5, oc.y + 1.6)
+			for i in 3:
+				s.buy_robot(oc.x - 1 + i, oc.y + 3)
+			s.teach_robot(1, [{"k": "mine", "c": oc, "p": s.player, "n": 4}, {"k": "mine", "c": oc + Vector2i(1, 0), "p": s.player + Vector2(1, 0), "n": 4}])
+			s.assign_chore(2, "s1")
+			s.robots[1].step = 1
+			s.player = Vector2(oc.x + 0.5, oc.y + 4.5)
+			for i in 150:
+				s.tick()
 			return s
 		"bryt":
 			var s = Game.new_game()

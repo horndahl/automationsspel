@@ -65,22 +65,45 @@ Beställningarna 1–6 leder fram till sondmodulen. Efter det räknas rekord: b�
 
 ### Forskning
 
-Forskningen öppnas med **F** när du har förseglat din första container. Ett projekt är aktivt i taget, och varorna dras ur ryggsäcken medan det pågår. Avbryter du projektet kommer varorna tillbaka.
+Forskningen öppnas med **F** när du har förseglat din första container. Den är ett träd som växer nedåt från förseglingen. Där låser du upp nya byggnader, farkoster, recept och uppgraderingar. Det som ligger längre ner kräver det ovanför.
 
-| Spår | Projekt | Kostar | Ger |
-| --- | --- | --- | --- |
-| Logistik | Snabbband I | 40 motor | banden går 150/min |
-| Logistik | Snabbband II | 80 motor, 40 stål | banden går 240/min |
-| Logistik | Stövlar och kikare | 60 plåt, 40 tråd | du går fortare och når längre |
-| Utvinning | Handverktyg | 40 plåt, 20 tråd | du bryter och förädlar för hand dubbelt så fort |
-| Utvinning | Borr II | 30 motor | borrarna ger 45/min |
-| Utvinning | Borr III | 60 motor, 40 stål | borrarna ger 60/min |
-| Utvinning | Sparsam borrning | 60 stål | var tredje malm kostar inget av fältet |
-| Skala | Större ram I | 50 motor, 100 plåt | ramen kan bli 12 × 9 |
-| Skala | Större ram II | 100 motor, 60 stål | ramen kan bli 14 × 10 |
-| Skala | Två fria kopior | 60 motor | två containrar utan kostnad |
+Klicka på ett projekt för att se vad det ger och vad det kostar, och tryck *Forska*. Ett projekt är aktivt i taget, och varorna dras ur ryggsäcken medan det pågår. Avbryter du eller byter projekt kommer varorna tillbaka.
+
+Beställningarna 1–3 låser fortfarande upp borren, monteringen, delaren och förseglingen. Efter det ger beställningarna varor, och allt nytt kommer ur forskningen.
+
+| Gren | Projekt (uppifrån och ner) | Ger |
+| --- | --- | --- |
+| Band | Snabbband I → Snabbband II | banden går 150/min, sedan 240/min |
+| Logistik | Bandbro → Lager → Sorterare | tre byggnader |
+| Utvinning | Borr II → Borr III → Sparsam borrning | 45/min, 60/min, var tredje malm kostar inget av fältet |
+| Utvinning | Borr II → Handverktyg → Stövlar och kikare | dubbelt så fort för hand, sedan fortare gång och längre räckhåll |
+| Elektronik | Ugn → Sensor → Servo → Sondmodul | ugnen med kretskort och ramar, sedan ett recept per steg |
+| Stål | Smältverk → Kolkraftverk | smältverket (kräver att du har hittat kol), sedan kraftverket |
+| Stål | Smältverk → Tryckkärl → Motor av stål → Tråd av folie | ett recept eller en ritning per steg |
+| Farkoster | Bilen → Starkare motor | bilen går att bygga, sedan 22 rutor i sekunden i stället för 16 |
+| Robotar | Bilen → Lärling → Snabbare lärlingar | lärlingen går att bygga, sedan dubbla farten |
+| Skala | Större ram I → Större ram II | ramen kan bli 12 × 9, sedan 14 × 10 |
+| Skala | Större ram I → Två fria kopior | två containrar utan kostnad |
+
+En sparning från före trädet behåller det som redan var upplåst, och bil, lager och kolkraftverk om de redan var byggda.
 
 Snabbare band ändrar inte de containrar som redan står ute. Deras takt mättes när de förseglades, så försegla om originalet för att de ska dra nytta av de nya banden.
+
+### Lärlingar
+
+En lärling är en robot som upprepar en syssla du har visat den. Den forskas fram under Bilen i trädet (40 plåt, 10 motorer) och kostar sedan 10 plåt, 2 motorer och 10 tråd styck. Du kan ha högst tolv.
+
+1. Välj verktyget **Lärling** (sist i verktygsraden) och klicka där den ska stå.
+2. Välj den med ett klick (verktyget *Välj*) och tryck **Visa en syssla** i panelen till höger.
+3. Gör arbetet själv: bryt malm, eller klicka på ett kolkraftverk för att fylla på det. Panelen visar stegen medan du gör dem.
+4. Tryck **Klar**. Lärlingen går dit du stod och gör samma sak i samma ordning, om och om igen.
+
+- Det lärlingen bryter hamnar i ryggsäcken. Den går 4 rutor i sekunden och bryter 40 malm i minuten när den står vid malmen.
+- Tar rutan slut letar den upp samma malm inom sex rutor. Finns ingen går den vidare till nästa steg.
+- **Flera lärlingar kan dela en syssla** (*Gör som Syssla 1*). Visar du om sysslan ändras den för alla som delar den, på samma sätt som när du förseglar om en modul. *Egen syssla* tar en lärling ur den delade sysslan.
+- *Skrota* ger kostnaden tillbaka.
+- Projektet **Snabbare lärlingar** gör att de går och arbetar dubbelt så fort.
+- `spela.cmd -- --demo=larling` visar tre lärlingar vid metallfältet.
 
 ### Kolgrenen
 
@@ -89,8 +112,9 @@ Norr om garaget och långt i sydost finns **kol**, de svarta stenarna. Första g
 - **Smältverket** (2×2) gör stål av 2 metall och 1 kol, 15 stål/min.
 - **Maskinerna är verb.** En tom press, ugn eller dragverk ställer om sig efter råvaran som kommer in. Dragverket drar kolfiber av kol, och ugnen bränner grafit av kol. En skylt på maskinen visar vad den gör när det inte är det vanliga.
 - **Bergslaget** är en andra kund. Dess beställningar står under Norrskens och löper bredvid dem:
-  1. *Leverera 20 stål.* Det ger receptet tryckkärl (2 stål + 1 kolfiber) och ritningen **Motor (stål)**: 1 stål + 2 tråd i stället för 1 plåt + 3 tråd.
-  2. *Tryckkärl 6/min i 2 min.* Det ger ritningen **Tråd av folie**: pressen gör folie av koppar, och dragverket drar 3 tråd av varje folie i stället för 2 av varje koppar.
+  1. *Leverera 20 stål.* Smältverket forskas fram först.
+  2. *Tryckkärl 6/min i 2 min.* Receptet tryckkärl (2 stål + 1 kolfiber) forskas fram först.
+  - Ritningarna **Motor (stål)** (1 stål + 2 tråd) och **Tråd av folie** (pressen gör folie av koppar, dragverket drar 3 tråd av varje folie) ligger under Tryckkärl i forskningsträdet.
 - Ritningarna är alternativ, inte uppgraderingar. Stålmotorn sparar koppar men kräver kol, och den behöver andra portar på modulen. Då får du välja mellan *Uppdatera alla* och *Förgrena*.
 
 Designen bakom står i `coordination/projects/automationsspel/design/foradlingsstruktur.md`.

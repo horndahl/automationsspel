@@ -15,6 +15,7 @@ const SKY_SHADER := preload("res://shaders/sky.gdshader")
 const GRASS_SHADER := preload("res://shaders/grass.gdshader")
 const Audio = preload("res://scripts/audio.gd")
 const Net = preload("res://scripts/net.gd")
+const Robot = preload("res://scripts/robot.gd")
 
 const SAVE_PATH := "user://skala3d.sav"
 const BACKUP_PATH := "user://skala3d.fore-natspel.sav" # kopia av sparningen från precis innan du blev värd
@@ -40,6 +41,9 @@ var sorter_filter := "metall"
 var inport_item := "metall"
 var selected_id := -1
 var drag = null # {"kind": "build"|"remove", "last": Vector2i}
+var selected_robot := -1 # lärlingen som är vald i världen
+var teach = null # {"robot": id, "steps": []} medan jag visar en syssla
+var robot_nodes := {} # id -> Node3D
 var undo := [] # det jag har rivit och kan ställa tillbaka: {"g": gest, "cmd": {"op", "a"}}
 var undo_pending := {} # "vy|x|y" -> {"id", "cmd"} tills rivningen har gått igenom
 var undo_gesture := 0 # ett högerdrag är en gest: Ctrl+Z ställer tillbaka hela draget
@@ -279,6 +283,8 @@ func adopt(g, keep := false) -> void:
 	preview = null
 	hud.hide_preview()
 	drag = null
+	selected_robot = -1
+	teach = null
 	undo.clear()
 	undo_pending.clear()
 	selected_id = -1
@@ -361,6 +367,109 @@ func act(op: String, a := []) -> void:
 		c.pos = s.player
 		c.car = s.in_car
 		_done(c, s.exec_cmd(c))
+
+# ---------- lärlingar ----------
+
+## Börja visa en syssla för lärlingen: det jag gör för hand från och med nu blir stegen.
+func start_teach(id: int) -> void:
+	teach = {"robot": id, "steps": []}
+	set_tool({"kind": "select"})
+	hud.refresh_context()
+
+func cancel_teach() -> void:
+	teach = null
+	hud.refresh_context()
+
+func finish_teach() -> void:
+	if teach == null:
+		return
+	var t = teach
+	teach = null
+	act("teach_robot", [int(t.robot), t.steps])
+	hud.refresh_context()
+
+func _teach_mine(c: Vector2i) -> void:
+	var st: Array = teach.steps
+	if not st.is_empty() and st[-1].k == "mine" and st[-1].c == c:
+		st[-1].n = mini(50, int(st[-1].n) + 1)
+	elif st.size() < 20:
+		st.append({"k": "mine", "c": c, "p": s.player, "n": 1})
+	hud.refresh_context()
+
+func _teach_coal(x: int, y: int) -> void:
+	var st: Array = teach.steps
+	var e = s.world.at(x, y)
+	if e == null:
+		return
+	var c := Vector2i(e.x, e.y)
+	if (st.is_empty() or st[-1].k != "coal" or st[-1].c != c) and st.size() < 20:
+		st.append({"k": "coal", "c": c, "p": s.player})
+	hud.refresh_context()
+
+## Ändras när något som rör lärlingarna i panelen ändras.
+func robot_key() -> String:
+	return "%d|%s|%d|%d" % [selected_robot, str(teach.steps) if teach != null else "-", s.robots.size(), hash(s.chores)] \
+		+ "|" + ",".join(s.robots.map(func(r): return r.chore))
+
+const ROBOT_STATE := {"idle": "väntar på en syssla", "walk": "går", "mine": "bryter", "coal": "fyller på", "empty": "hittar ingen malm"}
+
+func _update_robots(dt: float) -> void:
+	var seen := {}
+	for r in s.robots:
+		var id := int(r.id)
+		seen[id] = true
+		var n: Node3D = robot_nodes.get(id)
+		var target := Vector3(r.x, 0.0, r.y)
+		if n == null:
+			n = Robot.build()
+			n.scale = Vector3.ONE * 0.85
+			var l := Label3D.new()
+			l.name = "Tag"
+			l.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+			l.font_size = 26
+			l.pixel_size = 0.0045
+			l.outline_size = 8
+			l.no_depth_test = true
+			l.position = Vector3(0, 1.75, 0)
+			n.add_child(l)
+			n.position = target
+			add_child(n)
+			robot_nodes[id] = n
+		var move := target - n.position
+		if move.length() > 3.0:
+			n.position = target
+		else:
+			if move.length() > 0.02:
+				n.rotation.y = lerp_angle(n.rotation.y, atan2(-move.x, -move.z), minf(1.0, dt * 10.0))
+			n.position = n.position.lerp(target, minf(1.0, dt * 12.0))
+		var body: Node3D = n.get_node("Body")
+		var arm: Node3D = body.get_node("Arm")
+		var t := Time.get_ticks_msec() / 1000.0 + id
+		var working: bool = r.state == "mine" or r.state == "coal"
+		if working:
+			# vänd dig mot det du arbetar med
+			var ch = s.chore_by_id(r.chore)
+			if ch != null and not ch.steps.is_empty():
+				var st: Dictionary = ch.steps[int(r.step) % ch.steps.size()]
+				var c: Vector2i = r.tc if r.tc != null else st.c
+				var look := Vector3(c.x + 0.5, 0, c.y + 0.5) - n.position
+				n.rotation.y = lerp_angle(n.rotation.y, atan2(-look.x, -look.z), minf(1.0, dt * 10.0))
+		arm.rotation.x = (-0.9 + sin(t * 9.0) * 0.8) if working else lerpf(arm.rotation.x, 0.0, minf(1.0, dt * 8.0))
+		body.position.y = absf(sin(t * 8.0)) * 0.05 if r.state == "walk" else 0.0
+		var ch2 = s.chore_by_id(r.chore) if r.chore != "" else null
+		var tag: Label3D = n.get_node("Tag")
+		var txt := "Lärling %d · %s" % [id, ROBOT_STATE.get(r.state, "")]
+		if teach != null and int(teach.robot) == id:
+			txt = "Lärling %d · tittar på" % id
+		elif ch2 != null and r.state != "idle":
+			txt = "%s · %s" % [ch2.name, ROBOT_STATE.get(r.state, "")]
+		if tag.text != txt:
+			tag.text = txt
+		tag.modulate = Color(1.0, 0.85, 0.3) if id == selected_robot else Color.WHITE
+	for id in robot_nodes.keys():
+		if not seen.has(id):
+			robot_nodes[id].queue_free()
+			robot_nodes.erase(id)
 
 ## Bygga, riva och vrida (från musen).
 func do_build(v: String, t: Dictionary, x: int, y: int, r: int) -> void:
@@ -447,6 +556,8 @@ func _done(c: Dictionary, r) -> void:
 				err(msg)
 				if msg == null:
 					play("click", -10.0)
+					if teach != null:
+						_teach_coal(c.a[0], c.a[1])
 		"seal":
 			if own:
 				_sealed(r)
@@ -1365,7 +1476,7 @@ func _update_car(dt: float) -> void:
 	car_last = pos
 	car_facing = s.car.dir
 	car_node.rotation.y = car_facing
-	var frac := clampf(absf(moved) / maxf(dt, 0.001) / B.CAR_SPEED, 0.0, 1.0)
+	var frac := clampf(absf(moved) / maxf(dt, 0.001) / float(s.fx("car_speed", B.CAR_SPEED)), 0.0, 1.0)
 	for nm in ["WheelFL", "WheelFR", "WheelRL", "WheelRR"]:
 		var w: Node3D = car_parts[nm]
 		if w:
@@ -1695,7 +1806,14 @@ func play(nm: String, db := -6.0) -> void:
 func _handle_events() -> void:
 	for ev in s.events:
 		match ev.kind:
+			"robot_mined":
+				var rc: Vector2i = ev.cell
+				_spawn_particles(Vector3(rc.x + 0.5, 0.35, rc.y + 0.5), B.item_color(ev.item), 5)
+			"robot_built":
+				play("build", -6.0)
 			"mined":
+				if teach != null and ev.get("own", true):
+					_teach_mine(ev.cell)
 				var c: Vector2i = ev.cell
 				var hit := Vector3(c.x + 0.5, 0.35, c.y + 0.5)
 				_spawn_particles(hit, B.item_color(ev.item), 12)
@@ -2210,6 +2328,9 @@ func car_button() -> void:
 		# bilen betalas ur ryggsäcken, som är gemensam i nätspel
 		if car_pending:
 			return
+		if not s.has_unlock("bil"):
+			err("Forska fram Bilen först (F).")
+			return
 		if s.car_spot() == null:
 			err(Game.NO_CAR_SPOT)
 			return
@@ -2358,6 +2479,14 @@ func left_press(c: Vector2i) -> void:
 		"select":
 			var g = s.grid_of(view)
 			var e = g.at(c.x, c.y)
+			selected_robot = -1
+			if view == "floor" and teach == null:
+				for rb in s.robots:
+					if floori(rb.x) == c.x and floori(rb.y) == c.y:
+						selected_robot = int(rb.id)
+						selected_id = -1
+						hud.refresh_context()
+						return
 			if view == "floor":
 				if e == null and s.ore_at(c.x, c.y) != null:
 					err(s.set_mining(c))
@@ -2387,6 +2516,8 @@ func left_press(c: Vector2i) -> void:
 			act("place_port", [c.x, c.y, "in", inport_item])
 		"outport":
 			act("place_port", [c.x, c.y, "out", null])
+		"robot":
+			act("buy_robot", [c.x, c.y])
 		_:
 			do_build(view, t, c.x, c.y, rot)
 	hud.refresh_context()
@@ -2527,6 +2658,7 @@ func _process(dt: float) -> void:
 	_update_player(dt, Vector2.ZERO if s.in_car else dir)
 	_update_car(dt)
 	_update_wires()
+	_update_robots(dt)
 	_update_ghost()
 	_update_camera(dt)
 	hud.update(dt)
@@ -2584,7 +2716,7 @@ func _selftest(f: int) -> void:
 		200:
 			_st("plåt kommer till ryggsäcken", s.store.get("plat", 0) > 0)
 			_leave_bench()
-			s.unlocks.append_array(["drill", "montering", "recipe:motor", "splitter", "floor", "bridge"])
+			s.unlocks.append_array(["drill", "montering", "recipe:motor", "splitter", "floor", "bridge", "lager"])
 			s.store = {"plat": 200, "trad": 100}
 			s.player = Vector2(26.5, 14.5)
 			set_tool({"kind": "drill"})
@@ -2660,6 +2792,32 @@ func _selftest(f: int) -> void:
 			var gone2: bool = s.world.at(38, 12) == null
 			undo_remove()
 			_st("Ctrl+Z ställer tillbaka en riven container", gone2 and s.world.at(38, 12) != null and s.world.at(38, 12).kind == "instance")
+			set_tool({"kind": "belt"})
+		360:
+			# lärlingen: ställ ut, visa en syssla för hand, se den arbeta
+			s.unlocks.append("robot")
+			s.store = Grid.add_cost(s.store, B.ROBOT_COST)
+			s.player = Vector2(27.5, 13.5)
+			set_tool({"kind": "robot"})
+			left_press(Vector2i(27, 15))
+			_st("lärlingen ställs ut med verktyget", s.robots.size() == 1)
+			set_tool({"kind": "select"})
+			left_press(Vector2i(27, 15))
+			_st("ett klick väljer lärlingen", selected_robot == 1)
+			start_teach(1)
+			s.set_mining(Vector2i(27, 12))
+			for i in 30:
+				s.tick()
+		385:
+			s.set_mining(null)
+			_st("det jag bryter medan den tittar blir steg", teach != null and teach.steps.size() == 1 and teach.steps[0].n >= 1)
+			finish_teach()
+			_st("Klar ger lärlingen sysslan", teach == null and s.chores.size() == 1 and s.robots[0].chore == "s1")
+			s.store["metall"] = 0
+			s.player = Vector2(36.5, 18.5)
+			for i in 200:
+				s.tick()
+			_st("lärlingen bryter själv", int(s.store.get("metall", 0)) > 0 and robot_nodes.has(1))
 			set_tool({"kind": "belt"})
 		400:
 			for l in selftest_log:
