@@ -421,7 +421,7 @@ func _update_robots(dt: float) -> void:
 		var n: Node3D = robot_nodes.get(id)
 		var target := Vector3(r.x, 0.0, r.y)
 		if n == null:
-			n = Robot.build()
+			n = Robot.build(id - 1)
 			n.scale = Vector3.ONE * 0.85
 			var l := Label3D.new()
 			l.name = "Tag"
@@ -430,7 +430,7 @@ func _update_robots(dt: float) -> void:
 			l.pixel_size = 0.0045
 			l.outline_size = 8
 			l.no_depth_test = true
-			l.position = Vector3(0, 1.75, 0)
+			l.position = Vector3(0, 1.85, 0)
 			n.add_child(l)
 			n.position = target
 			add_child(n)
@@ -455,7 +455,16 @@ func _update_robots(dt: float) -> void:
 				var look := Vector3(c.x + 0.5, 0, c.y + 0.5) - n.position
 				n.rotation.y = lerp_angle(n.rotation.y, atan2(-look.x, -look.z), minf(1.0, dt * 10.0))
 		arm.rotation.x = (-0.9 + sin(t * 9.0) * 0.8) if working else lerpf(arm.rotation.x, 0.0, minf(1.0, dt * 8.0))
-		body.position.y = absf(sin(t * 8.0)) * 0.05 if r.state == "walk" else 0.0
+		var walking: bool = r.state == "walk"
+		body.position.y = absf(sin(t * 10.0)) * 0.04 if walking else 0.0
+		var swing := sin(t * 10.0) * 0.55 if walking else 0.0
+		n.get_node("LegL").rotation.x = lerpf(n.get_node("LegL").rotation.x, swing, minf(1.0, dt * 14.0))
+		n.get_node("LegR").rotation.x = lerpf(n.get_node("LegR").rotation.x, -swing, minf(1.0, dt * 14.0))
+		body.get_node("ArmL").rotation.x = lerpf(body.get_node("ArmL").rotation.x, -swing * 0.6, minf(1.0, dt * 14.0))
+		# huvudet nickar i takt med arbetet, guppar lite när den går och ser sig om när den väntar
+		var head: Node3D = body.get_node("Head")
+		head.rotation.x = (-0.3 + sin(t * 9.0) * 0.12) if working else (sin(t * 10.0) * 0.05 if walking else 0.0)
+		head.rotation.y = sin(t * 0.9) * 0.5 if r.state == "idle" else 0.0
 		var ch2 = s.chore_by_id(r.chore) if r.chore != "" else null
 		var tag: Label3D = n.get_node("Tag")
 		var txt := "Lärling %d · %s" % [id, ROBOT_STATE.get(r.state, "")]
