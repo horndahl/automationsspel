@@ -1304,6 +1304,20 @@ func palette() -> Array:
 			out.append({"label": m.name, "tool": {"kind": "copy", "module_id": m.id}})
 		out.append({"label": "Lager", "tool": {"kind": "lager"}})
 		out.append({"label": "Lärling", "tool": {"kind": "robot"}})
+	elif s.bench_level() >= 2:
+		# en hall: band och containrar, inga maskiner
+		out.append({"label": "Välj", "tool": {"kind": "select"}})
+		out.append({"label": "Rullband", "tool": {"kind": "belt"}})
+		out.append({"label": "Delare", "tool": {"kind": "splitter"}})
+		out.append({"label": "Sorterare", "tool": {"kind": "sorter", "filter": main.sorter_filter}})
+		out.append({"label": "Bandbro", "tool": {"kind": "bridge"}})
+		for m in s.library:
+			if out.size() >= 12:
+				break
+			if s.module_level(m.id) < s.bench_level():
+				out.append({"label": m.name, "tool": {"kind": "copy", "module_id": m.id}})
+		out.append({"label": "Inport", "tool": {"kind": "inport"}})
+		out.append({"label": "Utport", "tool": {"kind": "outport"}})
 	else:
 		out.append({"label": "Välj / fyll lucka", "tool": {"kind": "select"}})
 		out.append({"label": "Rullband", "tool": {"kind": "belt"}})
@@ -1341,8 +1355,8 @@ func refresh_tools() -> void:
 		var cost := ""
 		if unlocked:
 			var c: Dictionary = s.tool_cost(p.tool)
-			if p.tool.kind == "copy" and s.free_copies > 0:
-				cost = "gratis"
+			if p.tool.kind == "copy" and (s.free_copies > 0 or main.view == "bench"):
+				cost = "gratis" if main.view != "bench" else ""
 			elif not c.is_empty():
 				cost = B.cost_label(c)
 		var full_cost := cost
@@ -1483,7 +1497,8 @@ func _context_bench(sel) -> void:
 		else:
 			context_box.add_child(_p("[color=#aaaaaa]Försegling låses upp när 20 motorer är levererade.[/color]"))
 	else:
-		context_box.add_child(_h("Ritbordet – " + (s.bench.name if s.bench.editing != null else "nytt utkast")))
+		var is_hall: bool = s.bench_level() >= 2
+		context_box.add_child(_h(("Ritbordet – hall: " if is_hall else "Ritbordet – ") + (s.bench.name if s.bench.editing != null else ("nytt utkast" if not is_hall else "ny"))))
 		var hb := HBoxContainer.new()
 		hb.add_child(Label.new())
 		hb.get_child(0).text = "Namn:"
@@ -1499,7 +1514,9 @@ func _context_bench(sel) -> void:
 		context_box.add_child(hb)
 		var row := HBoxContainer.new()
 		row.add_child(_button("Försegla" if s.bench.editing == null else "Försegla igen", func(): main.do_seal()))
-		row.add_child(_button("Nytt utkast", func(): main.act("new_design")))
+		row.add_child(_button("Nytt utkast", func(): main.act("new_design"), "Ett tomt ritbord för en container av maskiner"))
+		if s.has_unlock("hall"):
+			row.add_child(_button("Ny hall", func(): main.act("new_hall"), "Ett större ritbord där du ställer containrar i stället för maskiner"))
 		context_box.add_child(row)
 		var fr: Vector2i = s.bench.frame
 		var frow := HBoxContainer.new()
@@ -1519,6 +1536,8 @@ func _context_bench(sel) -> void:
 			main.inport_item = v
 			main.set_tool({"kind": "inport"})))
 		context_box.add_child(prow)
+		if is_hall:
+			context_box.add_child(_p("[color=#aaaaaa]En hall byggs av containrar. Välj en container i verktygsraden och ställ den i ramen, och dra band mellan containrarnas portar och hallens portar i kanten. Containrarna kostar ingenting här: hallen kostar summan av dem när du ställer ut den. Ändrar du en container senare följer hallen med.[/color]"))
 		context_box.add_child(_p("[color=#aaaaaa]Portar sitter i den mörka kanten runt ramen. Inport/utport-verktyget placerar dem; högerklick tar bort. Klicka på en port för att byta vara. Provkörningen matar inportarna obegränsat.[/color]"))
 	# recept för monteringsverktyget och filter för sorteraren
 	if main.tool.kind == "machine" and main.tool.mtype == "montering":
@@ -1609,6 +1628,17 @@ func _selected_block(sel: Dictionary) -> void:
 			var m = s.get_module(sel.module_id)
 			context_box.add_child(_h("Vald: %s v%d" % [m.name, sel.version]))
 			var row := HBoxContainer.new()
+			if main.view == "bench":
+				# en container i en hall på ritbordet: visa vad den ger och behöver
+				var cv = s.get_version(sel.module_id, sel.version)
+				if cv != null:
+					context_box.add_child(_library_line("Ger", cv.card.outputs.map(func(o): return [o.item, "%.0f/min" % o.rate])))
+					context_box.add_child(_library_line("Behöver", cv.card.inputs.map(func(i): return [i.item, "%.0f/min" % i.rate])))
+				var sx: int = sel.x
+				var sy: int = sel.y
+				row.add_child(_button("Ta bort", func(): main.do_remove("bench", sx, sy)))
+				context_box.add_child(row)
+				return
 			row.add_child(_button("Insyn (I)", func(): main.toggle_insyn(sel)))
 			row.add_child(_button("Öppna på ritbordet", func(): open_module(sel.module_id)))
 			if sel.stale:
@@ -1807,7 +1837,8 @@ func _library_card(m: Dictionary) -> Control:
 	name_l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	name_l.clip_text = true
 	head.add_child(name_l)
-	head.add_child(_grey("v%d · %d %s" % [m.versions.size(), copies, "kopia" if copies == 1 else "kopior"]))
+	var lvl: int = int(v.get("level", 1))
+	head.add_child(_grey("%sv%d · %d %s" % ["Hall · " if lvl >= 2 else "", m.versions.size(), copies, "kopia" if copies == 1 else "kopior"]))
 	box.add_child(head)
 	box.add_child(_library_line("Ger", v.card.outputs.map(func(o): return [o.item, "%.0f/min" % o.rate])))
 	box.add_child(_library_line("Behöver", v.card.inputs.map(func(i): return [i.item, "%.0f/min" % i.rate])))
@@ -1822,7 +1853,8 @@ func _library_card(m: Dictionary) -> Control:
 	var gap := MarginContainer.new()
 	gap.add_theme_constant_override("margin_top", 4)
 	gap.add_child(row)
-	row.add_child(_cta("Ställ ut", func(): main.set_tool({"kind": "copy", "module_id": mid}), "Håll en kopia i handen och klicka där den ska stå", true))
+	var in_hall: bool = main.view == "bench" and s.bench_level() > lvl
+	row.add_child(_cta("Ställ i hallen" if in_hall else "Ställ ut", func(): main.set_tool({"kind": "copy", "module_id": mid}), "Håll en kopia i handen och klicka där den ska stå", true))
 	row.add_child(_cta("Ändra på ritbordet", func(): open_module(mid), "Öppna originalet. När du förseglar igen uppgraderas alla kopior."))
 	box.add_child(gap)
 	return wrap

@@ -631,6 +631,16 @@ func _done(c: Dictionary, r) -> void:
 		"open_module":
 			if own and view != "bench":
 				toggle_bench(true)
+			if own:
+				set_tool({"kind": "select"})
+			hud.refresh_all()
+		"new_hall", "new_design":
+			if own:
+				err(msg)
+				selected_id = -1
+				set_tool({"kind": "select"})
+				if msg == null and c.op == "new_hall":
+					hud.push_message("En tom hall. Ställ containrar ur verktygsraden i ramen och dra band mellan dem och portarna i kanten.")
 			hud.refresh_all()
 		_:
 			if own:
@@ -1291,7 +1301,7 @@ func _animate_landmarks(dt: float) -> void:
 
 func _rebuild_bench_table() -> void:
 	var fr: Vector2i = s.bench.frame
-	var key := "%d:%d:%s:%s:%s" % [fr.x, fr.y, s.phase, str(s.bench.editing), s.bench.name]
+	var key := "%d:%d:%s:%s:%s:%d" % [fr.x, fr.y, s.phase, str(s.bench.editing), s.bench.name, s.bench_level()]
 	if key == bench_key:
 		return
 	bench_key = key
@@ -1340,7 +1350,8 @@ func _rebuild_bench_table() -> void:
 			c.position = Vector3(x + 0.5, -0.005, y + 0.5)
 			bench_table.add_child(c)
 	var lbl := Label3D.new()
-	lbl.text = "Arbetsbänken" if s.phase == "bench" else ("Ritbordet – " + (s.bench.name if s.bench.editing != null else "nytt utkast"))
+	var what := "ny hall" if s.bench_level() >= 2 else "nytt utkast"
+	lbl.text = "Arbetsbänken" if s.phase == "bench" else ("Ritbordet – " + (s.bench.name if s.bench.editing != null else what))
 	lbl.font_size = 64
 	lbl.pixel_size = 0.01
 	lbl.outline_size = 10
@@ -2111,6 +2122,12 @@ func _would_build(c: Vector2i) -> bool:
 		return s.phase == "floor" and s.port_at_cell(c.x, c.y) != null
 	if not s.tool_unlocked(t) or not s.in_bounds(view, c.x, c.y, sz.x, sz.y):
 		return false
+	if view == "bench":
+		var hall: bool = s.bench_level() >= 2
+		if t.kind == "copy" and (not hall or s.module_level(t.module_id) >= s.bench_level()):
+			return false
+		if t.kind == "machine" and hall:
+			return false
 	if view == "floor" and not s.in_reach(c.x, c.y, sz.x, sz.y):
 		return false
 	var g = s.grid_of(view)
@@ -2212,20 +2229,21 @@ func toggle_insyn(e: Dictionary) -> void:
 	var glass := MeshInstance3D.new()
 	var gb := BoxMesh.new()
 	var box := Grid.box_size(v.frame)
-	gb.size = Vector3(box.x - 0.1, 1.6, box.y - 0.1)
+	var tall := 2.6 if int(v.get("level", 1)) >= 2 else 1.6
+	gb.size = Vector3(box.x - 0.1, tall, box.y - 0.1)
 	glass.mesh = gb
 	var gm := StandardMaterial3D.new()
 	gm.albedo_color = Color(0.55, 0.8, 1.0, 0.12)
 	gm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	gm.cull_mode = BaseMaterial3D.CULL_DISABLED
 	glass.material_override = gm
-	glass.position.y = 0.8
+	glass.position.y = tall / 2.0
 	root.add_child(glass)
 	insyn[e.id] = {"root": root, "view": gv, "grid": g, "version": e.version}
 	_set_container_hidden(e.id, true)
 	s.log_event("insyn", {"module": e.module_id})
 	for i in 200: # värm upp så att varor redan rör sig
-		g.tick(null)
+		g.tick(s)
 
 func _close_insyn(id: int) -> void:
 	if not insyn.has(id):
@@ -2252,7 +2270,7 @@ func _tick_insyn() -> void:
 			_close_insyn(id)
 			continue
 		if e.flow.status == "work":
-			insyn[id].grid.tick(null)
+			insyn[id].grid.tick(s)
 
 # ---------- kamera ----------
 
@@ -2264,7 +2282,7 @@ func _update_camera(dt: float) -> void:
 	if view == "bench":
 		var fr: Vector2i = s.bench.frame
 		target = BENCH_ORIGIN + Vector3(fr.x / 2.0, 0, fr.y / 2.0)
-		z = zoom * 0.85
+		z = zoom * 0.85 * maxf(1.0, maxf(fr.x / 13.0, fr.y / 10.0)) # hallens ram är större: backa så att allt syns
 	else:
 		target = _player_pos()
 	focus = focus.lerp(target, min(1.0, dt * 6.0))
@@ -2337,7 +2355,7 @@ func _enter_bench(force := false) -> void:
 	view = "bench"
 	selected_id = -1
 	s.set_mining(null)
-	if tool.kind in ["drill", "copy", "power"]:
+	if tool.kind in ["drill", "power"] or (tool.kind == "copy" and s.bench_level() < 2):
 		tool = {"kind": "select"}
 	play("enter", -8.0)
 	hud.refresh_all()
@@ -2727,6 +2745,14 @@ func _process(dt: float) -> void:
 	if save_timer > 10.0:
 		save_timer = 0.0
 		_save()
+	if args.has("insyn") and frame_n == 5:
+		# för skärmbilder: öppna insynen i den första hallen, eller i den första containern
+		var pick = null
+		for e in s.world.entities:
+			if e.kind == "instance" and (pick == null or s.module_level(e.module_id) > s.module_level(pick.module_id)):
+				pick = e
+		if pick != null:
+			toggle_insyn(pick)
 	if args.has("shot") and frame_n == int(args.get("frames", "90")):
 		print("PRESTANDA: %d bilder/s, %d ritanrop, %d trianglar" % [Performance.get_monitor(Performance.TIME_FPS), Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME), Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME)])
 		var img := get_viewport().get_texture().get_image()
@@ -2925,6 +2951,24 @@ func _selftest(f: int) -> void:
 			_st("klicket på mataren blir ett steg i sysslan", teach != null and teach.steps.size() == 1 and teach.steps[0].k == "feed")
 			cancel_teach()
 			hud.refresh_tools()
+			# hallen: ett tomt hallutkast, en container ur verktygsraden, och försegling
+			s.unlocks.append("hall")
+			if view != "bench":
+				toggle_bench(true)
+			act("new_hall", [])
+			_st("Ny hall ger en större ram", s.bench_level() == 2 and s.bench.frame == B.HALL_START)
+			_st("hallens verktygsrad har containrar men inga maskiner", hud.palette().any(func(q): return q.tool.kind == "copy")
+				and not hud.palette().any(func(q): return q.tool.kind == "machine"))
+			set_tool({"kind": "copy", "module_id": "m1"})
+			left_press(Vector2i(3, 1))
+			var hc = s.bench.grid.at(3, 1)
+			_st("containern ställs i hallen med verktyget", hc != null and hc.kind == "instance")
+			Demo.hall_draft(s)
+			act("seal", ["Provhall"])
+			_st("hallen förseglas och hamnar i biblioteket", s.library.size() >= 2 and s.module_level(s.library[-1].id) == 2 and s.library[-1].name == "Provhall")
+			act("new_design", [])
+			_st("Nytt utkast ger ett vanligt ritbord igen", s.bench_level() == 1 and s.bench.frame == Vector2i(B.BENCH_W, B.BENCH_H))
+			toggle_bench(true)
 			set_tool({"kind": "belt"})
 		400:
 			for l in selftest_log:

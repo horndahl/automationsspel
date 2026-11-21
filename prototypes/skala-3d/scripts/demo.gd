@@ -125,6 +125,21 @@ static func _dir(d: Vector2i) -> int:
 	if d.y > 0: return 2
 	return 0
 
+## En hall på ritbordet: två containrar av modulen `id` (motorlinjen) med band in och ut.
+static func hall_draft(s, id := "m1") -> void:
+	if not s.has_unlock("hall"):
+		s.unlocks.append("hall")
+	s.new_hall()
+	s.bench.ports = []
+	for y in [1, 5]:
+		s.place_port(-1, y, "in", "metall")
+		s.place_port(-1, y + 1, "in", "koppar")
+		s.place_port(s.bench.frame.x, y + 1, "out", null)
+		s.build("bench", {"kind": "copy", "module_id": id}, 3, y, 0, false)
+		line(s, [Vector2i(0, y), Vector2i(3, y)], "bench")
+		line(s, [Vector2i(0, y + 1), Vector2i(3, y + 1)], "bench")
+		line(s, [Vector2i(8, y + 1), Vector2i(s.bench.frame.x - 1, y + 1)], "bench")
+
 ## Golvfasen: motorlinjen förseglad, två containrar, fyra borrar, band till lastkajen och en bandbro.
 ## `power` false lämnar fabriken utan el (demot el bygger sitt eget nät).
 static func floor_phase(power := true):
@@ -269,6 +284,29 @@ static func build(name: String):
 			s.build("bench", {"kind": "machine", "mtype": "slipverk"}, 3, 3, 1)
 			line(s, [Vector2i(0, 3), Vector2i(3, 3)], "bench")
 			line(s, [Vector2i(5, 3), Vector2i(s.bench.frame.x - 1, 3)], "bench")
+			return s
+		"hall":
+			# en hall med två motorcontainrar, förseglad och utställd. Lager matar den och tar emot motorerna.
+			var s = floor_phase()
+			hall_draft(s)
+			var hid: String = s.seal("").module_id
+			s.store = s.get_module(hid).versions[-1].card.cost.duplicate()
+			s.store["plat"] = int(s.store.get("plat", 0)) + 200
+			var hp := Vector2i(42, 29)
+			s.place_copy(hid, hp.x, hp.y, 0, false)
+			for k in 4:
+				s.build("floor", {"kind": "lager"}, hp.x - 2, hp.y + k, 1, false)
+				s.build("floor", {"kind": "belt"}, hp.x - 1, hp.y + k, 1, false)
+				Grid.inv_add(s.world.at(hp.x - 2, hp.y + k), "metall" if k % 2 == 0 else "koppar", B.LAGER_CAP)
+			for k in [1, 3]:
+				s.build("floor", {"kind": "belt"}, hp.x + 10, hp.y + k, 1, false)
+				s.build("floor", {"kind": "belt"}, hp.x + 11, hp.y + k, 1, false)
+				s.build("floor", {"kind": "lager"}, hp.x + 12, hp.y + k, 1, false)
+			power_all(s)
+			s.store = {"plat": 160, "trad": 90}
+			s.player = Vector2(hp.x + 5.0, hp.y + 10.5)
+			for i in B.TICKS_PER_MIN * 2:
+				s.tick()
 			return s
 		"bryt":
 			var s = Game.new_game()

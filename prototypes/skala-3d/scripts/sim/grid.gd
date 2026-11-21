@@ -543,8 +543,12 @@ func _tick_instance(ctx, inst: Dictionary) -> void:
 
 # ---------- moduler: kostnad, kopia, mätning ----------
 
-static func entity_cost(e: Dictionary) -> Dictionary:
+static func entity_cost(e: Dictionary, ctx = null) -> Dictionary:
 	match e.kind:
+		"instance":
+			# en container som står i en hall kostar det dess kort säger
+			var v = ctx.get_version(e.module_id, e.version) if ctx != null else null
+			return v.card.cost if v != null else {}
 		"machine": return B.MACHINES[e.mtype].cost
 		"belt", "splitter", "sorter", "drill", "bridge": return B.LOGISTICS_COST[e.kind]
 		"power": return B.POWER[e.ptype].cost
@@ -558,11 +562,23 @@ static func add_cost(a: Dictionary, b: Dictionary, k := 1) -> Dictionary:
 		r[it] = r.get(it, 0) + b[it] * k
 	return r
 
-static func bom(ents: Array) -> Dictionary:
+static func bom(ents: Array, ctx = null) -> Dictionary:
 	var c := {}
 	for e in ents:
-		c = add_cost(c, entity_cost(e))
+		c = add_cost(c, entity_cost(e, ctx))
 	return c
+
+## Maskiner i en ritning, räknat genom alla nivåer.
+static func machine_count(ents: Array, ctx = null) -> int:
+	var n := 0
+	for e in ents:
+		if e.kind == "machine":
+			n += 1
+		elif e.kind == "instance" and ctx != null:
+			var v = ctx.get_version(e.module_id, e.version)
+			if v != null:
+				n += int(v.card.get("machines", 0))
+	return n
 
 static func cost_diff(next: Dictionary, prev: Dictionary) -> Dictionary:
 	var r := add_cost(next, prev, -1)
@@ -575,10 +591,13 @@ static func cost_diff(next: Dictionary, prev: Dictionary) -> Dictionary:
 static func clean_copy(ents: Array) -> Array:
 	var out := []
 	for e in ents:
-		if not (e.kind in ["machine", "belt", "splitter", "sorter", "bridge"]):
+		if not (e.kind in ["machine", "belt", "splitter", "sorter", "bridge", "instance"]):
 			continue
 		var c: Dictionary = e.duplicate(true)
 		match c.kind:
+			"instance":
+				c.flow = empty_flow(); c.pending = null; c.stale = false; c.flash = 0
+				c.erase("pw"); c.erase("pacc")
 			"belt": c.item = null; c.prog = 0
 			"splitter": c.item = null; c.ptr = 0
 			"sorter": c.item = null
@@ -603,7 +622,8 @@ static func build_test_grid(frame: Vector2i, ents: Array, ports: Array) -> Grid:
 	return g
 
 ## Provkör modulen i 10 simulerade minuter och räkna fram dess recept.
-static func measure(frame: Vector2i, ents: Array, ports: Array) -> Dictionary:
+## `ctx` behövs när ritningen innehåller containrar (en hall): de räknas som sina kort.
+static func measure(frame: Vector2i, ents: Array, ports: Array, ctx = null) -> Dictionary:
 	var g := build_test_grid(frame, ents, ports)
 	var sources := g.entities.filter(func(e): return e.kind == "source")
 	var sinks := g.entities.filter(func(e): return e.kind == "sink")
@@ -616,7 +636,7 @@ static func measure(frame: Vector2i, ents: Array, ports: Array) -> Dictionary:
 			for s in sinks:
 				for it in s.counts:
 					snap_out[s.port_id + "|" + it] = s.counts[it]
-		g.tick(null)
+		g.tick(ctx)
 	var minutes := float(B.MEASURE_TICKS - B.MEASURE_WARMUP) / B.TICKS_PER_MIN
 	var inputs := []
 	var outputs := []
@@ -640,8 +660,8 @@ static func measure(frame: Vector2i, ents: Array, ports: Array) -> Dictionary:
 		if not used.has(port_id(p)):
 			unused.append(port_id(p))
 	return {
-		"card": {"inputs": inputs, "outputs": outputs, "cost": bom(clean), "box": box_size(frame),
-			"machines": clean.filter(func(e): return e.kind == "machine").size()},
+		"card": {"inputs": inputs, "outputs": outputs, "cost": bom(clean, ctx), "box": box_size(frame),
+			"machines": machine_count(clean, ctx)},
 		"unused": unused,
 	}
 

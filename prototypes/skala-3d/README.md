@@ -92,10 +92,27 @@ Beställningarna 1–3 låser fortfarande upp borren, monteringen, delaren och f
 | Optik | Slipverk → Solpanel → Laser → Navigator | slipverket (kräver att du har hittat kristall), solpanelen, sedan ett recept per steg |
 | Skala | Större ram I → Större ram II | ramen kan bli 12 × 9, sedan 14 × 10 |
 | Skala | Större ram I → Två fria kopior | två containrar utan kostnad |
+| Skala | Större ram II → Hallen | en fabrik av containrar, ram upp till 30 × 24 |
 
 En sparning från före trädet behåller det som redan var upplåst, och bil, lager och kolkraftverk om de redan var byggda.
 
 Snabbare band ändrar inte de containrar som redan står ute. Deras takt mättes när de förseglades, så försegla om originalet för att de ska dra nytta av de nya banden.
+
+### Hallen: en fabrik av containrar
+
+En container är en fabrik av maskiner. **Hallen** är nästa nivå: en fabrik av containrar. Den låses upp med forskningsprojektet Hallen (60 motorer, 30 kretskort, efter Större ram II).
+
+1. Gå in på ritbordet (Tab) och tryck **Ny hall**. Ramen är 20 × 16 från början och kan bli 30 × 24.
+2. Verktygsraden har band, delare, sorterare, bandbro och dina förseglade containrar, men inga maskiner. Ställ containrar i ramen. De kostar ingenting på ritbordet.
+3. Dra band mellan containrarnas portar och hallens portar i den mörka kanten. Containrarna går medan du bygger, så du ser om de får det de behöver.
+4. Försegla. Hallen hamnar i biblioteket med ett eget kort: vad den ger, vad den behöver och vad den kostar (summan av containrarna och banden).
+5. Ställ ut den i världen som en container. Lådan är som alltid halva ramen, så en hall på 20 × 16 blir en byggnad på 10 × 8 rutor. Den drar el för alla maskiner i alla sina containrar.
+
+- **Vågen går genom nivåerna.** Ändrar du en container och förseglar om den får varje hall som innehåller den en ny version, mäts om, och hallarna i världen uppgraderas mot mellanskillnaden. Fungerar hallen inte med den nya containern (den får inte plats, eller portarna har flyttat så att inget kommer ut) står hallen kvar på sin gamla version, och du får ett besked.
+- **Insyn (I)** i en hall visar containrarna och banden mellan dem.
+- En hall kan inte stå i en hall. **Nytt utkast** ger ett vanligt ritbord för en container igen.
+
+`spela.cmd -- --demo=hall` visar en hall med två motorcontainrar som matas från lager. Lägg till `--ritbord` för hallen på ritbordet eller `--insyn` för insynen.
 
 ### Lärlingar
 

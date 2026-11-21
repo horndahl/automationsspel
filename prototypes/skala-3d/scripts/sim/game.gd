@@ -20,7 +20,7 @@ var order_count := 0
 var flow_hold := 0
 var flow_buckets := {}
 var flow_cur := {}
-var bench := {} # frame, grid, ports, editing, name
+var bench := {} # frame, grid, ports, editing, name, level (1 = container, 2 = hall)
 var bench_hist := []
 var world: Grid
 var library := [] # {id, name, versions: [{frame, entities, ports, card}]}
@@ -65,7 +65,7 @@ var events := [] # för grafik och ljud: {"kind": ...}
 
 static func new_game() -> Game:
 	var s := Game.new()
-	s.bench = {"frame": Vector2i(B.BENCH_W, B.BENCH_H), "grid": Grid.new(), "ports": B.DEFAULT_PORTS.duplicate(true), "editing": null, "name": ""}
+	s.bench = {"frame": Vector2i(B.BENCH_W, B.BENCH_H), "grid": Grid.new(), "ports": B.DEFAULT_PORTS.duplicate(true), "editing": null, "name": "", "level": 1}
 	s.ore = gen_ore()
 	s.ore_cap = gen_ore_cap()
 	var g: Grid = s.bench.grid
@@ -340,7 +340,18 @@ func _tick_research() -> void:
 		say("Forskningen är klar: %s. %s" % [r.name, r.text])
 
 func max_frame() -> Vector2i:
+	if bench_level() >= 2:
+		return Vector2i(B.HALL_W, B.HALL_H)
 	return Vector2i(int(fx("frame_w", B.BENCH_W)), int(fx("frame_h", B.BENCH_H)))
+
+## Nivån på det som ligger på ritbordet: 1 = container (maskiner), 2 = hall (containrar).
+func bench_level() -> int:
+	return int(bench.get("level", 1))
+
+## Nivån på en förseglad modul.
+func module_level(id: String) -> int:
+	var m = get_module(id)
+	return int(m.versions[-1].get("level", 1)) if m != null else 1
 
 func reach() -> float:
 	return float(fx("reach", B.REACH))
@@ -867,6 +878,7 @@ const CMD_ARGS := {
 	"reseal": [TYPE_STRING],
 	"retry_upgrade": [TYPE_INT],
 	"new_design": [],
+	"new_hall": [],
 	"open_module": [TYPE_STRING],
 	"rename_module": [TYPE_STRING, TYPE_STRING],
 	"buy_car": [],
@@ -963,7 +975,7 @@ func net_state() -> Dictionary:
 		"ore_used": ore_used, "research": [research_done, research_active, research_paid],
 		"library": library.map(func(m): return [m.id, m.name, m.versions.size()]), "next_module": next_module_id,
 		"free_copies": free_copies, "craft": [craft, craft_prog], "robots": [robots, chores, next_robot_id, next_chore_id],
-		"bench_meta": [bench.frame, bench.ports, bench.editing, bench.name],
+		"bench_meta": [bench.frame, bench.ports, bench.editing, bench.name, bench_level()],
 		"world": world.to_data(), "bench": bench.grid.to_data()}
 
 func checksum() -> int:
@@ -977,11 +989,7 @@ func power_demand_of(e: Dictionary) -> float:
 		return B.POWER_DRILL_KW
 	if e.kind == "instance":
 		var v = get_version(e.module_id, e.version)
-		var n := 0
-		if v != null:
-			for m in v.entities:
-				if m.kind == "machine":
-					n += 1
+		var n: int = Grid.machine_count(v.entities, self) if v != null else 0
 		return maxi(n, 1) * B.POWER_MACHINE_KW
 	return 0.0
 
@@ -1572,7 +1580,9 @@ func build(view: String, t: Dictionary, x: int, y: int, rot: int, check_reach :=
 	if view == "floor" and in_car:
 		return "Kliv ur bilen för att bygga (G)."
 	if t.kind == "copy":
-		return place_copy(t.module_id, x, y, rot, check_reach)
+		return place_copy(t.module_id, x, y, rot, check_reach, view)
+	if view == "bench" and bench_level() >= 2 and t.kind == "machine":
+		return "I en hall ställer du containrar och band. Maskinerna sitter i containrarna."
 	var grid := grid_of(view)
 	var e: Dictionary
 	match t.kind:
@@ -1682,7 +1692,8 @@ func remove_at(view: String, x: int, y: int, check_reach := true):
 		return "Den går inte att riva."
 	if e.kind == "instance":
 		var v = get_version(e.module_id, e.version)
-		refund(v.card.cost if v != null else {})
+		if view == "floor": # på ritbordet kostar containrarna ingenting, så de ger inget tillbaka
+			refund(v.card.cost if v != null else {})
 		grid.remove(e.id)
 		log_event("copy_removed", {"module": e.module_id, "version": e.version})
 		return null
@@ -1765,12 +1776,12 @@ func _prepare_version() -> Dictionary:
 	if Grid.port_collisions(b.ports).size() > 0:
 		return {"error": "Två portar hamnar på samma ruta på lådan. Flytta isär dem (minst två rutor)."}
 	sync_locks()
-	var m := Grid.measure(b.frame, b.grid.entities, b.ports)
+	var m := Grid.measure(b.frame, b.grid.entities, b.ports, self)
 	if m.card.outputs.is_empty():
 		return {"error": "Modulen producerar ingenting i provkörningen. Den behöver en utport som får varor."}
 	var unused: Array = m.unused
 	var ports: Array = b.ports.filter(func(p): return not (Grid.port_id(p) in unused)).duplicate(true)
-	return {"v": {"frame": b.frame, "entities": Grid.clean_copy(b.grid.entities), "ports": ports, "card": m.card}, "removed": unused}
+	return {"v": {"frame": b.frame, "entities": Grid.clean_copy(b.grid.entities), "ports": ports, "card": m.card, "level": bench_level()}, "removed": unused}
 
 static func _same_port(a: Dictionary, b: Dictionary) -> bool:
 	return a.cx == b.cx and a.cy == b.cy and a.outward == b.outward and a.dir == b.dir
@@ -1834,6 +1845,7 @@ func seal(name := "") -> Dictionary:
 		b.ports = B.DEFAULT_PORTS.duplicate(true)
 		b.editing = null
 		b.name = ""
+		b.level = 1
 		sync_bench_ports()
 	else:
 		b.editing = id
@@ -1841,11 +1853,14 @@ func seal(name := "") -> Dictionary:
 	return {"module_id": id, "removed": p.removed}
 
 static func default_name(v: Dictionary) -> String:
-	var names := {"plat": "Plåtlinje", "trad": "Trådlinje", "wafer": "Waferlinje", "motor": "Motorlinje", "ram": "Ramlinje",
+	var names := {"plat": "Plåtlinje", "trad": "Trådlinje", "wafer": "Waferlinje", "motor": "Motorlinje", "ram": "Ramlinje", "lins": "Linslinje",
 		"kretskort": "Kretskortslinje", "sensor": "Sensorlinje", "servo": "Servolinje", "sondmodul": "Sondlinje"}
+	var hall: bool = int(v.get("level", 1)) >= 2
 	if v.card.outputs.size() > 0:
+		if hall:
+			return B.item_name(v.card.outputs[0].item) + "hall"
 		return names.get(v.card.outputs[0].item, "Modul")
-	return "Modul"
+	return "Hall" if hall else "Modul"
 
 func apply_reseal(pv: Dictionary, choice: String) -> String:
 	var d = get_module(pv.module_id)
@@ -1867,7 +1882,56 @@ func apply_reseal(pv: Dictionary, choice: String) -> String:
 		else:
 			e.stale = true; e.pending = null
 	log_event("reseal", {"module": d.id, "choice": choice, "version": n, "copies": pv.copies, "blocked": pv.blocked})
+	_propagate(d.id)
 	return d.id
+
+## Sätter containrarna av modulen `mid` i `g` till dess senaste version. Falskt om någon inte får plats i ramen.
+func _bump_instances(g: Grid, frame: Vector2i, mid: String) -> bool:
+	var d = get_module(mid)
+	var n: int = d.versions.size()
+	var b := Grid.box_size(d.versions[-1].frame)
+	for e in g.entities:
+		if e.kind != "instance" or e.module_id != mid:
+			continue
+		var sz := Grid.rotated_size(b.x, b.y, e.rot)
+		if e.x + sz.x > frame.x or e.y + sz.y > frame.y or not g.is_free(e.x, e.y, sz.x, sz.y, e.id):
+			return false
+		e.version = n; e.w = sz.x; e.h = sz.y
+		e.flow = Grid.empty_flow()
+		g.touch()
+	return true
+
+## Vågen går genom nivåerna: varje hall som innehåller modulen `mid` får en ny version med den nya
+## containern i, mäts om, och hallens kopior i världen uppgraderas i sin tur.
+func _propagate(mid: String) -> void:
+	sync_locks()
+	var src = get_module(mid)
+	for h in library.duplicate():
+		var hv: Dictionary = h.versions[-1]
+		if not hv.entities.any(func(e): return e.kind == "instance" and e.module_id == mid):
+			continue
+		var g := Grid.new()
+		for e in Grid.clean_copy(hv.entities):
+			e.erase("id")
+			g.add(e)
+		if not _bump_instances(g, hv.frame, mid):
+			say("%s får inte plats i %s längre. Öppna hallen på ritbordet och gör plats." % [src.name, h.name])
+			continue
+		var m := Grid.measure(hv.frame, g.entities, hv.ports, self)
+		if m.card.outputs.is_empty():
+			say("%s ger ingenting med nya %s. Öppna hallen på ritbordet och dra om banden." % [h.name, src.name])
+			continue
+		h.versions.append({"frame": hv.frame, "entities": Grid.clean_copy(g.entities), "ports": hv.ports.duplicate(true),
+			"card": m.card, "level": hv.get("level", 2)})
+		var n: int = h.versions.size()
+		for e in world.entities:
+			if e.kind == "instance" and e.module_id == h.id:
+				e.pending = n; e.stale = false
+		log_event("reseal", {"module": h.id, "choice": "wave", "version": n, "from": mid})
+		say("%s följer med: v%d innehåller nya %s." % [h.name, n, src.name])
+		_propagate(h.id)
+	# det som står på ritbordet just nu följer också med, om det får plats
+	_bump_instances(bench.grid, bench.frame, mid)
 
 ## Omförsegling som ett enda kommando: mäter bänken som den är just nu och uppdaterar eller förgrenar.
 ## null om det gick, annars ett felmeddelande.
@@ -1891,13 +1955,26 @@ func retry_upgrade(inst_id: int) -> void:
 
 # ---------- kopior ----------
 
-func place_copy(module_id: String, x: int, y: int, rot: int, check_reach := true):
+func place_copy(module_id: String, x: int, y: int, rot: int, check_reach := true, view := "floor"):
 	var d = get_module(module_id)
 	if d == null:
 		return "Okänd modul."
 	var n: int = d.versions.size()
 	var v: Dictionary = d.versions[n - 1]
 	var e := Grid.make_instance(module_id, n, x, y, rot, v.frame)
+	if view == "bench":
+		# på ritbordet: en container ställs i en hall, och den kostar ingenting förrän hallen ställs ut
+		if bench_level() < 2:
+			return "Containrar ställs i världen, eller i en hall på ritbordet."
+		if int(v.get("level", 1)) >= bench_level():
+			return "En hall kan inte stå i en hall."
+		if not in_bounds("bench", e.x, e.y, e.w, e.h):
+			return "Utanför ramen."
+		if not bench.grid.is_free(e.x, e.y, e.w, e.h):
+			return "Upptaget."
+		bench.grid.add(e)
+		log_event("copy_placed", {"module": module_id, "version": n, "view": "bench"})
+		return null
 	if not in_bounds("floor", e.x, e.y, e.w, e.h):
 		return "Utanför världen."
 	if not world.is_free(e.x, e.y, e.w, e.h):
@@ -1931,8 +2008,25 @@ func new_design() -> void:
 	bench.ports = B.DEFAULT_PORTS.duplicate(true)
 	bench.editing = null
 	bench.name = ""
+	bench.level = 1
 	sync_bench_ports()
 	log_event("new_design")
+
+## Ett tomt utkast för en hall: större ram, och containrar i stället för maskiner.
+func new_hall():
+	if phase != "floor" or not has_unlock("hall"):
+		return "Forska fram Hallen först (F)."
+	if library.is_empty():
+		return "Försegla en container först. Hallen byggs av containrar."
+	_clear_bench()
+	bench.frame = B.HALL_START
+	bench.ports = B.HALL_PORTS.duplicate(true)
+	bench.editing = null
+	bench.name = ""
+	bench.level = 2
+	sync_bench_ports()
+	log_event("new_design", {"level": 2})
+	return null
 
 func open_module(module_id: String) -> void:
 	var d = get_module(module_id)
@@ -1947,6 +2041,7 @@ func open_module(module_id: String) -> void:
 		bench.grid.add(e)
 	bench.editing = module_id
 	bench.name = d.name
+	bench.level = int(v.get("level", 1))
 	sync_bench_ports()
 	log_event("open_module", {"module": module_id, "version": d.versions.size()})
 
@@ -1981,7 +2076,7 @@ func to_dict() -> Dictionary:
 	var d := {"save_version": SAVE_VERSION}
 	for f in FIELDS:
 		d[f] = get(f)
-	d.bench = {"frame": bench.frame, "grid": bench.grid.to_data(), "ports": bench.ports, "editing": bench.editing, "name": bench.name}
+	d.bench = {"frame": bench.frame, "grid": bench.grid.to_data(), "ports": bench.ports, "editing": bench.editing, "name": bench.name, "level": bench_level()}
 	d.world = world.to_data()
 	return d
 
@@ -1995,7 +2090,7 @@ static func from_dict(d):
 	for f in FIELDS:
 		if d.has(f):
 			s.set(f, d[f])
-	s.bench = {"frame": d.bench.frame, "grid": Grid.from_data(d.bench.grid), "ports": d.bench.ports, "editing": d.bench.editing, "name": d.bench.name}
+	s.bench = {"frame": d.bench.frame, "grid": Grid.from_data(d.bench.grid), "ports": d.bench.ports, "editing": d.bench.editing, "name": d.bench.name, "level": int(d.bench.get("level", 1))}
 	s.world = Grid.from_data(d.world)
 	if not d.has("tree"):
 		# sparning från före forskningsträdet: det som redan är byggt räknas som upplåst

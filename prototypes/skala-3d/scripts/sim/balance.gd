@@ -119,6 +119,13 @@ const COAL_IDLE := 0.1 # tomgång: så stor del av full förbrukning drar ett t�
 # bänken
 const BENCH_W := 10
 const BENCH_H := 8
+## Hallen: en fabrik av containrar. Ramen är större, och lådan i världen är som alltid halva ramen.
+const HALL_W := 30
+const HALL_H := 24
+const HALL_START := Vector2i(20, 16)
+const HALL_PORTS := [
+	{"edge": 1, "offset": 7, "dir": "out", "item": null},
+]
 const HATCH_CAP := 50
 
 # världen
@@ -305,6 +312,8 @@ const RESEARCH := [
 		"text": "Ritbordets ram kan bli 12 × 9 i stället för 10 × 8.", "fx": {"frame_w": 12, "frame_h": 9}},
 	{"id": "ram2", "name": "Större ram II", "icon": "tool:copy", "cost": {"motor": 100, "stal": 60}, "needs": "ram1",
 		"text": "Ritbordets ram kan bli 14 × 10.", "fx": {"frame_w": 14, "frame_h": 10}},
+	{"id": "hall", "name": "Hallen", "icon": "tool:copy", "cost": {"motor": 60, "kretskort": 30}, "needs": "ram2",
+		"text": "Ny nivå: hallen. På ritbordet ställer du containrar i en ram på upp till 30 × 24 och förseglar dem till en enda byggnad. Ändrar du en container följer hallarna med.", "fx": {}, "unlocks": ["hall"]},
 	{"id": "frikopior", "name": "Två fria kopior", "icon": "tool:copy", "cost": {"motor": 60}, "needs": "ram1",
 		"text": "Du får ställa ut två containrar utan att betala.", "fx": {"free_copies": 2}},
 ]
@@ -344,7 +353,7 @@ const UNLOCK_NAMES := {
 	"belt": "Rullband", "drill": "Borr", "montering": "Montering", "splitter": "Delare", "floor": "Försegling",
 	"ugn": "Ugn", "sorter": "Sorterare", "bridge": "Bandbro", "el": "Elförsörjning",
 	"bil": "Bilen", "lager": "Lager", "kolkraft": "Kolkraftverk", "robot": "Lärling",
-	"kristall": "Kristall", "slipverk": "Slipverk", "matare": "Matare", "sol": "Solpanel",
+	"kristall": "Kristall", "slipverk": "Slipverk", "matare": "Matare", "sol": "Solpanel", "hall": "Hallen",
 }
 
 static func item_name(it) -> String:

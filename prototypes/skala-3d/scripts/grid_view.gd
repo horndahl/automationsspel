@@ -400,7 +400,9 @@ func _make_container(e: Dictionary) -> Node3D:
 	var box: Vector2i = Grid.box_size(v.frame) if v != null else Vector2i(5, 4)
 	var body := Models.inst("container")
 	body.name = "Body"
-	body.scale = Vector3(box.x / 5.0, 1, box.y / 4.0)
+	var hall: bool = v != null and int(v.get("level", 1)) >= 2
+	# en hall är en byggnad: högre än en container, och skylten sitter över taket
+	body.scale = Vector3(box.x / 5.0, 1.9 if hall else 1.0, box.y / 4.0)
 	var inner := Node3D.new()
 	inner.name = "Inner"
 	inner.rotation.y = rot_y(e.rot)
@@ -414,7 +416,7 @@ func _make_container(e: Dictionary) -> Node3D:
 		lamp.material_override = m
 		lamp_mats[e.id] = m
 	var mdef = ctx.get_module(e.module_id)
-	var lbl := _label("%s v%d" % [mdef.name if mdef else "?", e.version], Vector3(0, 2.9, 0), 44)
+	var lbl := _label("%s v%d" % [mdef.name if mdef else "?", e.version], Vector3(0, 4.9 if hall else 2.9, 0), 64 if hall else 44)
 	lbl.name = "Label"
 	root.add_child(lbl)
 	# portmarkeringar i världskoordinater relativt containerns mitt

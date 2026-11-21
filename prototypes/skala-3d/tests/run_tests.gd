@@ -37,6 +37,7 @@ func _init() -> void:
 	_power_tests()
 	_net_tests()
 	_shape_tests()
+	_hall_tests()
 	print("%d ok, %d fel" % [passed, failed])
 	quit(1 if failed > 0 else 0)
 
@@ -1028,3 +1029,80 @@ func _shape_tests() -> void:
 	g.add(Grid.make_belt(20, 1, 0))
 	g.add(Grid.make_belt(19, 0, 1))
 	check("band som matas bakifrån är rakt även med sidomatning", g.belt_shape(c5, null) == 0)
+
+func _hall_tests() -> void:
+	print("hallen")
+	var s = Demo.floor_phase()
+	var m1 = s.get_module("m1")
+	var c1: Dictionary = m1.versions[-1].card
+	var rate1: float = c1.outputs[0].rate
+	check("hallen kräver forskning", s.new_hall() == "Forska fram Hallen först (F).")
+	check("en container går inte att ställa på ett vanligt ritbord",
+		s.build("bench", {"kind": "copy", "module_id": "m1"}, 0, 0, 0, false) == "Containrar ställs i världen, eller i en hall på ritbordet.")
+	var store0: Dictionary = s.store.duplicate()
+	Demo.hall_draft(s)
+	check("hallens ritbord har en större ram", s.bench.frame == B.HALL_START and s.max_frame() == Vector2i(B.HALL_W, B.HALL_H) and s.bench_level() == 2, s.bench.frame)
+	var insts: Array = s.bench.grid.entities.filter(func(e): return e.kind == "instance")
+	check("två containrar står på ritbordet och kostade ingenting", insts.size() == 2 and s.store == store0 and insts[0].w == 5 and insts[0].h == 4, s.store)
+	check("maskiner går inte att ställa i en hall",
+		s.build("bench", {"kind": "machine", "mtype": "press"}, 12, 12, 1, false) == "I en hall ställer du containrar och band. Maskinerna sitter i containrarna.")
+	check("ramen kan växa till hallens mått", s.set_frame(30, 24) == null and s.bench.frame == Vector2i(30, 24) and s.set_frame(20, 16) == null)
+	ticks(s, B.TICKS_PER_MIN)
+	check("containrarna går på ritbordet", insts[0].flow.status == "work" and insts[1].flow.status == "work", insts[0].flow)
+	var r: Dictionary = s.seal("")
+	check("hallen går att försegla", r.has("module_id"), r)
+	var hid: String = r.get("module_id", "")
+	var hall = s.get_module(hid)
+	var hv: Dictionary = hall.versions[-1]
+	var total := 0.0
+	for o in hv.card.outputs:
+		total += o.rate
+	check("hallen ger lika mycket som sina två containrar", hv.card.outputs.size() == 2 and abs(total - 2 * rate1) < 0.5, [hv.card.outputs, rate1])
+	var belts: Array = hv.entities.filter(func(e): return e.kind == "belt")
+	check("hallen kostar sina containrar och sina band", hv.card.cost == Grid.add_cost(Grid.bom(belts), c1.cost, 2), hv.card.cost)
+	check("hallen räknar maskinerna genom nivåerna", hv.card.machines == 2 * int(c1.machines) and s.module_level(hid) == 2 and s.module_level("m1") == 1, hv.card.machines)
+	check("lådan är halva ramen: 10 × 8", hv.card.box == Vector2i(10, 8) and hall.name == "Motorhall", [hv.card.box, hall.name])
+	check("en hall kan inte stå i en hall", s.build("bench", {"kind": "copy", "module_id": hid}, 10, 9, 0, false) == "En hall kan inte stå i en hall.")
+	check("en riven container på ritbordet ger inget tillbaka", s.remove_at("bench", 3, 1, false) == null and s.store == store0 and s.bench.grid.at(3, 1) == null, s.store)
+	s.open_module(hid)
+	check("hallen öppnas på ritbordet med sina containrar", s.bench_level() == 2 and s.bench.frame == B.HALL_START
+		and s.bench.grid.entities.filter(func(e): return e.kind == "instance").size() == 2)
+	# ute i världen
+	s.store = Grid.add_cost(hv.card.cost, {"plat": 500, "trad": 500})
+	check("hallen ställs ut och kostar det kortet säger", s.place_copy(hid, 40, 40, 0, false) == null
+		and s.store.keys().all(func(k): return s.store[k] == (500 if k in ["plat", "trad"] else 0)), s.store)
+	var hi = s.world.at(40, 40)
+	check("hallen är en byggnad på 10 × 8 rutor", hi != null and hi.kind == "instance" and hi.w == 10 and hi.h == 8 and s.world.at(49, 47) == hi)
+	check("hallen drar el för alla sina maskiner", s.power_demand_of(hi) == hv.card.machines * B.POWER_MACHINE_KW, s.power_demand_of(hi))
+	for k in 4:
+		s.world.add(Grid.make_source(39, 40 + k, 1, "metall" if k % 2 == 0 else "koppar", "test", 0, 0, 0))
+	var sk1 = s.world.add(Grid.make_sink(50, 41, 1, "test"))
+	var sk2 = s.world.add(Grid.make_sink(50, 43, 1, "test"))
+	Demo.power_all(s)
+	ticks(s, B.TICKS_PER_MIN * 2)
+	var n0: int = int(sk1.counts.get("motor", 0)) + int(sk2.counts.get("motor", 0))
+	ticks(s, B.TICKS_PER_MIN * 2)
+	var n1: int = int(sk1.counts.get("motor", 0)) + int(sk2.counts.get("motor", 0))
+	check("hallen i världen levererar ur båda portarna", abs((n1 - n0) / 2.0 - total) < 1.5 and sk1.counts.get("motor", 0) > 0 and sk2.counts.get("motor", 0) > 0, [n0, n1, total])
+	var s2 = Game.from_bytes(s.to_bytes())
+	check("hallen sparas och läses in", s2 != null and s2.bench_level() == 2 and s2.checksum() == s.checksum() and s2.module_level(hid) == 2)
+	check("kommandot för en ny hall godkänns", Game.valid_cmd(cmd("new_hall", [], s.player)))
+	# vågen går genom nivåerna: containern ändras, hallen följer med
+	s.store = {"plat": 500, "trad": 500}
+	s.open_module("m1")
+	check("containern öppnas som en vanlig ritning", s.bench_level() == 1 and s.max_frame().x < B.HALL_W)
+	s.build("bench", {"kind": "belt"}, 6, 6, 1, false)
+	check("containern förseglas om", s.reseal("update") == null and m1.versions.size() == 2)
+	check("hallen får en ny version med den nya containern", hall.versions.size() == 2
+		and hall.versions[-1].entities.filter(func(e): return e.kind == "instance").all(func(e): return e.version == 2) and hi.pending == 2, hall.versions.size())
+	check("hallens nya kort kostar två band till", Grid.cost_diff(hall.versions[-1].card.cost, hv.card.cost) == Grid.add_cost({}, B.LOGISTICS_COST.belt, 2),
+		Grid.cost_diff(hall.versions[-1].card.cost, hv.card.cost))
+	ticks(s, 60)
+	check("hallen i världen uppgraderas av vågen", hi.version == 2 and hi.pending == null, [hi.version, hi.pending])
+	# en ändring som flyttar portarna: hallen kan inte följa med och står kvar
+	Demo.load_bench(s, true)
+	check("containern får en tredje inport", s.reseal("update") == null and m1.versions.size() == 3)
+	check("hallen står kvar när den inte fungerar med den nya containern", hall.versions.size() == 2 and hi.pending == null
+		and s.messages[-1].text.contains("ger ingenting"), s.messages[-1].text)
+	s.open_module(hid)
+	check("på ritbordet öppnas hallen med containrarna den förseglades med", s.bench.grid.entities.filter(func(e): return e.kind == "instance").all(func(e): return e.version == 2))
