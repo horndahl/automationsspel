@@ -1400,7 +1400,7 @@ func refresh_context() -> void:
 	var sel = s.grid_of(main.view).find_id(main.selected_id) if main.selected_id >= 0 else null
 	var key := "%s|%s|%s|%s|%d|%s|%s|%s|%d|%s" % [main.view, s.phase, str(s.bench.editing), s.bench.name, s.library.size(),
 		str(sel.id if sel else -1), str(sel.get("recipe", "") if sel else ""), main.tool.kind, s.unlocks.size(), str(s.bench.frame)]
-	key += "|%s|%s" % [lib_open, main.robot_key()]
+	key += "|%s|%s|%d|%d|%s" % [lib_open, main.robot_key(), s.templates.size(), s.sites.size(), str(main.tool.get("tid", ""))]
 	if sel != null and sel.kind == "sink" and sel.get("role", "") == "depot":
 		key += "|%d|%d" % [hash(sel.get("inv", {})), hash(s.store)]
 	for m in s.library:
@@ -1859,6 +1859,68 @@ func _library_card(m: Dictionary) -> Control:
 	box.add_child(gap)
 	return wrap
 
+## Ritningsstämpeln: knappen som markerar ett område, mallarna och byggplatserna som väntar.
+func _templates_block() -> void:
+	var s = main.s
+	if not s.has_unlock("mall"):
+		return
+	var head := HBoxContainer.new()
+	var hl := _h("Mallar (%d)" % s.templates.size())
+	hl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	head.add_child(hl)
+	head.add_child(_cta("Markera område", func(): main.set_tool({"kind": "mall"}), "Dra över det du vill spara som en mall", s.templates.is_empty()))
+	context_box.add_child(head)
+	if main.tool.kind == "mall":
+		context_box.add_child(_p("[color=#8fd8ff]Håll vänster musknapp och dra över borrar, band, stolpar, lager och containrar. Släpp för att spara.[/color]"))
+	elif s.templates.is_empty():
+		context_box.add_child(_p("[color=#aaaaaa]En mall är ett stycke av världen som du kan stämpla igen någon annanstans.[/color]"))
+	for m in s.templates:
+		var tid: String = m.id
+		var wrap := MarginContainer.new()
+		wrap.add_theme_constant_override("margin_top", 8)
+		var held: bool = main.tool.kind == "stamp" and main.tool.tid == tid
+		var card := _panel(Color(0.56, 0.85, 1.0, 0.16) if held else Color(1, 1, 1, 0.07))
+		wrap.add_child(card)
+		var box := VBoxContainer.new()
+		box.add_theme_constant_override("separation", 5)
+		card.add_child(box)
+		var top := HBoxContainer.new()
+		var nl := Label.new()
+		nl.text = m.name
+		nl.add_theme_font_size_override("font_size", 17)
+		nl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		nl.clip_text = true
+		top.add_child(nl)
+		top.add_child(_grey("%d delar · %d × %d" % [m.parts.size(), m.w, m.h]))
+		box.add_child(top)
+		var cost := []
+		var tc: Dictionary = s.template_cost(m)
+		for it in tc:
+			if tc[it]:
+				cost.append([it, "%d" % tc[it]])
+		box.add_child(_library_line("Kostar", cost, "ingenting"))
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 8)
+		row.add_child(_cta("Stämpla", func(): main.set_tool({"kind": "stamp", "tid": tid}), "Håll mallen i handen och klicka där den ska stå", true))
+		row.add_child(_cta("Ta bort", func(): main.act("delete_template", [tid]), "Mallen försvinner. Det som redan är byggt står kvar."))
+		box.add_child(row)
+		context_box.add_child(wrap)
+	if not s.sites.is_empty():
+		var free: int = s.robots.filter(func(r): return r.chore == "").size()
+		var srow := HBoxContainer.new()
+		var sl := _small("%d byggplatser väntar · %d %s" % [s.sites.size(), free, "ledig lärling" if free == 1 else "lediga lärlingar"])
+		sl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		srow.add_child(sl)
+		srow.add_child(_cta("Ta bort alla", func(): main.act("clear_sites", []), "Alla byggplatser försvinner. Inget är betalt än."))
+		var sg := MarginContainer.new()
+		sg.add_theme_constant_override("margin_top", 8)
+		sg.add_child(srow)
+		context_box.add_child(sg)
+		if free == 0:
+			context_box.add_child(_p("[color=#ffd27a]Ingen lärling är ledig. Ge en lärling \"ingen syssla\", eller klicka på en byggplats med Välj för att bygga den själv ur ryggsäcken.[/color]"))
+		else:
+			context_box.add_child(_p("[color=#aaaaaa]Lärlingarna hämtar materialet i närmaste lager som har det. Högerklick på en byggplats tar bort den.[/color]"))
+
 func _context_floor(sel) -> void:
 	var s = main.s
 	# ett öppnat lager får hela panelen, så att alla platser syns utan att rulla
@@ -1866,6 +1928,7 @@ func _context_floor(sel) -> void:
 		_lager_block(sel)
 		return
 	_context_robot()
+	_templates_block()
 	if s.library.size() > 0:
 		var head := HBoxContainer.new()
 		var hl := _h("Bibliotek (%d)" % s.library.size())

@@ -166,6 +166,11 @@ const ROBOT_MINE_TICKS := 30 # ett hackslag: 40 malm i minuten när den står st
 const ROBOT_ACT_TICKS := 20 # att fylla på ett kraftverk
 const ROBOT_MAX := 12
 const ROBOT_SEEK := 6 # så långt från den visade rutan letar den ny malm av samma slag
+## Ritningsstämpeln: mallar av det som står i världen, och byggplatser som lärlingarna bygger.
+const TEMPLATE_SIDE := 24 # största sidan på ett markerat område
+const TEMPLATE_MAX := 12
+const SITE_MAX := 200
+const ROBOT_BUILD_TICKS := 15
 const ROBOT_CARRY := 10 # så mycket bär en lärling innan den går och lastar av
 const DRILL_RATE := 30
 
@@ -312,6 +317,8 @@ const RESEARCH := [
 		"text": "Ritbordets ram kan bli 12 × 9 i stället för 10 × 8.", "fx": {"frame_w": 12, "frame_h": 9}},
 	{"id": "ram2", "name": "Större ram II", "icon": "tool:copy", "cost": {"motor": 100, "stal": 60}, "needs": "ram1",
 		"text": "Ritbordets ram kan bli 14 × 10.", "fx": {"frame_w": 14, "frame_h": 10}},
+	{"id": "mall", "name": "Ritningsstämpeln", "icon": "tool:belt", "cost": {"motor": 40, "kretskort": 20}, "needs": "frikopior",
+		"text": "Markera ett område i världen och spara det som en mall. Stämpla mallen där du vill ha den igen. Lediga lärlingar bygger den med varor ur närmaste lager.", "fx": {}, "unlocks": ["mall"]},
 	{"id": "hall", "name": "Hallen", "icon": "tool:copy", "cost": {"motor": 60, "kretskort": 30}, "needs": "ram2",
 		"text": "Ny nivå: hallen. På ritbordet ställer du containrar i en ram på upp till 30 × 24 och förseglar dem till en enda byggnad. Ändrar du en container följer hallarna med.", "fx": {}, "unlocks": ["hall"]},
 	{"id": "frikopior", "name": "Två fria kopior", "icon": "tool:copy", "cost": {"motor": 60}, "needs": "ram1",
@@ -353,7 +360,7 @@ const UNLOCK_NAMES := {
 	"belt": "Rullband", "drill": "Borr", "montering": "Montering", "splitter": "Delare", "floor": "Försegling",
 	"ugn": "Ugn", "sorter": "Sorterare", "bridge": "Bandbro", "el": "Elförsörjning",
 	"bil": "Bilen", "lager": "Lager", "kolkraft": "Kolkraftverk", "robot": "Lärling",
-	"kristall": "Kristall", "slipverk": "Slipverk", "matare": "Matare", "sol": "Solpanel", "hall": "Hallen",
+	"kristall": "Kristall", "slipverk": "Slipverk", "matare": "Matare", "sol": "Solpanel", "hall": "Hallen", "mall": "Ritningsstämpeln",
 }
 
 static func item_name(it) -> String:

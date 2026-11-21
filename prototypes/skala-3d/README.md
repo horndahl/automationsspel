@@ -93,6 +93,7 @@ Beställningarna 1–3 låser fortfarande upp borren, monteringen, delaren och f
 | Skala | Större ram I → Större ram II | ramen kan bli 12 × 9, sedan 14 × 10 |
 | Skala | Större ram I → Två fria kopior | två containrar utan kostnad |
 | Skala | Större ram II → Hallen | en fabrik av containrar, ram upp till 30 × 24 |
+| Skala | Två fria kopior → Ritningsstämpeln | mallar av världen som lärlingarna bygger |
 
 En sparning från före trädet behåller det som redan var upplåst, och bil, lager och kolkraftverk om de redan var byggda.
 
@@ -113,6 +114,21 @@ En container är en fabrik av maskiner. **Hallen** är nästa nivå: en fabrik a
 - En hall kan inte stå i en hall. **Nytt utkast** ger ett vanligt ritbord för en container igen.
 
 `spela.cmd -- --demo=hall` visar en hall med två motorcontainrar som matas från lager. Lägg till `--ritbord` för hallen på ritbordet eller `--insyn` för insynen.
+
+### Ritningsstämpeln: mallar av världen
+
+Förseglingen gör en container av det som står på ritbordet. **Ritningsstämpeln** gör samma sak med världen utanför: borrar, band, delare, sorterare, bandbroar, stolpar, kraftverk, lager och containrar. Den låses upp med forskningsprojektet Ritningsstämpeln (40 motorer, 20 kretskort, efter Två fria kopior).
+
+1. Tryck **Markera område** under Mallar i panelen till höger, håll vänster musknapp och dra över det du vill spara. Släpp. Det som står helt inom området blir en mall, och stämpeln hamnar i handen.
+2. Klicka där mallen ska stå. Spökbilden är grön när allt får plats, blå när en del får plats och röd när inget gör det. Varje del som får plats blir en **byggplats**. Borrar behöver malm under sig. Stämplingen kostar ingenting.
+3. **Lediga lärlingar** (de utan syssla) bygger byggplatserna. Lärlingen hämtar materialet i närmaste lager som har allt som delen kostar, går till platsen och bygger. Ryggsäcken rörs inte.
+4. Finns inget lager med materialet väntar lärlingen, och skylten säger det. Fyll på ett lager, så fortsätter den.
+
+- Ett klick på en byggplats med verktyget *Välj* bygger den själv ur ryggsäcken. Högerklick tar bort den. *Ta bort alla* i panelen tömmer listan.
+- En mall kan vara högst 24 rutor på en sida, och du kan ha 12 mallar.
+- Mallen står åt samma håll som originalet. Den går inte att vrida än.
+
+`spela.cmd -- --demo=mall` visar två lärlingar som bygger en stämplad borr med band ur två lager.
 
 ### Lärlingar
 

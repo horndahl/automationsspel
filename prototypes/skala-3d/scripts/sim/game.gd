@@ -41,6 +41,10 @@ var ore_used := {} # ruta -> hur mycket som är taget
 var robots := [] # lärlingar: {id, x, y, chore, step, prog, n, tc, state}
 var chores := [] # sysslor: {id, name, steps: [{k, c, p, n, it}]}. Flera lärlingar kan dela en syssla.
 var next_robot_id := 1
+var templates := [] # mallar: {id, name, w, h, parts: [{t, x, y, rot}]}. x och y räknas från mallens hörn.
+var next_template_id := 1
+var sites := [] # byggplatser från en stämpling: {id, t, x, y, rot, w, h, by}. by = lärlingen som har tagit den, 0 = ingen.
+var next_site_id := 1
 var next_chore_id := 1
 var tree := 1 # forskningsträdets version; sparningar utan fältet är från före trädet
 var research_done := []
@@ -879,6 +883,12 @@ const CMD_ARGS := {
 	"retry_upgrade": [TYPE_INT],
 	"new_design": [],
 	"new_hall": [],
+	"save_template": [TYPE_INT, TYPE_INT, TYPE_INT, TYPE_INT, TYPE_STRING],
+	"delete_template": [TYPE_STRING],
+	"stamp": [TYPE_STRING, TYPE_INT, TYPE_INT],
+	"build_site": [TYPE_INT, TYPE_INT],
+	"remove_site": [TYPE_INT, TYPE_INT],
+	"clear_sites": [],
 	"open_module": [TYPE_STRING],
 	"rename_module": [TYPE_STRING, TYPE_STRING],
 	"buy_car": [],
@@ -975,6 +985,7 @@ func net_state() -> Dictionary:
 		"ore_used": ore_used, "research": [research_done, research_active, research_paid],
 		"library": library.map(func(m): return [m.id, m.name, m.versions.size()]), "next_module": next_module_id,
 		"free_copies": free_copies, "craft": [craft, craft_prog], "robots": [robots, chores, next_robot_id, next_chore_id],
+		"mallar": [templates, next_template_id, sites, next_site_id],
 		"bench_meta": [bench.frame, bench.ports, bench.editing, bench.name, bench_level()],
 		"world": world.to_data(), "bench": bench.grid.to_data()}
 
@@ -1395,7 +1406,8 @@ func _tick_robots() -> void:
 			r["carry"] = {}
 		var ch = chore_by_id(r.chore) if r.chore != "" else null
 		if ch == null or ch.steps.is_empty():
-			r.state = "idle"
+			if not _tick_builder(r, spd, quick):
+				r.state = "idle"
 			continue
 		# på väg till ett lager med det den bär
 		if r.get("dump") != null:
@@ -1466,6 +1478,314 @@ func _tick_robots() -> void:
 						e.fuel += k
 				_robot_next(r, ch)
 
+# ---------- ritningsstämpeln: mallar och byggplatser ----------
+
+## Verktyget som bygger entiteten igen, eller null om den inte hör hemma i en mall.
+static func tool_of(e: Dictionary):
+	match e.kind:
+		"belt", "bridge", "splitter", "drill": return {"kind": e.kind}
+		"sorter": return {"kind": "sorter", "filter": e.filter}
+		"power": return {"kind": "power", "ptype": e.ptype}
+		"instance": return {"kind": "copy", "module_id": e.module_id}
+		"sink": return {"kind": "lager"} if e.role == "depot" else null
+	return null
+
+func template_by_id(id: String):
+	for m in templates:
+		if m.id == id:
+			return m
+	return null
+
+## Vad det kostar att bygga hela mallen i dag (containrar kostar sin senaste version).
+func template_cost(m: Dictionary) -> Dictionary:
+	var c := {}
+	for q in m.parts:
+		var one: Dictionary = B.LOGISTICS_COST.bridge if q.t.kind == "bridge" else tool_cost(q.t)
+		c = Grid.add_cost(c, one)
+	return c
+
+## Sparar det som står helt inom området som en mall. null om det gick, annars ett besked.
+func save_template(x0: int, y0: int, x1: int, y1: int, name: String):
+	if not has_unlock("mall"):
+		return "Forska fram Ritningsstämpeln först (F)."
+	var ax := mini(x0, x1)
+	var ay := mini(y0, y1)
+	var bx := maxi(x0, x1)
+	var by := maxi(y0, y1)
+	if bx - ax >= B.TEMPLATE_SIDE or by - ay >= B.TEMPLATE_SIDE:
+		return "Området är för stort. Största sidan är %d rutor." % B.TEMPLATE_SIDE
+	if templates.size() >= B.TEMPLATE_MAX:
+		return "Du har redan %d mallar. Ta bort en först." % B.TEMPLATE_MAX
+	var found := []
+	for e in world.entities:
+		if e.x < ax or e.y < ay or e.x + e.w - 1 > bx or e.y + e.h - 1 > by:
+			continue
+		var tl = tool_of(e)
+		if tl != null:
+			found.append([e, tl])
+	if found.is_empty():
+		return "Det finns inget att spara här. Dra över borrar, band, stolpar, lager eller containrar."
+	var mx := 999999
+	var my := 999999
+	var w := 0
+	var h := 0
+	for f in found:
+		mx = mini(mx, f[0].x)
+		my = mini(my, f[0].y)
+	var parts := []
+	for f in found:
+		var e: Dictionary = f[0]
+		parts.append({"t": f[1], "x": int(e.x) - mx, "y": int(e.y) - my, "rot": int(e.rot)})
+		w = maxi(w, int(e.x) - mx + int(e.w))
+		h = maxi(h, int(e.y) - my + int(e.h))
+	var id := "t%d" % next_template_id
+	var nm := name.strip_edges()
+	templates.append({"id": id, "name": nm if nm != "" else "Mall %d" % next_template_id, "w": w, "h": h, "parts": parts})
+	next_template_id += 1
+	log_event("template_saved", {"parts": parts.size()})
+	return null
+
+func delete_template(id: String):
+	var m = template_by_id(id)
+	if m == null:
+		return "Mallen finns inte."
+	templates.erase(m)
+	return null
+
+func site_at(x: int, y: int):
+	for q in sites:
+		if x >= q.x and y >= q.y and x < q.x + q.w and y < q.y + q.h:
+			return q
+	return null
+
+func _drop_sites_under(x: int, y: int, w: int, h: int) -> void:
+	if sites.is_empty():
+		return
+	sites = sites.filter(func(q): return q.x + q.w <= x or x + w <= q.x or q.y + q.h <= y or y + h <= q.y)
+
+## Varför delen inte kan stå på (x, y), eller "" om den kan.
+func _site_block(tl: Dictionary, x: int, y: int, rot: int, taken: Dictionary) -> String:
+	if not tool_unlocked(tl) or (tl.kind == "copy" and get_module(tl.module_id) == null):
+		return "låst"
+	var sz := tool_size(tl, rot, self)
+	if not B.in_world(x, y, sz.x, sz.y):
+		return "utanför"
+	var under = world.at(x, y) if tl.kind == "bridge" else null
+	if not (under != null and under.kind == "belt") and not world.is_free(x, y, sz.x, sz.y):
+		return "upptaget"
+	for dy in sz.y:
+		for dx in sz.x:
+			if taken.has(Vector2i(x + dx, y + dy)):
+				return "upptaget"
+	if tl.kind == "drill":
+		var ok := false
+		for dy in 2:
+			for dx in 2:
+				var it = ore_at(x + dx, y + dy)
+				if it != null and not (it in B.HAND_ONLY):
+					ok = true
+		if not ok:
+			return "ingen malm"
+	return ""
+
+## Hur många av mallens delar som får plats med hörnet på (x, y). För spökbilden.
+func stamp_fit(id: String, x: int, y: int) -> int:
+	var m = template_by_id(id)
+	if m == null:
+		return 0
+	var taken := {}
+	for q in sites:
+		for dy in int(q.h):
+			for dx in int(q.w):
+				taken[Vector2i(q.x + dx, q.y + dy)] = true
+	var n := 0
+	for q in m.parts:
+		if _site_block(q.t, x + int(q.x), y + int(q.y), int(q.rot), taken) == "":
+			n += 1
+	return n
+
+## Stämplar mallen med hörnet på (x, y): varje del som får plats blir en byggplats.
+func stamp(id: String, x: int, y: int):
+	if not has_unlock("mall"):
+		return "Forska fram Ritningsstämpeln först (F)."
+	var m = template_by_id(id)
+	if m == null:
+		return "Mallen finns inte."
+	if not in_reach(x, y, int(m.w), int(m.h)):
+		return "För långt bort – gå närmare."
+	var taken := {}
+	for q in sites:
+		for dy in int(q.h):
+			for dx in int(q.w):
+				taken[Vector2i(q.x + dx, q.y + dy)] = true
+	var placed := 0
+	for q in m.parts:
+		if sites.size() >= B.SITE_MAX:
+			break
+		var px: int = x + int(q.x)
+		var py: int = y + int(q.y)
+		if _site_block(q.t, px, py, int(q.rot), taken) != "":
+			continue
+		var sz := tool_size(q.t, int(q.rot), self)
+		sites.append({"id": next_site_id, "t": q.t.duplicate(true), "x": px, "y": py, "rot": int(q.rot), "w": sz.x, "h": sz.y, "by": 0})
+		next_site_id += 1
+		for dy in sz.y:
+			for dx in sz.x:
+				taken[Vector2i(px + dx, py + dy)] = true
+		placed += 1
+	if placed == 0:
+		return "Inget i mallen får plats här."
+	if placed < m.parts.size():
+		say("%d av %d delar i %s fick plats. Borrar behöver malm under sig, och rutorna måste vara lediga." % [placed, m.parts.size(), m.name])
+	log_event("stamp", {"parts": placed})
+	return null
+
+## Jag bygger en byggplats själv, ur ryggsäcken.
+func build_site(x: int, y: int):
+	var q = site_at(x, y)
+	if q == null:
+		return "Det finns ingen byggplats här."
+	return build("floor", q.t, int(q.x), int(q.y), int(q.rot))
+
+func remove_site(x: int, y: int):
+	var q = site_at(x, y)
+	if q != null:
+		sites.erase(q)
+	return null
+
+func clear_sites():
+	sites = []
+	return null
+
+## Det som fattas i famnen för att bygga med kostnaden `cost`.
+static func _missing(cost: Dictionary, carry: Dictionary) -> Dictionary:
+	var m := {}
+	for it in cost:
+		var n: int = int(cost[it]) - int(carry.get(it, 0))
+		if n > 0:
+			m[it] = n
+	return m
+
+## Närmaste lager som har allt i `need`.
+func _depot_with(from: Vector2, need: Dictionary):
+	var best = null
+	var bd := 1e18
+	for e in world.entities:
+		if e.kind != "sink" or e.role != "depot":
+			continue
+		var inv: Dictionary = e.get("inv", {})
+		var ok := true
+		for it in need:
+			if int(inv.get(it, 0)) < int(need[it]):
+				ok = false
+				break
+		if not ok:
+			continue
+		var d := from.distance_squared_to(Vector2(e.x + 0.5, e.y + 0.5))
+		if d < bd:
+			bd = d
+			best = e
+	return best
+
+func _site_cost(q: Dictionary) -> Dictionary:
+	return B.LOGISTICS_COST.bridge if q.t.kind == "bridge" else tool_cost(q.t)
+
+## En ledig lärling bygger byggplatser: hämtar materialet i ett lager, går dit och bygger.
+## Sant om den har något att göra.
+func _tick_builder(r: Dictionary, spd: float, quick: int) -> bool:
+	var rid: int = int(r.id)
+	var here := Vector2(r.x, r.y)
+	var q = null
+	for c in sites:
+		if int(c.by) == rid:
+			q = c
+			break
+	if r.get("dump") != null:
+		var dc: Vector2i = r.dump
+		if _depot_at(dc.x, dc.y) == null or _robot_unload(r, dc, r.dp, spd, quick):
+			r["dump"] = null
+		return true
+	if q == null:
+		if sites.is_empty():
+			# inget kvar att bygga: det som blev över bärs till ett lager
+			if carried(r) > 0 and (tick_n + rid) % 10 == 0:
+				var dep = _nearest_depot(here, r.carry.keys()[0])
+				if dep != null:
+					var cen := Vector2(dep.x + 0.5, dep.y + 0.5)
+					var off := here - cen
+					r["dump"] = Vector2i(dep.x, dep.y)
+					r["dp"] = cen + (off.normalized() if off.length() > 0.01 else Vector2(0, 1)) * 0.9
+					r.prog = 0
+					return true
+			return false
+		if (tick_n + rid) % 10 != 0:
+			return r.state == "nomat"
+		# närmaste lediga byggplats som det finns material till
+		var bd := 1e18
+		for c in sites:
+			var owner = robot_by_id(int(c.by)) if int(c.by) != 0 else null
+			if owner != null and owner.chore == "":
+				continue # en annan ledig lärling har redan tagit den
+			var need := _missing(_site_cost(c), r.carry)
+			if not need.is_empty() and _depot_with(here, need) == null:
+				continue
+			var d := here.distance_squared_to(Vector2(c.x + c.w / 2.0, c.y + c.h / 2.0))
+			if d < bd:
+				bd = d
+				q = c
+		if q == null:
+			r.state = "nomat"
+			return true
+		q.by = rid
+		r.prog = 0
+	var need2 := _missing(_site_cost(q), r.carry)
+	if not need2.is_empty():
+		var dep2 = _depot_with(here, need2)
+		if dep2 == null:
+			q.by = 0 # materialet tog slut på vägen: släpp platsen
+			r.state = "nomat"
+			return true
+		var cen2 := Vector2(dep2.x + 0.5, dep2.y + 0.5)
+		var off2 := here - cen2
+		if off2.length() > 0.95:
+			_robot_walk(r, cen2 + off2.normalized() * 0.9, spd)
+			r.state = "fetch"
+			return true
+		for it in need2:
+			Grid.inv_add(dep2, it, -int(need2[it]))
+			r.carry[it] = int(r.carry.get(it, 0)) + int(need2[it])
+		return true
+	var stand := Vector2(q.x + q.w / 2.0, q.y + q.h + 0.6)
+	if not _robot_walk(r, stand, spd):
+		r.state = "tobuild"
+		return true
+	r.state = "build"
+	if not net_mode and q.t.kind in ["drill", "copy", "power", "lager"] and covers_player(int(q.x), int(q.y), int(q.w), int(q.h)):
+		return true # väntar tills gubben har gått ur vägen
+	r.prog = int(r.prog) + 1
+	if int(r.prog) < B.ROBOT_BUILD_TICKS / quick:
+		return true
+	r.prog = 0
+	# bygget betalas ur det lärlingen bär, inte ur ryggsäcken
+	var keep_store := store
+	var keep_car := in_car
+	var keep_player := player
+	store = r.carry
+	in_car = false
+	player = Vector2(-9999, -9999) # gubben står aldrig i vägen för lärlingens räckvidd
+	var msg = build("floor", q.t, int(q.x), int(q.y), int(q.rot), false)
+	player = keep_player
+	r.carry = store
+	for it in r.carry.keys():
+		if int(r.carry[it]) <= 0:
+			r.carry.erase(it)
+	store = keep_store
+	in_car = keep_car
+	sites.erase(q) # byggt, eller omöjligt att bygga: platsen är borta
+	if msg == null:
+		events.append({"kind": "robot_built_site", "cell": Vector2i(q.x, q.y)})
+	return true
+
 # ---------- tick ----------
 
 func tick() -> void:
@@ -1523,6 +1843,8 @@ func tool_unlocked(t: Dictionary) -> bool:
 			return has_unlock("matare")
 		"robot":
 			return has_unlock("robot")
+		"mall", "stamp":
+			return has_unlock("mall")
 		"machine":
 			if t.mtype == "ugn": return has_unlock("ugn")
 			if t.mtype == "smaltverk": return has_unlock("smaltverk")
@@ -1659,6 +1981,8 @@ func build(view: String, t: Dictionary, x: int, y: int, rot: int, check_reach :=
 			e.lanes[int(under.rot) % 2] = {"item": under.item, "dir": under.rot, "prog": under.prog}
 		grid.remove(under.id)
 	grid.add(e)
+	if view == "floor":
+		_drop_sites_under(e.x, e.y, e.w, e.h)
 	log_event("build", {"view": view, "kind": e.kind, "mtype": e.get("mtype", "")})
 	return null
 
@@ -1991,6 +2315,7 @@ func place_copy(module_id: String, x: int, y: int, rot: int, check_reach := true
 	else:
 		free_copies -= 1
 	world.add(e)
+	_drop_sites_under(e.x, e.y, e.w, e.h)
 	log_event("copy_placed", {"module": module_id, "version": n, "free": free})
 	return null
 
@@ -2057,7 +2382,8 @@ func bench_has_content() -> bool:
 # ---------- sparning ----------
 
 const FIELDS := ["tick_n", "play_ms", "phase", "store", "unlocks", "order_idx", "order_count", "flow_hold", "flow_buckets",
-	"flow_cur", "side_idx", "side_count", "side_hold", "ore_used", "research_done", "research_active", "research_paid", "library", "next_module_id", "player", "car", "in_car", "mined_total", "free_copies", "records", "log", "last_action_ms", "messages", "craft", "craft_prog", "crew", "tree", "robots", "chores", "next_robot_id", "next_chore_id"]
+	"flow_cur", "side_idx", "side_count", "side_hold", "ore_used", "research_done", "research_active", "research_paid", "library", "next_module_id", "player", "car", "in_car", "mined_total", "free_copies", "records", "log", "last_action_ms", "messages", "craft", "craft_prog", "crew", "tree", "robots", "chores", "next_robot_id", "next_chore_id",
+	"templates", "next_template_id", "sites", "next_site_id"]
 
 func to_text() -> String:
 	return var_to_str(to_dict())

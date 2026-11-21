@@ -125,6 +125,21 @@ static func _dir(d: Vector2i) -> int:
 	if d.y > 0: return 2
 	return 0
 
+## Närmaste ruta till `near` där hela mallen får plats.
+static func stamp_spot(s, id: String, near: Vector2i):
+	var m = s.template_by_id(id)
+	if m == null:
+		return null
+	var best = null
+	var bd := 999999
+	for y in range(near.y - 40, near.y + 40):
+		for x in range(near.x - 40, near.x + 40):
+			var d: int = (x - near.x) * (x - near.x) + (y - near.y) * (y - near.y)
+			if d < bd and s.stamp_fit(id, x, y) == m.parts.size():
+				bd = d
+				best = Vector2i(x, y)
+	return best
+
 ## En hall på ritbordet: två containrar av modulen `id` (motorlinjen) med band in och ut.
 static func hall_draft(s, id := "m1") -> void:
 	if not s.has_unlock("hall"):
@@ -284,6 +299,32 @@ static func build(name: String):
 			s.build("bench", {"kind": "machine", "mtype": "slipverk"}, 3, 3, 1)
 			line(s, [Vector2i(0, 3), Vector2i(3, 3)], "bench")
 			line(s, [Vector2i(5, 3), Vector2i(s.bench.frame.x - 1, 3)], "bench")
+			return s
+		"mall":
+			# en mall av en borr med band, stämplad en bit bort. Två lediga lärlingar bygger den ur ett lager.
+			var s = floor_phase()
+			for u in ["mall", "robot", "lager"]:
+				if not s.has_unlock(u):
+					s.unlocks.append(u)
+			s.save_template(29, 9, 34, 10, "Borr med band")
+			var sp = stamp_spot(s, "t1", Vector2i(30, 30))
+			if sp != null:
+				s.store = {"plat": 200, "trad": 200, "motor": 20}
+				s.player = Vector2(sp.x + 3.0, sp.y + 5.5)
+				s.stamp("t1", sp.x, sp.y)
+				for dx in [-3, 7]:
+					for dy in [0, 1]:
+						if s.world.is_free(sp.x + dx, sp.y + 3 + dy, 1, 1) and s.world.at(sp.x + dx, sp.y + 3) == null:
+							s.build("floor", {"kind": "lager"}, sp.x + dx, sp.y + 3 + dy, 0, false)
+				for e in s.world.entities:
+					if e.kind == "sink" and e.role == "depot":
+						Grid.inv_add(e, "plat", 60)
+						Grid.inv_add(e, "trad", 40)
+				s.buy_robot(sp.x + 1, sp.y + 4)
+				s.buy_robot(sp.x + 4, sp.y + 4)
+				for i in 20:
+					s.tick()
+			s.store = {"plat": 160, "trad": 90}
 			return s
 		"hall":
 			# en hall med två motorcontainrar, förseglad och utställd. Lager matar den och tar emot motorerna.

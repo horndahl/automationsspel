@@ -74,6 +74,13 @@ var player_parts := {}
 var walk_phase := 0.0
 var facing := 0.0
 var ghost: Node3D
+var mark = null # ritningsstämpeln: området som dras ut, {"a": Vector2i, "b": Vector2i}
+var mark_box: MeshInstance3D
+var stamp_ghost: Node3D # spökbilden av mallen man håller i handen
+var stamp_ghost_key := ""
+var site_root: Node3D # byggplatserna i världen
+var site_key := ""
+var site_mat: StandardMaterial3D
 var ghost_key := ""
 var ghost_arrow: Node3D
 # bilen
@@ -202,6 +209,8 @@ func _ready() -> void:
 		# för skärmbilder: håll ett verktyg i handen. copy = första modulen i biblioteket, drill, eller en maskintyp
 		if args.ghost == "copy" and not s.library.is_empty():
 			tool = {"kind": "copy", "module_id": s.library[0].id}
+		elif args.ghost == "stamp" and not s.templates.is_empty():
+			tool = {"kind": "stamp", "tid": s.templates[0].id}
 		elif args.ghost == "drill":
 			tool = {"kind": "drill"}
 		elif B.POWER.has(args.ghost):
@@ -424,7 +433,8 @@ func robot_key() -> String:
 	return "%d|%s|%d|%d" % [selected_robot, str(teach.steps) if teach != null else "-", s.robots.size(), hash(s.chores)] \
 		+ "|" + ",".join(s.robots.map(func(r): return r.chore))
 
-const ROBOT_STATE := {"idle": "väntar på en syssla", "walk": "går", "mine": "bryter", "coal": "fyller på", "empty": "hittar ingen malm", "feed": "lastar av", "wait": "väntar, det är fullt", "dump": "bär till lagret", "nolager": "har fullt och hittar inget lager"}
+const ROBOT_STATE := {"idle": "väntar på en syssla", "walk": "går", "mine": "bryter", "coal": "fyller på", "empty": "hittar ingen malm", "feed": "lastar av", "wait": "väntar, det är fullt", "dump": "bär till lagret", "nolager": "har fullt och hittar inget lager",
+	"fetch": "hämtar material", "tobuild": "bär till bygget", "build": "bygger", "nomat": "hittar inget lager med materialet"}
 
 func _update_robots(dt: float) -> void:
 	var seen := {}
@@ -633,6 +643,25 @@ func _done(c: Dictionary, r) -> void:
 				toggle_bench(true)
 			if own:
 				set_tool({"kind": "select"})
+			hud.refresh_all()
+		"save_template":
+			if own:
+				err(msg)
+				if msg == null and not s.templates.is_empty():
+					var nt: Dictionary = s.templates[-1]
+					tool = {"kind": "stamp", "tid": nt.id}
+					play("click", -8.0)
+					hud.push_message("%s är sparad med %d delar. Klicka där du vill ha den. Lediga lärlingar bygger den med varor ur närmaste lager." % [nt.name, nt.parts.size()])
+			hud.refresh_all()
+		"stamp":
+			if own:
+				err(msg)
+				if msg == null:
+					play("click", -8.0)
+			hud.refresh_all()
+		"delete_template":
+			if tool.kind == "stamp" and s.template_by_id(tool.tid) == null:
+				tool = {"kind": "select"}
 			hud.refresh_all()
 		"new_hall", "new_design":
 			if own:
@@ -1870,6 +1899,10 @@ func _handle_events() -> void:
 				_spawn_particles(Vector3(rc.x + 0.5, 0.35, rc.y + 0.5), B.item_color(ev.item), 5)
 			"robot_built":
 				play("build", -6.0)
+			"robot_built_site":
+				var bc: Vector2i = ev.cell
+				_spawn_particles(Vector3(bc.x + 0.5, 0.4, bc.y + 0.5), Color(0.6, 0.9, 1.0), 8)
+				play("build", -12.0)
 			"mined":
 				if teach != null and ev.get("own", true):
 					_teach_mine(ev.cell)
@@ -2049,6 +2082,82 @@ func _ghost_model(t: Dictionary) -> String:
 		"outport", "lager": return "store"
 		"matare": return "matare"
 	return ""
+
+## En del av en mall som genomskinlig modell, med mitten i origo.
+func _part_ghost(pt: Dictionary, prot: int) -> Node3D:
+	var model := _ghost_model(pt)
+	var n: Node3D = Models.inst(model) if model != "" else Node3D.new()
+	n.rotation.y = 0.0 if pt.kind == "bridge" else GridView.rot_y(prot)
+	if pt.kind == "copy":
+		var m = s.get_module(pt.module_id)
+		if m != null:
+			var b := Grid.box_size(m.versions[-1].frame)
+			n.scale = Vector3(b.x / 5.0, 1, b.y / 4.0)
+	return n
+
+## Ritningsstämpeln: området som dras ut, mallen i handen och byggplatserna som väntar.
+func _update_mall() -> void:
+	if mark_box == null:
+		mark_box = MeshInstance3D.new()
+		mark_box.mesh = BoxMesh.new()
+		var mm := StandardMaterial3D.new()
+		mm.albedo_color = Color(0.5, 0.85, 1.0, 0.28)
+		mm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		mm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		mark_box.material_override = mm
+		add_child(mark_box)
+		site_mat = StandardMaterial3D.new()
+		site_mat.albedo_color = Color(0.55, 0.85, 1.0, 0.4)
+		site_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		site_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		site_root = Node3D.new()
+		add_child(site_root)
+	if tool.kind != "mall" or view != "floor":
+		mark = null
+	if mark != null and hover != null and mouse_down:
+		mark.b = hover
+	mark_box.visible = mark != null
+	if mark != null:
+		var ax: int = mini(mark.a.x, mark.b.x)
+		var ay: int = mini(mark.a.y, mark.b.y)
+		var w: int = absi(mark.a.x - mark.b.x) + 1
+		var h: int = absi(mark.a.y - mark.b.y) + 1
+		mark_box.scale = Vector3(w, 0.5, h)
+		mark_box.position = Vector3(ax + w / 2.0, 0.27, ay + h / 2.0)
+	# mallen i handen
+	var tm = s.template_by_id(tool.get("tid", "")) if tool.kind == "stamp" else null
+	var gkey: String = "%s:%d" % [tm.id, tm.parts.size()] if tm != null else ""
+	if gkey != stamp_ghost_key:
+		stamp_ghost_key = gkey
+		if stamp_ghost:
+			stamp_ghost.queue_free()
+			stamp_ghost = null
+		if tm != null:
+			stamp_ghost = Node3D.new()
+			for q in tm.parts:
+				var sz := Game.tool_size(q.t, int(q.rot), s)
+				var n := _part_ghost(q.t, int(q.rot))
+				n.position = Vector3(int(q.x) + sz.x / 2.0, 0.02, int(q.y) + sz.y / 2.0)
+				stamp_ghost.add_child(n)
+			add_child(stamp_ghost)
+	if stamp_ghost:
+		stamp_ghost.visible = hover != null and view == "floor"
+		if stamp_ghost.visible:
+			stamp_ghost.position = Vector3(hover.x, 0, hover.y)
+			var fit: int = s.stamp_fit(tm.id, hover.x, hover.y)
+			Models.set_override(stamp_ghost, ghost_ok if fit == tm.parts.size() and s.in_reach(hover.x, hover.y, int(tm.w), int(tm.h)) else (ghost_bad if fit == 0 else site_mat))
+	# byggplatserna
+	var skey := "%d:%d:%d" % [s.get_instance_id(), s.next_site_id, s.sites.size()]
+	if skey != site_key:
+		site_key = skey
+		for c in site_root.get_children():
+			c.queue_free()
+		for q in s.sites:
+			var n := _part_ghost(q.t, int(q.rot))
+			n.position = Vector3(q.x + q.w / 2.0, 0.02, q.y + q.h / 2.0)
+			Models.set_override(n, site_mat)
+			site_root.add_child(n)
+	site_root.visible = view == "floor"
 
 func _update_ghost() -> void:
 	var o := _view_origin()
@@ -2355,7 +2464,7 @@ func _enter_bench(force := false) -> void:
 	view = "bench"
 	selected_id = -1
 	s.set_mining(null)
-	if tool.kind in ["drill", "power"] or (tool.kind == "copy" and s.bench_level() < 2):
+	if tool.kind in ["drill", "power", "mall", "stamp"] or (tool.kind == "copy" and s.bench_level() < 2):
 		tool = {"kind": "select"}
 	play("enter", -8.0)
 	hud.refresh_all()
@@ -2520,19 +2629,41 @@ func _mouse_button(ev: InputEventMouseButton) -> void:
 			else:
 				drag = null
 				s.set_mining(null)
+				if mark != null:
+					finish_mark()
 		MOUSE_BUTTON_RIGHT:
 			if ev.pressed:
 				var c = _cell_under_mouse()
-				if c != null:
+				if c != null and view == "floor" and s.world.at(c.x, c.y) == null and s.site_at(c.x, c.y) != null:
+					act("remove_site", [c.x, c.y]) # högerklick på en byggplats tar bort den
+				elif c != null:
 					undo_gesture += 1
 					do_remove(view, c.x, c.y)
 					drag = {"kind": "remove", "last": c}
 			else:
 				drag = null
 
+## Släpper markeringen: området sparas som en mall.
+func finish_mark() -> void:
+	if mark == null:
+		return
+	var a: Vector2i = mark.a
+	var b: Vector2i = mark.b
+	mark = null
+	act("save_template", [a.x, a.y, b.x, b.y, ""])
+
 ## Vänsterklick på en ruta i aktiv vy (används också av självtestet).
 func left_press(c: Vector2i) -> void:
 	var t := tool
+	if view == "floor" and t.kind == "mall":
+		mark = {"a": c, "b": c}
+		return
+	if view == "floor" and t.kind == "stamp":
+		act("stamp", [t.tid, c.x, c.y])
+		return
+	if view == "floor" and t.kind == "select" and teach == null and s.world.at(c.x, c.y) == null and s.site_at(c.x, c.y) != null:
+		act("build_site", [c.x, c.y]) # ett klick på en byggplats bygger den ur ryggsäcken
+		return
 	# en lucka på bänken fylls med ett klick oavsett vilket verktyg som är valt
 	if view == "bench" and t.kind != "select" and t.kind != "inport" and t.kind != "outport":
 		var he = s.grid_of(view).at(c.x, c.y)
@@ -2738,6 +2869,7 @@ func _process(dt: float) -> void:
 	_update_wires()
 	_update_robots(dt)
 	_update_ghost()
+	_update_mall()
 	_update_camera(dt)
 	hud.update(dt)
 	net.update(dt)
@@ -2951,6 +3083,27 @@ func _selftest(f: int) -> void:
 			_st("klicket på mataren blir ett steg i sysslan", teach != null and teach.steps.size() == 1 and teach.steps[0].k == "feed")
 			cancel_teach()
 			hud.refresh_tools()
+			# ritningsstämpeln: dra ut ett område, stämpla det, bygg en plats själv
+			s.unlocks.append("mall")
+			set_tool({"kind": "mall"})
+			left_press(Vector2i(29, 9))
+			mark.b = Vector2i(34, 10)
+			finish_mark()
+			_st("ett utdraget område blir en mall, och stämpeln hamnar i handen", s.templates.size() == 1 and tool.kind == "stamp")
+			var sp = Demo.stamp_spot(s, "t1", Vector2i(36, 16))
+			if sp != null:
+				s.player = Vector2(sp.x + 3.0, sp.y + 3.5)
+				left_press(sp)
+				_st("ett klick stämplar mallen som byggplatser", s.sites.size() == s.templates[0].parts.size())
+				_update_mall()
+				_st("byggplatserna ritas i världen", site_root.get_child_count() >= s.sites.size())
+				s.store = Grid.add_cost(s.store, {"plat": 20, "trad": 10})
+				set_tool({"kind": "select"})
+				var n_sites: int = s.sites.size()
+				left_press(sp)
+				_st("ett klick på en byggplats bygger den ur ryggsäcken", s.sites.size() == n_sites - 1 and s.world.at(sp.x, sp.y) != null)
+				act("clear_sites", [])
+				_st("byggplatserna går att ta bort", s.sites.is_empty())
 			# hallen: ett tomt hallutkast, en container ur verktygsraden, och försegling
 			s.unlocks.append("hall")
 			if view != "bench":

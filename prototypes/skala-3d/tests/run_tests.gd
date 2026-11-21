@@ -38,6 +38,7 @@ func _init() -> void:
 	_net_tests()
 	_shape_tests()
 	_hall_tests()
+	_mall_tests()
 	print("%d ok, %d fel" % [passed, failed])
 	quit(1 if failed > 0 else 0)
 
@@ -1106,3 +1107,68 @@ func _hall_tests() -> void:
 		and s.messages[-1].text.contains("ger ingenting"), s.messages[-1].text)
 	s.open_module(hid)
 	check("på ritbordet öppnas hallen med containrarna den förseglades med", s.bench.grid.entities.filter(func(e): return e.kind == "instance").all(func(e): return e.version == 2))
+
+func _mall_tests() -> void:
+	print("ritningsstämpeln")
+	var s = Demo.floor_phase()
+	check("stämpeln kräver forskning", s.save_template(29, 9, 34, 10, "") == "Forska fram Ritningsstämpeln först (F).")
+	for u in ["mall", "robot", "lager"]:
+		s.unlocks.append(u)
+	check("ett tomt område ger ett besked", str(s.save_template(0, 40, 3, 43, "")).begins_with("Det finns inget att spara"))
+	check("ett för stort område ger ett besked", str(s.save_template(0, 0, 30, 5, "")).begins_with("Området är för stort"))
+	check("ett område sparas som en mall", s.save_template(34, 10, 29, 9, "Borr med band") == null and s.templates.size() == 1)
+	var m: Dictionary = s.templates[0]
+	check("mallen har borren och de fem banden", m.parts.size() == 6 and m.w == 6 and m.h == 2 and m.name == "Borr med band"
+		and m.parts.filter(func(q): return q.t.kind == "drill").size() == 1, m)
+	check("mallen kostar sina delar", s.template_cost(m) == Grid.add_cost(B.LOGISTICS_COST.drill, B.LOGISTICS_COST.belt, 5), s.template_cost(m))
+	# en plats med malm där hela mallen får plats, med fritt under
+	var c = null
+	for y in range(B.WORLD_Y0, B.WORLD_Y1 - 12):
+		for x in range(B.WORLD_X0, B.WORLD_X1 - 8):
+			if c == null and s.stamp_fit("t1", x, y) == 6 and s.world.is_free(x, y + 2, 6, 9):
+				c = Vector2i(x, y)
+	check("det finns en plats för mallen", c != null)
+	if c == null:
+		return
+	s.player = Vector2(60.0, 80.0)
+	check("stämpeln måste vara inom räckhåll", s.stamp("t1", c.x, c.y) == "För långt bort – gå närmare.")
+	s.player = Vector2(c.x + 3.0, c.y + 4.5)
+	var store0: Dictionary = s.store.duplicate()
+	check("stämpeln lägger ut byggplatser utan att kosta något", s.stamp("t1", c.x, c.y) == null and s.sites.size() == 6 and s.store == store0
+		and s.world.at(c.x, c.y) == null, s.sites.size())
+	check("samma plats kan inte stämplas två gånger", s.stamp("t1", c.x, c.y) == "Inget i mallen får plats här." and s.stamp_fit("t1", c.x, c.y) == 0)
+	s.store = {"plat": 100, "trad": 100, "motor": 10}
+	check("jag bygger en byggplats själv ur ryggsäcken", s.build_site(c.x + 2, c.y) == null and s.world.at(c.x + 2, c.y) != null
+		and s.world.at(c.x + 2, c.y).kind == "belt" and s.sites.size() == 5 and s.store.plat == 99, s.store)
+	check("en byggplats går att ta bort", s.remove_site(c.x + 3, c.y) == null and s.sites.size() == 4 and s.site_at(c.x + 3, c.y) == null)
+	# en ledig lärling bygger resten med varor ur lagret
+	check("lagret och lärlingen ställs ut", s.build("floor", {"kind": "lager"}, c.x, c.y + 4, 0) == null and s.buy_robot(c.x + 1, c.y + 5) == null)
+	var lg = s.world.at(c.x, c.y + 4)
+	ticks(s, 60)
+	check("utan material i något lager väntar lärlingen", s.robots[0].state == "nomat" and s.sites.size() == 4, s.robots[0].state)
+	Grid.inv_add(lg, "plat", 40)
+	Grid.inv_add(lg, "trad", 20)
+	var store1: Dictionary = s.store.duplicate()
+	var copy = Game.from_bytes(s.to_bytes())
+	ticks(s, 700)
+	ticks(copy, 700)
+	var dr = s.world.at(c.x, c.y)
+	check("lärlingen bygger alla byggplatser", s.sites.is_empty() and dr != null and dr.kind == "drill" and s.world.at(c.x + 5, c.y) != null, s.sites.size())
+	check("bygget betalas ur lagret, inte ur ryggsäcken", s.store == store1 and int(lg.inv.get("plat", 0)) == 40 - 8 - 3 and int(lg.inv.get("trad", 0)) == 16, [s.store, lg.inv])
+	check("lärlingen är ledig igen och bär ingenting", s.robots[0].state == "idle" and Game.carried(s.robots[0]) == 0, s.robots[0])
+	check("bandet står åt samma håll som i mallen", int(s.world.at(c.x + 4, c.y).rot) == 1 and int(s.world.at(c.x + 5, c.y + 1).rot) == 2, s.world.at(c.x + 5, c.y + 1))
+	check("reglerna går lika på två kopior", copy.checksum() == s.checksum())
+	# en lärling med en syssla bygger inte
+	s.stamp("t1", c.x, c.y + 7)
+	var left: int = s.sites.size()
+	s.teach_robot(1, [{"k": "feed", "c": Vector2i(c.x, c.y + 4), "p": Vector2(c.x + 0.5, c.y + 5.4)}])
+	ticks(s, 200)
+	check("en lärling med en syssla bygger inte", left >= 1 and s.sites.size() == left, [left, s.sites.size()])
+	check("alla byggplatser kan tas bort på en gång", s.clear_sites() == null and s.sites.is_empty())
+	var s2 = Game.from_bytes(s.to_bytes())
+	check("mallarna sparas och läses in", s2 != null and s2.templates.size() == 1 and s2.checksum() == s.checksum())
+	var pp: Vector2 = s.player
+	check("kommandona för stämpeln godkänns", Game.valid_cmd(cmd("save_template", [1, 2, 3, 4, "x"], pp)) and Game.valid_cmd(cmd("stamp", ["t1", 1, 2], pp))
+		and Game.valid_cmd(cmd("build_site", [1, 2], pp)) and Game.valid_cmd(cmd("remove_site", [1, 2], pp)) and Game.valid_cmd(cmd("clear_sites", [], pp))
+		and Game.valid_cmd(cmd("delete_template", ["t1"], pp)) and not Game.valid_cmd(cmd("stamp", [1, 1, 2], pp)))
+	check("en mall går att ta bort", s.delete_template("t1") == null and s.templates.is_empty() and s.stamp("t1", c.x, c.y + 7) == "Mallen finns inte.")
