@@ -6,8 +6,11 @@ const TICKS_PER_MIN := TPS * 60
 const BELT_STEP := 10 # ticks per ruta -> 120/min
 
 const ITEMS := ["metall", "koppar", "kisel", "kol", "plat", "trad", "wafer", "folie", "grafit", "kolfiber", "stal",
-	"motor", "ram", "kretskort", "tryckkarl", "sensor", "servo", "sondmodul"]
-const RAW := ["metall", "koppar", "kisel", "kol"]
+	"motor", "ram", "kretskort", "tryckkarl", "sensor", "servo", "sondmodul",
+	"kristall", "lins", "laser", "navigator"]
+const RAW := ["metall", "koppar", "kisel", "kol", "kristall"]
+## Det som inte går att borra. Det bryts för hand eller av en lärling.
+const HAND_ONLY := ["kristall"]
 
 const ITEM_INFO := {
 	"metall": {"name": "Metall", "color": Color("8a8f99")},
@@ -28,6 +31,10 @@ const ITEM_INFO := {
 	"kolfiber": {"name": "Kolfiber", "color": Color("5b8296")},
 	"stal": {"name": "Stål", "color": Color("6f9bd0")},
 	"tryckkarl": {"name": "Tryckkärl", "color": Color("d8b04a")},
+	"kristall": {"name": "Kristall", "color": Color("b47cff")},
+	"lins": {"name": "Lins", "color": Color("9fe8ff")},
+	"laser": {"name": "Laser", "color": Color("ff4f7a")},
+	"navigator": {"name": "Navigator", "color": Color("ffd24a")},
 }
 
 const RECIPES := {
@@ -46,6 +53,10 @@ const RECIPES := {
 	"kolfiber": {"inputs": {"kol": 1}, "output": "kolfiber", "count": 1, "seconds": 3},
 	"stal": {"inputs": {"metall": 2, "kol": 1}, "output": "stal", "count": 1, "seconds": 4},
 	"tryckkarl": {"inputs": {"stal": 2, "kolfiber": 1}, "output": "tryckkarl", "count": 1, "seconds": 6},
+	# optikgrenen: kristallen går inte att borra, den bärs fram av lärlingar
+	"lins": {"inputs": {"kristall": 2}, "output": "lins", "count": 1, "seconds": 4},
+	"laser": {"inputs": {"lins": 1, "kretskort": 1, "stal": 1}, "output": "laser", "count": 1, "seconds": 6},
+	"navigator": {"inputs": {"laser": 1, "sensor": 1, "tryckkarl": 1}, "output": "navigator", "count": 1, "seconds": 10},
 	# ritningar (alternativa recept)
 	"trad_folie": {"inputs": {"folie": 1}, "output": "trad", "count": 3, "seconds": 2, "name": "Tråd av folie"},
 	"motor_stal": {"inputs": {"stal": 1, "trad": 2}, "output": "motor", "count": 1, "seconds": 5, "name": "Motor (stål)"},
@@ -60,8 +71,9 @@ const MACHINES := {
 	"ugn": {"name": "Ugn", "w": 1, "h": 2, "fixed": "wafer", "cost": {"plat": 6, "trad": 4},
 		"by_input": {"kisel": "wafer", "kol": "grafit"}},
 	"smaltverk": {"name": "Smältverk", "w": 2, "h": 2, "fixed": "stal", "cost": {"plat": 10, "trad": 4}},
+	"slipverk": {"name": "Slipverk", "w": 1, "h": 2, "fixed": "lins", "cost": {"plat": 10, "stal": 6, "kretskort": 4}},
 	"montering": {"name": "Montering", "w": 2, "h": 2, "fixed": "",
-		"recipes": ["motor", "motor_stal", "ram", "kretskort", "tryckkarl", "sensor", "servo", "sondmodul"], "cost": {"plat": 6, "trad": 6}},
+		"recipes": ["motor", "motor_stal", "ram", "kretskort", "tryckkarl", "sensor", "servo", "sondmodul", "laser", "navigator"], "cost": {"plat": 6, "trad": 6}},
 }
 
 const LOGISTICS_COST := {
@@ -71,14 +83,20 @@ const LOGISTICS_COST := {
 	"sorter": {"plat": 2, "kretskort": 1},
 	"bridge": {"plat": 4},
 	"lager": {"plat": 6},
+	"matare": {"plat": 8, "motor": 1},
 }
+const FEEDER_CAP := 40
+const LAGER_SLOTS := 20 # platser i ett lager
+const STACK := 20 # en bunt: så många av samma vara ryms på en plats
+const LAGER_CAP := LAGER_SLOTS * STACK # fullt lager med hela buntar
 
 ## Det som går att förädla för hand, i den ordning kön betas av. Värdet är vad som måste vara upplåst först.
 const HAND_RECIPES := ["plat", "trad", "wafer", "folie", "grafit", "kolfiber", "stal",
-	"motor", "ram", "kretskort", "tryckkarl", "sensor", "servo", "sondmodul"]
+	"motor", "ram", "kretskort", "tryckkarl", "sensor", "servo", "sondmodul", "lins", "laser", "navigator"]
 const HAND_NEEDS := {"wafer": "ugn", "folie": "recipe:folie", "grafit": "kol", "kolfiber": "kol", "stal": "smaltverk",
 	"motor": "recipe:motor", "ram": "recipe:ram", "kretskort": "recipe:kretskort", "tryckkarl": "recipe:tryckkarl",
-	"sensor": "recipe:sensor", "servo": "recipe:servo", "sondmodul": "recipe:sondmodul"}
+	"sensor": "recipe:sensor", "servo": "recipe:servo", "sondmodul": "recipe:sondmodul",
+	"lins": "slipverk", "laser": "recipe:laser", "navigator": "recipe:navigator"}
 
 # el. Stolpar och kraftverk är noder i ett nät. Två noder hänger ihop om det är högst POWER_WIRE rutor
 # mellan dem. En nod försörjer borrar och containrar som har någon ruta inom POWER_REACH rutor från noden.
@@ -88,6 +106,7 @@ const POWER := {
 	"pole": {"name": "Elstolpe", "w": 1, "h": 1, "kw": 0, "cost": {"trad": 4}},
 	"vind": {"name": "Vindsnurra", "w": 2, "h": 2, "kw": 40, "cost": {"plat": 2, "motor": 4, "trad": 10}},
 	"kolkraft": {"name": "Kolkraftverk", "w": 2, "h": 2, "kw": 240, "cost": {"plat": 20, "stal": 10, "motor": 4, "trad": 20}},
+	"sol": {"name": "Solpanel", "w": 2, "h": 2, "kw": 100, "cost": {"plat": 10, "lins": 8, "kretskort": 4, "trad": 10}},
 }
 const POWER_WIRE := 8
 const POWER_REACH := 3
@@ -140,6 +159,7 @@ const ROBOT_MINE_TICKS := 30 # ett hackslag: 40 malm i minuten när den står st
 const ROBOT_ACT_TICKS := 20 # att fylla på ett kraftverk
 const ROBOT_MAX := 12
 const ROBOT_SEEK := 6 # så långt från den visade rutan letar den ny malm av samma slag
+const ROBOT_CARRY := 10 # så mycket bär en lärling innan den går och lastar av
 const DRILL_RATE := 30
 
 # Malmen tar slut. `rich` är ungefär hur mycket varje ruta innehåller. Fälten nära garaget är små och
@@ -152,6 +172,14 @@ const ORE_PATCHES := [
 	{"item": "koppar", "cx": 8.0, "cy": 30.0, "r": 3.0, "rich": 150},
 	{"item": "kol", "cx": 16.0, "cy": 3.0, "r": 3.0, "rich": 150},
 	{"item": "kol", "cx": 37.0, "cy": 31.5, "r": 2.6, "rich": 150},
+	# kristall: små fyndigheter som inte går att borra
+	{"item": "kristall", "cx": 18.0, "cy": 26.5, "r": 2.0, "rich": 60},
+	{"item": "kristall", "cx": 2.0, "cy": 16.0, "r": 2.4, "rich": 80},
+	{"item": "kristall", "cx": 22.0, "cy": 42.0, "r": 2.6, "rich": 90},
+	{"item": "kristall", "cx": -22.0, "cy": 6.0, "r": 3.0, "rich": 140},
+	{"item": "kristall", "cx": 10.0, "cy": -22.0, "r": 3.0, "rich": 140},
+	{"item": "kristall", "cx": -60.0, "cy": 40.0, "r": 4.0, "rich": 260},
+	{"item": "kristall", "cx": -75.0, "cy": -40.0, "r": 4.0, "rich": 260},
 	# mellanfälten
 	{"item": "metall", "cx": -12.0, "cy": 14.0, "r": 5.5, "rich": 400},
 	{"item": "metall", "cx": 20.0, "cy": -30.0, "r": 5.0, "rich": 400},
@@ -196,7 +224,7 @@ const ORDERS := [
 		"flavor": "Monteringen är upplåst. En motor = 1 plåt + 3 tråd."},
 	{"id": 4, "text": "Motorer 45/min i 2 min", "kind": "flow", "item": "motor", "amount": 45, "minutes": 2,
 		"unlocks": [], "reward": {"plat": 120, "trad": 80},
-		"flavor": "En montering ger 12 motorer/min. Bygg inte bara fler containrar – öppna originalet på ritbordet (Tab) och ge det fler monteringar och dragverk. När du förseglar igen uppgraderas alla kopior. Forskningen (F) är öppen: där låser du upp bandbron, bilen och nya byggnader."},
+		"flavor": "En montering ger 12 motorer/min. Bygg inte bara fler containrar – öppna originalet på ritbordet (Tab) och ge det fler monteringar och dragverk. När du förseglar igen uppgraderas alla kopior. Forskningen (F) är öppen: där låser du upp bandbron, bilen och nya byggnader. Det som går till lastkajen är sålt, så forska fram Lagret och led en del av motorerna dit med en delare. Dem hämtar du när du ska forska."},
 	{"id": 5, "text": "Kretskort 10/min i 2 min", "kind": "flow", "item": "kretskort", "amount": 10, "minutes": 2,
 		"unlocks": [], "reward": {"plat": 150, "trad": 100, "kretskort": 10},
 		"flavor": "Forska fram Ugnen (F). Den gör wafer av kisel. Kretskort = 1 wafer + 2 tråd."},
@@ -217,7 +245,7 @@ const RESEARCH := [
 	{"id": "bro", "name": "Bandbro", "icon": "tool:bridge", "cost": {"plat": 40},
 		"text": "Ny byggnad: bandbron. Band kan korsa varandra.", "fx": {}, "unlocks": ["bridge"]},
 	{"id": "lager", "name": "Lager", "icon": "tool:lager", "cost": {"plat": 30, "trad": 20}, "needs": "bro",
-		"text": "Ny byggnad: lagret. Det som kommer dit på band sparas i ryggsäcken.", "fx": {}, "unlocks": ["lager"]},
+		"text": "Ny byggnad: lagret. Det har 20 platser med en bunt om 20 av samma vara på varje. Band och lärlingar lämnar varor där, och du tar ur och lägger i för hand. Leder ett band bort från lagrets framsida lämnar det ut varorna på bandet.", "fx": {}, "unlocks": ["lager"]},
 	{"id": "sorterare", "name": "Sorterare", "icon": "tool:sorter", "cost": {"kretskort": 20}, "needs": "lager",
 		"text": "Ny byggnad: sorteraren. En vara går åt vänster, allt annat rakt fram.", "fx": {}, "unlocks": ["sorter"]},
 	{"id": "borr1", "name": "Borr II", "icon": "tool:drill", "cost": {"motor": 30},
@@ -261,6 +289,18 @@ const RESEARCH := [
 		"unlocks": ["robot"]},
 	{"id": "robot2", "name": "Snabbare lärlingar", "icon": "tool:robot", "cost": {"motor": 30, "kretskort": 10}, "needs": "robot",
 		"text": "Lärlingarna går och arbetar dubbelt så fort.", "fx": {"robot_speed": 2}},
+	{"id": "slipverk", "name": "Slipverk", "icon": "machine:slipverk", "cost": {"kretskort": 20, "stal": 20}, "when": "kristall",
+		"when_text": "Hitta kristall först. Den går inte att borra: bryt den för hand.",
+		"text": "Ny byggnad: slipverket, som slipar en lins av 2 kristall. Lärlingar bär kristallen till ett lager, och ett band från lagrets framsida tar den vidare.", "fx": {},
+		"unlocks": ["slipverk"]},
+	{"id": "sele", "name": "Bärsele", "icon": "tool:robot", "cost": {"lins": 10, "motor": 20}, "needs": "robot2",
+		"text": "Lärlingarna bär 20 i taget i stället för 10.", "fx": {"robot_carry": 20}},
+	{"id": "sol", "name": "Solpanel", "icon": "power:sol", "cost": {"lins": 20}, "needs": "slipverk",
+		"text": "Ny byggnad: solpanelen. Den ger 100 kW utan bränsle.", "fx": {}, "unlocks": ["sol"]},
+	{"id": "laser", "name": "Laser", "icon": "item:laser", "cost": {"lins": 20, "kretskort": 10}, "needs": "sol",
+		"text": "Nytt recept i monteringen: laser = 1 lins + 1 kretskort + 1 stål.", "fx": {}, "unlocks": ["recipe:laser"]},
+	{"id": "navigator", "name": "Navigator", "icon": "item:navigator", "cost": {"laser": 10, "sensor": 10}, "needs": "laser",
+		"text": "Nytt recept i monteringen: navigator = 1 laser + 1 sensor + 1 tryckkärl.", "fx": {}, "unlocks": ["recipe:navigator"]},
 	{"id": "ram1", "name": "Större ram I", "icon": "tool:copy", "cost": {"motor": 50, "plat": 100},
 		"text": "Ritbordets ram kan bli 12 × 9 i stället för 10 × 8.", "fx": {"frame_w": 12, "frame_h": 9}},
 	{"id": "ram2", "name": "Större ram II", "icon": "tool:copy", "cost": {"motor": 100, "stal": 60}, "needs": "ram1",
@@ -286,6 +326,12 @@ const SIDE_ORDERS := [
 	{"id": 2, "text": "Tryckkärl 6/min i 2 min", "kind": "flow", "item": "tryckkarl", "amount": 6, "minutes": 2,
 		"unlocks": [], "reward": {"plat": 100, "trad": 60},
 		"flavor": "Forska fram Tryckkärl (F). Tryckkärl = 2 stål + 1 kolfiber. Dragverket drar kolfiber av kol."},
+	{"id": 3, "text": "Leverera 20 linser", "kind": "count", "item": "lins", "amount": 20,
+		"unlocks": [], "reward": {"plat": 100, "stal": 40},
+		"flavor": "Bergslaget vill ha optik till sina gruvor. Kristall går inte att borra. Bryt den för hand, forska fram Slipverket (F) och låt lärlingar bära kristallen till ett lager med ett band ut."},
+	{"id": 4, "text": "Navigator 4/min i 2 min", "kind": "flow", "item": "navigator", "amount": 4, "minutes": 2,
+		"unlocks": [], "reward": {"plat": 200, "stal": 80},
+		"flavor": "Forska fram Laser och Navigator (F). Navigator = 1 laser + 1 sensor + 1 tryckkärl."},
 ]
 
 static func recipe_name(rid) -> String:
@@ -298,6 +344,7 @@ const UNLOCK_NAMES := {
 	"belt": "Rullband", "drill": "Borr", "montering": "Montering", "splitter": "Delare", "floor": "Försegling",
 	"ugn": "Ugn", "sorter": "Sorterare", "bridge": "Bandbro", "el": "Elförsörjning",
 	"bil": "Bilen", "lager": "Lager", "kolkraft": "Kolkraftverk", "robot": "Lärling",
+	"kristall": "Kristall", "slipverk": "Slipverk", "matare": "Matare", "sol": "Solpanel",
 }
 
 static func item_name(it) -> String:

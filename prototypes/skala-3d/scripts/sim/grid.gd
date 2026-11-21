@@ -259,6 +259,47 @@ static func _switch_verb(m: Dictionary, item: String) -> void:
 
 # ---------- överlämning ----------
 
+# ---------- lagrets innehåll ----------
+
+static func inv_total(e: Dictionary) -> int:
+	var n := 0
+	var inv: Dictionary = e.get("inv", {})
+	for it in inv:
+		n += int(inv[it])
+	return n
+
+## Antal platser som används: varje vara ligger i buntar om B.STACK, en bunt per plats.
+static func inv_slots(e: Dictionary) -> int:
+	var n := 0
+	var inv: Dictionary = e.get("inv", {})
+	for it in inv:
+		n += ceili(float(int(inv[it])) / B.STACK)
+	return n
+
+## Hur många till av `item` som får plats: resten av den påbörjade bunten plus de tomma platserna.
+static func inv_room(e: Dictionary, item: String) -> int:
+	var have: int = int(e.get("inv", {}).get(item, 0))
+	var part: int = (B.STACK - have % B.STACK) % B.STACK
+	return part + (B.LAGER_SLOTS - inv_slots(e)) * B.STACK
+
+## Buntarna i den ordning de ligger: [[vara, antal], ...].
+static func inv_stacks(e: Dictionary) -> Array:
+	var out := []
+	var inv: Dictionary = e.get("inv", {})
+	for it in inv:
+		var n: int = int(inv[it])
+		while n > 0:
+			out.append([it, mini(n, B.STACK)])
+			n -= B.STACK
+	return out
+
+static func inv_add(e: Dictionary, item: String, n: int) -> void:
+	if not e.has("inv"):
+		e["inv"] = {}
+	e.inv[item] = int(e.inv.get(item, 0)) + n
+	if int(e.inv[item]) <= 0:
+		e.inv.erase(item)
+
 ## Lämna `item` till rutan (x,y). `dir` är riktningen varan rör sig i.
 func offer(ctx, x: int, y: int, item: String, dir: int) -> bool:
 	var e = at(x, y)
@@ -288,6 +329,11 @@ func offer(ctx, x: int, y: int, item: String, dir: int) -> bool:
 			e.inbuf[item] = e.inbuf.get(item, 0) + 1
 			return true
 		"sink":
+			if e.role == "depot":
+				# lagret har eget innehåll och ett tak. Fullt lager tar inte emot, och då stannar bandet.
+				if inv_room(e, item) < 1:
+					return false
+				inv_add(e, item, 1)
 			e.counts[item] = e.counts.get(item, 0) + 1
 			if ctx != null:
 				ctx.on_deliver(e, item)
@@ -373,6 +419,21 @@ func tick(ctx) -> void:
 					if not infinite:
 						e.stock -= 1
 					e.emitted += 1
+			"sink":
+				# lagret lämnar ut på ett band som leder rakt bort från framsidan, en sort i taget i tur och ordning
+				if e.role != "depot" or e.get("inv", {}).is_empty():
+					continue
+				var fx: int = e.x + DX[e.rot]
+				var fy: int = e.y + DY[e.rot]
+				var fb = at(fx, fy)
+				if fb == null or fb.kind != "belt" or int(fb.rot) != int(e.rot):
+					continue
+				var it: String = e.inv.keys()[0]
+				if offer(ctx, fx, fy, it, e.rot):
+					var left: int = int(e.inv[it]) - 1
+					e.inv.erase(it)
+					if left > 0:
+						e.inv[it] = left # sist i kön, så att sorterna turas om
 			"drill":
 				if e.item == null:
 					continue
@@ -488,6 +549,7 @@ static func entity_cost(e: Dictionary) -> Dictionary:
 		"belt", "splitter", "sorter", "drill", "bridge": return B.LOGISTICS_COST[e.kind]
 		"power": return B.POWER[e.ptype].cost
 		"sink": return B.LOGISTICS_COST.lager if e.role == "depot" else {}
+		"source": return B.LOGISTICS_COST.matare if e.role == "feeder" else {}
 	return {}
 
 static func add_cost(a: Dictionary, b: Dictionary, k := 1) -> Dictionary:

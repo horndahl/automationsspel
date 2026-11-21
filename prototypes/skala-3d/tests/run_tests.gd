@@ -6,6 +6,7 @@ const B = preload("res://scripts/sim/balance.gd")
 const Grid = preload("res://scripts/sim/grid.gd")
 const Game = preload("res://scripts/sim/game.gd")
 const Demo = preload("res://scripts/demo.gd")
+const GridView = preload("res://scripts/grid_view.gd")
 
 var failed := 0
 var passed := 0
@@ -655,11 +656,16 @@ func _map_tests() -> void:
 	check("trasiga steg nekas", not Game.valid_cmd(cmd("teach_robot", [rid, [{"k": "dansa", "c": roc, "p": rg.player}]], rg.player)) and not Game.valid_cmd(cmd("teach_robot", [rid, [{"k": "mine", "c": roc, "p": rg.player, "n": 999}]], rg.player)))
 	check("lärlingen får en syssla", rg.teach_robot(rid, rsteps) == null and rg.chores.size() == 1 and rg.robots[0].chore == "s1" and rg.steps_text(rg.chores[0].steps) == "bryter 3 metall")
 	var left0: int = rg.ore_left(roc.x, roc.y)
+	ticks(rg, 420)
+	check("utan lager står lärlingen med fullt i famnen", Game.carried(rg.robots[0]) == 10 and rg.robots[0].state == "nolager" and int(rg.store.get("metall", 0)) == 0, rg.robots[0])
+	rg.world.add(Grid.make_sink(roc.x + 2, roc.y + 5, 0, "depot"))
+	var rdep = rg.world.at(roc.x + 2, roc.y + 5)
 	var rcopy = Game.from_bytes(rg.to_bytes())
 	ticks(rg, 400)
 	ticks(rcopy, 400)
-	var got: int = int(rg.store.get("metall", 0))
-	check("lärlingen går till malmen och bryter om och om igen", got >= 9 and left0 - rg.ore_left(roc.x, roc.y) == got and rg.mined_total == 0, got)
+	var got: int = Grid.inv_total(rdep) + Game.carried(rg.robots[0])
+	check("lärlingen bryter, går till närmaste lager och lastar av", int(rdep.inv.get("metall", 0)) >= 10 and got >= 15 and left0 - rg.ore_left(roc.x, roc.y) == got
+		and rg.mined_total == 0 and int(rg.store.get("metall", 0)) == 0, [rdep.inv, got])
 	check("lärlingarna går likadant på två datorer", rg.checksum() == rcopy.checksum())
 	rg.buy_robot(roc.x, roc.y + 3)
 	var rid2: int = rg.robots[1].id
@@ -668,18 +674,103 @@ func _map_tests() -> void:
 	check("visar man om sysslan ändras den för alla som delar den", rg.chores.size() == 1 and rg.chores[0].steps[0].n == 1 and rg.robots[0].step == 0 and rg.robots[0].chore == "s1")
 	check("en lärling kan lämna sysslan", rg.assign_chore(rid2, "") == null and rg.chore_users("s1") == 1 and rg.robots[1].chore == "")
 	rg.ore_used[roc] = rg.ore_cap[roc]
-	got = int(rg.store.get("metall", 0))
-	ticks(rg, 200)
-	check("är rutan slut letar lärlingen upp samma malm intill", rg.robots[0].tc != null and int(rg.store.get("metall", 0)) > got, rg.robots[0])
+	got = Grid.inv_total(rdep) + Game.carried(rg.robots[0])
+	ticks(rg, 300)
+	check("är rutan slut letar lärlingen upp samma malm intill", rg.robots[0].tc != null and Grid.inv_total(rdep) + Game.carried(rg.robots[0]) > got, rg.robots[0])
 	rg.world.add(Grid.make_power("kolkraft", roc.x + 8, roc.y + 8))
 	rg.store["kol"] = 15
 	rg.teach_robot(rid2, [{"k": "coal", "c": Vector2i(roc.x + 8, roc.y + 8), "p": Vector2(roc.x + 7.5, roc.y + 8.5)}])
+	rg.robots[1].carry = {"kol": 6}
 	ticks(rg, 200)
-	check("lärlingen fyller på kolkraftverket", rg.world.at(roc.x + 8, roc.y + 8).fuel > 0 and rg.chores.size() == 2, rg.store)
+	check("lärlingen fyller på kolkraftverket med kolet den bär, inte ur ryggsäcken", rg.world.at(roc.x + 8, roc.y + 8).fuel > 0 and rg.chores.size() == 2
+		and rg.store.kol == 15 and Game.carried(rg.robots[1]) == 0, [rg.store, rg.robots[1]])
 	var rg2 = Game.from_text(rg.to_text())
 	check("lärlingar och sysslor sparas", rg2 != null and rg2.robots.size() == 2 and rg2.chores.size() == 2 and rg2.chores[0].steps[0].c == roc and rg2.next_robot_id == 3)
 	var pl: int = rg.store.plat
 	check("skrotad lärling ger kostnaden tillbaka och sysslan försvinner", rg.scrap_robot(rid2) == null and rg.robots.size() == 1 and rg.store.plat == pl + 10 and rg.chores.size() == 1)
+	# optikgrenen: kristall går inte att borra, den bärs till en matare
+	var kg = Demo.floor_phase()
+	var kc: Vector2i = Demo.crystal_cell(kg)
+	check("det finns kristall i världen", kg.ore.get(kc, null) == "kristall" and kg.ore_left(kc.x, kc.y) > 0)
+	kg.store = {"plat": 100, "trad": 100, "motor": 20}
+	kg.player = Vector2(kc.x + 0.5, kc.y + 1.6)
+	var kmsg = kg.build("floor", {"kind": "drill"}, kc.x, kc.y, 1, false)
+	check("borren går inte att ställa på kristall", typeof(kmsg) == TYPE_STRING and kmsg.begins_with("Kristall spricker") and kg.world.at(kc.x, kc.y) == null, kmsg)
+	kg.mine(kc)
+	kg.tick()
+	check("kristall bryts för hand och upptäcks", int(kg.store.get("kristall", 0)) == 1 and kg.has_unlock("kristall"))
+	check("slipverket väntar på kristallen i trädet", Game.new_game().research_block("slipverk").begins_with("Hitta kristall"))
+	var fpos := kc + Vector2i(3, 3)
+	check("mataren måste forskas fram", kg.build("floor", {"kind": "matare"}, fpos.x, fpos.y, 1, false) == "Inte upplåst ännu.")
+	kg.unlocks.append_array(["matare", "slipverk", "robot", "lager"])
+	check("mataren byggs", kg.build("floor", {"kind": "matare"}, fpos.x, fpos.y, 1, false) == null and kg.world.at(fpos.x, fpos.y).role == "feeder" and kg.store.plat == 92)
+	Demo.line(kg, [fpos + Vector2i(1, 0), fpos + Vector2i(4, 0)])
+	kg.build("floor", {"kind": "lager"}, fpos.x + 5, fpos.y, 0, false)
+	kg.player = Vector2(fpos.x + 0.5, fpos.y + 1.5)
+	check("mataren fylls på för hand ur ryggsäcken", kg.load_feeder(fpos.x, fpos.y) == null and kg.world.at(fpos.x, fpos.y).stock == 1 and int(kg.store.get("kristall", 0)) == 0)
+	check("tom ryggsäck ger ett besked", kg.load_feeder(fpos.x, fpos.y) == "Ryggsäcken har ingen kristall.")
+	ticks(kg, 200)
+	var kdep = kg.world.at(fpos.x + 5, fpos.y)
+	check("mataren lägger kristallen på bandet och den når lagret", int(kdep.inv.get("kristall", 0)) == 1 and kg.world.at(fpos.x, fpos.y).stock == 0, kdep.inv)
+	kg.store.kristall = 0
+	check("lärlingen byggs", kg.buy_robot(kc.x, kc.y + 3) == null)
+	var ksteps := [{"k": "mine", "c": kc, "p": Vector2(kc.x + 0.5, kc.y + 1.6), "n": 4}, {"k": "feed", "c": fpos, "p": Vector2(fpos.x - 0.5, fpos.y + 0.5)}]
+	check("en syssla kan sluta vid mataren", Game.valid_cmd({"op": "teach_robot", "a": [1, ksteps], "pos": kg.player, "car": false}) and kg.teach_robot(1, ksteps) == null
+		and kg.steps_text(kg.chores[0].steps) == "bryter 4 kristall → bär till mataren", kg.steps_text(kg.chores[0].steps))
+	var kcopy = Game.from_bytes(kg.to_bytes())
+	var carried_max := 0
+	var fed := false
+	for i9 in 1500:
+		kg.tick()
+		kcopy.tick()
+		carried_max = maxi(carried_max, Game.carried(kg.robots[0]))
+		if kg.world.at(fpos.x, fpos.y).emitted > 1:
+			fed = true
+	check("lärlingen bär kristallen i stället för att lägga den i ryggsäcken", carried_max == 4 and int(kg.store.get("kristall", 0)) == 0, carried_max)
+	check("lärlingen lämnar kristallen i mataren, och bandet tar den till lagret", fed and int(kdep.inv.get("kristall", 0)) >= 4, [fed, kdep.inv])
+	check("bärande lärlingar går likadant på två datorer", kg.checksum() == kcopy.checksum())
+	# samma syssla, men med ett lager som mål: klicket på lagret blir steget
+	var ksteps2 := [{"k": "mine", "c": kc, "p": Vector2(kc.x + 0.5, kc.y + 1.6), "n": 3}, {"k": "feed", "c": Vector2i(fpos.x + 5, fpos.y), "p": Vector2(fpos.x + 5.5, fpos.y + 1.4)}]
+	var before_dep: int = int(kdep.inv.get("kristall", 0))
+	kg.teach_robot(1, ksteps2)
+	check("sysslan kan sluta vid ett utpekat lager", kg.steps_text(kg.chores[0].steps) == "bryter 3 kristall → lastar av i lagret", kg.steps_text(kg.chores[0].steps))
+	ticks(kg, 600)
+	check("lärlingen lastar av i det utpekade lagret", int(kdep.inv.get("kristall", 0)) >= before_dep + 3, kdep.inv)
+	kg.robots[0].carry = {"kristall": 3}
+	var k0: int = int(kg.store.get("kristall", 0))
+	kg.scrap_robot(1)
+	check("skrotas lärlingen hamnar det den bar i ryggsäcken", int(kg.store.get("kristall", 0)) == k0 + 3)
+	kg.world.at(fpos.x, fpos.y).stock = 5
+	k0 = int(kg.store.get("kristall", 0))
+	var pl0: int = kg.store.plat
+	check("mataren går att riva och ger tillbaka kostnad och innehåll", kg.remove_at("floor", fpos.x, fpos.y, false) == null and kg.world.at(fpos.x, fpos.y) == null
+		and kg.store.kristall == k0 + 5 and kg.store.plat == pl0 + 8, kg.store)
+	check("solpanelen måste forskas fram", kg.build("floor", {"kind": "power", "ptype": "sol"}, fpos.x, fpos.y + 3, 0, false) == "Inte upplåst ännu.")
+	kg.unlocks.append("sol")
+	kg.store = Grid.add_cost(kg.store, B.POWER.sol.cost)
+	check("solpanelen byggs och ger el", kg.build("floor", {"kind": "power", "ptype": "sol"}, fpos.x, fpos.y + 3, 0, false) == null)
+	# slipverket på ritbordet: 2 kristall blir en lins på 4 sekunder
+	kg.new_design()
+	check("slipverket byggs på ritbordet", kg.build("bench", {"kind": "machine", "mtype": "slipverk"}, 1, 1, 1) == null, kg.bench.grid.at(1, 1))
+	kg.bench.ports = []
+	kg.place_port(-1, 1, "in", "kristall")
+	kg.place_port(10, 1, "out", null)
+	Demo.line(kg, [Vector2i(0, 1), Vector2i(1, 1)], "bench")
+	Demo.line(kg, [Vector2i(3, 1), Vector2i(9, 1)], "bench")
+	var ks: Dictionary = kg.seal("Linsslip")
+	var kv = kg.library[-1].versions[-1] if not ks.has("error") else null
+	var lr: float = 0.0
+	if kv != null:
+		for o9 in kv.card.outputs:
+			if o9.item == "lins":
+				lr = o9.rate
+	check("slipverket ger 15 linser i minuten", abs(lr - 15.0) < 0.6, [ks.get("error", ""), lr])
+	check("monteringen kan laser och navigator", "laser" in B.MACHINES.montering.recipes and "navigator" in B.MACHINES.montering.recipes
+		and B.RECIPES.navigator.inputs.has("laser") and B.HAND_NEEDS.lins == "slipverk")
+	check("Bergslaget har fyra beställningar", B.SIDE_ORDERS.size() == 4 and B.SIDE_ORDERS[3].item == "navigator")
+	for rdef in B.RESEARCH:
+		if rdef.has("needs"):
+			check("forskningsprojektet %s har en förälder som finns" % rdef.id, B.research_def(rdef.needs) != null)
 	# nollställ takterna för testerna efter det här
 	Game.new_game().sync_locks()
 
@@ -752,16 +843,74 @@ func _game_tests() -> void:
 	oc = s.order_count
 	var fl: int = int(s.flow_cur.get("motor", 0))
 	ticks(s, 30)
-	check("det som når lagret hamnar i ryggsäcken", s.store.get("motor", 0) == 1 and s.world.at(30, 18).item == null, s.store)
+	var lg = s.world.at(31, 18)
+	check("det som når lagret stannar i lagret, inte i ryggsäcken", int(lg.inv.get("motor", 0)) == 1 and int(s.store.get("motor", 0)) == 0 and s.world.at(30, 18).item == null, [lg.inv, s.store])
+	s.player = Vector2(31.5, 20.0)
+	check("fel sort ur lagret ger ett besked", s.lager_take(31, 18, "plat") == "Lagret har ingen plåt.")
+	check("jag tar ur lagret till ryggsäcken", s.lager_take(31, 18, "motor") == null and s.store.motor == 1 and Grid.inv_total(lg) == 0)
+	check("tomt lager ger ett besked", s.lager_take(31, 18, "") == "Lagret är tomt.")
+	check("jag lägger i lagret ur ryggsäcken", s.lager_put(31, 18, "motor") == null and int(s.store.motor) == 0 and lg.inv.motor == 1)
+	s.player = Vector2(80.0, 80.0)
+	check("lagret måste vara inom räckhåll", s.lager_take(31, 18, "") == "För långt bort – gå närmare." and lg.inv.motor == 1)
+	s.player = Vector2(31.5, 20.0)
+	check("kommandona för lagret godkänns", Game.valid_cmd(cmd("lager_take", [31, 18, "", 0], s.player)) and Game.valid_cmd(cmd("lager_put", [31, 18, "motor", 20], s.player))
+		and not Game.valid_cmd(cmd("lager_put", [31, 18, "guld", 0], s.player)) and not Game.valid_cmd(cmd("lager_take", [31, 18, "", -1], s.player)))
+	# buntar: 20 av samma vara per plats, 20 platser
+	lg.inv = {"plat": 45, "trad": 20}
+	check("45 plåt och 20 tråd tar fyra platser", Grid.inv_slots(lg) == 4 and Grid.inv_stacks(lg) == [["plat", 20], ["plat", 20], ["plat", 5], ["trad", 20]], Grid.inv_stacks(lg))
+	check("plats räknas per vara: den påbörjade bunten plus de tomma platserna", Grid.inv_room(lg, "plat") == 15 + 16 * 20 and Grid.inv_room(lg, "trad") == 16 * 20 and Grid.inv_room(lg, "motor") == 16 * 20)
+	s.store = {"plat": 0}
+	check("jag tar en bunt i taget", s.lager_take(31, 18, "plat", 20) == null and s.store.plat == 20 and lg.inv.plat == 25)
+	s.store = {"motor": 50}
+	check("jag lägger i en bunt i taget", s.lager_put(31, 18, "motor", 20) == null and s.store.motor == 30 and lg.inv.motor == 20)
+	var mixed := {}
+	for mi in 19:
+		mixed[B.ITEMS[mi]] = 1
+	lg.inv = mixed
+	check("nitton sorter med en av varje lämnar en plats över", Grid.inv_slots(lg) == 19 and Grid.inv_room(lg, B.ITEMS[19]) == 20 and Grid.inv_room(lg, B.ITEMS[0]) == 39)
+	lg.inv[B.ITEMS[19]] = 1
+	s.world.at(30, 18).item = B.ITEMS[20]
+	ticks(s, 30)
+	check("alla platser upptagna: en ny sort får inte plats, men en påbörjad bunt fylls på", s.world.at(30, 18).item == B.ITEMS[20] and Grid.inv_room(lg, B.ITEMS[0]) == 19)
+	s.world.at(30, 18).item = null
+	s.store = {"motor": 1}
+	lg.inv = {"motor": 1}
+	# fullt lager tar inte emot, och då står varan kvar på bandet
+	lg.inv = {"plat": B.LAGER_CAP}
+	s.world.at(30, 18).item = "motor"
+	ticks(s, 30)
+	check("ett fullt lager stoppar bandet", s.world.at(30, 18).item == "motor" and Grid.inv_total(lg) == B.LAGER_CAP)
+	s.world.at(30, 18).item = null
+	# lagret lämnar ut på ett band som leder bort från framsidan (norr här), sorterna i tur och ordning
+	lg.inv = {"plat": 2, "trad": 2}
+	ticks(s, 30)
+	check("utan band från framsidan lämnar lagret inget ut", Grid.inv_total(lg) == 4)
+	s.store.plat = 2
+	s.build("floor", {"kind": "belt"}, 31, 17, 0, false)
+	s.build("floor", {"kind": "belt"}, 31, 16, 0, false)
+	ticks(s, 12)
+	check("lagret lämnar ut på bandet framför sig", Grid.inv_total(lg) < 4 and (s.world.at(31, 17).item != null or s.world.at(31, 16).item != null), lg.inv)
+	ticks(s, 60)
+	var seen := {}
+	for bc in [Vector2i(31, 17), Vector2i(31, 16)]:
+		if s.world.at(bc.x, bc.y).item != null:
+			seen[s.world.at(bc.x, bc.y).item] = true
+	check("sorterna turas om på bandet", seen.size() == 2, seen)
+	s.remove_at("floor", 31, 17, false)
+	s.remove_at("floor", 31, 16, false)
+	s.store = {"motor": 0}
+	lg.inv = {"motor": 3}
 	check("lagret räknas inte som leverans", s.order_count == oc and int(s.flow_cur.get("motor", 0)) == fl)
-	check("lagret går att riva och ger plåten tillbaka", s.remove_at("floor", 31, 18, false) == null and s.world.at(31, 18) == null and s.store.plat == 6, s.store)
+	check("lagret går att riva och ger plåten och innehållet tillbaka", s.remove_at("floor", 31, 18, false) == null and s.world.at(31, 18) == null and s.store.plat == 6 and s.store.motor == 3, s.store)
 	check("lastkajen går fortfarande inte att riva", s.remove_at("floor", B.DELIVERY.position.x, B.DELIVERY.position.y, false) != null)
 
 	s = Demo.floor_phase()
 	check("demovärlden har en bandbro", s.world.entities.any(func(e): return e.kind == "bridge"))
+	var motors0: int = int(s.store.get("motor", 0))
 	ticks(s, B.TICKS_PER_MIN * 3)
 	var rate: float = s.flow_rate("motor")
 	check("två containrar levererar 24 motorer/min till lastkajen", abs(rate - 24.0) <= 1.5, rate)
+	check("det som levereras till lastkajen hamnar inte i ryggsäcken", int(s.store.get("motor", 0)) == motors0, [motors0, s.store.get("motor", 0)])
 	var insts = s.world.entities.filter(func(e): return e.kind == "instance")
 	check("båda containrarna arbetar", insts.all(func(e): return e.flow.util > 0.8), insts.map(func(e): return [e.flow.status, e.flow.reason, e.flow.util]))
 
@@ -779,6 +928,23 @@ func _game_tests() -> void:
 	s.place_port(-1, 5, "in", "metall")
 	s.place_port(-1, 7, "in", "koppar")
 	s.place_port(10, 6, "out", null)
+	# en port byter vara på plats: samma ruta, en port, ny vara
+	var n_ports: int = s.bench.ports.size()
+	s.place_port(-1, 7, "in", "plat")
+	var pe = s.bench.grid.at(-1, 7)
+	check("en inport byter vara utan att tas bort först", s.bench.ports.size() == n_ports and pe != null and pe.kind == "source" and pe.item == "plat", [s.bench.ports.size(), pe])
+	s.place_port(-1, 7, "out", null)
+	check("en inport kan göras om till utport", s.bench.ports.size() == n_ports and s.bench.grid.at(-1, 7).kind == "sink")
+	s.place_port(-1, 7, "in", "koppar")
+	check("och tillbaka till inport", s.bench.grid.at(-1, 7).kind == "source" and s.bench.grid.at(-1, 7).item == "koppar")
+	for r4 in 4:
+		var ocx := Grid.machine_output_cell({"x": 0, "y": 0, "w": 2, "h": 2, "rot": r4})
+		var spx: Node3D = GridView.drill_spout(r4)
+		var wx := Basis(Vector3.UP, GridView.rot_y(r4)) * spx.position
+		var sidex := Vector3(ocx.x + 0.5 - 1.0, 0, ocx.y + 0.5 - 1.0)
+		var fwdx := Vector3(GridView.DX[r4], 0, GridView.DY[r4])
+		check("borrens utkast pekar mot utrutan, rot %d" % r4, (wx - (sidex - fwdx * sidex.dot(fwdx))).length() < 0.01, [wx, sidex])
+		spx.free()
 	var rs: Dictionary = s.seal()
 	check("omförseglingen ger en förhandsvisning", rs.has("preview"), rs.get("error", ""))
 	if rs.has("preview"):

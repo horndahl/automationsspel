@@ -2,6 +2,7 @@ extends RefCounted
 ## Modeller från Blender-skriptet (models/*.glb) och delade material.
 
 const BELT_SHADER := preload("res://shaders/belt.gdshader")
+const Shapes = preload("res://scripts/shapes.gd")
 const SCENES := {
 	"player": preload("res://models/player.glb"),
 	"drill": preload("res://models/drill.glb"),
@@ -78,8 +79,19 @@ static var icons: Node
 
 static var _mesh_cache := {}
 
+## Sant om modellen finns, som fil eller som byggd form.
+static func has(name: String) -> bool:
+	return SCENES.has(name) or Shapes.has(name) or name == "matare"
+
 static func inst(name: String) -> Node3D:
-	return SCENES[name].instantiate()
+	if SCENES.has(name):
+		return SCENES[name].instantiate()
+	if name == "matare":
+		# mataren är en lucka med en tratt på
+		var m: Node3D = SCENES["hatch"].instantiate()
+		m.add_child(Shapes.build("funnel"))
+		return m
+	return Shapes.build(name)
 
 static func find_mesh(n: Node) -> MeshInstance3D:
 	if n is MeshInstance3D:
@@ -95,7 +107,7 @@ static func mesh_of(name: String) -> Mesh:
 	if _mesh_cache.has(name):
 		return _mesh_cache[name]
 	var n := inst(name)
-	var m: Mesh = find_mesh(n).mesh
+	var m: Mesh = find_mesh(n).mesh if SCENES.has(name) else Shapes.merged(n)
 	n.free()
 	_mesh_cache[name] = m
 	return m

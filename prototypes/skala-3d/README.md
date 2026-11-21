@@ -34,6 +34,7 @@ Spelet sparas automatiskt var tionde sekund och när fönstret stängs. Filen he
    - öppna en modul från biblioteket och bygga om den,
    - ändra ramen (B± och H±),
    - flytta portar med Inport och Utport på den mörka kanten,
+   - byta vara på en inport: klicka på porten och välj varan i panelen till höger (där går den också att göra om till utport),
    - försegla igen. Förhandsvisningen visar ny takt, kostnad per kopia och portar som flyttas. *Uppdatera alla* skickar en våg över kopiorna, och *Förgrena* gör en ny modul.
 7. **Insyn:** peka på en container och tryck **I**. Då syns originalet arbeta inne i en glaslåda.
 
@@ -41,7 +42,13 @@ Spelet sparas automatiskt var tionde sekund och när fönstret stängs. Filen he
 
 **Förädla för hand:** i ryggsäcksfönstret finns en rad för varje vara du kan göra för hand, med knapparna *+5* och *Allt*. Från början är det plåt och tråd. Fler rader kommer när maskinen eller receptet låses upp: wafer, stål, grafit, kolfiber, folie och alla komponenter upp till sondmodulen. Det tar lika lång tid som i en maskin och räknas inte till beställningarna. Knapparna *Pressa plåt* och *Dra tråd* finns kvar under ryggsäcken.
 
-**Spara överskott:** ryggsäcken rymmer hur mycket som helst. Det som når **lastkajen** hamnar i ryggsäcken och räknas som levererat. Verktyget **Lager** (6 plåt, sist i verktygsraden) ställer ut en låda i världen: det som kommer dit på band hamnar också i ryggsäcken, men räknas inte som levererat. Lagret går att riva.
+**Lager och ryggsäck är skilda saker.** Du bygger, forskar och förädlar för hand ur ryggsäcken, och den rymmer hur mycket som helst. Det som når **lastkajen** är sålt: det räknas som levererat men hamnar inte i ryggsäcken. Vill du ha motorer att forska för leder du en del av dem till ett lager med en delare och hämtar dem där. Verktyget **Lager** (6 plåt) ställer ut en låda i världen med **20 platser**. På varje plats ligger en bunt om högst 20 av samma vara, så ett lager rymmer 400 av en sort men bara 20 sorter:
+
+- Band och lärlingar lämnar varor i lagret. De stannar där, de hamnar inte i ryggsäcken. Ett fullt lager stoppar bandet.
+- Klicka på lagret (verktyget *Välj*) för att öppna det. Panelen visar de tjugo platserna med en bunt på varje, och ryggsäcken under. Ett klick på en bunt tar den, ett klick på en vara i ryggsäcken lägger i en bunt om 20. *Ta allt* och *Lägg i allt* flyttar allt som får plats. Du måste stå inom räckhåll för att flytta något.
+- En ny sort behöver en tom plats. Är alla platser upptagna tar lagret bara emot varor som fyller på en påbörjad bunt.
+- Lagret har en framsida (pilen när du ställer ut det, **R** vrider). Leder ett band rakt bort från framsidan lämnar lagret ut sina varor på det, sorterna i tur och ordning. Så blir ett lager en buffert mitt i en linje, eller platsen där lärlingarnas kristall kommer in på bandet.
+- River du lagret hamnar innehållet i ryggsäcken.
 
 **Ångra rivning:** **Ctrl+Z** ställer tillbaka det du rev senast. Ett högerdrag räknas som en rivning, så hela draget kommer tillbaka. Tryck igen för rivningen före den. Du måste stå inom räckhåll, och det som låg på banden kommer inte tillbaka.
 
@@ -81,7 +88,8 @@ Beställningarna 1–3 låser fortfarande upp borren, monteringen, delaren och f
 | Stål | Smältverk → Kolkraftverk | smältverket (kräver att du har hittat kol), sedan kraftverket |
 | Stål | Smältverk → Tryckkärl → Motor av stål → Tråd av folie | ett recept eller en ritning per steg |
 | Farkoster | Bilen → Starkare motor | bilen går att bygga, sedan 22 rutor i sekunden i stället för 16 |
-| Robotar | Bilen → Lärling → Snabbare lärlingar | lärlingen går att bygga, sedan dubbla farten |
+| Robotar | Bilen → Lärling → Snabbare lärlingar → Bärsele | lärlingen går att bygga, sedan dubbla farten, sedan bär den 20 i taget |
+| Optik | Slipverk → Solpanel → Laser → Navigator | slipverket (kräver att du har hittat kristall), solpanelen, sedan ett recept per steg |
 | Skala | Större ram I → Större ram II | ramen kan bli 12 × 9, sedan 14 × 10 |
 | Skala | Större ram I → Två fria kopior | två containrar utan kostnad |
 
@@ -98,12 +106,36 @@ En lärling är en robot som upprepar en syssla du har visat den. Den forskas fr
 3. Gör arbetet själv: bryt malm, eller klicka på ett kolkraftverk för att fylla på det. Panelen visar stegen medan du gör dem.
 4. Tryck **Klar**. Lärlingen går dit du stod och gör samma sak i samma ordning, om och om igen.
 
-- Det lärlingen bryter hamnar i ryggsäcken. Den går 4 rutor i sekunden och bryter 40 malm i minuten när den står vid malmen.
+- Lärlingen bär det den bryter, 10 i taget. När den har fullt går den till närmaste lager som har plats och lastar av. Finns inget lager står den kvar med fullt i famnen, och skylten säger det.
+- Ett kolkraftverk fyller lärlingen på med kol den själv har brutit och bär, inte ur ryggsäcken. Visa först kolbrytningen, sedan klicket på kraftverket.
+- Det är lärlingarna som hämtar **kristall**, som inte går att borra. Se Optikgrenen nedan.
+- Klickar du på ett lager medan du visar sysslan lastar lärlingen av just där i stället för i närmaste. Den går 4 rutor i sekunden och bryter 40 malm i minuten när den står vid malmen.
 - Tar rutan slut letar den upp samma malm inom sex rutor. Finns ingen går den vidare till nästa steg.
 - **Flera lärlingar kan dela en syssla** (*Gör som Syssla 1*). Visar du om sysslan ändras den för alla som delar den, på samma sätt som när du förseglar om en modul. *Egen syssla* tar en lärling ur den delade sysslan.
 - *Skrota* ger kostnaden tillbaka.
 - Projektet **Snabbare lärlingar** gör att de går och arbetar dubbelt så fort.
 - `spela.cmd -- --demo=larling` visar tre lärlingar vid metallfältet.
+
+### Optikgrenen
+
+En nivå ovanpå stålet. Den börjar med **kristall**, som växer i små lila fyndigheter (den närmaste ligger strax söder om garaget). Kristall spricker under borren. Den bryts för hand eller av lärlingar.
+
+1. Bryt en kristall för hand. Då öppnas **Slipverk** i forskningsträdet.
+2. Projektet ger **slipverket** på ritbordet: 2 kristall blir en lins på 4 sekunder.
+3. Ställ ett lager vid fyndigheten med framsidan mot ett band, och dra bandet till en container med ett slipverk. Lagret lämnar ut kristallen på bandet.
+4. Visa en lärling sysslan: bryt kristall, tryck Klar. Den lastar av i lagret när den har fullt. Fler lärlingar på samma syssla ger mer kristall i minuten, och avståndet till lagret avgör hur mycket varje lärling hinner.
+
+| Projekt | Ger |
+| --- | --- |
+| Slipverk (kräver att du har hittat kristall) | slipverket |
+| Solpanel | solpanelen: 100 kW utan bränsle, kostar bland annat 8 linser |
+| Laser | recept i monteringen: 1 lins + 1 kretskort + 1 stål |
+| Navigator | recept i monteringen: 1 laser + 1 sensor + 1 tryckkärl |
+| Bärsele (under Snabbare lärlingar) | lärlingarna bär 20 i taget |
+
+Bergslaget har två nya beställningar efter tryckkärlen: 20 linser, och sedan navigator 4/min i 2 minuter.
+
+`spela.cmd -- --demo=kristall` visar två lärlingar som bär kristall till ett lager, som lämnar ut den på ett band. Lägg till `--select=lager` för lagrets panel eller `--ritbord` för slipverket.
 
 ### Kolgrenen
 
@@ -145,6 +177,7 @@ Designen bakom står i `coordination/projects/automationsspel/design/foradlingss
 **Riktningar:**
 - När ett byggverktyg är valt visar gula pilar åt vilket håll varje band går.
 - Gröna pilar visar var maskiner och borrar lämnar ut sina varor.
+- Borren har dessutom en grön pil på taket och en grön lucka i väggen där malmen kommer ut. De syns alltid, också när du inte bygger.
 - Spöket har en stor pil åt det håll du har vridit det.
 - Inne i bänken syns pilarna alltid.
 

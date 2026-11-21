@@ -85,6 +85,17 @@ static func bench_phase():
 	return s
 
 ## Lägg ett band längs hörnpunkter; korsningar blir bandbroar och sista punkten är målet.
+## Den sydligaste kristallrutan i fyndigheten söder om garaget.
+static func crystal_cell(s) -> Vector2i:
+	var best := Vector2i(18, 26)
+	var found := false
+	for c in s.ore:
+		if s.ore[c] == "kristall" and absi(c.x - 18) <= 4 and absi(c.y - 26) <= 5:
+			if not found or c.y > best.y or (c.y == best.y and c.x < best.x):
+				best = c
+				found = true
+	return best
+
 static func line(s, pts: Array, view := "world") -> void:
 	var cells := []
 	for i in range(pts.size() - 1):
@@ -223,6 +234,41 @@ static func build(name: String):
 			s.player = Vector2(oc.x + 0.5, oc.y + 4.5)
 			for i in 150:
 				s.tick()
+			return s
+		"kristall":
+			# två lärlingar bryter kristall och lastar av i närmaste lager, som lämnar ut den på ett band till ett andra lager
+			var s = floor_phase()
+			s.unlocks.append_array(["robot", "kristall", "slipverk", "matare", "sol", "recipe:laser"])
+			s.store = Grid.add_cost(s.store, {"plat": 80, "motor": 12, "trad": 60, "lins": 10, "kretskort": 6})
+			var kc := crystal_cell(s)
+			var f := kc + Vector2i(3, 3)
+			s.build("floor", {"kind": "lager"}, f.x, f.y, 1, false) # lämnar ut österut på bandet
+			line(s, [f + Vector2i(1, 0), f + Vector2i(5, 0)])
+			s.build("floor", {"kind": "lager"}, f.x + 6, f.y, 0, false)
+			s.build("floor", {"kind": "power", "ptype": "sol"}, f.x + 2, f.y + 2, 0, false)
+			s.player = Vector2(f.x + 0.5, f.y + 3.0) # lärlingar ställs ut inom räckhåll
+			for i in 3:
+				s.buy_robot(kc.x - 1 + i, kc.y + 4)
+			s.teach_robot(1, [{"k": "mine", "c": kc, "p": Vector2(kc.x + 0.5, kc.y + 1.6), "n": 10}])
+			s.assign_chore(2, "s1")
+			s.robots[1].x = kc.x + 1.5
+			s.player = Vector2(f.x + 0.5, f.y + 3.0)
+			for i in 900:
+				s.tick()
+			# det andra lagret får några buntar att titta på
+			var d2 = s.world.at(f.x + 6, f.y)
+			if d2 != null:
+				Grid.inv_add(d2, "plat", 45)
+				Grid.inv_add(d2, "motor", 20)
+				Grid.inv_add(d2, "lins", 7)
+			# på ritbordet: ett utkast med ett slipverk, kristall in och linser ut
+			s.new_design()
+			s.bench.ports = []
+			s.place_port(-1, 3, "in", "kristall")
+			s.place_port(s.bench.frame.x, 3, "out", null)
+			s.build("bench", {"kind": "machine", "mtype": "slipverk"}, 3, 3, 1)
+			line(s, [Vector2i(0, 3), Vector2i(3, 3)], "bench")
+			line(s, [Vector2i(5, 3), Vector2i(s.bench.frame.x - 1, 3)], "bench")
 			return s
 		"bryt":
 			var s = Game.new_game()

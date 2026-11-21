@@ -60,7 +60,7 @@ func _ready() -> void:
 	add_child(items_mm)
 	for it in B.ITEMS:
 		var name: String = "item_" + it
-		if not Models.SCENES.has(name):
+		if not Models.has(name):
 			continue
 		var imm := MultiMeshInstance3D.new()
 		var m2 := MultiMesh.new()
@@ -86,6 +86,46 @@ func _ready() -> void:
 	arrows_mm.material_override = amat
 	arrows_mm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(arrows_mm)
+
+## Borrens utkast: en ränna med en grön pil mot rutan där malmen kommer ut. Syns alltid, inte bara i byggläget.
+## Läggs som barn till borrens modell, som redan är vriden efter rot.
+static func drill_spout(rot: int) -> Node3D:
+	var oc := Grid.machine_output_cell({"x": 0, "y": 0, "w": 2, "h": 2, "rot": rot})
+	var off := Vector3(oc.x + 0.5 - 1.0, 0, oc.y + 0.5 - 1.0) # från borrens mitt till utrutans mitt
+	var local := Basis(Vector3.UP, -rot_y(rot)) * off # framåt är -Z i modellen
+	var n := Node3D.new()
+	n.name = "Spout"
+	n.position = Vector3(local.x, 0, 0)
+	# en mörk lucka med gul ram som sticker ut ur väggen där malmen kommer ut
+	var chute := MeshInstance3D.new()
+	var cb := BoxMesh.new()
+	cb.size = Vector3(0.6, 0.42, 0.24)
+	chute.mesh = cb
+	var cm := StandardMaterial3D.new()
+	cm.albedo_color = Color("15171b")
+	chute.material_override = cm
+	chute.position = Vector3(0, 0.27, -0.97)
+	n.add_child(chute)
+	var frame_m := StandardMaterial3D.new()
+	frame_m.albedo_color = Color(0.35, 1.0, 0.5)
+	frame_m.emission_enabled = true
+	frame_m.emission = Color(0.35, 1.0, 0.5)
+	frame_m.emission_energy_multiplier = 0.6
+	for part in [[Vector3(0.74, 0.08, 0.3), Vector3(0, 0.52, -0.97)], [Vector3(0.08, 0.5, 0.3), Vector3(-0.33, 0.27, -0.97)], [Vector3(0.08, 0.5, 0.3), Vector3(0.33, 0.27, -0.97)]]:
+		var fr := MeshInstance3D.new()
+		var fb := BoxMesh.new()
+		fb.size = part[0]
+		fr.mesh = fb
+		fr.material_override = frame_m
+		fr.position = part[1]
+		n.add_child(fr)
+	# och en stor pil på taket, så att riktningen syns på håll och uppifrån
+	var ar := Models.inst("arrow")
+	Models.tint(ar, Color(0.35, 1.0, 0.5))
+	ar.scale = Vector3(2.5, 1.5, 2.5)
+	ar.position = Vector3(0, 1.55, -0.6)
+	n.add_child(ar)
+	return n
 
 static func cell_center(x: float, y: float) -> Vector3:
 	return Vector3(x + 0.5, 0, y + 0.5)
@@ -210,7 +250,7 @@ func _make(e: Dictionary, shape: int) -> Node3D:
 					n.add_child(_label(B.recipe_name(e.recipe), Vector3(0, 1.9 if big else 1.6, 0), 40 if big else 34))
 			# placera modellen i fotytans mitt (modellen är byggd för rot 0)
 		"source":
-			n = Models.inst("hatch")
+			n = Models.inst("matare" if e.role == "feeder" else "hatch")
 			n.rotation.y = rot_y(e.rot)
 			var fill: MeshInstance3D = n.find_child("Fill", true, false)
 			if fill:
@@ -226,10 +266,14 @@ func _make(e: Dictionary, shape: int) -> Node3D:
 				n.add_child(_label("Lastkaj · Norrsken Rymdteknik", Vector3(0.2, 3.1, 0), 44))
 			else:
 				n = Models.inst("store")
-				n.add_child(_label("Lager" if e.role == "depot" else ("Förråd" if e.role == "store" else "Prov"), Vector3(0, 1.0, 0), 36))
+				n.rotation.y = rot_y(e.rot) if e.role == "depot" else 0.0
+				var sl := _label("Lager" if e.role == "depot" else ("Förråd" if e.role == "store" else "Prov"), Vector3(0, 1.0, 0), 36)
+				sl.name = "Count"
+				n.add_child(sl)
 		"drill":
 			n = Models.inst("drill")
 			n.rotation.y = rot_y(e.rot)
+			n.add_child(drill_spout(e.rot))
 		"power":
 			n = Models.inst("power_" + e.ptype)
 		"workbench":
@@ -448,10 +492,15 @@ func animate(dt: float, frac: float) -> void:
 					var col := _status_color(e.status)
 					lm.albedo_color = col
 					lm.emission = col
+			"sink":
+				if e.role == "depot":
+					var dl: Label3D = n.get_node_or_null("Count")
+					if dl:
+						dl.text = "Lager %d" % Grid.inv_total(e)
 			"source":
 				var fill: Node3D = n.find_child("Fill", true, false)
 				var cnt: Label3D = n.get_node_or_null("Count")
-				if e.role == "hatch":
+				if e.role == "hatch" or e.role == "feeder":
 					var f: float = clampf(float(e.stock) / max(1, e.cap), 0.0, 1.0)
 					if fill:
 						fill.scale = Vector3(1, max(0.05, f), 1)
@@ -586,8 +635,13 @@ func _update_arrows() -> void:
 				var oc := Grid.machine_output_cell(e)
 				pos = cell_center(oc.x, oc.y) - Vector3(DX[r], 0, DY[r]) * 0.45 + Vector3(0, 0.35, 0)
 				col = Color(0.4, 1, 0.6)
+			"sink":
+				if e.role != "depot":
+					continue
+				pos = cell_center(e.x, e.y) + Vector3(DX[r], 0, DY[r]) * 0.45 + Vector3(0, 0.35, 0)
+				col = Color(0.4, 1, 0.6)
 			"source":
-				if hide_ports:
+				if hide_ports and e.role != "feeder":
 					continue
 				pos = cell_center(e.x, e.y) + Vector3(DX[r], 0, DY[r]) * 0.45 + Vector3(0, 0.35, 0)
 				col = B.item_color(e.item).lightened(0.3)

@@ -117,12 +117,13 @@ func has_unlock(u: String) -> bool:
 	return u in unlocks
 
 func on_deliver(sink: Dictionary, item: String) -> void:
-	if sink.role == "depot": # lagret sparar i ryggsäcken men räknas inte som levererat
-		store[item] = store.get(item, 0) + 1
+	if sink.role == "depot": # lagret har eget innehåll (Grid.offer) och räknas inte som levererat
 		return
 	if sink.role != "store":
 		return
-	store[item] = store.get(item, 0) + 1
+	# Förrådet på arbetsbänken lägger varan i ryggsäcken. Det som når lastkajen är sålt och borta.
+	if sink.get("port_id", "") != "":
+		store[item] = store.get(item, 0) + 1
 	var o = B.ORDERS[order_idx] if order_idx < B.ORDERS.size() else null
 	if o != null and o.kind == "count" and o.item == item:
 		order_count += 1
@@ -686,6 +687,10 @@ func _tick_side_orders() -> void:
 		unlocks.append("kol")
 		log_event("discover", {"item": "kol"})
 		say("Du har hittat kol. Nu går Smältverket att forska fram (F): det gör stål av 2 metall + 1 kol. Dragverket drar kolfiber och ugnen bränner grafit. Bergslaget vill köpa stål.")
+	if not has_unlock("kristall") and int(store.get("kristall", 0)) > 0:
+		unlocks.append("kristall")
+		log_event("discover", {"item": "kristall"})
+		say("Du har hittat kristall. Den går inte att borra, men en lärling kan bryta den åt dig. Nu går Slipverket att forska fram (F): det slipar linser av kristall.")
 	var o = current_side_order()
 	if o == null:
 		return
@@ -851,6 +856,9 @@ const CMD_ARGS := {
 	"stop_research": [],
 	"load_coal": [TYPE_INT, TYPE_INT],
 	"load_hatch": [TYPE_INT, TYPE_INT],
+	"load_feeder": [TYPE_INT, TYPE_INT],
+	"lager_take": [TYPE_INT, TYPE_INT, TYPE_STRING, TYPE_INT],
+	"lager_put": [TYPE_INT, TYPE_INT, TYPE_STRING, TYPE_INT],
 	"set_recipe": [TYPE_INT, TYPE_STRING],
 	"set_sorter_filter": [TYPE_STRING, TYPE_INT, TYPE_STRING],
 	"place_port": [TYPE_INT, TYPE_INT, TYPE_STRING, TYPE_NIL],
@@ -918,13 +926,14 @@ static func valid_cmd(c) -> bool:
 		"place_port": return a[2] in ["in", "out"] and (a[3] == null or a[3] in B.ITEMS)
 		"reseal": return a[0] in ["update", "fork"]
 		"teach_robot": return _valid_steps(a[1])
+		"lager_take", "lager_put": return (a[2] == "" or a[2] in B.ITEMS) and a[3] >= 0
 	return true
 
 static func _valid_steps(steps: Array) -> bool:
 	if steps.size() > 20:
 		return false
 	for st in steps:
-		if typeof(st) != TYPE_DICTIONARY or not (st.get("k") in ["mine", "coal"]):
+		if typeof(st) != TYPE_DICTIONARY or not (st.get("k") in ["mine", "coal", "feed"]):
 			return false
 		if typeof(st.get("c")) != TYPE_VECTOR2I or typeof(st.get("p")) != TYPE_VECTOR2:
 			return false
@@ -934,7 +943,7 @@ static func _valid_steps(steps: Array) -> bool:
 
 static func _valid_tool(t: Dictionary) -> bool:
 	match t.get("kind", ""):
-		"belt", "bridge", "splitter", "drill", "lager":
+		"belt", "bridge", "splitter", "drill", "lager", "matare":
 			return true
 		"sorter":
 			return t.get("filter", "metall") in B.ITEMS
@@ -1087,6 +1096,89 @@ func load_coal(x: int, y: int, n := 10):
 	e.fuel += k
 	return null
 
+## Lägger kristall (eller det mataren tar) ur ryggsäcken i mataren på rutan. null om det gick.
+func load_feeder(x: int, y: int):
+	var e = world.at(x, y)
+	if e == null or e.kind != "source" or e.role != "feeder":
+		return "Det är ingen matare."
+	if not in_reach(e.x, e.y, e.w, e.h):
+		return "För långt bort – gå närmare."
+	var have := int(store.get(e.item, 0))
+	var k := mini(have, int(e.cap) - int(e.stock))
+	if have < 1:
+		return "Ryggsäcken har ingen %s." % B.item_name(e.item).to_lower()
+	if k < 1:
+		return "Mataren är full."
+	store[e.item] = have - k
+	e.stock += k
+	return null
+
+# ---------- lagret ----------
+# Lagret och ryggsäcken är skilda. Band och lärlingar lämnar i lagret. Du bygger och forskar ur ryggsäcken,
+# så det du vill använda hämtar du själv i lagret.
+
+func _depot_at(x: int, y: int):
+	var e = world.at(x, y)
+	return e if e != null and e.kind == "sink" and e.role == "depot" else null
+
+## Tar högst `n` av en sort ur lagret till ryggsäcken (n = 0: allt av sorten; item "": allt i lagret). null om det gick.
+func lager_take(x: int, y: int, item: String, n := 0):
+	var e = _depot_at(x, y)
+	if e == null:
+		return "Det är inget lager."
+	if not in_reach(e.x, e.y, e.w, e.h):
+		return "För långt bort – gå närmare."
+	var inv: Dictionary = e.get("inv", {})
+	var moved := 0
+	for it in inv.keys():
+		if item == "" or it == item:
+			var k: int = int(inv[it]) if n <= 0 or item == "" else mini(n, int(inv[it]))
+			store[it] = int(store.get(it, 0)) + k
+			Grid.inv_add(e, it, -k)
+			moved += k
+	if moved == 0:
+		return "Lagret är tomt." if item == "" else "Lagret har ingen %s." % B.item_name(item).to_lower()
+	log_event("lager_take", {"n": moved})
+	return null
+
+## Lägger högst `n` av en sort ur ryggsäcken i lagret (n = 0: allt av sorten; item "": allt), så mycket som får plats.
+func lager_put(x: int, y: int, item: String, n := 0):
+	var e = _depot_at(x, y)
+	if e == null:
+		return "Det är inget lager."
+	if not in_reach(e.x, e.y, e.w, e.h):
+		return "För långt bort – gå närmare."
+	var moved := 0
+	var had := false
+	for it in store.keys():
+		if (item == "" or it == item) and int(store[it]) > 0:
+			had = true
+			var k := mini(int(store[it]), Grid.inv_room(e, it))
+			if n > 0 and item != "":
+				k = mini(k, n)
+			if k > 0:
+				Grid.inv_add(e, it, k)
+				store[it] = int(store[it]) - k
+				moved += k
+	if not had:
+		return "Ryggsäcken har inget att lägga i."
+	if moved == 0:
+		return "Lagret är fullt."
+	log_event("lager_put", {"n": moved})
+	return null
+
+## Närmaste lager som har plats för `item`, eller null.
+func _nearest_depot(from: Vector2, item := ""):
+	var best = null
+	var bd := INF
+	for e in world.entities:
+		if e.kind == "sink" and e.role == "depot" and (Grid.inv_room(e, item) > 0 if item != "" else Grid.inv_slots(e) < B.LAGER_SLOTS):
+			var d := from.distance_squared_to(Vector2(e.x + 0.5, e.y + 0.5))
+			if d < bd:
+				bd = d
+				best = e
+	return best
+
 # ---------- lärlingar ----------
 # En lärling är en robot som upprepar en syssla. Sysslan visar man för hand: det man själv gör medan
 # lärlingen tittar blir stegen. Flera lärlingar kan dela en syssla, och visar man om den ändras alla.
@@ -1118,7 +1210,7 @@ func buy_robot(x: int, y: int):
 	if not can_pay(B.ROBOT_COST):
 		return "Ryggsäcken räcker inte (%s)." % B.cost_label(B.ROBOT_COST)
 	pay(B.ROBOT_COST)
-	robots.append({"id": next_robot_id, "x": x + 0.5, "y": y + 0.5, "chore": "", "step": 0, "prog": 0, "n": 0, "tc": null, "state": "idle"})
+	robots.append({"id": next_robot_id, "x": x + 0.5, "y": y + 0.5, "chore": "", "step": 0, "prog": 0, "n": 0, "tc": null, "state": "idle", "carry": {}})
 	next_robot_id += 1
 	log_event("robot_built")
 	events.append({"kind": "robot_built"})
@@ -1128,16 +1220,36 @@ func scrap_robot(id: int):
 	var r = robot_by_id(id)
 	if r == null:
 		return "Lärlingen finns inte."
+	_robot_drop(r)
 	robots.erase(r)
 	refund(B.ROBOT_COST)
 	_prune_chores()
 	return null
 
+## Det lärlingen bär läggs i ryggsäcken (när sysslan byts eller lärlingen skrotas).
+func _robot_drop(r: Dictionary) -> void:
+	var carry: Dictionary = r.get("carry", {})
+	for it in carry:
+		store[it] = int(store.get(it, 0)) + int(carry[it])
+	r["carry"] = {}
+
+static func carried(r: Dictionary) -> int:
+	var n := 0
+	var carry: Dictionary = r.get("carry", {})
+	for it in carry:
+		n += int(carry[it])
+	return n
+
+func robot_carry_max() -> int:
+	return int(fx("robot_carry", B.ROBOT_CARRY))
+
 func _reset_robot(r: Dictionary) -> void:
+	_robot_drop(r)
 	r.step = 0
 	r.prog = 0
 	r.n = 0
 	r.tc = null
+	r["dump"] = null
 
 func _prune_chores() -> void:
 	chores = chores.filter(func(c): return chore_users(c.id) > 0)
@@ -1153,10 +1265,12 @@ func teach_robot(id: int, steps: Array):
 			var it = ore.get(st.c, null)
 			if it != null:
 				clean.append({"k": "mine", "c": st.c, "p": st.p, "n": int(st.n), "it": it})
+		elif st.k == "feed":
+			clean.append({"k": "feed", "c": st.c, "p": st.p})
 		else:
 			clean.append({"k": "coal", "c": st.c, "p": st.p})
 	if clean.is_empty():
-		return "Du visade ingenting. Bryt malm eller fyll på ett kolkraftverk medan lärlingen tittar."
+		return "Du visade ingenting. Bryt malm, klicka på ett lager eller fyll på ett kolkraftverk medan lärlingen tittar."
 	var ch = chore_by_id(r.chore) if r.chore != "" else null
 	if ch == null:
 		ch = {"id": "s%d" % next_chore_id, "name": "Syssla %d" % next_chore_id, "steps": []}
@@ -1187,6 +1301,8 @@ func steps_text(steps: Array) -> String:
 	for st in steps:
 		if st.k == "mine":
 			parts.append("bryter %d %s" % [st.n, B.item_name(st.get("it", ore.get(st.c, null))).to_lower()])
+		elif st.k == "feed":
+			parts.append("lastar av i lagret" if _depot_at(st.c.x, st.c.y) != null else "bär till mataren")
 		else:
 			parts.append("fyller på kraftverket")
 	return " → ".join(parts)
@@ -1213,20 +1329,90 @@ func _robot_find_ore(from: Vector2i, it):
 				best = c
 	return best
 
+## Går mot `to`. Sant när lärlingen är framme.
+func _robot_walk(r: Dictionary, to: Vector2, spd: float) -> bool:
+	var d := to - Vector2(r.x, r.y)
+	var len := d.length()
+	if len <= 0.05:
+		return true
+	var m := minf(len, spd)
+	r.x += d.x / len * m
+	r.y += d.y / len * m
+	r.prog = 0
+	return false
+
+## Går till `stand` och lämnar det den bär i lagret eller mataren på `c`. Sant när det är klart
+## (också när det inte finns något att lämna i där). Falskt medan den går, lastar av eller väntar på plats.
+func _robot_unload(r: Dictionary, c: Vector2i, stand: Vector2, spd: float, quick: int) -> bool:
+	if carried(r) <= 0:
+		return true
+	if not _robot_walk(r, stand, spd):
+		r.state = "dump"
+		return false
+	r.prog = int(r.prog) + 1
+	r.state = "feed"
+	if int(r.prog) < B.ROBOT_ACT_TICKS / quick:
+		return false
+	r.prog = 0
+	var e = world.at(c.x, c.y)
+	if e != null and e.kind == "sink" and e.role == "depot":
+		for it in r.carry.keys():
+			var k := mini(int(r.carry[it]), Grid.inv_room(e, it))
+			if k > 0:
+				Grid.inv_add(e, it, k)
+				r.carry[it] = int(r.carry[it]) - k
+			if int(r.carry[it]) <= 0:
+				r.carry.erase(it)
+		if carried(r) > 0:
+			r.state = "wait" # fullt: väntar tills det får plats
+			return false
+	elif e != null and e.kind == "source" and e.role == "feeder":
+		var has: int = int(r.carry.get(e.item, 0))
+		var k2 := mini(has, int(e.cap) - int(e.stock))
+		e.stock += k2
+		if has - k2 > 0:
+			r.carry[e.item] = has - k2
+			r.state = "wait"
+			return false
+		r.carry.erase(e.item)
+	return true
+
 func _tick_robots() -> void:
 	if robots.is_empty():
 		return
 	var quick := int(fx("robot_speed", 1))
 	var spd: float = B.ROBOT_SPEED * quick / B.TPS
 	for r in robots:
+		if not r.has("carry"):
+			r["carry"] = {}
 		var ch = chore_by_id(r.chore) if r.chore != "" else null
 		if ch == null or ch.steps.is_empty():
 			r.state = "idle"
+			continue
+		# på väg till ett lager med det den bär
+		if r.get("dump") != null:
+			var dc: Vector2i = r.dump
+			if _depot_at(dc.x, dc.y) == null or _robot_unload(r, dc, r.dp, spd, quick):
+				r["dump"] = null
 			continue
 		var st: Dictionary = ch.steps[int(r.step) % ch.steps.size()]
 		var c: Vector2i = st.c
 		var stand: Vector2 = st.p
 		if st.k == "mine":
+			if carried(r) >= robot_carry_max():
+				# fullt i famnen: till närmaste lager som har plats
+				r.state = "nolager"
+				if r.get("seek", 0) <= tick_n:
+					var dep = _nearest_depot(Vector2(r.x, r.y), r.carry.keys()[0] if not r.carry.is_empty() else "")
+					if dep == null:
+						r["seek"] = tick_n + 20 # letar igen om en sekund
+					else:
+						var dcen := Vector2(dep.x + 0.5, dep.y + 0.5)
+						var off := Vector2(r.x, r.y) - dcen
+						r["dump"] = Vector2i(dep.x, dep.y)
+						r["dp"] = dcen + (off.normalized() if off.length() > 0.01 else Vector2(0, 1)) * 0.9
+						r.prog = 0
+				continue
 			if r.tc != null:
 				c = r.tc
 			if not _robot_ore_ok(c, st.it):
@@ -1238,34 +1424,37 @@ func _tick_robots() -> void:
 					r.tc = alt
 				continue
 			stand = st.p + Vector2(c - st.c) # står likadant mot den nya rutan som du stod mot den visade
-		var to := stand - Vector2(r.x, r.y)
-		var d := to.length()
-		if d > 0.05:
-			var m := minf(d, spd)
-			r.x += to.x / d * m
-			r.y += to.y / d * m
-			r.state = "walk"
-			r.prog = 0
-			continue
-		r.prog = int(r.prog) + 1
-		if st.k == "mine":
+			if not _robot_walk(r, stand, spd):
+				r.state = "walk"
+				continue
+			r.prog = int(r.prog) + 1
 			r.state = "mine"
 			if int(r.prog) >= B.ROBOT_MINE_TICKS / quick:
 				r.prog = 0
 				_take_ore(c)
-				store[st.it] = int(store.get(st.it, 0)) + 1
+				r.carry[st.it] = int(r.carry.get(st.it, 0)) + 1
 				r.n = int(r.n) + 1
 				events.append({"kind": "robot_mined", "cell": c, "item": st.it})
 				if int(r.n) >= int(st.n):
 					_robot_next(r, ch)
+		elif st.k == "feed":
+			if _robot_unload(r, c, stand, spd, quick):
+				_robot_next(r, ch)
 		else:
+			# kolkraftverket fylls med det kol lärlingen bär
+			if not _robot_walk(r, stand, spd):
+				r.state = "walk"
+				continue
+			r.prog = int(r.prog) + 1
 			r.state = "coal"
 			if int(r.prog) >= B.ROBOT_ACT_TICKS / quick:
 				var e = world.at(c.x, c.y)
 				if e != null and e.kind == "power" and e.ptype == "kolkraft":
-					var k := mini(mini(10, int(store.get("kol", 0))), B.COAL_CAP - int(e.fuel))
+					var k := mini(mini(10, int(r.carry.get("kol", 0))), B.COAL_CAP - int(e.fuel))
 					if k > 0:
-						store.kol -= k
+						r.carry["kol"] = int(r.carry["kol"]) - k
+						if int(r.carry["kol"]) <= 0:
+							r.carry.erase("kol")
 						e.fuel += k
 				_robot_next(r, ch)
 
@@ -1322,15 +1511,18 @@ func tool_unlocked(t: Dictionary) -> bool:
 			return has_unlock(t.kind)
 		"lager":
 			return has_unlock("lager")
+		"matare":
+			return has_unlock("matare")
 		"robot":
 			return has_unlock("robot")
 		"machine":
 			if t.mtype == "ugn": return has_unlock("ugn")
 			if t.mtype == "smaltverk": return has_unlock("smaltverk")
+			if t.mtype == "slipverk": return has_unlock("slipverk")
 			if t.mtype == "montering": return has_unlock("montering")
 			return true
 		"power":
-			return has_unlock("kolkraft") if t.ptype == "kolkraft" else has_unlock("floor")
+			return has_unlock(t.ptype) if t.ptype in ["kolkraft", "sol"] else has_unlock("floor")
 		"inport", "outport", "copy":
 			return phase == "floor"
 	return true
@@ -1363,7 +1555,7 @@ static func tool_size(t: Dictionary, rot: int, s = null) -> Vector2i:
 
 func tool_cost(t: Dictionary) -> Dictionary:
 	match t.kind:
-		"belt", "splitter", "sorter", "drill", "bridge", "lager": return B.LOGISTICS_COST[t.kind]
+		"belt", "splitter", "sorter", "drill", "bridge", "lager", "matare": return B.LOGISTICS_COST[t.kind]
 		"machine": return B.MACHINES[t.mtype].cost
 		"power": return B.POWER[t.ptype].cost
 		"robot": return B.ROBOT_COST
@@ -1392,13 +1584,16 @@ func build(view: String, t: Dictionary, x: int, y: int, rot: int, check_reach :=
 			if view != "floor":
 				return "Borren ställs i världen, på malm."
 			var counts := {}
+			var brittle := false
 			for dy in 2:
 				for dx in 2:
 					var it = ore_at(x + dx, y + dy)
-					if it != null:
+					if it != null and not (it in B.HAND_ONLY):
 						counts[it] = counts.get(it, 0) + 1
+					elif it != null:
+						brittle = true
 			if counts.is_empty():
-				return "Borren måste stå på malm."
+				return "Kristall spricker under borren. Bryt den för hand eller låt en lärling göra det." if brittle else "Borren måste stå på malm."
 			var best = null
 			for it in counts:
 				if best == null or counts[it] > counts[best]:
@@ -1411,7 +1606,12 @@ func build(view: String, t: Dictionary, x: int, y: int, rot: int, check_reach :=
 		"lager":
 			if view != "floor":
 				return "Lagret ställs i världen."
-			e = Grid.make_sink(x, y, 0, "depot")
+			e = Grid.make_sink(x, y, rot, "depot")
+			e["inv"] = {}
+		"matare":
+			if view != "floor":
+				return "Mataren ställs i världen."
+			e = Grid.make_source(x, y, rot, "kristall", "feeder", 0, B.FEEDER_CAP, 0)
 		"machine":
 			if view == "floor":
 				return "Maskiner byggs inne i arbetsbänken (E). I världen finns borrar, band och containrar."
@@ -1468,6 +1668,14 @@ func remove_at(view: String, x: int, y: int, check_reach := true):
 		return "För långt bort – gå närmare."
 	if e.kind == "workbench":
 		return "Arbetsbänken står kvar."
+	if e.kind == "sink" and e.role == "depot":
+		store = Grid.add_cost(store, e.get("inv", {})) # det som låg i lagret hamnar i ryggsäcken
+	if e.kind == "source" and e.role == "feeder":
+		store[e.item] = int(store.get(e.item, 0)) + int(e.stock) # det som låg i mataren kommer tillbaka
+		refund(Grid.entity_cost(e))
+		grid.remove(e.id)
+		log_event("remove", {"view": view, "kind": "matare"})
+		return null
 	if e.kind == "source" or (e.kind == "sink" and e.role != "depot"):
 		if view == "bench" and e.get("port_id", "") != "" and phase == "floor":
 			return remove_port(e.port_id)

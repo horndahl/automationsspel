@@ -179,7 +179,7 @@ func _ready() -> void:
 	hud.main = self
 	add_child(hud)
 	focus = _player_pos()
-	if args.get("demo", "") in ["bank", "stal"]:
+	if args.get("demo", "") in ["bank", "stal"] or args.has("ritbord"):
 		_enter_bench(true)
 		focus = BENCH_ORIGIN + Vector3(5, 0, 4)
 	if args.has("demo") or args.has("selftest") or args.has("shot") or s.tick_n > 0:
@@ -211,8 +211,11 @@ func _ready() -> void:
 		rot = int(args.get("rot", 1))
 	if args.has("select"):
 		# för skärmbilder: markera första maskinen av den typen i aktiv vy
-		for e in s.grid_of(view).entities:
-			if e.kind == "machine" and e.mtype == args.select:
+		var sel_list: Array = s.grid_of(view).entities.duplicate()
+		if args.select == "lager":
+			sel_list.reverse() # det senast byggda lagret
+		for e in sel_list:
+			if (e.kind == "machine" and e.mtype == args.select) or (e.kind == "source" and args.select == "inport") or (e.kind == "sink" and e.role == "depot" and args.select == "lager"):
 				selected_id = e.id
 				break
 		hud.refresh_context()
@@ -406,12 +409,22 @@ func _teach_coal(x: int, y: int) -> void:
 		st.append({"k": "coal", "c": c, "p": s.player})
 	hud.refresh_context()
 
+func _teach_feed(x: int, y: int) -> void:
+	var st: Array = teach.steps
+	var e = s.world.at(x, y)
+	if e == null or not ((e.kind == "source" and e.role == "feeder") or (e.kind == "sink" and e.role == "depot")):
+		return
+	var c := Vector2i(e.x, e.y)
+	if (st.is_empty() or st[-1].k != "feed" or st[-1].c != c) and st.size() < 20:
+		st.append({"k": "feed", "c": c, "p": s.player})
+	hud.refresh_context()
+
 ## Ändras när något som rör lärlingarna i panelen ändras.
 func robot_key() -> String:
 	return "%d|%s|%d|%d" % [selected_robot, str(teach.steps) if teach != null else "-", s.robots.size(), hash(s.chores)] \
 		+ "|" + ",".join(s.robots.map(func(r): return r.chore))
 
-const ROBOT_STATE := {"idle": "väntar på en syssla", "walk": "går", "mine": "bryter", "coal": "fyller på", "empty": "hittar ingen malm"}
+const ROBOT_STATE := {"idle": "väntar på en syssla", "walk": "går", "mine": "bryter", "coal": "fyller på", "empty": "hittar ingen malm", "feed": "lastar av", "wait": "väntar, det är fullt", "dump": "bär till lagret", "nolager": "har fullt och hittar inget lager"}
 
 func _update_robots(dt: float) -> void:
 	var seen := {}
@@ -445,7 +458,7 @@ func _update_robots(dt: float) -> void:
 		var body: Node3D = n.get_node("Body")
 		var arm: Node3D = body.get_node("Arm")
 		var t := Time.get_ticks_msec() / 1000.0 + id
-		var working: bool = r.state == "mine" or r.state == "coal"
+		var working: bool = r.state == "mine" or r.state == "coal" or r.state == "feed"
 		if working:
 			# vänd dig mot det du arbetar med
 			var ch = s.chore_by_id(r.chore)
@@ -468,6 +481,8 @@ func _update_robots(dt: float) -> void:
 		var ch2 = s.chore_by_id(r.chore) if r.chore != "" else null
 		var tag: Label3D = n.get_node("Tag")
 		var txt := "Lärling %d · %s" % [id, ROBOT_STATE.get(r.state, "")]
+		if Game.carried(r) > 0:
+			txt += " · bär %d" % Game.carried(r)
 		if teach != null and int(teach.robot) == id:
 			txt = "Lärling %d · tittar på" % id
 		elif ch2 != null and r.state != "idle":
@@ -495,6 +510,8 @@ func do_remove(v: String, x: int, y: int) -> void:
 func _restore_cmd(v: String, e):
 	if e == null:
 		return null
+	if e.kind == "source" and e.role == "feeder":
+		return {"op": "build", "a": [v, {"kind": "matare"}, int(e.x), int(e.y), int(e.rot)]}
 	if e.kind == "source" or (e.kind == "sink" and e.role != "depot"):
 		if v != "bench" or s.phase != "floor":
 			return null
@@ -567,6 +584,21 @@ func _done(c: Dictionary, r) -> void:
 					play("click", -10.0)
 					if teach != null:
 						_teach_coal(c.a[0], c.a[1])
+		"lager_take", "lager_put":
+			if own:
+				err(msg)
+				if msg == null:
+					play("click", -10.0)
+			hud.refresh_all()
+		"load_feeder":
+			if own:
+				# under en visning räknas klicket som ett steg också när ryggsäcken är tom
+				if teach != null:
+					_teach_feed(c.a[0], c.a[1])
+				else:
+					err(msg)
+				if msg == null:
+					play("click", -10.0)
 		"seal":
 			if own:
 				_sealed(r)
@@ -588,6 +620,13 @@ func _done(c: Dictionary, r) -> void:
 					var spot = s.car_spot()
 					s.place_car(spot if spot != null else s.player)
 					play("enter", -8.0)
+			hud.refresh_all()
+		"place_port":
+			if own:
+				err(msg)
+				if msg == null and view == "bench":
+					var pe = s.bench.grid.at(c.a[0], c.a[1])
+					selected_id = pe.id if pe != null else -1 # porten byggs om och får nytt nummer
 			hud.refresh_all()
 		"open_module":
 			if own and view != "bench":
@@ -1673,7 +1712,7 @@ func _update_player(dt: float, dir: Vector2) -> void:
 ## En malmbit flyger i en båge från stenen till ryggsäcken.
 func _fly_chunk(item: String, from: Vector3) -> void:
 	var key := "item_" + item
-	var n: Node3D = Models.inst(key if Models.SCENES.has(key) else "item")
+	var n: Node3D = Models.inst(key if Models.has(key) else "item")
 	n.position = from
 	add_child(n)
 	chunks.append({"n": n, "t": 0.0, "from": from, "spin": Vector3(randf_range(-9, 9), randf_range(-9, 9), randf_range(-9, 9))})
@@ -1997,6 +2036,7 @@ func _ghost_model(t: Dictionary) -> String:
 		"copy": return "container"
 		"inport": return "hatch"
 		"outport", "lager": return "store"
+		"matare": return "matare"
 	return ""
 
 func _update_ghost() -> void:
@@ -2100,6 +2140,7 @@ func _wire_point(e: Dictionary) -> Vector3:
 			"pole": return c + Vector3(0, 2.95, 0)
 			"vind": return c + Vector3(0.45, 0.85, 0.45)
 			"kolkraft": return c + Vector3(0.72, 1.68, -0.75)
+			"sol": return c + Vector3(0.5, 0.45, 0.5)
 	if e.kind == "drill":
 		return c + Vector3(0, 1.5, 0)
 	return c + Vector3(0, 2.3, 0)
@@ -2484,6 +2525,12 @@ func left_press(c: Vector2i) -> void:
 			selected_id = he.id
 			hud.refresh_context()
 			return
+		# på ritbordet väljs en port med ett klick oavsett verktyg, så att varan kan bytas i panelen
+		if he != null and s.phase == "floor" and (he.kind == "source" or he.kind == "sink"):
+			selected_id = he.id
+			selected_robot = -1
+			hud.refresh_context()
+			return
 	match t.kind:
 		"select":
 			var g = s.grid_of(view)
@@ -2505,6 +2552,10 @@ func left_press(c: Vector2i) -> void:
 						toggle_bench()
 					elif e.kind == "power" and e.ptype == "kolkraft":
 						act("load_coal", [c.x, c.y]) # ett klick lägger i kol ur ryggsäcken
+					elif e.kind == "source" and e.role == "feeder":
+						act("load_feeder", [c.x, c.y]) # ett klick lägger i kristall ur ryggsäcken
+					elif e.kind == "sink" and e.role == "depot" and teach != null:
+						_teach_feed(c.x, c.y) # under en visning: här ska lärlingen lasta av
 				else:
 					selected_id = -1
 			else:
@@ -2773,7 +2824,22 @@ func _selftest(f: int) -> void:
 			toggle_bench(true)
 			_st("Tab öppnar ritbordet", view == "bench")
 			hud.open_module("m1")
-			s.build("bench", {"kind": "machine", "mtype": "press"}, 1, 5, 1)
+			var ports_in = s.bench.grid.entities.filter(func(e): return e.kind == "source")
+			if not ports_in.is_empty():
+				var pc := Vector2i(ports_in[0].x, ports_in[0].y)
+				var was: String = ports_in[0].item
+				set_tool({"kind": "belt"})
+				left_press(pc)
+				_st("ett klick väljer inporten på ritbordet", selected_id == ports_in[0].id)
+				act("place_port", [pc.x, pc.y, "in", "kisel"])
+				var np = s.bench.grid.at(pc.x, pc.y)
+				_st("inporten byter vara och är fortfarande vald", np != null and np.item == "kisel" and selected_id == np.id)
+				if args.get("stshot", "") == "port":
+					get_viewport().get_texture().get_image().save_png(args.get("stdir", ".") + "/port_vald.png")
+				act("place_port", [pc.x, pc.y, "in", was])
+				selected_id = -1
+			else:
+				_st("ritbordet har en inport", false)
 			do_seal()
 			_st("omförsegling visar förhandsvisning", preview != null)
 		330:
@@ -2826,7 +2892,39 @@ func _selftest(f: int) -> void:
 			s.player = Vector2(36.5, 18.5)
 			for i in 200:
 				s.tick()
-			_st("lärlingen bryter själv", int(s.store.get("metall", 0)) > 0 and robot_nodes.has(1))
+			_st("lärlingen bryter själv och bär det", Game.carried(s.robots[0]) > 0 and int(s.store.get("metall", 0)) == 0 and robot_nodes.has(1))
+			# lagret: välj det, lägg i och ta ur
+			s.player = Vector2(36.5, 20.5)
+			s.store["motor"] = int(s.store.get("motor", 0)) + 5
+			var m0: int = s.store.motor
+			set_tool({"kind": "select"})
+			left_press(Vector2i(36, 22))
+			var lg2 = s.world.at(36, 22)
+			_st("ett klick väljer lagret", lg2 != null and selected_id == lg2.id)
+			act("lager_put", [36, 22, "motor", 0])
+			_st("jag lägger motorer i lagret", lg2 != null and int(lg2.get("inv", {}).get("motor", 0)) == m0 and int(s.store.motor) == 0)
+			act("lager_take", [36, 22, "", 0])
+			_st("jag tar ur lagret", int(s.store.motor) == m0)
+			start_teach(1)
+			left_press(Vector2i(36, 22))
+			_st("klicket på lagret blir ett steg i sysslan", teach != null and teach.steps.size() == 1 and teach.steps[0].k == "feed")
+			cancel_teach()
+			# mataren: ställ ut, fyll på med ett klick, och visa lärlingen att bära dit
+			s.unlocks.append("matare")
+			s.store = Grid.add_cost(s.store, {"plat": 8, "motor": 1, "kristall": 3})
+			s.player = Vector2(27.5, 16.5)
+			set_tool({"kind": "matare"})
+			left_press(Vector2i(27, 18))
+			var fe = s.world.at(27, 18)
+			_st("mataren ställs ut med verktyget", fe != null and fe.kind == "source" and fe.role == "feeder")
+			set_tool({"kind": "select"})
+			left_press(Vector2i(27, 18))
+			_st("ett klick fyller mataren ur ryggsäcken", fe != null and fe.stock == 3 and int(s.store.get("kristall", 0)) == 0)
+			start_teach(1)
+			left_press(Vector2i(27, 18))
+			_st("klicket på mataren blir ett steg i sysslan", teach != null and teach.steps.size() == 1 and teach.steps[0].k == "feed")
+			cancel_teach()
+			hud.refresh_tools()
 			set_tool({"kind": "belt"})
 		400:
 			for l in selftest_log:
