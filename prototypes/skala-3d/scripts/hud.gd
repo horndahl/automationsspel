@@ -9,6 +9,7 @@ var root: Control
 var top_bar: HBoxContainer
 var pack_label: RichTextLabel
 var car_btn: Button
+var truck_btn: Button
 var order_label: RichTextLabel
 var context_box: VBoxContainer
 var context_panel: PanelContainer
@@ -167,6 +168,11 @@ func _build_pack() -> void:
 	ch.bg_color = Color("e58a2f")
 	car_btn.add_theme_stylebox_override("hover", ch)
 	v.add_child(car_btn)
+	truck_btn = _button("Bygg flak", func(): main.act("buy_truck", []), "Bilen blir en lastbil med ett flak för %d buntar. Lasta och lossa vid ett lager, från förarplatsen." % B.TRUCK_SLOTS)
+	truck_btn.add_theme_stylebox_override("normal", cs)
+	truck_btn.add_theme_stylebox_override("hover", ch)
+	truck_btn.visible = false
+	v.add_child(truck_btn)
 	p.add_child(v)
 	root.add_child(p)
 
@@ -1400,6 +1406,9 @@ func refresh_context() -> void:
 	var sel = s.grid_of(main.view).find_id(main.selected_id) if main.selected_id >= 0 else null
 	var key := "%s|%s|%s|%s|%d|%s|%s|%s|%d|%s" % [main.view, s.phase, str(s.bench.editing), s.bench.name, s.library.size(),
 		str(sel.id if sel else -1), str(sel.get("recipe", "") if sel else ""), main.tool.kind, s.unlocks.size(), str(s.bench.frame)]
+	if s.in_car and s.beds.has(s.me):
+		var td = s.truck_depot()
+		key += "|flak%d|%d|%d|%d" % [hash(s.beds[s.me]), hash(s.store), td.id if td != null else -1, hash(td.get("inv", {})) if td != null else 0]
 	key += "|%s|%s|%d|%d|%s" % [lib_open, main.robot_key(), s.templates.size(), s.sites.size(), str(main.tool.get("tid", ""))]
 	if sel != null and sel.kind == "sink" and sel.get("role", "") == "depot":
 		key += "|%d|%d" % [hash(sel.get("inv", {})), hash(s.store)]
@@ -1728,6 +1737,68 @@ func _lager_block(sel: Dictionary) -> void:
 	context_box.add_child(bg)
 	context_box.add_child(_p("[color=#aaaaaa]Lagret lämnar ut på ett band som leder bort från framsidan (%s).[/color]" % ["norr", "öster", "söder", "väster"][int(sel.rot) % 4]))
 
+## Från förarplatsen i lastbilen: flaket, lagret intill och ryggsäcken.
+func _truck_block() -> void:
+	var s = main.s
+	var b: Dictionary = s.beds[s.me]
+	var stacks: Array = Grid.inv_stacks(b)
+	var dep = s.truck_depot()
+	context_box.add_child(_h("Flaket · %d av %d platser" % [stacks.size(), B.TRUCK_SLOTS]))
+	context_box.add_child(_grey("Klicka på en bunt för att lossa den i lagret." if dep != null else "Klicka på en bunt för att ta den till ryggsäcken."))
+	var g := _slot_grid()
+	for i in B.TRUCK_SLOTS:
+		if i < stacks.size():
+			var it: String = stacks[i][0]
+			var n: int = stacks[i][1]
+			if dep != null:
+				var dx: int = dep.x
+				var dy: int = dep.y
+				g.add_child(_slot(it, n, "Lossa %d %s i lagret" % [n, B.item_name(it).to_lower()], func(): main.act("truck_unload", [dx, dy, it, n])))
+			else:
+				g.add_child(_slot(it, n, "Ta %d %s till ryggsäcken" % [n, B.item_name(it).to_lower()], func(): main.act("truck_take", [it, n])))
+		else:
+			g.add_child(_slot(null, 0, ""))
+	context_box.add_child(g)
+	if dep != null:
+		var x: int = dep.x
+		var y: int = dep.y
+		var r := HBoxContainer.new()
+		r.add_theme_constant_override("separation", 8)
+		r.add_child(_cta("Lasta på allt", func(): main.act("truck_load", [x, y, "", 0]), "Allt i lagret som får plats på flaket", true))
+		r.add_child(_cta("Lossa allt", func(): main.act("truck_unload", [x, y, "", 0]), "Allt på flaket som får plats i lagret"))
+		context_box.add_child(r)
+		var ls: Array = Grid.inv_stacks(dep)
+		var gap := MarginContainer.new()
+		gap.add_theme_constant_override("margin_top", 8)
+		gap.add_child(_h("Lagret intill · %d av %d platser" % [ls.size(), B.LAGER_SLOTS]))
+		context_box.add_child(gap)
+		context_box.add_child(_grey("Klicka på en bunt för att lasta den på flaket."))
+		var lg := _slot_grid()
+		for i in B.LAGER_SLOTS:
+			if i < ls.size():
+				var it2: String = ls[i][0]
+				var n2: int = ls[i][1]
+				lg.add_child(_slot(it2, n2, "Lasta %d %s på flaket" % [n2, B.item_name(it2).to_lower()], func(): main.act("truck_load", [x, y, it2, n2])))
+			else:
+				lg.add_child(_slot(null, 0, ""))
+		context_box.add_child(lg)
+	else:
+		context_box.add_child(_p("[color=#aaaaaa]Kör fram till ett lager, inom %d rutor, för att lasta och lossa utan att kliva ur.[/color]" % int(B.TRUCK_REACH)))
+		var gap2 := MarginContainer.new()
+		gap2.add_theme_constant_override("margin_top", 8)
+		gap2.add_child(_grey("Ryggsäcken. Klicka för att lägga en bunt på flaket."))
+		context_box.add_child(gap2)
+		var bg := _slot_grid()
+		for it3 in B.ITEMS:
+			var n3: int = int(s.store.get(it3, 0))
+			if n3 > 0:
+				var item: String = it3
+				bg.add_child(_slot(it3, n3, "Lägg %d %s på flaket" % [mini(n3, B.STACK), B.item_name(it3).to_lower()], func(): main.act("truck_put", [item, B.STACK])))
+		context_box.add_child(bg)
+		var r2 := HBoxContainer.new()
+		r2.add_child(_cta("Allt till ryggsäcken", func(): main.act("truck_take", ["", 0]), "Allt på flaket hamnar i ryggsäcken"))
+		context_box.add_child(r2)
+
 func _context_robot() -> void:
 	var s = main.s
 	if main.teach != null:
@@ -1923,6 +1994,10 @@ func _templates_block() -> void:
 
 func _context_floor(sel) -> void:
 	var s = main.s
+	# i lastbilen visar panelen flaket och lagret intill
+	if s.in_car and s.beds.has(s.me) and main.teach == null:
+		_truck_block()
+		return
 	# ett öppnat lager får hela panelen, så att alla platser syns utan att rulla
 	if sel != null and sel.kind == "sink" and sel.get("role", "") == "depot" and main.teach == null:
 		_lager_block(sel)
@@ -2010,9 +2085,14 @@ func _update_texts() -> void:
 			car_btn.disabled = false # går alltid att trycka på; saknas varor säger spelet vad som fattas
 			car_btn.modulate = Color.WHITE if s.can_pay(B.CAR_COST) else Color(1, 1, 1, 0.75)
 		else:
-			car_btn.text = "Kliv ur bilen (G)" if s.in_car else "Kliv i bilen (G)"
+			var vname := "lastbilen" if s.beds.has(s.me) else "bilen"
+			car_btn.text = ("Kliv ur %s (G)" if s.in_car else "Kliv i %s (G)") % vname
 			car_btn.disabled = false
 			car_btn.modulate = Color.WHITE
+	if truck_btn:
+		truck_btn.visible = s.car != null and s.has_unlock("lastbil") and not s.beds.has(s.me)
+		truck_btn.text = "Bygg flak · " + s.cost_text(B.TRUCK_COST)
+		truck_btn.modulate = Color.WHITE if s.can_pay(B.TRUCK_COST) else Color(1, 1, 1, 0.75)
 	# beställningen
 	var o = s.current_order()
 	if o == null:

@@ -85,6 +85,8 @@ var ghost_key := ""
 var ghost_arrow: Node3D
 # bilen
 var car_node: Node3D
+var truck_bed: Node3D # flaket bakom bilen, när den är en lastbil
+var truck_bed_key := -1
 var car_parts := {}
 var car_facing := 0.0
 var car_last := Vector3.ZERO
@@ -643,6 +645,19 @@ func _done(c: Dictionary, r) -> void:
 				toggle_bench(true)
 			if own:
 				set_tool({"kind": "select"})
+			hud.refresh_all()
+		"buy_truck":
+			if own:
+				err(msg)
+				if msg == null:
+					play("build", -6.0)
+					hud.push_message("Bilen har fått ett flak med %d platser. Sätt dig i den (G) och kör fram till ett lager för att lasta." % B.TRUCK_SLOTS)
+			hud.refresh_all()
+		"truck_load", "truck_unload", "truck_take", "truck_put":
+			if own:
+				err(msg)
+				if msg == null:
+					play("click", -10.0)
 			hud.refresh_all()
 		"save_template":
 			if own:
@@ -1521,6 +1536,66 @@ func _rx(nm: String, v: float) -> void:
 	if player_parts.get(nm):
 		player_parts[nm].rotation.x = v
 
+func _bed_box(size: Vector3, pos: Vector3, col: Color) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	var bm := BoxMesh.new()
+	bm.size = size
+	mi.mesh = bm
+	var m := StandardMaterial3D.new()
+	m.albedo_color = col
+	m.roughness = 0.8
+	mi.material_override = m
+	mi.position = pos
+	return mi
+
+## Flaket: en kärra bakom bilen med en låda per bunt. Byggs om när lasten ändras.
+func _update_truck_bed() -> void:
+	var b = s.beds.get(s.me, null)
+	if b == null:
+		if truck_bed:
+			truck_bed.visible = false
+		return
+	if truck_bed == null:
+		truck_bed = Node3D.new()
+		truck_bed.position = Vector3(0, 0, 2.55)
+		var steel := Color("4a5562")
+		truck_bed.add_child(_bed_box(Vector3(1.7, 0.14, 2.3), Vector3(0, 0.55, 0), Color("c9701f")))
+		truck_bed.add_child(_bed_box(Vector3(0.16, 0.12, 1.0), Vector3(0, 0.5, -1.55), steel)) # draget
+		for sx in [-0.85, 0.85]:
+			truck_bed.add_child(_bed_box(Vector3(0.08, 0.3, 2.3), Vector3(sx, 0.75, 0), steel))
+			var wh := MeshInstance3D.new()
+			var cm := CylinderMesh.new()
+			cm.top_radius = 0.34
+			cm.bottom_radius = 0.34
+			cm.height = 0.26
+			wh.mesh = cm
+			wh.rotation_degrees = Vector3(0, 0, 90)
+			wh.position = Vector3(sx * 1.08, 0.34, 0.25)
+			var wm := StandardMaterial3D.new()
+			wm.albedo_color = Color("1c1f24")
+			wh.material_override = wm
+			truck_bed.add_child(wh)
+		truck_bed.add_child(_bed_box(Vector3(1.7, 0.3, 0.08), Vector3(0, 0.75, 1.15), steel))
+		var crates := Node3D.new()
+		crates.name = "Crates"
+		truck_bed.add_child(crates)
+		car_node.add_child(truck_bed)
+		truck_bed_key = -1
+	truck_bed.visible = true
+	var key: int = hash(b.inv)
+	if key == truck_bed_key:
+		return
+	truck_bed_key = key
+	var cr: Node3D = truck_bed.get_node("Crates")
+	for c in cr.get_children():
+		c.queue_free()
+	var stacks: Array = Grid.inv_stacks(b)
+	for i in mini(stacks.size(), B.TRUCK_SLOTS):
+		var hgt: float = 0.22 + 0.4 * float(stacks[i][1]) / B.STACK
+		var px: float = -0.4 + 0.8 * (i % 2)
+		var pz: float = -0.82 + 0.55 * (i / 2)
+		cr.add_child(_bed_box(Vector3(0.66, hgt, 0.46), Vector3(px, 0.62 + hgt / 2.0, pz), B.item_color(stacks[i][0])))
+
 ## Bilen: står där gubben lämnade den, eller följer gubben när han kör. Hjulen snurrar med farten,
 ## framhjulen styr mot körriktningen, karossen gungar och det dammar om bakhjulen på gräs.
 func _update_car(dt: float) -> void:
@@ -1556,6 +1631,7 @@ func _update_car(dt: float) -> void:
 			car_node.add_child(sl)
 			car_lights.append(sl)
 	car_node.visible = true
+	_update_truck_bed()
 	var pos := Vector3(s.car.x, 0, s.car.y)
 	car_node.position = pos
 	var steer: float = s.car.get("steer", 0.0) * B.CAR_STEER_MAX
@@ -3083,6 +3159,39 @@ func _selftest(f: int) -> void:
 			_st("klicket på mataren blir ett steg i sysslan", teach != null and teach.steps.size() == 1 and teach.steps[0].k == "feed")
 			cancel_teach()
 			hud.refresh_tools()
+			# lastbilen: flaket byggs, lastas ur ryggsäcken och lossas i ett lager
+			for u in ["bil", "lastbil"]:
+				if not s.has_unlock(u):
+					s.unlocks.append(u)
+			s.store = Grid.add_cost(Grid.add_cost(s.store, B.TRUCK_COST), {"plat": 46})
+			if s.car == null:
+				s.store = Grid.add_cost(s.store, B.CAR_COST)
+				s.player = Vector2(30.5, 31.5)
+				s.build_car()
+			if s.car != null:
+				act("buy_truck", [])
+				_st("flaket byggs på bilen", s.beds.has(s.me))
+				if not s.in_car:
+					s.player = Vector2(s.car.x + 1.6, s.car.y)
+					s.toggle_car()
+				act("truck_put", ["plat", 20])
+				_update_car(0.016)
+				_st("en bunt ur ryggsäcken ligger på flaket och syns som en låda", s.in_car and int(s.beds[s.me].inv.get("plat", 0)) == 20
+					and truck_bed != null and truck_bed.get_node("Crates").get_child_count() >= 1)
+				var cp := Vector2i(floori(s.car.x), floori(s.car.y) + 2)
+				s.in_car = false
+				var keep_pos: Vector2 = s.player
+				s.player = Vector2(cp.x + 0.5, cp.y + 2.0)
+				s.build("floor", {"kind": "lager"}, cp.x, cp.y, 0, false)
+				s.player = keep_pos
+				s.in_car = true
+				var tl = s.world.at(cp.x, cp.y)
+				if tl != null and tl.kind == "sink":
+					_st("lagret intill hittas från förarplatsen", s.truck_depot() == tl)
+					act("truck_unload", [cp.x, cp.y, "", 0])
+					_st("flaket lossas i lagret", int(tl.inv.get("plat", 0)) == 20 and Grid.inv_total(s.beds[s.me]) == 0)
+					hud.refresh_context()
+				s.toggle_car()
 			# ritningsstämpeln: dra ut ett område, stämpla det, bygg en plats själv
 			s.unlocks.append("mall")
 			set_tool({"kind": "mall"})

@@ -277,10 +277,10 @@ static func inv_slots(e: Dictionary) -> int:
 	return n
 
 ## Hur många till av `item` som får plats: resten av den påbörjade bunten plus de tomma platserna.
-static func inv_room(e: Dictionary, item: String) -> int:
+static func inv_room(e: Dictionary, item: String, slots := B.LAGER_SLOTS) -> int:
 	var have: int = int(e.get("inv", {}).get(item, 0))
 	var part: int = (B.STACK - have % B.STACK) % B.STACK
-	return part + (B.LAGER_SLOTS - inv_slots(e)) * B.STACK
+	return part + (slots - inv_slots(e)) * B.STACK
 
 ## Buntarna i den ordning de ligger: [[vara, antal], ...].
 static func inv_stacks(e: Dictionary) -> Array:

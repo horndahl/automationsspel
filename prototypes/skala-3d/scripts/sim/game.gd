@@ -41,6 +41,8 @@ var ore_used := {} # ruta -> hur mycket som är taget
 var robots := [] # lärlingar: {id, x, y, chore, step, prog, n, tc, state}
 var chores := [] # sysslor: {id, name, steps: [{k, c, p, n, it}]}. Flera lärlingar kan dela en syssla.
 var next_robot_id := 1
+var beds := {} # flaken: spelarens nummer -> {"inv": {vara: antal}}. Den som har ett flak kör lastbil.
+var cmd_from := 0 # vem som skickade kommandot som körs just nu
 var templates := [] # mallar: {id, name, w, h, parts: [{t, x, y, rot}]}. x och y räknas från mallens hörn.
 var next_template_id := 1
 var sites := [] # byggplatser från en stämpling: {id, t, x, y, rot, w, h, by}. by = lärlingen som har tagit den, 0 = ingen.
@@ -883,6 +885,11 @@ const CMD_ARGS := {
 	"retry_upgrade": [TYPE_INT],
 	"new_design": [],
 	"new_hall": [],
+	"buy_truck": [],
+	"truck_load": [TYPE_INT, TYPE_INT, TYPE_STRING, TYPE_INT],
+	"truck_unload": [TYPE_INT, TYPE_INT, TYPE_STRING, TYPE_INT],
+	"truck_take": [TYPE_STRING, TYPE_INT],
+	"truck_put": [TYPE_STRING, TYPE_INT],
 	"save_template": [TYPE_INT, TYPE_INT, TYPE_INT, TYPE_INT, TYPE_STRING],
 	"delete_template": [TYPE_STRING],
 	"stamp": [TYPE_STRING, TYPE_INT, TYPE_INT],
@@ -908,7 +915,9 @@ func exec_cmd(c: Dictionary):
 	player = c.get("pos", player)
 	in_car = c.get("car", in_car)
 	var n0 := events.size()
+	cmd_from = c.get("from", me)
 	var r = callv(c.op, c.a)
+	cmd_from = me
 	var at := player
 	player = keep_player
 	in_car = keep_in_car
@@ -948,7 +957,8 @@ static func valid_cmd(c) -> bool:
 		"place_port": return a[2] in ["in", "out"] and (a[3] == null or a[3] in B.ITEMS)
 		"reseal": return a[0] in ["update", "fork"]
 		"teach_robot": return _valid_steps(a[1])
-		"lager_take", "lager_put": return (a[2] == "" or a[2] in B.ITEMS) and a[3] >= 0
+		"lager_take", "lager_put", "truck_load", "truck_unload": return (a[2] == "" or a[2] in B.ITEMS) and a[3] >= 0
+		"truck_take", "truck_put": return (a[0] == "" or a[0] in B.ITEMS) and a[1] >= 0
 	return true
 
 static func _valid_steps(steps: Array) -> bool:
@@ -985,6 +995,7 @@ func net_state() -> Dictionary:
 		"ore_used": ore_used, "research": [research_done, research_active, research_paid],
 		"library": library.map(func(m): return [m.id, m.name, m.versions.size()]), "next_module": next_module_id,
 		"free_copies": free_copies, "craft": [craft, craft_prog], "robots": [robots, chores, next_robot_id, next_chore_id],
+		"flak": beds,
 		"mallar": [templates, next_template_id, sites, next_site_id],
 		"bench_meta": [bench.frame, bench.ports, bench.editing, bench.name, bench_level()],
 		"world": world.to_data(), "bench": bench.grid.to_data()}
@@ -1477,6 +1488,130 @@ func _tick_robots() -> void:
 							r.carry.erase("kol")
 						e.fuel += k
 				_robot_next(r, ch)
+
+# ---------- lastbilen: flaket ----------
+
+func has_truck(who := -1) -> bool:
+	return beds.has(cmd_from if who < 0 else who)
+
+## Flaket hos den som kör kommandot, eller null.
+func bed(who := -1):
+	return beds.get(cmd_from if who < 0 else who, null)
+
+## Betalar flaket ur ryggsäcken. Bilen blir en lastbil.
+func buy_truck():
+	if not has_unlock("lastbil"):
+		return "Forska fram Lastbilen först (F)."
+	if has_truck():
+		return "Bilen har redan ett flak."
+	if not can_pay(B.TRUCK_COST):
+		return "Flaket kostar %s. Det finns inte i ryggsäcken." % cost_text(B.TRUCK_COST)
+	pay(B.TRUCK_COST)
+	beds[cmd_from] = {"inv": {}}
+	log_event("truck_built")
+	return null
+
+## Flyttar varor mellan två högar. `item` "" är alla sorter, `n` 0 är allt av sorten.
+## `slots` är platserna hos mottagaren (0 = obegränsat). Returnerar antalet som flyttades.
+static func _move(src: Dictionary, dst: Dictionary, item: String, n: int, slots: int, prune: bool) -> int:
+	var moved := 0
+	for it in src.keys():
+		if (item != "" and it != item) or int(src[it]) <= 0:
+			continue
+		var k: int = int(src[it])
+		if n > 0 and item != "":
+			k = mini(k, n)
+		if slots > 0:
+			k = mini(k, Grid.inv_room({"inv": dst}, it, slots))
+		if k <= 0:
+			continue
+		dst[it] = int(dst.get(it, 0)) + k
+		src[it] = int(src[it]) - k
+		if prune and int(src[it]) <= 0:
+			src.erase(it)
+		moved += k
+	return moved
+
+## Lagret som lastbilen står vid: närmaste inom räckhåll från förarplatsen, eller null.
+func truck_depot():
+	if not in_car:
+		return null
+	var best = null
+	var bd := B.TRUCK_REACH
+	for e in world.entities:
+		if e.kind == "sink" and e.role == "depot":
+			var d := player.distance_to(Vector2(e.x + 0.5, e.y + 0.5))
+			if d <= bd:
+				bd = d
+				best = e
+	return best
+
+func _truck_check(x: int, y: int):
+	if not has_truck():
+		return "Bilen har inget flak."
+	if not in_car:
+		return "Sätt dig i lastbilen först (G)."
+	var e = _depot_at(x, y)
+	if e == null:
+		return "Det är inget lager."
+	if player.distance_to(Vector2(e.x + 0.5, e.y + 0.5)) > B.TRUCK_REACH:
+		return "Kör närmare lagret."
+	return e
+
+## Lastar ur lagret på flaket, så mycket som får plats.
+func truck_load(x: int, y: int, item: String, n := 0):
+	var e = _truck_check(x, y)
+	if typeof(e) == TYPE_STRING:
+		return e
+	if not e.has("inv"):
+		e["inv"] = {}
+	if Grid.inv_total(e) == 0:
+		return "Lagret är tomt."
+	if _move(e.inv, bed().inv, item, n, B.TRUCK_SLOTS, true) == 0:
+		return "Flaket är fullt." if item == "" or int(e.inv.get(item, 0)) > 0 else "Lagret har ingen %s." % B.item_name(item).to_lower()
+	log_event("truck_load")
+	return null
+
+## Lossar flaket i lagret, så mycket som får plats.
+func truck_unload(x: int, y: int, item: String, n := 0):
+	var e = _truck_check(x, y)
+	if typeof(e) == TYPE_STRING:
+		return e
+	if not e.has("inv"):
+		e["inv"] = {}
+	var b: Dictionary = bed()
+	if Grid.inv_total(b) == 0:
+		return "Flaket är tomt."
+	if _move(b.inv, e.inv, item, n, B.LAGER_SLOTS, true) == 0:
+		return "Lagret är fullt."
+	log_event("truck_unload")
+	return null
+
+## Från flaket till ryggsäcken, från förarplatsen.
+func truck_take(item: String, n := 0):
+	if not has_truck():
+		return "Bilen har inget flak."
+	if not in_car:
+		return "Sätt dig i lastbilen först (G)."
+	if _move(bed().inv, store, item, n, 0, true) == 0:
+		return "Flaket är tomt."
+	return null
+
+## Från ryggsäcken till flaket.
+func truck_put(item: String, n := 0):
+	if not has_truck():
+		return "Bilen har inget flak."
+	if not in_car:
+		return "Sätt dig i lastbilen först (G)."
+	var had := false
+	for it in store:
+		if (item == "" or it == item) and int(store[it]) > 0:
+			had = true
+	if not had:
+		return "Ryggsäcken har inget att lägga på flaket."
+	if _move(store, bed().inv, item, n, B.TRUCK_SLOTS, false) == 0:
+		return "Flaket är fullt."
+	return null
 
 # ---------- ritningsstämpeln: mallar och byggplatser ----------
 
@@ -2383,7 +2518,7 @@ func bench_has_content() -> bool:
 
 const FIELDS := ["tick_n", "play_ms", "phase", "store", "unlocks", "order_idx", "order_count", "flow_hold", "flow_buckets",
 	"flow_cur", "side_idx", "side_count", "side_hold", "ore_used", "research_done", "research_active", "research_paid", "library", "next_module_id", "player", "car", "in_car", "mined_total", "free_copies", "records", "log", "last_action_ms", "messages", "craft", "craft_prog", "crew", "tree", "robots", "chores", "next_robot_id", "next_chore_id",
-	"templates", "next_template_id", "sites", "next_site_id"]
+	"templates", "next_template_id", "sites", "next_site_id", "beds"]
 
 func to_text() -> String:
 	return var_to_str(to_dict())

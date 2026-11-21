@@ -92,6 +92,7 @@ Beställningarna 1–3 låser fortfarande upp borren, monteringen, delaren och f
 | Optik | Slipverk → Solpanel → Laser → Navigator | slipverket (kräver att du har hittat kristall), solpanelen, sedan ett recept per steg |
 | Skala | Större ram I → Större ram II | ramen kan bli 12 × 9, sedan 14 × 10 |
 | Skala | Större ram I → Två fria kopior | två containrar utan kostnad |
+| Bilen | Starkare motor → Lastbilen | ett flak på bilen för 8 buntar |
 | Skala | Större ram II → Hallen | en fabrik av containrar, ram upp till 30 × 24 |
 | Skala | Två fria kopior → Ritningsstämpeln | mallar av världen som lärlingarna bygger |
 
@@ -114,6 +115,21 @@ En container är en fabrik av maskiner. **Hallen** är nästa nivå: en fabrik a
 - En hall kan inte stå i en hall. **Nytt utkast** ger ett vanligt ritbord för en container igen.
 
 `spela.cmd -- --demo=hall` visar en hall med två motorcontainrar som matas från lager. Lägg till `--ritbord` för hallen på ritbordet eller `--insyn` för insynen.
+
+### Lastbilen: ett flak på bilen
+
+Lager och ryggsäck är skilda saker, och de stora fälten ligger långt bort. **Lastbilen** flyttar buntar mellan lager utan band. Den låses upp med forskningsprojektet Lastbilen (30 motorer, 20 stål, efter Starkare motor).
+
+1. Bygg bilen som förut. Under ryggsäcken kommer knappen **Bygg flak** (40 plåt, 10 stål, 4 motorer). Bilen får en kärra med 8 platser, en bunt om 20 på varje.
+2. Sätt dig i lastbilen (G) och kör fram till ett lager, inom 4 rutor. Panelen till höger visar flaket och lagret intill.
+3. Ett klick på en bunt i lagret lastar den på flaket, och ett klick på en bunt på flaket lossar den i lagret. **Lasta på allt** och **Lossa allt** tar så mycket som får plats.
+4. Står du inte vid ett lager går bunten på flaket till ryggsäcken i stället, och du kan lägga buntar ur ryggsäcken på flaket.
+
+- Lasten syns som lådor på flaket, en per bunt, i varans färg.
+- Lastbilen går lika fort som bilen.
+- I nätspel har varje spelare sitt eget flak.
+
+`spela.cmd -- --demo=lastbil` visar lastbilen vid ett lager med last på flaket.
 
 ### Ritningsstämpeln: mallar av världen
 

@@ -149,6 +149,10 @@ const PLAYER_R := 0.3
 const REACH := 10.0
 # bilen
 const CAR_COST := {"plat": 30, "motor": 6, "trad": 20}
+## Lastbilen: ett flak på bilen. Det lastas och lossas vid ett lager, från förarplatsen.
+const TRUCK_COST := {"plat": 40, "stal": 10, "motor": 4}
+const TRUCK_SLOTS := 8 # buntar på flaket
+const TRUCK_REACH := 4.0 # så nära ett lager måste lastbilen stå
 const CAR_SPEED := 16.0 # rutor per sekund; gubben går 6
 const CAR_R := 0.7
 const CAR_REVERSE := 7.0 # backfart
@@ -296,6 +300,8 @@ const RESEARCH := [
 		"text": "Ny farkost: en bil att bygga och köra. Den går nästan tre gånger så fort som du.", "fx": {}, "unlocks": ["bil"]},
 	{"id": "bil2", "name": "Starkare motor", "icon": "model:car", "cost": {"motor": 30, "stal": 10}, "needs": "bil",
 		"text": "Bilen går 22 rutor i sekunden i stället för 16.", "fx": {"car_speed": 22.0}},
+	{"id": "lastbil", "name": "Lastbilen", "icon": "model:car", "cost": {"motor": 30, "stal": 20}, "needs": "bil2",
+		"text": "Bygg ett flak på bilen. Det rymmer 8 buntar om 20. Kör fram till ett lager och lasta på eller av utan att kliva ur.", "fx": {}, "unlocks": ["lastbil"]},
 	{"id": "robot", "name": "Lärling", "icon": "tool:robot", "cost": {"plat": 40, "motor": 10}, "needs": "bil",
 		"text": "Ny hjälpare: lärlingen. Visa den en syssla för hand, så upprepar den den tills du säger något annat.", "fx": {},
 		"unlocks": ["robot"]},
@@ -360,7 +366,7 @@ const UNLOCK_NAMES := {
 	"belt": "Rullband", "drill": "Borr", "montering": "Montering", "splitter": "Delare", "floor": "Försegling",
 	"ugn": "Ugn", "sorter": "Sorterare", "bridge": "Bandbro", "el": "Elförsörjning",
 	"bil": "Bilen", "lager": "Lager", "kolkraft": "Kolkraftverk", "robot": "Lärling",
-	"kristall": "Kristall", "slipverk": "Slipverk", "matare": "Matare", "sol": "Solpanel", "hall": "Hallen", "mall": "Ritningsstämpeln",
+	"kristall": "Kristall", "slipverk": "Slipverk", "matare": "Matare", "sol": "Solpanel", "hall": "Hallen", "mall": "Ritningsstämpeln", "lastbil": "Lastbilen",
 }
 
 static func item_name(it) -> String:

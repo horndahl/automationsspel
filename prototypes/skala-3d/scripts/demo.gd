@@ -300,6 +300,29 @@ static func build(name: String):
 			line(s, [Vector2i(0, 3), Vector2i(3, 3)], "bench")
 			line(s, [Vector2i(5, 3), Vector2i(s.bench.frame.x - 1, 3)], "bench")
 			return s
+		"lastbil":
+			# lastbilen står vid ett lager med last på flaket
+			var s = floor_phase()
+			for u in ["bil", "lager", "lastbil"]:
+				if not s.has_unlock(u):
+					s.unlocks.append(u)
+			s.player = Vector2(40.5, 31.5)
+			s.store = Grid.add_cost(Grid.add_cost({"plat": 12}, B.CAR_COST), B.TRUCK_COST)
+			s.build("floor", {"kind": "lager"}, 43, 34, 0, false)
+			s.build_car()
+			s.buy_truck()
+			var lg = s.world.at(43, 34)
+			if lg != null:
+				Grid.inv_add(lg, "motor", 130)
+				Grid.inv_add(lg, "plat", 90)
+				Grid.inv_add(lg, "stal", 35)
+			s.toggle_car()
+			s.car.dir = PI / 2
+			s.truck_load(43, 34, "motor", 60)
+			s.truck_load(43, 34, "plat", 40)
+			s.truck_load(43, 34, "stal", 15)
+			s.store = {"plat": 160, "trad": 90}
+			return s
 		"mall":
 			# en mall av en borr med band, stämplad en bit bort. Två lediga lärlingar bygger den ur ett lager.
 			var s = floor_phase()
