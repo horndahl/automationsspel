@@ -18,7 +18,7 @@ Spelets regel: **en färdig fabrik blir en maskin.** Det du bygger i arbetsbänk
 | `spela.cmd -- --demo` | startar med en färdig fabrik: två Motorlinjer som ger 24 motorer/min (sparar inte) |
 | `spela.cmd -- --demo=bank` | öppnar arbetsbänken med motorlinjen byggd (sparar inte) |
 | `redigera.cmd` | öppnar projektet i Godot-editorn (F5 kör spelet) |
-| `testa.cmd` | kör testerna av spelreglerna utan fönster (341 stycken) |
+| `testa.cmd` | kör testerna av spelreglerna utan fönster (343 stycken) |
 | `modeller.cmd` | genererar om modellerna i `models/` från `blender/make_models.py` |
 
 Spelet sparas automatiskt var tionde sekund och när fönstret stängs. Filen heter `skala3d.sav` och ligger i Godots användarmapp. *Nytt spel* i menyraden börjar om från början.
@@ -40,7 +40,7 @@ Spelet sparas automatiskt var tionde sekund och när fönstret stängs. Filen he
 
 **Ryggsäcken** öppnas med **Q** (eller *Öppna* under ryggsäcken). Där syns allt du bär med en bild av varje vara, och hovrar du över en vara står det vad den används till.
 
-**Förädla för hand:** i ryggsäcksfönstret finns en rad för varje vara du kan göra för hand, med knapparna *+5* och *Allt*. Från början är det plåt och tråd. Fler rader kommer när maskinen eller receptet låses upp: wafer, stål, grafit, kolfiber, folie och alla komponenter upp till sondmodulen. Det tar lika lång tid som i en maskin och räknas inte till beställningarna. Knapparna *Pressa plåt* och *Dra tråd* finns kvar under ryggsäcken.
+**Förädla för hand:** i ryggsäcksfönstret finns en rad för varje vara du kan göra för hand, med knapparna *+5* och *Allt*, och *×* som avbryter och tömmer kön för den varan. Inget material går förlorat vid ett avbrott, eftersom råvaran dras först när en omgång är klar. Från början är det plåt och tråd. Fler rader kommer när maskinen eller receptet låses upp: wafer, stål, grafit, kolfiber, folie och alla komponenter upp till sondmodulen. Det tar lika lång tid som i en maskin och räknas inte till beställningarna. Knapparna *Pressa plåt* och *Dra tråd* finns kvar under ryggsäcken.
 
 **Lager och ryggsäck är skilda saker.** Du bygger, forskar och förädlar för hand ur ryggsäcken, och den rymmer hur mycket som helst. Det som når **lastkajen** är sålt: det räknas som levererat men hamnar inte i ryggsäcken. Vill du ha motorer att forska för leder du en del av dem till ett lager med en delare och hämtar dem där. Verktyget **Lager** (6 plåt) ställer ut en låda i världen med **20 platser**. På varje plats ligger en bunt om högst 20 av samma vara, så ett lager rymmer 400 av en sort men bara 20 sorter:
 
@@ -318,7 +318,7 @@ blender/models_bil.py    bilen (SKALA_SKIP=bil bygger bara den)
 blender/models_el.py     elstolpe, vindsnurra och kolkraftverk (SKALA_SKIP=el bygger bara dem)
 blender/models_v4.py     de detaljerade maskinerna och föremålen till världen (SKALA_SKIP=v4 bygger bara dem)
 tools/make_sounds.py     syntetiserar ljuden (.wav) med Pythons standardbibliotek
-tests/run_tests.gd       341 tester
+tests/run_tests.gd       343 tester
 ```
 
 Spelets argument skrivs efter `--`:

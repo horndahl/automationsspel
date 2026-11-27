@@ -594,6 +594,18 @@ func queue_craft(recipe: String, n := 5) -> String:
 	craft[recipe] = int(craft.get(recipe, 0)) + mini(n, have)
 	return ""
 
+## Töm kön för ett recept. Råvaran dras först när en omgång är klar, så inget går förlorat.
+func clear_craft(recipe: String) -> String:
+	if int(craft.get(recipe, 0)) <= 0:
+		return ""
+	for k in HAND_RECIPES:
+		if int(craft.get(k, 0)) > 0:
+			if k == recipe:
+				craft_prog = 0 # det var den som pågick
+			break
+	craft.erase(recipe)
+	return ""
+
 const HAND_RECIPES := B.HAND_RECIPES
 
 ## Sant om varan går att förädla för hand nu: samma upplåsning som maskinen eller receptet kräver.
@@ -869,6 +881,7 @@ const CMD_ARGS := {
 	"set_rot": [TYPE_STRING, TYPE_INT, TYPE_INT, TYPE_INT],
 	"mine": [TYPE_VECTOR2I],
 	"queue_craft": [TYPE_STRING, TYPE_INT],
+	"clear_craft": [TYPE_STRING],
 	"start_research": [TYPE_STRING],
 	"stop_research": [],
 	"load_coal": [TYPE_INT, TYPE_INT],

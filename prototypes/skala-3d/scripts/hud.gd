@@ -444,6 +444,9 @@ func _build_bag() -> void:
 		var tip := "%s: %s ger %d på %d s" % [B.item_name(r0), recipe_text(r0), rd.count, rd.seconds]
 		row.add_child(_button("+5", func(): main.act("queue_craft", [r0, 5]), tip))
 		row.add_child(_button("Allt", func(): main.act("queue_craft", [r0, 9999]), tip))
+		var stop: Button = _button("×", func(): main.act("clear_craft", [r0]), "Avbryt: töm kön för %s. Inget material går förlorat." % B.item_name(r0).to_lower())
+		stop.disabled = true
+		row.add_child(stop)
 		var bar := ProgressBar.new()
 		bar.custom_minimum_size = Vector2(64, 14)
 		bar.show_percentage = false
@@ -455,7 +458,7 @@ func _build_bag() -> void:
 		ql.add_theme_font_size_override("font_size", 13)
 		row.add_child(ql)
 		cg.add_child(row)
-		bag_craft[r0] = {"bar": bar, "label": ql, "row": row}
+		bag_craft[r0] = {"bar": bar, "label": ql, "row": row, "stop": stop}
 	vb.add_child(cg)
 	bag_foot = Label.new()
 	bag_foot.add_theme_color_override("font_color", Color(0.6, 0.63, 0.68))
@@ -494,6 +497,7 @@ func _update_bag() -> void:
 		var q: int = int(s.craft.get(k, 0))
 		bag_craft[k].bar.value = float(s.craft_prog) / float(s.craft_ticks(k)) if k == active else 0.0
 		bag_craft[k].label.text = ("%d kvar" % (q * int(B.RECIPES[k].count))) if q > 0 else ""
+		bag_craft[k].stop.disabled = q <= 0
 	bag_foot.text = "Brutet för hand: %d malm · plåt och tråd betalar byggen · nya recept för hand kommer när maskinen eller receptet låses upp · Q öppnar och stänger" % s.mined_total
 
 # ---------- forskning (F) ----------

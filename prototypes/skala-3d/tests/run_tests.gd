@@ -830,6 +830,16 @@ func _game_tests() -> void:
 	check("stål för hand tar två råvaror: 2 metall + 1 kol", s.queue_craft("stal", 9999) == "" and s.craft.stal == 2)
 	ticks(s, 80 * 2 + 5)
 	check("och ger 2 stål av 4 metall och 2 kol", s.store.get("stal", 0) == 2 and s.store.metall == 0 and s.store.kol == 0 and s.craft.is_empty(), s.store)
+	s.store = {"metall": 6, "koppar": 4}
+	s.queue_craft("plat", 9999)
+	s.queue_craft("trad", 9999)
+	ticks(s, 40 + 20)
+	s.exec_cmd({"op": "clear_craft", "a": ["plat"]})
+	check("avbryt tömmer kön för det receptet och nollar den påbörjade omgången",
+		not s.craft.has("plat") and s.craft.trad == 4 and s.craft_prog == 0 and s.store.plat == 1 and s.store.metall == 5, [s.craft, s.store])
+	ticks(s, 40 * 4 + 5)
+	check("nästa recept i kön fortsätter efter avbrottet, och inget material försvann",
+		s.store.trad == 8 and s.store.koppar == 0 and s.store.metall == 5 and s.craft.is_empty(), s.store)
 	s.store = {"plat": 1, "trad": 2}
 	s.unlocks.append("recipe:motor")
 	check("komponenter går för hand när receptet är upplåst, och säger vad som saknas",
