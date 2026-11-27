@@ -41,6 +41,8 @@ var ore_used := {} # ruta -> hur mycket som är taget
 var robots := [] # lärlingar: {id, x, y, chore, step, prog, n, tc, state}
 var chores := [] # sysslor: {id, name, steps: [{k, c, p, n, it}]}. Flera lärlingar kan dela en syssla.
 var next_robot_id := 1
+var carriers := [] # bärare: {id, x, y, route: [{k, p, c, items}], step, prog, state, carry}
+var next_carrier_id := 1
 var beds := {} # flaken: spelarens nummer -> {"inv": {vara: antal}}. Den som har ett flak kör lastbil.
 var cmd_from := 0 # vem som skickade kommandot som körs just nu
 var templates := [] # mallar: {id, name, w, h, parts: [{t, x, y, rot}]}. x och y räknas från mallens hörn.
@@ -899,6 +901,9 @@ const CMD_ARGS := {
 	"new_design": [],
 	"new_hall": [],
 	"buy_truck": [],
+	"buy_carrier": [TYPE_ARRAY],
+	"teach_carrier": [TYPE_INT, TYPE_ARRAY],
+	"scrap_carrier": [TYPE_INT],
 	"truck_load": [TYPE_INT, TYPE_INT, TYPE_STRING, TYPE_INT],
 	"truck_unload": [TYPE_INT, TYPE_INT, TYPE_STRING, TYPE_INT],
 	"truck_take": [TYPE_STRING, TYPE_INT],
@@ -970,6 +975,8 @@ static func valid_cmd(c) -> bool:
 		"place_port": return a[2] in ["in", "out"] and (a[3] == null or a[3] in B.ITEMS)
 		"reseal": return a[0] in ["update", "fork"]
 		"teach_robot": return _valid_steps(a[1])
+		"buy_carrier": return _valid_route(a[0])
+		"teach_carrier": return _valid_route(a[1])
 		"lager_take", "lager_put", "truck_load", "truck_unload": return (a[2] == "" or a[2] in B.ITEMS) and a[3] >= 0
 		"truck_take", "truck_put": return (a[0] == "" or a[0] in B.ITEMS) and a[1] >= 0
 	return true
@@ -984,6 +991,21 @@ static func _valid_steps(steps: Array) -> bool:
 			return false
 		if st.k == "mine" and (typeof(st.get("n")) != TYPE_INT or st.n < 1 or st.n > 50):
 			return false
+	return true
+
+static func _valid_route(steps: Array) -> bool:
+	if steps.size() > B.CARRIER_STEPS:
+		return false
+	for st in steps:
+		if typeof(st) != TYPE_DICTIONARY or not (st.get("k") in ["go", "load", "unload"]) or typeof(st.get("p")) != TYPE_VECTOR2:
+			return false
+		if st.k == "go":
+			continue
+		if typeof(st.get("c")) != TYPE_VECTOR2I or typeof(st.get("items")) != TYPE_ARRAY or st.items.size() > 30:
+			return false
+		for it in st.items:
+			if typeof(it) != TYPE_STRING or not (it in B.ITEMS):
+				return false
 	return true
 
 static func _valid_tool(t: Dictionary) -> bool:
@@ -1008,7 +1030,7 @@ func net_state() -> Dictionary:
 		"ore_used": ore_used, "research": [research_done, research_active, research_paid],
 		"library": library.map(func(m): return [m.id, m.name, m.versions.size()]), "next_module": next_module_id,
 		"free_copies": free_copies, "craft": [craft, craft_prog], "robots": [robots, chores, next_robot_id, next_chore_id],
-		"flak": beds,
+		"flak": beds, "barare": [carriers, next_carrier_id],
 		"mallar": [templates, next_template_id, sites, next_site_id],
 		"bench_meta": [bench.frame, bench.ports, bench.editing, bench.name, bench_level()],
 		"world": world.to_data(), "bench": bench.grid.to_data()}
@@ -1626,6 +1648,169 @@ func truck_put(item: String, n := 0):
 		return "Flaket är fullt."
 	return null
 
+# ---------- bäraren ----------
+# En bärare är en lastrobot som upprepar en rutt mellan lager. Rutten visar man genom att köra den
+# en gång i lastbilen: vägen blir vägpunkter, och det man lastar och lossar vid lagren blir stopp.
+
+func carrier_by_id(id: int):
+	for c in carriers:
+		if int(c.id) == id:
+			return c
+	return null
+
+## Rutten som den sparas: bara stopp vid lager som finns, och inga vägpunkter utanför världen.
+func _clean_route(steps: Array) -> Array:
+	var clean := []
+	for st in steps:
+		if not B.in_world(floori(st.p.x), floori(st.p.y)):
+			continue
+		if st.k == "go":
+			clean.append({"k": "go", "p": st.p})
+		else:
+			var e = _depot_at(st.c.x, st.c.y)
+			if e != null:
+				var items: Array = st.items.duplicate()
+				items.sort()
+				clean.append({"k": st.k, "p": st.p, "c": Vector2i(e.x, e.y), "items": items})
+	return clean
+
+func _route_error(clean: Array) -> String:
+	var load := false
+	var unload := false
+	for st in clean:
+		load = load or st.k == "load"
+		unload = unload or st.k == "unload"
+	if not load and not unload:
+		return "Rutten har inga stopp. Lasta på vid ett lager och lossa vid ett annat medan du spelar in."
+	if not load:
+		return "Rutten lastar aldrig på något. Lasta på vid ett lager medan du spelar in."
+	if not unload:
+		return "Rutten lossar aldrig. Lossa vid ett lager medan du spelar in."
+	return ""
+
+## Bygger en bärare som kör rutten. Den börjar där rutten börjar.
+func buy_carrier(steps: Array):
+	if not has_unlock("barare"):
+		return "Forska fram Bäraren först (F)."
+	if carriers.size() >= B.CARRIER_MAX:
+		return "Du kan ha högst %d bärare." % B.CARRIER_MAX
+	var clean := _clean_route(steps)
+	var bad := _route_error(clean)
+	if bad != "":
+		return bad
+	if not can_pay(B.CARRIER_COST):
+		return "Bäraren kostar %s. Det finns inte i ryggsäcken." % cost_text(B.CARRIER_COST)
+	pay(B.CARRIER_COST)
+	carriers.append({"id": next_carrier_id, "x": clean[0].p.x, "y": clean[0].p.y, "route": clean, "step": 0, "prog": 0, "state": "go", "carry": {}})
+	next_carrier_id += 1
+	log_event("carrier_built", {"steps": clean.size()})
+	events.append({"kind": "carrier_built"})
+	return null
+
+## Ger bäraren en ny rutt. Lasten följer med.
+func teach_carrier(id: int, steps: Array):
+	var c = carrier_by_id(id)
+	if c == null:
+		return "Bäraren finns inte."
+	var clean := _clean_route(steps)
+	var bad := _route_error(clean)
+	if bad != "":
+		return bad
+	c.route = clean
+	c.step = 0
+	c.prog = 0
+	c.state = "go"
+	return null
+
+## Skrotar bäraren. Lasten hamnar i ryggsäcken och materialet kommer tillbaka.
+func scrap_carrier(id: int):
+	var c = carrier_by_id(id)
+	if c == null:
+		return "Bäraren finns inte."
+	for it in c.carry:
+		store[it] = int(store.get(it, 0)) + int(c.carry[it])
+	carriers.erase(c)
+	refund(B.CARRIER_COST)
+	return null
+
+static func carrier_load(c: Dictionary) -> int:
+	var n := 0
+	for it in c.carry:
+		n += int(c.carry[it])
+	return n
+
+static func _items_text(items: Array) -> String:
+	if items.is_empty():
+		return "allt"
+	return ", ".join(items.map(func(it): return B.item_name(it).to_lower()))
+
+## Rutten i ord, bara stoppen.
+static func route_text(steps: Array) -> String:
+	var parts := []
+	for st in steps:
+		if st.k == "load":
+			parts.append("lastar %s" % _items_text(st.items))
+		elif st.k == "unload":
+			parts.append("lossar %s" % _items_text(st.items))
+	return " → ".join(parts)
+
+func _tick_carriers() -> void:
+	var spd: float = B.CARRIER_SPEED / B.TPS
+	for c in carriers:
+		if c.route.is_empty():
+			c.state = "idle"
+			continue
+		var st: Dictionary = c.route[int(c.step) % c.route.size()]
+		var d: Vector2 = st.p - Vector2(c.x, c.y)
+		var len := d.length()
+		if len > 0.05:
+			var m := minf(len, spd)
+			c.x += d.x / len * m
+			c.y += d.y / len * m
+			c.prog = 0
+			c.state = "go"
+			continue
+		if st.k == "go":
+			c.step = (int(c.step) + 1) % c.route.size()
+			continue
+		var e = _depot_at(st.c.x, st.c.y)
+		if e == null:
+			c.state = "lost" # lagret är rivet: väntar här tills det står ett lager där igen eller rutten visas om
+			continue
+		if not e.has("inv"):
+			e["inv"] = {}
+		c.prog = int(c.prog) + 1
+		if int(c.prog) < B.CARRIER_ACT_TICKS:
+			if not (c.state in ["wait_load", "wait_full"]):
+				c.state = st.k
+			continue
+		c.prog = 0
+		var done := false
+		if st.k == "load":
+			if st.items.is_empty():
+				_move(e.inv, c.carry, "", 0, B.CARRIER_SLOTS, true)
+			else:
+				for it in st.items:
+					_move(e.inv, c.carry, it, 0, B.CARRIER_SLOTS, true)
+			done = carrier_load(c) > 0
+			if not done:
+				c.state = "wait_load" # inget att hämta: väntar hellre än att köra tom
+		else:
+			var left := 0
+			if st.items.is_empty():
+				_move(c.carry, e.inv, "", 0, B.LAGER_SLOTS, true)
+				left = carrier_load(c)
+			else:
+				for it in st.items:
+					_move(c.carry, e.inv, it, 0, B.LAGER_SLOTS, true)
+					left += int(c.carry.get(it, 0))
+			done = left == 0
+			if not done:
+				c.state = "wait_full"
+		if done:
+			c.step = (int(c.step) + 1) % c.route.size()
+			c.state = "go"
+
 # ---------- ritningsstämpeln: mallar och byggplatser ----------
 
 ## Verktyget som bygger entiteten igen, eller null om den inte hör hemma i en mall.
@@ -1965,6 +2150,7 @@ func tick() -> void:
 	_tick_mining()
 	_tick_craft()
 	_tick_robots()
+	_tick_carriers()
 	if tick_n % 10 == 0:
 		_tick_research()
 	if tick_n % 20 == 0:
@@ -2568,7 +2754,7 @@ func bench_has_content() -> bool:
 
 const FIELDS := ["tick_n", "play_ms", "phase", "store", "unlocks", "order_idx", "order_count", "flow_hold", "flow_buckets",
 	"flow_cur", "side_idx", "side_count", "side_hold", "ore_used", "research_done", "research_active", "research_paid", "library", "next_module_id", "player", "car", "in_car", "mined_total", "free_copies", "records", "log", "last_action_ms", "messages", "craft", "craft_prog", "crew", "tree", "robots", "chores", "next_robot_id", "next_chore_id",
-	"templates", "next_template_id", "sites", "next_site_id", "beds"]
+	"templates", "next_template_id", "sites", "next_site_id", "beds", "carriers", "next_carrier_id"]
 
 func to_text() -> String:
 	return var_to_str(to_dict())

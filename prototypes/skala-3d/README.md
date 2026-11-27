@@ -18,7 +18,7 @@ Spelets regel: **en färdig fabrik blir en maskin.** Det du bygger i arbetsbänk
 | `spela.cmd -- --demo` | startar med en färdig fabrik: två Motorlinjer som ger 24 motorer/min (sparar inte) |
 | `spela.cmd -- --demo=bank` | öppnar arbetsbänken med motorlinjen byggd (sparar inte) |
 | `redigera.cmd` | öppnar projektet i Godot-editorn (F5 kör spelet) |
-| `testa.cmd` | kör testerna av spelreglerna utan fönster (346 stycken) |
+| `testa.cmd` | kör testerna av spelreglerna utan fönster (369 stycken) |
 | `modeller.cmd` | genererar om modellerna i `models/` från `blender/make_models.py` |
 
 Spelet sparas automatiskt var tionde sekund och när fönstret stängs. Filen heter `skala3d.sav` och ligger i Godots användarmapp. *Nytt spel* i menyraden börjar om från början.
@@ -92,7 +92,7 @@ Beställningarna 1–3 låser fortfarande upp borren, monteringen, delaren och f
 | Optik | Slipverk → Solpanel → Laser → Navigator | slipverket (kräver att du har hittat kristall), solpanelen, sedan ett recept per steg |
 | Skala | Större ram I → Större ram II | ramen kan bli 12 × 9, sedan 14 × 10 |
 | Skala | Större ram I → Två fria kopior | två containrar utan kostnad |
-| Bilen | Starkare motor → Lastbilen | ett flak på bilen för 8 buntar |
+| Bilen | Starkare motor → Lastbilen → Bäraren | ett flak på bilen för 8 buntar, sedan en lastrobot som kör rutten åt dig |
 | Skala | Större ram II → Hallen | en fabrik av containrar, ram upp till 30 × 24 |
 | Robotar | Lärling → Ritningsstämpeln | mallar av världen som lärlingarna bygger |
 
@@ -130,6 +130,23 @@ Lager och ryggsäck är skilda saker, och de stora fälten ligger långt bort. *
 - I nätspel har varje spelare sitt eget flak.
 
 `spela.cmd -- --demo=lastbil` visar lastbilen vid ett lager med last på flaket.
+
+### Bäraren: en lastrobot som kör din rutt
+
+**Bäraren** gör lastbilens arbete åt dig. Du kör rutten en gång själv, och sedan kör bäraren den om och om igen. Den låses upp med forskningsprojektet Bäraren (40 motorer, 30 stål, efter Lastbilen).
+
+1. Sätt dig i lastbilen (G). Överst i panelen finns knappen **Spela in en rutt åt en bärare**.
+2. Kör till ett lager och lasta på, kör till ett annat och lossa. Varje gång du lastar eller lossar blir det ett stopp, och vägen du kör däremellan blir bärarens väg. Kör du tillbaka mot det första lagret innan du trycker Klar följer bäraren den vägen hem också. Annars går den raka vägen tillbaka.
+3. Tryck **Klar: bygg bärare** (30 plåt, 10 stål, 6 motorer). Bäraren ställs där rutten börjar och sätter igång.
+
+- Bäraren bär 4 buntar om 20 och kör 7 rutor i sekunden. Du går 6 och bilen kör 16.
+- Den lastar de sorter du lastade vid stoppet. Använde du **Lasta på allt** tar den allt som finns. Detsamma gäller när den lossar.
+- Finns det inget att hämta väntar den vid lagret i stället för att köra tom. Är lagret fullt där den ska lossa väntar den där med lasten.
+- Rivs ett lager på rutten står den kvar vid stoppet och säger det. Ställ ett lager på samma ruta eller spela in rutten på nytt.
+- Klicka på en bärare med Välj för att se vad den gör och rutten utritad på marken. Därifrån kan du **spela in om rutten** (sätt dig i lastbilen först) eller **skrota** den. Skrotning ger tillbaka materialet, och lasten hamnar i ryggsäcken.
+- Du kan ha högst 6 bärare. De kör rakt mellan vägpunkterna och krockar inte med något.
+
+`spela.cmd -- --demo=barare` visar en bärare som kör motorer mellan två lager.
 
 ### Ritningsstämpeln: mallar av världen
 
@@ -318,7 +335,7 @@ blender/models_bil.py    bilen (SKALA_SKIP=bil bygger bara den)
 blender/models_el.py     elstolpe, vindsnurra och kolkraftverk (SKALA_SKIP=el bygger bara dem)
 blender/models_v4.py     de detaljerade maskinerna och föremålen till världen (SKALA_SKIP=v4 bygger bara dem)
 tools/make_sounds.py     syntetiserar ljuden (.wav) med Pythons standardbibliotek
-tests/run_tests.gd       346 tester
+tests/run_tests.gd       369 tester
 ```
 
 Spelets argument skrivs efter `--`:

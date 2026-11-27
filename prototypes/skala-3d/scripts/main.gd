@@ -16,6 +16,7 @@ const GRASS_SHADER := preload("res://shaders/grass.gdshader")
 const Audio = preload("res://scripts/audio.gd")
 const Net = preload("res://scripts/net.gd")
 const Robot = preload("res://scripts/robot.gd")
+const Carrier = preload("res://scripts/carrier.gd")
 
 const SAVE_PATH := "user://skala3d.sav"
 const BACKUP_PATH := "user://skala3d.fore-natspel.sav" # kopia av sparningen från precis innan du blev värd
@@ -44,6 +45,11 @@ var drag = null # {"kind": "build"|"remove", "last": Vector2i}
 var selected_robot := -1 # lärlingen som är vald i världen
 var teach = null # {"robot": id, "steps": []} medan jag visar en syssla
 var robot_nodes := {} # id -> Node3D
+var selected_carrier := -1 # bäraren som är vald i världen
+var route_rec = null # {"carrier": id eller -1 för en ny, "steps": [], "last": Vector2} medan jag kör en rutt
+var carrier_nodes := {} # id -> {"n": Node3D, "key": int}
+var route_root: Node3D = null # rutten utritad på marken
+var route_key := ""
 var undo := [] # det jag har rivit och kan ställa tillbaka: {"g": gest, "cmd": {"op", "a"}}
 var undo_pending := {} # "vy|x|y" -> {"id", "cmd"} tills rivningen har gått igenom
 var undo_gesture := 0 # ett högerdrag är en gest: Ctrl+Z ställer tillbaka hela draget
@@ -193,6 +199,16 @@ func _ready() -> void:
 		s.bench.ports.append({"edge": 0, "offset": 4, "dir": "in", "item": "koppar"})
 		s.bench.ports.append({"edge": 0, "offset": 5, "dir": "in", "item": "kisel"})
 		s.sync_bench_ports()
+	if args.has("rutt") and args.has("demo"):
+		# för skärmbilder: bäraren är upplåst; "--rutt=spela" börjar en inspelning med ett stopp
+		if not s.has_unlock("barare"):
+			s.unlocks.append("barare")
+		var dep = s.truck_depot()
+		if args.rutt == "spela" and dep != null:
+			start_route(-1)
+			_route_stop("load", dep.x, dep.y, "motor")
+	if args.get("demo", "") == "barare" and not s.carriers.is_empty():
+		selected_carrier = int(s.carriers[0].id) # för skärmbilder: bäraren är vald och rutten syns
 	if args.get("demo", "") in ["bank", "stal"] or args.has("ritbord"):
 		_enter_bench(true)
 		focus = BENCH_ORIGIN + Vector3(5, 0, 4)
@@ -303,6 +319,8 @@ func adopt(g, keep := false) -> void:
 	hud.hide_preview()
 	drag = null
 	selected_robot = -1
+	selected_carrier = -1
+	route_rec = null
 	teach = null
 	undo.clear()
 	undo_pending.clear()
@@ -435,6 +453,186 @@ func _teach_feed(x: int, y: int) -> void:
 		st.append({"k": "feed", "c": c, "p": s.player})
 	hud.refresh_context()
 
+# ---------- bärare ----------
+
+## Börja spela in en rutt från lastbilen: vägen jag kör och det jag lastar och lossar blir bärarens rutt.
+## `id` är bäraren som ska få rutten, eller -1 för en ny.
+func start_route(id := -1) -> void:
+	if not (s.in_car and s.beds.has(s.me)):
+		err("Sätt dig i lastbilen först (G). Rutten spelas in medan du kör den.")
+		return
+	route_rec = {"carrier": id, "steps": [], "last": s.player}
+	hud.push_message("Kör rutten nu: lasta på vid ett lager och lossa vid ett annat. Tryck Klar när du är färdig.")
+	hud.refresh_context()
+
+func cancel_route() -> void:
+	route_rec = null
+	hud.refresh_context()
+
+## Stegen som de skickas: utan inspelningens egna anteckningar.
+func route_steps() -> Array:
+	var out := []
+	if route_rec != null:
+		for st in route_rec.steps:
+			if st.k == "go":
+				out.append({"k": "go", "p": st.p})
+			else:
+				out.append({"k": st.k, "p": st.p, "c": st.c, "items": [] if st.all else st.items})
+	return out
+
+func finish_route() -> void:
+	if route_rec == null:
+		return
+	if int(route_rec.carrier) < 0:
+		act("buy_carrier", [route_steps()])
+	else:
+		act("teach_carrier", [int(route_rec.carrier), route_steps()])
+
+## Jag lastade eller lossade vid ett lager medan rutten spelas in: det blir ett stopp.
+func _route_stop(k: String, x: int, y: int, item: String) -> void:
+	var e = s.world.at(x, y)
+	if e == null:
+		return
+	var c := Vector2i(e.x, e.y)
+	var st: Array = route_rec.steps
+	if not st.is_empty() and st[-1].k == k and st[-1].c == c:
+		if item == "":
+			st[-1].all = true
+		elif not (item in st[-1].items):
+			st[-1].items.append(item)
+	elif st.size() < B.CARRIER_STEPS:
+		st.append({"k": k, "p": s.player, "c": c, "items": [] if item == "" else [item], "all": item == ""})
+	route_rec.last = s.player
+	hud.refresh_context()
+
+## Vägen jag kör mellan stoppen blir vägpunkter, en var tredje ruta.
+func _route_sample() -> void:
+	if route_rec == null or not s.in_car or route_rec.steps.is_empty():
+		return
+	if s.player.distance_to(route_rec.last) >= 3.0 and route_rec.steps.size() < B.CARRIER_STEPS - 6:
+		route_rec.steps.append({"k": "go", "p": s.player})
+		route_rec.last = s.player
+
+func carrier_key() -> String:
+	var k := "%d|%d" % [selected_carrier, s.carriers.size()]
+	if route_rec != null:
+		k += "|rec%d|%d|%s" % [route_rec.carrier, route_rec.steps.size(), Game.route_text(route_steps())]
+	var cb = s.carrier_by_id(selected_carrier) if selected_carrier >= 0 else null
+	if cb != null:
+		k += "|%s|%d|%d" % [cb.state, Game.carrier_load(cb), hash(cb.route)]
+	return k
+
+const CARRIER_STATE := {"go": "kör", "load": "lastar", "unload": "lossar", "wait_load": "väntar på varor", "wait_full": "väntar, lagret är fullt",
+	"lost": "hittar inte lagret", "idle": "har ingen rutt"}
+
+func _update_carriers(dt: float) -> void:
+	_route_sample()
+	var seen := {}
+	for c in s.carriers:
+		var id := int(c.id)
+		seen[id] = true
+		var target := Vector3(c.x, 0.0, c.y)
+		if not carrier_nodes.has(id):
+			var nn: Node3D = Carrier.build()
+			var l := Label3D.new()
+			l.name = "Tag"
+			l.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+			l.font_size = 26
+			l.pixel_size = 0.0045
+			l.outline_size = 8
+			l.no_depth_test = true
+			l.position = Vector3(0, 2.0, 0)
+			nn.add_child(l)
+			nn.position = target
+			add_child(nn)
+			carrier_nodes[id] = {"n": nn, "key": -1}
+		var cn: Dictionary = carrier_nodes[id]
+		var n: Node3D = cn.n
+		var move := target - n.position
+		var speed := 0.0
+		if move.length() > 4.0:
+			n.position = target
+		else:
+			if move.length() > 0.02:
+				n.rotation.y = lerp_angle(n.rotation.y, atan2(-move.x, -move.z), minf(1.0, dt * 7.0))
+			var np := n.position.lerp(target, minf(1.0, dt * 12.0))
+			speed = (np - n.position).length() / maxf(dt, 0.001)
+			n.position = np
+		var key: int = hash(c.carry)
+		if key != cn.key:
+			cn.key = key
+			var stacks: Array = Grid.inv_stacks({"inv": c.carry})
+			Carrier.set_load(n, stacks, stacks.map(func(st): return B.item_color(st[0])), B.STACK)
+		var busy: bool = c.state == "load" or c.state == "unload"
+		var mood := "sad" if c.state == "lost" else ("happy" if busy or Game.carrier_load(c) > 0 else "idle")
+		Carrier.animate(n, Time.get_ticks_msec() / 1000.0 + id * 0.7, dt, {"speed": speed, "busy": busy, "mood": mood})
+		var tag: Label3D = n.get_node("Tag")
+		var txt := "Bärare %d · %s" % [id, CARRIER_STATE.get(c.state, "")]
+		if Game.carrier_load(c) > 0:
+			txt += " · bär %d" % Game.carrier_load(c)
+		if tag.text != txt:
+			tag.text = txt
+		tag.modulate = Color(1.0, 0.85, 0.3) if id == selected_carrier else Color.WHITE
+	for id in carrier_nodes.keys():
+		if not seen.has(id):
+			carrier_nodes[id].n.queue_free()
+			carrier_nodes.erase(id)
+	_update_route_marks()
+
+## Rutten på marken: den jag spelar in just nu, annars den valda bärarens. Stoppen är större.
+func _update_route_marks() -> void:
+	var steps: Array = []
+	if route_rec != null:
+		steps = route_rec.steps
+	elif selected_carrier >= 0:
+		var cb = s.carrier_by_id(selected_carrier)
+		if cb != null:
+			steps = cb.route
+	var key := "%d|%d" % [steps.size(), hash(steps)]
+	if key == route_key:
+		return
+	route_key = key
+	if route_root != null:
+		route_root.queue_free()
+		route_root = null
+	if steps.is_empty():
+		return
+	route_root = Node3D.new()
+	add_child(route_root)
+	var m := StandardMaterial3D.new()
+	m.albedo_color = Color("ffb347")
+	m.emission_enabled = true
+	m.emission = Color("ffb347")
+	m.emission_energy_multiplier = 0.8
+	for i in steps.size():
+		var a: Vector2 = steps[i].p
+		var stop: bool = steps[i].k != "go"
+		var dot := MeshInstance3D.new()
+		var cm := CylinderMesh.new()
+		cm.top_radius = 0.42 if stop else 0.14
+		cm.bottom_radius = cm.top_radius
+		cm.height = 0.04
+		dot.mesh = cm
+		dot.material_override = m
+		dot.position = Vector3(a.x, 0.04, a.y)
+		route_root.add_child(dot)
+		# streck till nästa steg; en färdig rutt går runt, en som spelas in är öppen
+		if i == steps.size() - 1 and route_rec != null:
+			continue
+		var b: Vector2 = steps[(i + 1) % steps.size()].p
+		var len := a.distance_to(b)
+		if len < 0.3:
+			continue
+		var bar := MeshInstance3D.new()
+		var bm := BoxMesh.new()
+		bm.size = Vector3(0.07, 0.02, len)
+		bar.mesh = bm
+		bar.material_override = m
+		var mid := (a + b) / 2.0
+		bar.position = Vector3(mid.x, 0.03, mid.y)
+		bar.rotation.y = atan2(b.x - a.x, b.y - a.y)
+		route_root.add_child(bar)
+
 ## Namnen på de andra spelarna som står vid ritbordet just nu (nätspel). Alla delar samma ritbord.
 func bench_mates() -> Array:
 	var out := []
@@ -448,7 +646,7 @@ func bench_mates() -> Array:
 ## Ändras när något som rör lärlingarna i panelen ändras.
 func robot_key() -> String:
 	return "%d|%s|%d|%d" % [selected_robot, str(teach.steps) if teach != null else "-", s.robots.size(), hash(s.chores)] \
-		+ "|" + ",".join(s.robots.map(func(r): return r.chore))
+		+ "|" + ",".join(s.robots.map(func(r): return r.chore)) + "|" + carrier_key()
 
 const ROBOT_STATE := {"idle": "väntar på en syssla", "walk": "går", "mine": "bryter", "coal": "fyller på", "empty": "hittar ingen malm", "feed": "lastar av", "wait": "väntar, det är fullt", "dump": "bär till lagret", "nolager": "har fullt och hittar inget lager",
 	"fetch": "hämtar material", "tobuild": "bär till bygget", "build": "bygger", "nomat": "hittar inget lager med materialet"}
@@ -674,6 +872,24 @@ func _done(c: Dictionary, r) -> void:
 				err(msg)
 				if msg == null:
 					play("click", -10.0)
+					if route_rec != null and (c.op == "truck_load" or c.op == "truck_unload"):
+						_route_stop("load" if c.op == "truck_load" else "unload", c.a[0], c.a[1], c.a[2])
+			hud.refresh_all()
+		"buy_carrier", "teach_carrier":
+			if own:
+				err(msg)
+				if msg == null:
+					route_rec = null
+					play("build", -6.0)
+					if c.op == "buy_carrier":
+						selected_carrier = s.next_carrier_id - 1
+						hud.push_message("Bäraren är byggd och kör rutten själv. Klicka på den för att se vad den gör, ge den en ny rutt eller skrota den.")
+					else:
+						hud.push_message("Bäraren har fått den nya rutten.")
+			hud.refresh_all()
+		"scrap_carrier":
+			if own:
+				err(msg)
 			hud.refresh_all()
 		"save_template":
 			if own:
@@ -2846,7 +3062,14 @@ func left_press(c: Vector2i) -> void:
 			var g = s.grid_of(view)
 			var e = g.at(c.x, c.y)
 			selected_robot = -1
+			selected_carrier = -1
 			if view == "floor" and teach == null:
+				for cb in s.carriers:
+					if Vector2(cb.x, cb.y).distance_to(Vector2(c.x + 0.5, c.y + 0.5)) < 1.0:
+						selected_carrier = int(cb.id)
+						selected_id = -1
+						hud.refresh_context()
+						return
 				for rb in s.robots:
 					if floori(rb.x) == c.x and floori(rb.y) == c.y:
 						selected_robot = int(rb.id)
@@ -3030,6 +3253,7 @@ func _process(dt: float) -> void:
 	_update_car(dt)
 	_update_wires()
 	_update_robots(dt)
+	_update_carriers(dt)
 	_update_ghost()
 	_update_mall()
 	_update_camera(dt)
@@ -3277,6 +3501,27 @@ func _selftest(f: int) -> void:
 					act("truck_unload", [cp.x, cp.y, "", 0])
 					_st("flaket lossas i lagret", int(tl.inv.get("plat", 0)) == 20 and Grid.inv_total(s.beds[s.me]) == 0)
 					hud.refresh_context()
+					# bäraren: rutten spelas in från lastbilen, och bäraren byggs av den
+					s.unlocks.append("barare")
+					s.store = Grid.add_cost(s.store, B.CARRIER_COST)
+					start_route(-1)
+					_st("inspelningen börjar från lastbilen", route_rec != null)
+					act("truck_load", [cp.x, cp.y, "plat", 20])
+					_st("det jag lastar blir ett stopp i rutten", route_rec.steps.size() == 1 and route_rec.steps[0].k == "load" and route_rec.steps[0].items == ["plat"])
+					s.player += Vector2(3.5, 0)
+					_route_sample()
+					_st("vägen jag kör blir en vägpunkt", route_rec.steps.size() == 2 and route_rec.steps[1].k == "go")
+					s.player -= Vector2(3.5, 0)
+					act("truck_unload", [cp.x, cp.y, "", 0])
+					hud.refresh_context()
+					finish_route()
+					_st("Klar bygger en bärare med rutten", route_rec == null and s.carriers.size() == 1 and s.carriers[0].route.size() == 3 and selected_carrier == 1)
+					_update_carriers(0.016)
+					hud.refresh_context()
+					_st("bäraren ritas i världen och rutten på marken", carrier_nodes.has(1) and route_root != null and route_root.get_child_count() >= 3)
+					act("scrap_carrier", [1])
+					_update_carriers(0.016)
+					_st("skrotad bärare försvinner", s.carriers.is_empty() and carrier_nodes.is_empty())
 				s.toggle_car()
 			# ritningsstämpeln: dra ut ett område, stämpla det, bygg en plats själv
 			s.unlocks.append("mall")

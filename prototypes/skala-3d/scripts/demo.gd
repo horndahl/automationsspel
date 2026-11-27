@@ -300,6 +300,28 @@ static func build(name: String):
 			line(s, [Vector2i(0, 3), Vector2i(3, 3)], "bench")
 			line(s, [Vector2i(5, 3), Vector2i(s.bench.frame.x - 1, 3)], "bench")
 			return s
+		"barare":
+			# en bärare kör motorer och plåt mellan två lager, på en rutt med en krök
+			var s = floor_phase()
+			for u in ["bil", "lager", "lastbil", "barare"]:
+				if not s.has_unlock(u):
+					s.unlocks.append(u)
+			s.player = Vector2(46.5, 27.0)
+			s.store = Grid.add_cost(Grid.add_cost({"plat": 12}, B.CARRIER_COST), B.TRUCK_COST)
+			s.build("floor", {"kind": "lager"}, 40, 34, 0, false)
+			s.build("floor", {"kind": "lager"}, 52, 34, 0, false)
+			var la = s.world.at(40, 34)
+			if la != null:
+				Grid.inv_add(la, "motor", 200)
+				Grid.inv_add(la, "plat", 160)
+			s.buy_carrier([{"k": "load", "p": Vector2(40.5, 32.2), "c": Vector2i(40, 34), "items": ["motor", "plat"]},
+				{"k": "go", "p": Vector2(43.5, 29.5)}, {"k": "go", "p": Vector2(49.5, 29.5)},
+				{"k": "unload", "p": Vector2(52.5, 32.2), "c": Vector2i(52, 34), "items": []},
+				{"k": "go", "p": Vector2(49.5, 36.5)}, {"k": "go", "p": Vector2(43.5, 36.5)}])
+			for i in 50:
+				s.tick()
+			s.store = {"plat": 160, "trad": 90, "stal": 20, "motor": 12}
+			return s
 		"lastbil":
 			# lastbilen står vid ett lager med last på flaket
 			var s = floor_phase()

@@ -2041,8 +2041,52 @@ func _templates_block() -> void:
 		else:
 			context_box.add_child(_p("[color=#aaaaaa]Lärlingarna hämtar materialet i närmaste lager som har det. Högerklick på en byggplats tar bort den.[/color]"))
 
+## Från lastbilen: spela in en rutt åt en bärare. Under inspelningen syns stoppen och knapparna Klar och Avbryt.
+func _route_block() -> void:
+	var s = main.s
+	if not s.has_unlock("barare"):
+		return
+	var rec = main.route_rec
+	if rec != null:
+		var id: int = int(rec.carrier)
+		context_box.add_child(_h("Spelar in en rutt" if id < 0 else "Spelar in en ny rutt åt bärare %d" % id))
+		context_box.add_child(_p("Kör rutten nu, och lasta och lossa som vanligt. Bäraren kör samma väg och lastar samma sorter."))
+		var done: String = s.route_text(main.route_steps())
+		context_box.add_child(_p("[b]Hittills:[/b] %s" % (done if done != "" else "inga stopp än")))
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 8)
+		if id < 0:
+			row.add_child(_cta("Klar: bygg bärare", func(): main.finish_route(), "Kostar %s. Bäraren börjar köra rutten direkt." % B.cost_label(B.CARRIER_COST), true))
+		else:
+			row.add_child(_cta("Klar: ny rutt", func(): main.finish_route(), "Bäraren byter till den här rutten", true))
+		row.add_child(_cta("Avbryt", func(): main.cancel_route()))
+		context_box.add_child(row)
+	elif s.in_car and s.beds.has(s.me):
+		var row2 := HBoxContainer.new()
+		row2.add_child(_cta("Spela in en rutt åt en bärare", func(): main.start_route(-1),
+			"Kör rutten en gång själv, så kör bäraren den sedan om och om igen. Bäraren kostar %s och bär %d buntar. Du har %d av %d." % [B.cost_label(B.CARRIER_COST), B.CARRIER_SLOTS, s.carriers.size(), B.CARRIER_MAX]))
+		context_box.add_child(row2)
+
+func _context_carrier() -> void:
+	var s = main.s
+	var cb = s.carrier_by_id(main.selected_carrier) if main.selected_carrier >= 0 else null
+	if cb == null or main.route_rec != null:
+		return
+	var id: int = int(cb.id)
+	context_box.add_child(_h("Bärare %d" % id))
+	context_box.add_child(_p("%s · bär %d av %d
+[b]Rutten:[/b] %s" % [main.CARRIER_STATE.get(cb.state, "").capitalize(), s.carrier_load(cb), B.CARRIER_SLOTS * B.STACK, s.route_text(cb.route)]))
+	if cb.state == "lost":
+		context_box.add_child(_p("[color=#ffd27a]Lagret den ska till är rivet. Ställ ett lager på samma ruta eller spela in rutten på nytt.[/color]"))
+	var row := HBoxContainer.new()
+	row.add_child(_button("Spela in om rutten", func(): main.start_route(id), "Sätt dig i lastbilen och kör den nya rutten. Lasten följer med."))
+	row.add_child(_button("Skrota", func(): main.act("scrap_carrier", [id]), "Ger tillbaka %s. Lasten hamnar i ryggsäcken." % B.cost_label(B.CARRIER_COST)))
+	context_box.add_child(row)
+
 func _context_floor(sel) -> void:
 	var s = main.s
+	_route_block()
+	_context_carrier()
 	# i lastbilen visar panelen flaket och lagret intill
 	if s.in_car and s.beds.has(s.me) and main.teach == null:
 		_truck_block()

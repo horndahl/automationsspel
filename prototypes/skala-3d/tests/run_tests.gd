@@ -40,6 +40,7 @@ func _init() -> void:
 	_hall_tests()
 	_mall_tests()
 	_truck_tests()
+	_carrier_tests()
 	print("%d ok, %d fel" % [passed, failed])
 	quit(1 if failed > 0 else 0)
 
@@ -1277,3 +1278,91 @@ func _truck_tests() -> void:
 	check("och stannar vid stoppet i stället för att vända sig om", absf(absf(bk.angle_to(ax - hh)) - 1.1) < 0.001, bk.angle_to(ax - hh))
 	check("kommandona för flaket godkänns", Game.valid_cmd(cmd("buy_truck", [], p2)) and Game.valid_cmd(cmd("truck_load", [1, 2, "", 0], p2))
 		and Game.valid_cmd(cmd("truck_take", ["plat", 20], p2)) and not Game.valid_cmd(cmd("truck_put", ["guld", 1], p2)))
+
+func _carrier_tests() -> void:
+	print("bäraren")
+	var s = Demo.floor_phase()
+	for u in ["bil", "lager", "lastbil"]:
+		if not s.has_unlock(u):
+			s.unlocks.append(u)
+	s.player = Vector2(20.5, 30.5)
+	s.store = {"plat": 100, "stal": 30, "motor": 20}
+	s.build("floor", {"kind": "lager"}, 20, 33, 0, false)
+	s.build("floor", {"kind": "lager"}, 40, 33, 0, false)
+	var a = s.world.at(20, 33)
+	var b = s.world.at(40, 33)
+	Grid.inv_add(a, "motor", 100)
+	Grid.inv_add(a, "plat", 60)
+	var pa := Vector2(20.5, 31.5)
+	var pb := Vector2(40.5, 31.5)
+	var route := [{"k": "load", "p": pa, "c": Vector2i(20, 33), "items": ["motor"]}, {"k": "go", "p": Vector2(30.5, 28.5)},
+		{"k": "unload", "p": pb, "c": Vector2i(40, 33), "items": []}]
+	check("bäraren kräver forskning", s.buy_carrier(route) == "Forska fram Bäraren först (F).")
+	s.unlocks.append("barare")
+	check("en rutt utan stopp duger inte", s.buy_carrier([{"k": "go", "p": pa}]).begins_with("Rutten har inga stopp"))
+	check("en rutt som bara lastar duger inte", s.buy_carrier([route[0]]).begins_with("Rutten lossar aldrig"))
+	check("ett stopp där det inte står något lager faller bort", s.buy_carrier([route[0], {"k": "unload", "p": pb, "c": Vector2i(50, 50), "items": []}]).begins_with("Rutten lossar aldrig"))
+	check("bäraren byggs, kostar och börjar där rutten börjar", s.buy_carrier(route) == null and s.carriers.size() == 1 and s.store.motor == 20 - 6
+		and s.store.plat == 58 and s.store.stal == 20 and Vector2(s.carriers[0].x, s.carriers[0].y) == pa, s.store)
+	var c: Dictionary = s.carriers[0]
+	ticks(s, B.CARRIER_ACT_TICKS + 1)
+	check("den lastar bara den visade sorten, fyra buntar", c.carry.get("motor", 0) == 80 and not c.carry.has("plat") and a.inv.motor == 20 and a.inv.plat == 60, [c.carry, a.inv])
+	ticks(s, 5)
+	check("och kör sedan vidare längs vägpunkten", c.state == "go" and c.y < pa.y and c.x > pa.x, [c.x, c.y])
+	ticks(s, 100)
+	check("den lossar allt i det andra lagret", int(b.inv.get("motor", 0)) == 80 and Game.carrier_load(c) == 0, [b.inv, c.carry, c.state])
+	ticks(s, 200)
+	check("nästa varv tar resten", int(b.inv.get("motor", 0)) == 100 and not a.inv.has("motor"), [a.inv, b.inv])
+	ticks(s, 200)
+	check("när det inte finns något att hämta väntar den vid lagret", c.state == "wait_load" and Vector2(c.x, c.y).distance_to(pa) < 0.1 and Game.carrier_load(c) == 0, c)
+	Grid.inv_add(a, "motor", 5)
+	ticks(s, B.CARRIER_ACT_TICKS + 2)
+	check("och åker så fort det finns något", c.carry.get("motor", 0) == 5 and c.state == "go", c)
+	# fullt lager dit den ska lossa
+	b.inv = {}
+	for i in B.LAGER_SLOTS:
+		Grid.inv_add(b, B.ITEMS[i], B.STACK if B.ITEMS[i] != "motor" else 0)
+	var full: bool = Grid.inv_room(b, "motor") == 0
+	if not full:
+		b.inv = {}
+		var k := 0
+		for it in B.ITEMS:
+			if it != "motor" and k < B.LAGER_SLOTS:
+				Grid.inv_add(b, it, 1)
+				k += 1
+	ticks(s, 150)
+	check("är lagret fullt väntar den med lasten kvar", c.state == "wait_full" and c.carry.get("motor", 0) == 5 and Grid.inv_room(b, "motor") == 0, [c.state, c.carry, Grid.inv_room(b, "motor")])
+	b.inv = {}
+	ticks(s, B.CARRIER_ACT_TICKS + 2)
+	check("och lossar när det blir plats", int(b.inv.get("motor", 0)) == 5 and Game.carrier_load(c) == 0, b.inv)
+	# lagret rivs
+	Grid.inv_add(a, "motor", 40)
+	for i in 400:
+		if Game.carrier_load(c) == 40:
+			break
+		ticks(s, 1)
+	s.player = Vector2(40.5, 31.5)
+	s.remove_at("floor", 40, 33)
+	ticks(s, 150)
+	check("är lagret rivet står den kvar där och säger det", c.state == "lost" and Vector2(c.x, c.y).distance_to(pb) < 0.1 and Game.carrier_load(c) == 40, c)
+	# ny rutt, nätet, sparning, skrotning
+	s.build("floor", {"kind": "lager"}, 40, 33, 0, false)
+	var back := [{"k": "load", "p": pb, "c": Vector2i(40, 33), "items": []}, {"k": "unload", "p": pa, "c": Vector2i(20, 33), "items": []}]
+	check("bäraren får en ny rutt och lasten följer med", s.exec_cmd(cmd("teach_carrier", [int(c.id), back], pa, 2)) == null and c.route.size() == 2 and c.step == 0 and Game.carrier_load(c) == 40)
+	check("rutten går att läsa i ord", Game.route_text(route) == "lastar motor → lossar allt", Game.route_text(route))
+	check("kommandona för bäraren godkänns", Game.valid_cmd(cmd("buy_carrier", [route], pa)) and Game.valid_cmd(cmd("teach_carrier", [1, back], pa)) and Game.valid_cmd(cmd("scrap_carrier", [1], pa)))
+	check("en rutt med en okänd vara eller fel slags steg godkänns inte", not Game.valid_cmd(cmd("buy_carrier", [[{"k": "load", "p": pa, "c": Vector2i(1, 1), "items": ["guld"]}]], pa))
+		and not Game.valid_cmd(cmd("buy_carrier", [[{"k": "mine", "p": pa}]], pa)) and not Game.valid_cmd(cmd("buy_carrier", [[{"k": "go", "p": 3}]], pa)))
+	var s2 = Game.from_bytes(s.to_bytes())
+	check("bärarna sparas och läses in", s2 != null and s2.checksum() == s.checksum() and s2.carriers.size() == 1 and s2.carriers[0].route.size() == 2)
+	ticks(s, 60)
+	ticks(s2, 60)
+	check("och går likadant på två datorer", s2.checksum() == s.checksum())
+	var motors: int = s.store.motor
+	var load: int = int(c.carry.get("motor", 0))
+	check("skrotad bärare ger tillbaka material och last", s.scrap_carrier(int(c.id)) == null and s.carriers.is_empty() and s.store.motor == motors + 6 + load, s.store)
+	s.store = Grid.add_cost(Grid.add_cost(s.store, B.CARRIER_COST), B.CARRIER_COST)
+	for i in B.CARRIER_MAX:
+		s.store = Grid.add_cost(s.store, B.CARRIER_COST)
+		s.buy_carrier(route)
+	check("det finns ett tak för antalet bärare", s.carriers.size() == B.CARRIER_MAX and s.buy_carrier(route).begins_with("Du kan ha högst"))

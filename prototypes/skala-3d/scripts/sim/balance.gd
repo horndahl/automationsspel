@@ -153,6 +153,12 @@ const CAR_COST := {"plat": 30, "motor": 6, "trad": 20}
 const TRUCK_COST := {"plat": 40, "stal": 10, "motor": 4}
 const TRUCK_SLOTS := 8 # buntar på flaket
 const TRUCK_REACH := 4.0 # så nära ett lager måste lastbilen stå
+const CARRIER_COST := {"plat": 30, "stal": 10, "motor": 6}
+const CARRIER_SLOTS := 4 # buntar på bärarens flak
+const CARRIER_SPEED := 7.0 # rutor per sekund; gubben går 6, bilen kör 16
+const CARRIER_ACT_TICKS := 30 # att lasta eller lossa vid ett lager
+const CARRIER_MAX := 6
+const CARRIER_STEPS := 80 # längsta rutten: stopp och vägpunkter
 const CAR_SPEED := 16.0 # rutor per sekund; gubben går 6
 const CAR_R := 0.7
 const CAR_REVERSE := 7.0 # backfart
@@ -302,6 +308,8 @@ const RESEARCH := [
 		"text": "Bilen går 22 rutor i sekunden i stället för 16.", "fx": {"car_speed": 22.0}},
 	{"id": "lastbil", "name": "Lastbilen", "icon": "model:car", "cost": {"motor": 30, "stal": 20}, "needs": "bil2",
 		"text": "Bygg ett flak på bilen. Det rymmer 8 buntar om 20. Kör fram till ett lager och lasta på eller av utan att kliva ur.", "fx": {}, "unlocks": ["lastbil"]},
+	{"id": "barare", "name": "Bäraren", "icon": "tool:robot", "cost": {"motor": 40, "stal": 30}, "needs": "lastbil",
+		"text": "Ny hjälpare: bäraren. Kör en rutt mellan lager en gång i lastbilen, så kör bäraren den om och om igen med 4 buntar om 20.", "fx": {}, "unlocks": ["barare"]},
 	{"id": "robot", "name": "Lärling", "icon": "tool:robot", "cost": {"plat": 40, "motor": 10},
 		"text": "Ny hjälpare: lärlingen. Visa den en syssla för hand, så upprepar den den tills du säger något annat.", "fx": {},
 		"unlocks": ["robot"]},
@@ -366,7 +374,7 @@ const UNLOCK_NAMES := {
 	"belt": "Rullband", "drill": "Borr", "montering": "Montering", "splitter": "Delare", "floor": "Försegling",
 	"ugn": "Ugn", "sorter": "Sorterare", "bridge": "Bandbro", "el": "Elförsörjning",
 	"bil": "Bilen", "lager": "Lager", "kolkraft": "Kolkraftverk", "robot": "Lärling",
-	"kristall": "Kristall", "slipverk": "Slipverk", "matare": "Matare", "sol": "Solpanel", "hall": "Hallen", "mall": "Ritningsstämpeln", "lastbil": "Lastbilen",
+	"kristall": "Kristall", "slipverk": "Slipverk", "matare": "Matare", "sol": "Solpanel", "hall": "Hallen", "mall": "Ritningsstämpeln", "lastbil": "Lastbilen", "barare": "Bäraren",
 }
 
 static func item_name(it) -> String:
