@@ -430,6 +430,16 @@ func _teach_feed(x: int, y: int) -> void:
 		st.append({"k": "feed", "c": c, "p": s.player})
 	hud.refresh_context()
 
+## Namnen på de andra spelarna som står vid ritbordet just nu (nätspel). Alla delar samma ritbord.
+func bench_mates() -> Array:
+	var out := []
+	if net != null and net.active:
+		for id in net.remote:
+			if net.remote[id].get("bench", false):
+				out.append(str(net.remote[id].get("name", "En spelare")))
+	out.sort()
+	return out
+
 ## Ändras när något som rör lärlingarna i panelen ändras.
 func robot_key() -> String:
 	return "%d|%s|%d|%d" % [selected_robot, str(teach.steps) if teach != null else "-", s.robots.size(), hash(s.chores)] \
@@ -667,7 +677,7 @@ func _done(c: Dictionary, r) -> void:
 					var nt: Dictionary = s.templates[-1]
 					tool = {"kind": "stamp", "tid": nt.id}
 					play("click", -8.0)
-					hud.push_message("%s är sparad med %d delar. Klicka där du vill ha den. Lediga lärlingar bygger den med varor ur närmaste lager." % [nt.name, nt.parts.size()])
+					hud.push_message("%s är sparad med %d delar. Klicka där du vill ha den. Lediga lärlingar bygger den med varor ur lagren." % [nt.name, nt.parts.size()])
 			hud.refresh_all()
 		"stamp":
 			if own:

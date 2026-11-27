@@ -1801,7 +1801,22 @@ static func _missing(cost: Dictionary, carry: Dictionary) -> Dictionary:
 			m[it] = n
 	return m
 
-## Närmaste lager som har allt i `need`.
+## Sant om lagren tillsammans har allt i `need`. Materialet får ligga i olika lager.
+func _depots_cover(need: Dictionary) -> bool:
+	var left := need.duplicate()
+	for e in world.entities:
+		if e.kind != "sink" or e.role != "depot":
+			continue
+		var inv: Dictionary = e.get("inv", {})
+		for it in left.keys():
+			left[it] = int(left[it]) - int(inv.get(it, 0))
+			if int(left[it]) <= 0:
+				left.erase(it)
+		if left.is_empty():
+			return true
+	return left.is_empty()
+
+## Närmaste lager som har något av det som står i `need`.
 func _depot_with(from: Vector2, need: Dictionary):
 	var best = null
 	var bd := 1e18
@@ -1809,12 +1824,12 @@ func _depot_with(from: Vector2, need: Dictionary):
 		if e.kind != "sink" or e.role != "depot":
 			continue
 		var inv: Dictionary = e.get("inv", {})
-		var ok := true
+		var any := false
 		for it in need:
-			if int(inv.get(it, 0)) < int(need[it]):
-				ok = false
+			if int(inv.get(it, 0)) > 0:
+				any = true
 				break
-		if not ok:
+		if not any:
 			continue
 		var d := from.distance_squared_to(Vector2(e.x + 0.5, e.y + 0.5))
 		if d < bd:
@@ -1825,7 +1840,7 @@ func _depot_with(from: Vector2, need: Dictionary):
 func _site_cost(q: Dictionary) -> Dictionary:
 	return B.LOGISTICS_COST.bridge if q.t.kind == "bridge" else tool_cost(q.t)
 
-## En ledig lärling bygger byggplatser: hämtar materialet i ett lager, går dit och bygger.
+## En ledig lärling bygger byggplatser: hämtar materialet i ett eller flera lager, går dit och bygger.
 ## Sant om den har något att göra.
 func _tick_builder(r: Dictionary, spd: float, quick: int) -> bool:
 	var rid: int = int(r.id)
@@ -1862,7 +1877,7 @@ func _tick_builder(r: Dictionary, spd: float, quick: int) -> bool:
 			if owner != null and owner.chore == "":
 				continue # en annan ledig lärling har redan tagit den
 			var need := _missing(_site_cost(c), r.carry)
-			if not need.is_empty() and _depot_with(here, need) == null:
+			if not need.is_empty() and not _depots_cover(need):
 				continue
 			var d := here.distance_squared_to(Vector2(c.x + c.w / 2.0, c.y + c.h / 2.0))
 			if d < bd:
@@ -1875,7 +1890,7 @@ func _tick_builder(r: Dictionary, spd: float, quick: int) -> bool:
 		r.prog = 0
 	var need2 := _missing(_site_cost(q), r.carry)
 	if not need2.is_empty():
-		var dep2 = _depot_with(here, need2)
+		var dep2 = _depot_with(here, need2) if _depots_cover(need2) else null
 		if dep2 == null:
 			q.by = 0 # materialet tog slut på vägen: släpp platsen
 			r.state = "nomat"
@@ -1886,9 +1901,12 @@ func _tick_builder(r: Dictionary, spd: float, quick: int) -> bool:
 			_robot_walk(r, cen2 + off2.normalized() * 0.9, spd)
 			r.state = "fetch"
 			return true
+		# ta det som finns här; resten hämtas i nästa lager
 		for it in need2:
-			Grid.inv_add(dep2, it, -int(need2[it]))
-			r.carry[it] = int(r.carry.get(it, 0)) + int(need2[it])
+			var take: int = mini(int(need2[it]), int(dep2.get("inv", {}).get(it, 0)))
+			if take > 0:
+				Grid.inv_add(dep2, it, -take)
+				r.carry[it] = int(r.carry.get(it, 0)) + take
 		return true
 	var stand := Vector2(q.x + q.w / 2.0, q.y + q.h + 0.6)
 	if not _robot_walk(r, stand, spd):

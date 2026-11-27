@@ -541,9 +541,9 @@ func _paid_text(r: Dictionary) -> String:
 	return "  ".join(parts)
 
 var research_sel := "" # projektet som visas i rutan under trädet
-const RES_W := 118.0
+const RES_W := 110.0
 const RES_H := 104.0
-const RES_GX := 7.0
+const RES_GX := 6.0
 const RES_GY := 30.0
 
 func _update_research() -> void:
@@ -1253,8 +1253,28 @@ func push_error(t: String) -> void:
 func design_name() -> String:
 	return name_edit.text if name_edit != null and is_instance_valid(name_edit) else ""
 
+## I nätspel delar alla samma ritbord. Står någon annan där och det finns något på det
+## krävs ett andra klick innan det ersätts. Sant om det är fritt fram.
+var _replace_ok_ms := 0
+var _replace_what := ""
+
+func bench_free(what: String) -> bool:
+	var mates: Array = main.bench_mates()
+	if mates.is_empty() or not main.s.bench_has_content():
+		return true
+	var now := Time.get_ticks_msec()
+	if _replace_what == what and now - _replace_ok_ms < 6000:
+		_replace_what = ""
+		return true
+	_replace_what = what
+	_replace_ok_ms = now
+	push_message("%s arbetar vid ritbordet, och ni delar det. Klicka en gång till för att ersätta det som står där." % " och ".join(mates))
+	return false
+
 func open_module(id: String) -> void:
 	var s = main.s
+	if s.bench.editing != id and not bench_free("open:" + id):
+		return
 	if s.bench_has_content() and s.bench.editing != id:
 		push_message("Ritbordet hade ett osparat utkast – det ersattes.")
 	main.act("open_module", [id]) # main._done går in i ritbordet när modulen är öppnad
@@ -1409,7 +1429,7 @@ func refresh_context() -> void:
 	if s.in_car and s.beds.has(s.me):
 		var td = s.truck_depot()
 		key += "|flak%d|%d|%d|%d" % [hash(s.beds[s.me]), hash(s.store), td.id if td != null else -1, hash(td.get("inv", {})) if td != null else 0]
-	key += "|%s|%s|%d|%d|%s" % [lib_open, main.robot_key(), s.templates.size(), s.sites.size(), str(main.tool.get("tid", ""))]
+	key += "|%s|%s|%d|%d|%s|%s" % [lib_open, main.robot_key(), s.templates.size(), s.sites.size(), str(main.tool.get("tid", "")), ",".join(main.bench_mates())]
 	if sel != null and sel.kind == "sink" and sel.get("role", "") == "depot":
 		key += "|%d|%d" % [hash(sel.get("inv", {})), hash(s.store)]
 	for m in s.library:
@@ -1523,10 +1543,17 @@ func _context_bench(sel) -> void:
 		context_box.add_child(hb)
 		var row := HBoxContainer.new()
 		row.add_child(_button("Försegla" if s.bench.editing == null else "Försegla igen", func(): main.do_seal()))
-		row.add_child(_button("Nytt utkast", func(): main.act("new_design"), "Ett tomt ritbord för en container av maskiner"))
+		row.add_child(_button("Nytt utkast", func():
+			if bench_free("new_design"):
+				main.act("new_design"), "Ett tomt ritbord för en container av maskiner"))
 		if s.has_unlock("hall"):
-			row.add_child(_button("Ny hall", func(): main.act("new_hall"), "Ett större ritbord där du ställer containrar i stället för maskiner"))
+			row.add_child(_button("Ny hall", func():
+				if bench_free("new_hall"):
+					main.act("new_hall"), "Ett större ritbord där du ställer containrar i stället för maskiner"))
 		context_box.add_child(row)
+		var mates: Array = main.bench_mates()
+		if not mates.is_empty():
+			context_box.add_child(_p("[color=#ffd75a]%s är också vid ritbordet. Ni ändrar samma ritbord.[/color]" % " och ".join(mates)))
 		var fr: Vector2i = s.bench.frame
 		var frow := HBoxContainer.new()
 		var fl := Label.new()

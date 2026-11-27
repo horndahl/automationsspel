@@ -18,7 +18,7 @@ Spelets regel: **en färdig fabrik blir en maskin.** Det du bygger i arbetsbänk
 | `spela.cmd -- --demo` | startar med en färdig fabrik: två Motorlinjer som ger 24 motorer/min (sparar inte) |
 | `spela.cmd -- --demo=bank` | öppnar arbetsbänken med motorlinjen byggd (sparar inte) |
 | `redigera.cmd` | öppnar projektet i Godot-editorn (F5 kör spelet) |
-| `testa.cmd` | kör 77 tester av spelreglerna utan fönster |
+| `testa.cmd` | kör testerna av spelreglerna utan fönster (339 stycken) |
 | `modeller.cmd` | genererar om modellerna i `models/` från `blender/make_models.py` |
 
 Spelet sparas automatiskt var tionde sekund och när fönstret stängs. Filen heter `skala3d.sav` och ligger i Godots användarmapp. *Nytt spel* i menyraden börjar om från början.
@@ -88,13 +88,13 @@ Beställningarna 1–3 låser fortfarande upp borren, monteringen, delaren och f
 | Stål | Smältverk → Kolkraftverk | smältverket (kräver att du har hittat kol), sedan kraftverket |
 | Stål | Smältverk → Tryckkärl → Motor av stål → Tråd av folie | ett recept eller en ritning per steg |
 | Farkoster | Bilen → Starkare motor | bilen går att bygga, sedan 22 rutor i sekunden i stället för 16 |
-| Robotar | Bilen → Lärling → Snabbare lärlingar → Bärsele | lärlingen går att bygga, sedan dubbla farten, sedan bär den 20 i taget |
+| Robotar | Lärling → Snabbare lärlingar → Bärsele | lärlingen går att bygga, sedan dubbla farten, sedan bär den 20 i taget |
 | Optik | Slipverk → Solpanel → Laser → Navigator | slipverket (kräver att du har hittat kristall), solpanelen, sedan ett recept per steg |
 | Skala | Större ram I → Större ram II | ramen kan bli 12 × 9, sedan 14 × 10 |
 | Skala | Större ram I → Två fria kopior | två containrar utan kostnad |
 | Bilen | Starkare motor → Lastbilen | ett flak på bilen för 8 buntar |
 | Skala | Större ram II → Hallen | en fabrik av containrar, ram upp till 30 × 24 |
-| Skala | Två fria kopior → Ritningsstämpeln | mallar av världen som lärlingarna bygger |
+| Robotar | Lärling → Ritningsstämpeln | mallar av världen som lärlingarna bygger |
 
 En sparning från före trädet behåller det som redan var upplåst, och bil, lager och kolkraftverk om de redan var byggda.
 
@@ -137,8 +137,8 @@ Förseglingen gör en container av det som står på ritbordet. **Ritningsstämp
 
 1. Tryck **Markera område** under Mallar i panelen till höger, håll vänster musknapp och dra över det du vill spara. Släpp. Det som står helt inom området blir en mall, och stämpeln hamnar i handen.
 2. Klicka där mallen ska stå. Spökbilden är grön när allt får plats, blå när en del får plats och röd när inget gör det. Varje del som får plats blir en **byggplats**. Borrar behöver malm under sig. Stämplingen kostar ingenting.
-3. **Lediga lärlingar** (de utan syssla) bygger byggplatserna. Lärlingen hämtar materialet i närmaste lager som har allt som delen kostar, går till platsen och bygger. Ryggsäcken rörs inte.
-4. Finns inget lager med materialet väntar lärlingen, och skylten säger det. Fyll på ett lager, så fortsätter den.
+3. **Lediga lärlingar** (de utan syssla) bygger byggplatserna. Lärlingen hämtar det delen kostar i lagren, går till platsen och bygger. Materialet får ligga i olika lager: plåten i ett och tråden i ett annat går bra, och då går lärlingen till båda. Ryggsäcken rörs inte.
+4. Har lagren tillsammans inte materialet väntar lärlingen, och skylten säger det. Fyll på ett lager, så fortsätter den.
 
 - Ett klick på en byggplats med verktyget *Välj* bygger den själv ur ryggsäcken. Högerklick tar bort den. *Ta bort alla* i panelen tömmer listan.
 - En mall kan vara högst 24 rutor på en sida, och du kan ha 12 mallar.
@@ -318,7 +318,7 @@ blender/models_bil.py    bilen (SKALA_SKIP=bil bygger bara den)
 blender/models_el.py     elstolpe, vindsnurra och kolkraftverk (SKALA_SKIP=el bygger bara dem)
 blender/models_v4.py     de detaljerade maskinerna och föremålen till världen (SKALA_SKIP=v4 bygger bara dem)
 tools/make_sounds.py     syntetiserar ljuden (.wav) med Pythons standardbibliotek
-tests/run_tests.gd       77 tester
+tests/run_tests.gd       339 tester
 ```
 
 Spelets argument skrivs efter `--`:
