@@ -163,6 +163,7 @@ En lärling är en robot som upprepar en syssla du har visat den. Den forskas fr
 - **Flera lärlingar kan dela en syssla** (*Gör som Syssla 1*). Visar du om sysslan ändras den för alla som delar den, på samma sätt som när du förseglar om en modul. *Egen syssla* tar en lärling ur den delade sysslan.
 - *Skrota* ger kostnaden tillbaka.
 - Projektet **Snabbare lärlingar** gör att de går och arbetar dubbelt så fort.
+- Lärlingen är en liten rund robot med en skärm till ansikte. Den bär lasten i en kartong i famnen, med en etikett i varans färg, och lutar sig bakåt och hoppar lite i stegen. Ansiktet är glatt när den arbetar eller bär, lugnt när den väntar och ledset när den inte hittar malm, lager eller material. De fyra färgerna på detaljerna visar vilken lärling det är.
 - `spela.cmd -- --demo=larling` visar tre lärlingar vid metallfältet.
 
 ### Optikgrenen
