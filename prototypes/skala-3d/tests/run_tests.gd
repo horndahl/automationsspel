@@ -1044,6 +1044,14 @@ func _hall_tests() -> void:
 	var store0: Dictionary = s.store.duplicate()
 	Demo.hall_draft(s)
 	check("hallens ritbord har en större ram", s.bench.frame == B.HALL_START and s.max_frame() == Vector2i(B.HALL_W, B.HALL_H) and s.bench_level() == 2, s.bench.frame)
+	# två portar i samma par i kanten krockar, och felet nämner dem vid namn
+	var ports0: Array = s.bench.ports.duplicate(true)
+	s.bench.ports.append({"edge": 1, "offset": 12, "dir": "in", "item": "koppar"})
+	s.bench.ports.append({"edge": 1, "offset": 13, "dir": "in", "item": "kisel"})
+	var pe: Dictionary = s.seal("x")
+	check("portkrocken pekar ut portarna", s.clashing_ports().size() == 2 and str(pe.get("error", "")).begins_with("Koppar (inport) och Kisel (inport) hamnar"), pe)
+	s.bench.ports = ports0
+	check("utan krock finns inga utpekade portar", s.clashing_ports().is_empty())
 	var insts: Array = s.bench.grid.entities.filter(func(e): return e.kind == "instance")
 	check("två containrar står på ritbordet och kostade ingenting", insts.size() == 2 and s.store == store0 and insts[0].w == 5 and insts[0].h == 4, s.store)
 	check("maskiner går inte att ställa i en hall",

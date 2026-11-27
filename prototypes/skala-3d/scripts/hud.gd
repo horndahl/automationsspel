@@ -1429,7 +1429,7 @@ func refresh_context() -> void:
 	if s.in_car and s.beds.has(s.me):
 		var td = s.truck_depot()
 		key += "|flak%d|%d|%d|%d" % [hash(s.beds[s.me]), hash(s.store), td.id if td != null else -1, hash(td.get("inv", {})) if td != null else 0]
-	key += "|%s|%s|%d|%d|%s|%s" % [lib_open, main.robot_key(), s.templates.size(), s.sites.size(), str(main.tool.get("tid", "")), ",".join(main.bench_mates())]
+	key += "|%s|%s|%d|%d|%s|%s" % [lib_open, main.robot_key(), s.templates.size(), s.sites.size(), str(main.tool.get("tid", "")) + str(main.tool.get("module_id", "")), ",".join(main.bench_mates())]
 	if sel != null and sel.kind == "sink" and sel.get("role", "") == "depot":
 		key += "|%d|%d" % [hash(sel.get("inv", {})), hash(s.store)]
 	for m in s.library:
@@ -1573,7 +1573,25 @@ func _context_bench(sel) -> void:
 			main.set_tool({"kind": "inport"})))
 		context_box.add_child(prow)
 		if is_hall:
-			context_box.add_child(_p("[color=#aaaaaa]En hall byggs av containrar. Välj en container i verktygsraden och ställ den i ramen, och dra band mellan containrarnas portar och hallens portar i kanten. Containrarna kostar ingenting här: hallen kostar summan av dem när du ställer ut den. Ändrar du en container senare följer hallen med.[/color]"))
+			# alla containrar i biblioteket: verktygsraden rymmer bara de första
+			context_box.add_child(_h("Containrar (%d)" % s.library.filter(func(m): return s.module_level(m.id) < s.bench_level()).size()))
+			var flow := HFlowContainer.new()
+			flow.add_theme_constant_override("h_separation", 6)
+			flow.add_theme_constant_override("v_separation", 6)
+			for m in s.library:
+				if s.module_level(m.id) >= s.bench_level():
+					continue
+				var mid: String = m.id
+				var card: Dictionary = m.versions[-1].card
+				var gives := ", ".join(card.outputs.map(func(o): return "%s %.0f/min" % [B.ITEM_INFO[o.item].name, o.rate]))
+				var needs := ", ".join(card.inputs.map(func(i): return "%s %.0f/min" % [B.ITEM_INFO[i.item].name, i.rate]))
+				var cb := _button(m.name, func(): main.set_tool({"kind": "copy", "module_id": mid}), "Ger: %s
+Behöver: %s" % [gives, needs if needs != "" else "ingenting"])
+				cb.toggle_mode = true
+				cb.button_pressed = main.tool.kind == "copy" and main.tool.get("module_id", "") == mid
+				flow.add_child(cb)
+			context_box.add_child(flow)
+			context_box.add_child(_p("[color=#aaaaaa]En hall byggs av containrar. Välj en container här nedanför eller i verktygsraden och ställ den i ramen, och dra band mellan containrarnas portar och hallens portar i kanten. Containrarna kostar ingenting här: hallen kostar summan av dem när du ställer ut den. Ändrar du en container senare följer hallen med.[/color]"))
 		context_box.add_child(_p("[color=#aaaaaa]Portar sitter i den mörka kanten runt ramen. Inport/utport-verktyget placerar dem; högerklick tar bort. Klicka på en port för att byta vara. Provkörningen matar inportarna obegränsat.[/color]"))
 	# recept för monteringsverktyget och filter för sorteraren
 	if main.tool.kind == "machine" and main.tool.mtype == "montering":

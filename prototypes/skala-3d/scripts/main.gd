@@ -188,6 +188,11 @@ func _ready() -> void:
 	hud.main = self
 	add_child(hud)
 	focus = _player_pos()
+	if args.has("krock") and args.has("demo"):
+		# för skärmbilder: två portar i samma par i ritbordets övre kant
+		s.bench.ports.append({"edge": 0, "offset": 4, "dir": "in", "item": "koppar"})
+		s.bench.ports.append({"edge": 0, "offset": 5, "dir": "in", "item": "kisel"})
+		s.sync_bench_ports()
 	if args.get("demo", "") in ["bank", "stal"] or args.has("ritbord"):
 		_enter_bench(true)
 		focus = BENCH_ORIGIN + Vector3(5, 0, 4)
@@ -1389,21 +1394,30 @@ func _rebuild_bench_table() -> void:
 			c.material_override = mat if (x + y) % 2 == 0 else mat2
 			c.position = Vector3(x + 0.5, 0.0, y + 0.5)
 			bench_table.add_child(c)
+	# kanten ritas parvis: två rutor i kanten blir en ruta på lådans vägg, så två portar i samma par krockar
 	var edge := StandardMaterial3D.new()
 	edge.albedo_color = Color("3a4552")
-	for x in range(-1, fr.x + 1):
-		for y in range(-1, fr.y + 1):
-			var inside := x >= 0 and y >= 0 and x < fr.x and y < fr.y
-			var corner := (x == -1 or x == fr.x) and (y == -1 or y == fr.y)
-			if inside or corner:
-				continue
+	var edge2 := StandardMaterial3D.new()
+	edge2.albedo_color = Color("566577")
+	for side in 4:
+		var n: int = fr.x if side % 2 == 0 else fr.y # 0 uppe, 1 höger, 2 nere, 3 vänster
+		var i := 0
+		while i < n:
+			var len := mini(2, n - i)
 			var c := MeshInstance3D.new()
 			var cb := BoxMesh.new()
-			cb.size = Vector3(0.9, 0.02, 0.9)
+			var along := len - 0.1
+			var mid := i + len / 2.0
+			if side % 2 == 0:
+				cb.size = Vector3(along, 0.02, 0.9)
+				c.position = Vector3(mid, -0.005, -0.5 if side == 0 else fr.y + 0.5)
+			else:
+				cb.size = Vector3(0.9, 0.02, along)
+				c.position = Vector3(fr.x + 0.5 if side == 1 else -0.5, -0.005, mid)
 			c.mesh = cb
-			c.material_override = edge
-			c.position = Vector3(x + 0.5, -0.005, y + 0.5)
+			c.material_override = edge if (i / 2) % 2 == 0 else edge2
 			bench_table.add_child(c)
+			i += 2
 	var lbl := Label3D.new()
 	var what := "ny hall" if s.bench_level() >= 2 else "nytt utkast"
 	lbl.text = "Arbetsbänken" if s.phase == "bench" else ("Ritbordet – " + (s.bench.name if s.bench.editing != null else what))
@@ -1413,6 +1427,39 @@ func _rebuild_bench_table() -> void:
 	lbl.position = Vector3(fr.x / 2.0, 0.05, -1.9)
 	lbl.rotation_degrees = Vector3(-90, 0, 0)
 	bench_table.add_child(lbl)
+
+## Röda blinkande plattor under portar som skulle hamna på samma ruta på lådan.
+var clash_root: Node3D = null
+var clash_key := ""
+var clash_mat: StandardMaterial3D = null
+
+func _update_port_clash() -> void:
+	var bad: Array = s.clashing_ports()
+	var key := str(bad.map(func(p): return Grid.port_id(p))) + str(s.bench.frame)
+	if key != clash_key:
+		clash_key = key
+		if clash_root != null:
+			clash_root.queue_free()
+		clash_root = Node3D.new()
+		bench_root.add_child(clash_root)
+		if clash_mat == null:
+			clash_mat = StandardMaterial3D.new()
+			clash_mat.albedo_color = Color(1.0, 0.25, 0.2, 0.5)
+			clash_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+			clash_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+			clash_mat.emission_enabled = true
+			clash_mat.emission = Color("ff4a3a")
+		for p in bad:
+			var cell: Vector2i = Grid.bench_port_cell(p, s.bench.frame)
+			var c := MeshInstance3D.new()
+			var cb := BoxMesh.new()
+			cb.size = Vector3(1.04, 1.0, 1.04) # en röd låda runt hela porten, så att den syns över modellen
+			c.mesh = cb
+			c.material_override = clash_mat
+			c.position = Vector3(cell.x + 0.5, 0.5, cell.y + 0.5)
+			clash_root.add_child(c)
+	if clash_mat != null and not bad.is_empty():
+		clash_mat.emission_energy_multiplier = 0.6 + 1.6 * absf(sin(Time.get_ticks_msec() / 260.0))
 
 ## Markeringar för bänkens luckor på arbetsbänken i världen (bänkfasen).
 func _rebuild_wb_markers() -> void:
@@ -2934,6 +2981,7 @@ func _process(dt: float) -> void:
 		s.set_mining(hover)
 	_handle_events()
 	_rebuild_bench_table()
+	_update_port_clash()
 	_rebuild_wb_markers()
 	world_view.show_arrows = tool.kind != "select" and view == "floor"
 	bench_view.show_arrows = view == "bench"

@@ -2248,10 +2248,29 @@ static func _rate_by_item(v: Dictionary, side: String) -> Dictionary:
 		r[f.item] = r.get(f.item, 0.0) + f.rate
 	return r
 
+## Portarna på ritbordet som skulle hamna på samma ruta på lådan, parvis i ordning.
+func clashing_ports() -> Array:
+	var bad: Array = Grid.port_collisions(bench.ports)
+	var out := []
+	for id in bad:
+		for p in bench.ports:
+			if Grid.port_id(p) == id:
+				out.append(p)
+				break
+	return out
+
+static func port_label(p: Dictionary) -> String:
+	var it = p.get("item")
+	if it != null and B.ITEM_INFO.has(it):
+		return "%s (%s)" % [B.ITEM_INFO[it].name, "inport" if p.dir == "in" else "utport"]
+	return "En inport" if p.dir == "in" else "En utport"
+
 func _prepare_version() -> Dictionary:
 	var b := bench
-	if Grid.port_collisions(b.ports).size() > 0:
-		return {"error": "Två portar hamnar på samma ruta på lådan. Flytta isär dem (minst två rutor)."}
+	var clash := clashing_ports()
+	if clash.size() > 0:
+		var names: Array = clash.slice(0, 2).map(func(p): return port_label(p))
+		return {"error": "%s och %s hamnar på samma ruta på lådan: två rutor i kanten blir en. Flytta den ena ett steg, så att det blir en tom ruta mellan dem. De blinkar rött." % [names[0], names[1]]}
 	sync_locks()
 	var m := Grid.measure(b.frame, b.grid.entities, b.ports, self)
 	if m.card.outputs.is_empty():
