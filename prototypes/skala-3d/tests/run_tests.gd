@@ -1255,5 +1255,25 @@ func _truck_tests() -> void:
 	check("gästens flak är skilt från mitt", s.beds.has(2) and int(s.beds[2].inv.get("motor", 0)) == 20 and Grid.inv_total(s.bed()) == 0, s.beds)
 	var s2 = Game.from_bytes(s.to_bytes())
 	check("flaken sparas och läses in", s2 != null and s2.checksum() == s.checksum() and s2.beds.has(2))
+	# släpet: följer efter framåt, viker sig vid backning, stannar vid stoppet
+	var L := 2.0
+	var hh := Vector2(0, 0)
+	var ax := Vector2(0.3, L).normalized() * L # lite snett bakom
+	var bk := Vector2(0, 1)
+	for i in 60:
+		hh += Vector2(0, -0.1)
+		ax = hh + Grid.trailer_dir(hh, ax, bk, 1.1) * L
+	check("släpet rätar ut sig när bilen kör framåt", absf(bk.angle_to(ax - hh)) < 0.02, bk.angle_to(ax - hh))
+	hh = Vector2(0, 0)
+	ax = Vector2(0.05, L).normalized() * L
+	var a0: float = absf(bk.angle_to(ax))
+	for i in 12:
+		hh += Vector2(0, 0.1)
+		ax = hh + Grid.trailer_dir(hh, ax, bk, 1.1) * L
+	check("släpet viker sig mer och mer när bilen backar", absf(bk.angle_to(ax - hh)) > a0 * 1.5, [a0, bk.angle_to(ax - hh)])
+	for i in 150:
+		hh += Vector2(0, 0.1)
+		ax = hh + Grid.trailer_dir(hh, ax, bk, 1.1) * L
+	check("och stannar vid stoppet i stället för att vända sig om", absf(absf(bk.angle_to(ax - hh)) - 1.1) < 0.001, bk.angle_to(ax - hh))
 	check("kommandona för flaket godkänns", Game.valid_cmd(cmd("buy_truck", [], p2)) and Game.valid_cmd(cmd("truck_load", [1, 2, "", 0], p2))
 		and Game.valid_cmd(cmd("truck_take", ["plat", 20], p2)) and not Game.valid_cmd(cmd("truck_put", ["guld", 1], p2)))

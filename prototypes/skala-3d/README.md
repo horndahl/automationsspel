@@ -18,7 +18,7 @@ Spelets regel: **en färdig fabrik blir en maskin.** Det du bygger i arbetsbänk
 | `spela.cmd -- --demo` | startar med en färdig fabrik: två Motorlinjer som ger 24 motorer/min (sparar inte) |
 | `spela.cmd -- --demo=bank` | öppnar arbetsbänken med motorlinjen byggd (sparar inte) |
 | `redigera.cmd` | öppnar projektet i Godot-editorn (F5 kör spelet) |
-| `testa.cmd` | kör testerna av spelreglerna utan fönster (343 stycken) |
+| `testa.cmd` | kör testerna av spelreglerna utan fönster (346 stycken) |
 | `modeller.cmd` | genererar om modellerna i `models/` från `blender/make_models.py` |
 
 Spelet sparas automatiskt var tionde sekund och när fönstret stängs. Filen heter `skala3d.sav` och ligger i Godots användarmapp. *Nytt spel* i menyraden börjar om från början.
@@ -120,7 +120,7 @@ En container är en fabrik av maskiner. **Hallen** är nästa nivå: en fabrik a
 
 Lager och ryggsäck är skilda saker, och de stora fälten ligger långt bort. **Lastbilen** flyttar buntar mellan lager utan band. Den låses upp med forskningsprojektet Lastbilen (30 motorer, 20 stål, efter Starkare motor).
 
-1. Bygg bilen som förut. Under ryggsäcken kommer knappen **Bygg flak** (40 plåt, 10 stål, 4 motorer). Bilen får en kärra med 8 platser, en bunt om 20 på varje.
+1. Bygg bilen som förut. Under ryggsäcken kommer knappen **Bygg flak** (40 plåt, 10 stål, 4 motorer). Bilen får ett släp med 8 platser, en bunt om 20 på varje. Släpet hänger i en dragkrok: det viker sig i svängarna, och åt fel håll när du backar.
 2. Sätt dig i lastbilen (G) och kör fram till ett lager, inom 4 rutor. Panelen till höger visar flaket och lagret intill.
 3. Ett klick på en bunt i lagret lastar den på flaket, och ett klick på en bunt på flaket lossar den i lagret. **Lasta på allt** och **Lossa allt** tar så mycket som får plats.
 4. Står du inte vid ett lager går bunten på flaket till ryggsäcken i stället, och du kan lägga buntar ur ryggsäcken på flaket.
@@ -318,7 +318,7 @@ blender/models_bil.py    bilen (SKALA_SKIP=bil bygger bara den)
 blender/models_el.py     elstolpe, vindsnurra och kolkraftverk (SKALA_SKIP=el bygger bara dem)
 blender/models_v4.py     de detaljerade maskinerna och föremålen till världen (SKALA_SKIP=v4 bygger bara dem)
 tools/make_sounds.py     syntetiserar ljuden (.wav) med Pythons standardbibliotek
-tests/run_tests.gd       343 tester
+tests/run_tests.gd       346 tester
 ```
 
 Spelets argument skrivs efter `--`:

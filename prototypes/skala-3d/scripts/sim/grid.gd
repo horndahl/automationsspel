@@ -180,6 +180,17 @@ static func box_ports(frame: Vector2i, ports: Array, rot: int) -> Array:
 	return out
 
 ## Portar som skulle hamna på samma ruta och sida på lådan.
+## Släpets riktning (från draget mot axeln) när draget har flyttat sig till `hitch`.
+## Axeln rullar bara längs släpet, så den dras efter framåt och viker sig när bilen backar.
+## `back` är bilens riktning bakåt; vinkeln mellan dem stannar vid `max_ang` (släpet slår i bilen).
+static func trailer_dir(hitch: Vector2, axle: Vector2, back: Vector2, max_ang: float) -> Vector2:
+	var d := axle - hitch
+	d = back if d.length() < 0.001 else d.normalized()
+	var a := back.angle_to(d)
+	if absf(a) > max_ang:
+		d = back.rotated(signf(a) * max_ang)
+	return d
+
 static func port_collisions(ports: Array) -> Array:
 	var seen := {}
 	var bad := []

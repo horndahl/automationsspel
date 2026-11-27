@@ -1606,7 +1606,27 @@ func _bed_box(size: Vector3, pos: Vector3, col: Color) -> MeshInstance3D:
 	mi.position = pos
 	return mi
 
-## Flaket: en kärra bakom bilen med en låda per bunt. Byggs om när lasten ändras.
+const HITCH := 1.2 # dragkroken, bakom bilens mitt
+const TRAILER_L := 2.15 # från dragkroken till släpets axel
+const TRAILER_MAX := 0.9 # så långt kan släpet vika sig innan det slår i bilen (radianer)
+var trailer_axle := Vector2.INF
+
+## Släpet hänger i dragkroken och följer efter: det viker sig i svängarna och åt fel håll när bilen backar.
+func _update_trailer_pose() -> void:
+	if truck_bed == null or not truck_bed.visible:
+		return
+	var bz: Vector3 = car_node.global_transform.basis.z
+	var back := Vector2(bz.x, bz.z).normalized()
+	var hp: Vector3 = car_node.global_transform * Vector3(0, 0, HITCH)
+	var h := Vector2(hp.x, hp.z)
+	if trailer_axle == Vector2.INF or trailer_axle.distance_to(h) > TRAILER_L + 2.0:
+		trailer_axle = h + back.rotated(deg_to_rad(float(args.get("slap", 0)))) * TRAILER_L # nytt eller flyttat långt
+	var d := Grid.trailer_dir(h, trailer_axle, back, TRAILER_MAX)
+	trailer_axle = h + d * TRAILER_L
+	truck_bed.position = Vector3(h.x, 0, h.y)
+	truck_bed.rotation.y = atan2(d.x, d.y)
+
+## Flaket: ett släp bakom bilen med en låda per bunt. Byggs om när lasten ändras.
 func _update_truck_bed() -> void:
 	var b = s.beds.get(s.me, null)
 	if b == null:
@@ -1615,12 +1635,15 @@ func _update_truck_bed() -> void:
 		return
 	if truck_bed == null:
 		truck_bed = Node3D.new()
-		truck_bed.position = Vector3(0, 0, 2.55)
+		var bed := Node3D.new() # allt på släpet ligger bakom dragkroken, som är släpets nollpunkt
+		bed.position = Vector3(0, 0, TRAILER_L - 0.25)
+		truck_bed.add_child(bed)
 		var steel := Color("4a5562")
-		truck_bed.add_child(_bed_box(Vector3(1.7, 0.14, 2.3), Vector3(0, 0.55, 0), Color("c9701f")))
-		truck_bed.add_child(_bed_box(Vector3(0.16, 0.12, 1.0), Vector3(0, 0.5, -1.55), steel)) # draget
+		bed.add_child(_bed_box(Vector3(1.7, 0.14, 2.3), Vector3(0, 0.55, 0), Color("c9701f")))
+		truck_bed.add_child(_bed_box(Vector3(0.16, 0.12, 0.85), Vector3(0, 0.5, 0.4), steel)) # draget
+		truck_bed.add_child(_bed_box(Vector3(0.22, 0.2, 0.22), Vector3(0, 0.5, 0), steel)) # kulan
 		for sx in [-0.85, 0.85]:
-			truck_bed.add_child(_bed_box(Vector3(0.08, 0.3, 2.3), Vector3(sx, 0.75, 0), steel))
+			bed.add_child(_bed_box(Vector3(0.08, 0.3, 2.3), Vector3(sx, 0.75, 0), steel))
 			var wh := MeshInstance3D.new()
 			var cm := CylinderMesh.new()
 			cm.top_radius = 0.34
@@ -1632,19 +1655,20 @@ func _update_truck_bed() -> void:
 			var wm := StandardMaterial3D.new()
 			wm.albedo_color = Color("1c1f24")
 			wh.material_override = wm
-			truck_bed.add_child(wh)
-		truck_bed.add_child(_bed_box(Vector3(1.7, 0.3, 0.08), Vector3(0, 0.75, 1.15), steel))
+			bed.add_child(wh)
+		bed.add_child(_bed_box(Vector3(1.7, 0.3, 0.08), Vector3(0, 0.75, 1.15), steel))
 		var crates := Node3D.new()
 		crates.name = "Crates"
-		truck_bed.add_child(crates)
-		car_node.add_child(truck_bed)
+		bed.add_child(crates)
+		add_child(truck_bed)
+		trailer_axle = Vector2.INF
 		truck_bed_key = -1
 	truck_bed.visible = true
 	var key: int = hash(b.inv)
 	if key == truck_bed_key:
 		return
 	truck_bed_key = key
-	var cr: Node3D = truck_bed.get_node("Crates")
+	var cr: Node3D = truck_bed.find_child("Crates", true, false)
 	for c in cr.get_children():
 		c.queue_free()
 	var stacks: Array = Grid.inv_stacks(b)
@@ -1660,6 +1684,8 @@ func _update_car(dt: float) -> void:
 	if s.car == null:
 		if car_node:
 			car_node.visible = false
+		if truck_bed:
+			truck_bed.visible = false
 		return
 	if car_node == null:
 		car_node = Models.inst("car")
@@ -1698,6 +1724,7 @@ func _update_car(dt: float) -> void:
 	car_last = pos
 	car_facing = s.car.dir
 	car_node.rotation.y = car_facing
+	_update_trailer_pose()
 	var frac := clampf(absf(moved) / maxf(dt, 0.001) / float(s.fx("car_speed", B.CAR_SPEED)), 0.0, 1.0)
 	for nm in ["WheelFL", "WheelFR", "WheelRL", "WheelRR"]:
 		var w: Node3D = car_parts[nm]
@@ -3236,7 +3263,7 @@ func _selftest(f: int) -> void:
 				act("truck_put", ["plat", 20])
 				_update_car(0.016)
 				_st("en bunt ur ryggsäcken ligger på flaket och syns som en låda", s.in_car and int(s.beds[s.me].inv.get("plat", 0)) == 20
-					and truck_bed != null and truck_bed.get_node("Crates").get_child_count() >= 1)
+					and truck_bed != null and truck_bed.find_child("Crates", true, false).get_child_count() >= 1)
 				var cp := Vector2i(floori(s.car.x), floori(s.car.y) + 2)
 				s.in_car = false
 				var keep_pos: Vector2 = s.player
