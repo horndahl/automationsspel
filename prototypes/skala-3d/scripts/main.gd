@@ -32,6 +32,9 @@ var speed := 1
 var paused := false
 var frame_n := 0
 var save_timer := 0.0
+var save_thread: Thread = null
+var slow_max := 0.0
+var slow_n := 0
 
 # vy och verktyg
 var view := "floor" # floor | bench
@@ -282,9 +285,36 @@ func _load():
 func _save() -> void:
 	if not saving:
 		return
+	_save_join()
 	var f := FileAccess.open(save_path, FileAccess.WRITE)
 	if f:
 		f.store_string(s.to_text())
+
+## Autosparningen. Ögonblicksbilden tas här, men texten skrivs i en egen tråd: att göra text av en stor
+## fabrik tar flera bilder, och då hackade spelet var tionde sekund.
+func _save_async() -> void:
+	if not saving:
+		return
+	if save_thread != null:
+		if save_thread.is_alive():
+			return # förra sparningen skriver fortfarande: nästa tur
+		save_thread.wait_to_finish()
+	var snap: Dictionary = s.snapshot()
+	var path := save_path
+	save_thread = Thread.new()
+	save_thread.start(func():
+		var f := FileAccess.open(path, FileAccess.WRITE)
+		if f:
+			f.store_string(var_to_str(snap)))
+
+## Väntar in en sparning som pågår, så att två aldrig skriver i filen samtidigt.
+func _save_join() -> void:
+	if save_thread != null:
+		save_thread.wait_to_finish()
+		save_thread = null
+
+func _exit_tree() -> void:
+	_save_join()
 
 func new_game() -> void:
 	if net.active:
@@ -2781,6 +2811,24 @@ func _update_camera(dt: float) -> void:
 		cam_attr.dof_blur_far_distance = dist + 10.0
 		cam_attr.dof_blur_near_distance = max(1.0, dist - 9.0)
 
+## Rutorna på marken som kameran ser, med marginal. Tom om kameran ser över horisonten.
+func _view_rect() -> Rect2:
+	var vs := get_viewport().get_visible_rect().size
+	var r := Rect2()
+	var first := true
+	for p in [Vector2.ZERO, Vector2(vs.x, 0), vs, Vector2(0, vs.y)]:
+		var o := camera.project_ray_origin(p)
+		var d := camera.project_ray_normal(p)
+		if d.y > -0.01:
+			return Rect2()
+		var h := o - d * (o.y / d.y)
+		if first:
+			r = Rect2(h.x, h.z, 0, 0)
+			first = false
+		else:
+			r = r.expand(Vector2(h.x, h.z))
+	return r.grow(3.0)
+
 func rotate_camera(steps: int) -> void:
 	yaw_target += steps * PI / 4
 
@@ -3187,6 +3235,11 @@ func resolve_preview(choice: String) -> void:
 
 func _process(dt: float) -> void:
 	frame_n += 1
+	if frame_n > 60:
+		# bildtider för --shot: den längsta bilden och hur många som tog över 20 ms
+		slow_max = maxf(slow_max, dt)
+		if dt > 0.020:
+			slow_n += 1
 	if args.has("selftest"):
 		_selftest(frame_n)
 	var dir := _move_dir() if view == "floor" and preview == null and not _typing() else Vector2.ZERO
@@ -3240,6 +3293,7 @@ func _process(dt: float) -> void:
 	for id in insyn:
 		_set_container_hidden(id, true)
 	var frac: float = clampf(acc * B.TPS, 0.0, 1.0) if not paused else 0.0
+	world_view.view_rect = _view_rect()
 	world_view.animate(dt, frac)
 	bench_view.animate(dt, frac)
 	for id in insyn:
@@ -3262,7 +3316,7 @@ func _process(dt: float) -> void:
 	save_timer += dt
 	if save_timer > 10.0:
 		save_timer = 0.0
-		_save()
+		_save_async()
 	if args.has("insyn") and frame_n == 5:
 		# för skärmbilder: öppna insynen i den första hallen, eller i den första containern
 		var pick = null
@@ -3273,6 +3327,7 @@ func _process(dt: float) -> void:
 			toggle_insyn(pick)
 	if args.has("shot") and frame_n == int(args.get("frames", "90")):
 		print("PRESTANDA: %d bilder/s, %d ritanrop, %d trianglar" % [Performance.get_monitor(Performance.TIME_FPS), Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME), Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME)])
+		print("BILDTID: längsta %.1f ms, %d av %d bilder över 20 ms" % [slow_max * 1000.0, slow_n, frame_n - 60])
 		var img := get_viewport().get_texture().get_image()
 		img.save_png(args.shot)
 		print("skärmbild: ", args.shot)

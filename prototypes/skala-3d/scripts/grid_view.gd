@@ -33,6 +33,8 @@ func setup(g, c, world := false) -> void:
 	game = c
 	is_world = world
 	built_rev = -1
+	_c_rev = -2
+	_c_ent = {}
 	for id in nodes:
 		nodes[id].queue_free()
 	nodes.clear()
@@ -140,7 +142,27 @@ func sync() -> void:
 		return
 	if built_rev == grid.rev:
 		return
+	var ch = _recent_changes()
 	built_rev = grid.rev
+	if ch != null:
+		# bara byggen och rivningar sedan sist: rita om det som står på och intill de rutorna.
+		# Ett band kan byta böj när grannen ändras, därav en ruta extra åt varje håll.
+		var idx: Dictionary = grid.index()
+		var todo := {}
+		for c in ch:
+			var gone: int = c[5]
+			if gone >= 0 and nodes.has(gone):
+				nodes[gone].queue_free()
+				nodes.erase(gone)
+				shapes.erase(gone)
+			for y in range(c[2] - 1, c[2] + c[4] + 1):
+				for x in range(c[1] - 1, c[1] + c[3] + 1):
+					var e = idx.get(Vector2i(x, y), null)
+					if e != null:
+						todo[e.id] = e
+		for id in todo:
+			_sync_one(todo[id])
+		return
 	var alive := {}
 	for e in grid.entities:
 		alive[e.id] = true
@@ -150,19 +172,36 @@ func sync() -> void:
 			nodes.erase(id)
 			shapes.erase(id)
 	for e in grid.entities:
-		var shape := 0
-		if e.kind == "belt":
-			shape = grid.belt_shape(e, ctx)
-		var key := _key(e, shape)
-		if nodes.has(e.id) and nodes[e.id].get_meta("key") == key:
-			continue
-		if nodes.has(e.id):
-			nodes[e.id].queue_free()
-		var n := _make(e, shape)
-		n.set_meta("key", key)
-		nodes[e.id] = n
-		shapes[e.id] = shape
-		add_child(n)
+		_sync_one(e)
+
+## Ändringarna sedan vyn senast byggdes, eller null om allt måste gås igenom
+## (första gången, efter touch(), eller om loggen inte räcker bakåt).
+func _recent_changes():
+	var k: int = grid.rev - built_rev
+	var ch: Array = grid.changes
+	if built_rev < 0 or k <= 0 or k > ch.size():
+		return null
+	var out := ch.slice(ch.size() - k)
+	for i in k:
+		var c: Array = out[i]
+		if c.size() < 6 or c[0] != built_rev + 1 + i:
+			return null
+	return out
+
+func _sync_one(e: Dictionary) -> void:
+	var shape := 0
+	if e.kind == "belt":
+		shape = grid.belt_shape(e, ctx)
+	var key := _key(e, shape)
+	if nodes.has(e.id) and nodes[e.id].get_meta("key") == key:
+		return
+	if nodes.has(e.id):
+		nodes[e.id].queue_free()
+	var n := _make(e, shape)
+	n.set_meta("key", key)
+	nodes[e.id] = n
+	shapes[e.id] = shape
+	add_child(n)
 
 func _key(e: Dictionary, shape: int) -> String:
 	match e.kind:
@@ -455,38 +494,123 @@ func _make_container(e: Dictionary) -> Node3D:
 
 # ---------- animering ----------
 
+# ---------- det som räknas ut en gång per ändring av rutnätet ----------
+# Förr gick varje bild igenom alla entiteter och letade upp sina delar i modellerna. Med ett par tusen band
+# tog det mer tid än hela simuleringen. Nu byggs tre listor när rutnätet ändras, och bilden går bara igenom dem.
+
+var view_rect := Rect2() # rutorna som syns just nu (sätts av main för världen). Tom = rita alla varor.
+var _c_rev := -2
+var _c_grid = null
+var _anim: Array = [] # [entitet, nod, delar] för det som rör sig eller lyser
+var _belts: Array = [] # band: [entitet, böj, x, y, mitt/hörn, ut, bas | in, vinkel in, vinkel ut]
+var _others: Array = [] # broar, delare och sorterare
+var _c_ent := {} # id -> [nod, bandpost, är bro/delare/sorterare, animeringspost]
+
+func _ensure_cache() -> void:
+	if _c_rev == built_rev and is_same(_c_grid, grid):
+		return
+	_c_rev = built_rev
+	_c_grid = grid
+	_anim = []
+	_belts = []
+	_others = []
+	_arrows_key = ""
+	var old := _c_ent
+	_c_ent = {}
+	for e in grid.entities:
+		var node = nodes.get(e.id)
+		var was = old.get(e.id, null)
+		if was != null and is_same(was[0], node):
+			# noden står kvar sedan sist, så det som räknades ut för den gäller fortfarande
+			_c_ent[e.id] = was
+			if was[1] != null:
+				_belts.append(was[1])
+			if was[2]:
+				_others.append(e)
+			if was[3] != null:
+				_anim.append(was[3])
+			continue
+		var rec := [node, null, false, null]
+		_c_ent[e.id] = rec
+		match e.kind:
+			"belt":
+				var r: int = e.rot
+				var shape: int = shapes.get(e.id, 0)
+				var c := cell_center(e.x, e.y) + Vector3(0, 0.18, 0)
+				var dout := Vector3(DX[r], 0, DY[r])
+				if shape == 0:
+					rec[1] = [e, 0, int(e.x), int(e.y), c, dout, Basis(Vector3.UP, rot_y(r))]
+				else:
+					var din: int = (r + 3) % 4 if shape == 1 else (r + 1) % 4
+					var dinv := Vector3(DX[din], 0, DY[din])
+					rec[1] = [e, shape, int(e.x), int(e.y), c - dinv * 0.5 + dout * 0.5, dout, dinv, rot_y(din), rot_y(r)]
+				_belts.append(rec[1])
+			"bridge", "splitter", "sorter":
+				rec[2] = true
+				_others.append(e)
+		var n: Node3D = node
+		if n == null:
+			continue
+		var p := {}
+		match e.kind:
+			"drill":
+				p["head"] = n.find_child("Head", true, false)
+			"power":
+				if e.ptype == "vind":
+					p["rotor"] = n.find_child("Rotor", true, false)
+				elif e.ptype == "kolkraft":
+					p["glow"] = n.find_child("Glow", true, false)
+			"machine":
+				p["spin"] = n.find_child("Spin", true, false)
+				if e.mtype == "press":
+					p["ram"] = n.find_child("Ram", true, false)
+			"sink":
+				if e.role == "depot":
+					p["count"] = n.get_node_or_null("Count")
+			"source":
+				p["fill"] = n.find_child("Fill", true, false)
+				p["count"] = n.get_node_or_null("Count")
+			"instance":
+				p["label"] = n.get_node_or_null("Label")
+				p["inner"] = n.get_node_or_null("Inner")
+			_:
+				if not smoke.has(e.id) and not fx.has(e.id):
+					continue # band och annat som står stilla
+		rec[3] = [e, n, p]
+		_anim.append(rec[3])
+
 func animate(dt: float, frac: float) -> void:
 	if grid == null:
 		return
+	_ensure_cache()
 	var now := Time.get_ticks_msec() / 1000.0
-	for e in grid.entities:
-		var n: Node3D = nodes.get(e.id)
-		if n == null:
-			continue
+	for a in _anim:
+		var e: Dictionary = a[0]
+		var p: Dictionary = a[2]
 		_update_fx(e)
 		match e.kind:
 			"drill":
-				var head: Node3D = n.find_child("Head", true, false)
+				var head: Node3D = p.head
 				if head:
 					head.rotation.y += dt * 6.0 * e.util
 					head.position.y = 0.05 * sin(now * 11.0) * e.util
 			"power":
 				if e.ptype == "vind":
-					var rotor: Node3D = n.find_child("Rotor", true, false)
+					var rotor: Node3D = p.get("rotor")
 					if rotor:
 						rotor.rotate_object_local(Vector3(0, 0, 1), dt * (2.2 + hash(e.id) % 7 * 0.1))
 				elif e.ptype == "kolkraft":
-					var glow: Node3D = n.find_child("Glow", true, false)
+					var glow: Node3D = p.get("glow")
 					if glow:
 						glow.visible = e.get("lit", false)
 			"machine":
-				var spin: Node3D = n.find_child("Spin", true, false)
+				var spin: Node3D = p.spin
 				var working: bool = e.status == "work"
 				if spin:
 					if working:
 						spin.rotate_object_local(Vector3.UP, dt * (2.5 if e.mtype == "montering" else 8.0))
 				if e.mtype == "press":
-					var ram: Node3D = n.find_child("Ram", true, false)
+					var ram: Node3D = p.get("ram")
 					if ram:
 						ram.position.y = (0.75 - 0.25 * abs(sin(now * 5.0))) if working else 0.75
 				var lm: StandardMaterial3D = lamp_mats.get(e.id)
@@ -496,12 +620,12 @@ func animate(dt: float, frac: float) -> void:
 					lm.emission = col
 			"sink":
 				if e.role == "depot":
-					var dl: Label3D = n.get_node_or_null("Count")
+					var dl: Label3D = p.get("count")
 					if dl:
 						dl.text = "Lager %d" % Grid.inv_total(e)
 			"source":
-				var fill: Node3D = n.find_child("Fill", true, false)
-				var cnt: Label3D = n.get_node_or_null("Count")
+				var fill: Node3D = p.fill
+				var cnt: Label3D = p.count
 				if e.role == "hatch" or e.role == "feeder":
 					var f: float = clampf(float(e.stock) / max(1, e.cap), 0.0, 1.0)
 					if fill:
@@ -522,7 +646,7 @@ func animate(dt: float, frac: float) -> void:
 				if m:
 					m.albedo_color = col
 					m.emission = col
-				var lbl: Label3D = n.get_node_or_null("Label")
+				var lbl: Label3D = p.label
 				if lbl:
 					var mdef = ctx.get_module(e.module_id)
 					var txt := "%s v%d" % [mdef.name if mdef else "?", e.version]
@@ -533,7 +657,7 @@ func animate(dt: float, frac: float) -> void:
 					else:
 						txt += " · " + {"work": "arbetar", "starve": "väntar på " + B.item_name(e.flow.reason).to_lower(), "block": "fullt ut", "noel": "ingen el"}.get(st, st)
 					lbl.text = txt
-				var body: Node3D = n.get_node_or_null("Inner")
+				var body: Node3D = p.inner
 				if body:
 					var s := 1.0 + 0.06 * sin(e.flash * 0.5) if e.flash > 0 else 1.0
 					body.scale = Vector3(s, s, s)
@@ -555,49 +679,64 @@ func _update_items(frac: float) -> void:
 	_counts = {}
 	var n := 0
 	var cap := mm.instance_count - 4
-	for e in grid.entities:
+	var bs: float = Grid.belt_step
+	# varor utanför bilden ritas inte: i en stor fabrik syns bara en del av banden åt gången
+	var cull := view_rect.size.x > 0.0
+	var x0 := floori(view_rect.position.x)
+	var y0 := floori(view_rect.position.y)
+	var x1 := ceili(view_rect.end.x)
+	var y1 := ceili(view_rect.end.y)
+	for b in _belts:
+		var e: Dictionary = b[0]
+		var item = e.item
+		if item == null:
+			continue
+		if cull and (b[2] < x0 or b[2] > x1 or b[3] < y0 or b[3] > y1):
+			continue
 		if n >= cap:
 			break
-		match e.kind:
-			"belt":
-				if e.item == null:
+		var t: float = minf(e.prog + frac, bs) / bs
+		if b[1] == 0:
+			_put(mm, item, Transform3D(b[6], b[4] + b[5] * (t - 0.5)))
+		else:
+			var a := t * PI / 2
+			_put(mm, item, Transform3D(Basis(Vector3.UP, lerp_angle(b[7], b[8], t)), b[4] + 0.5 * (-b[5] * cos(a) + b[6] * sin(a))))
+		n += 1
+	for e in _others:
+		if n >= cap:
+			break
+		if cull and (e.x < x0 or e.x > x1 or e.y < y0 or e.y > y1):
+			continue
+		if e.kind == "bridge":
+			for k in 2:
+				var l = e.lanes[k]
+				if l == null:
 					continue
-				var t: float = min(e.prog + frac, Grid.belt_step) / Grid.belt_step
-				var shape: int = shapes.get(e.id, 0)
-				var c := cell_center(e.x, e.y)
-				var r: int = e.rot
-				var pos: Vector3
-				var ang: float
-				if shape == 0:
-					pos = c + Vector3(DX[r], 0, DY[r]) * (t - 0.5)
-					ang = rot_y(r)
-				else:
-					var din: int = (r + 3) % 4 if shape == 1 else (r + 1) % 4
-					var dout := Vector3(DX[r], 0, DY[r])
-					var dinv := Vector3(DX[din], 0, DY[din])
-					var corner := c - dinv * 0.5 + dout * 0.5
-					var a := t * PI / 2
-					pos = corner + 0.5 * (-dout * cos(a) + dinv * sin(a))
-					ang = lerp_angle(rot_y(din), rot_y(r), t)
-				_set_item(mm, n, pos + Vector3(0, 0.18, 0), e.item, ang)
+				var t: float = minf(l.prog + frac, bs) / bs
+				var h := 0.58 if k == 1 else 0.18
+				var pos := cell_center(e.x, e.y) + Vector3(DX[l.dir], 0, DY[l.dir]) * (t - 0.5)
+				_set_item(mm, n, pos + Vector3(0, h, 0), l.item, rot_y(l.dir))
 				n += 1
-			"bridge":
-				for k in 2:
-					var l = e.lanes[k]
-					if l == null:
-						continue
-					var t: float = min(l.prog + frac, Grid.belt_step) / Grid.belt_step
-					var h := 0.58 if k == 1 else 0.18
-					var pos := cell_center(e.x, e.y) + Vector3(DX[l.dir], 0, DY[l.dir]) * (t - 0.5)
-					_set_item(mm, n, pos + Vector3(0, h, 0), l.item, rot_y(l.dir))
-					n += 1
-			"splitter", "sorter":
-				if e.item != null:
-					_set_item(mm, n, cell_center(e.x, e.y) + Vector3(0, 0.5, 0), e.item, 0.0)
-					n += 1
+		elif e.item != null:
+			_set_item(mm, n, cell_center(e.x, e.y) + Vector3(0, 0.5, 0), e.item, 0.0)
+			n += 1
 	mm.visible_instance_count = _counts.get("_box", 0)
 	for it in item_mms:
 		item_mms[it].multimesh.visible_instance_count = _counts.get(it, 0)
+
+func _put(mm: MultiMesh, item: String, t: Transform3D) -> void:
+	var im = item_mms.get(item)
+	if im != null:
+		var m2: MultiMesh = im.multimesh
+		var k: int = _counts.get(item, 0)
+		if k < m2.instance_count:
+			m2.set_instance_transform(k, t)
+			_counts[item] = k + 1
+		return
+	var j: int = _counts.get("_box", 0)
+	mm.set_instance_transform(j, t)
+	mm.set_instance_color(j, B.item_color(item))
+	_counts["_box"] = j + 1
 
 func _set_item(mm: MultiMesh, _i: int, pos: Vector3, item: String, ang: float) -> void:
 	var t := Transform3D(Basis(Vector3.UP, ang), pos)
@@ -614,8 +753,15 @@ func _set_item(mm: MultiMesh, _i: int, pos: Vector3, item: String, ang: float) -
 	_counts["_box"] = j + 1
 
 ## Pilar i byggläget: band, delare, sorterare, maskiners och borrars utgång, luckor.
+var _arrows_key := ""
+
+## Pilarna står stilla, så de läggs ut på nytt bara när rutnätet eller byggläget ändras.
 func _update_arrows() -> void:
 	var am := arrows_mm.multimesh
+	var key := "%d:%s:%s" % [built_rev, show_arrows, hide_ports]
+	if key == _arrows_key:
+		return
+	_arrows_key = key
 	if not show_arrows:
 		am.visible_instance_count = 0
 		return

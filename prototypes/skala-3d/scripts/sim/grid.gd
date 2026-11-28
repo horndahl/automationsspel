@@ -12,8 +12,18 @@ const UTIL_A := 1.0 / 600.0
 var entities: Array = []
 var next_id := 1
 var rev := 0
+var power_rev := 0 # ändras bara när stolpar, kraftverk, borrar eller containrar byggs, rivs eller ändras
 var _idx := {}
 var _idx_rev := -1
+# De senaste ändringarna, en per steg i `rev`, så att vyn kan rita om bara det som ändrats:
+# [rev, x, y, w, h, borttaget id eller -1]. touch() lägger [rev], som betyder "vad som helst kan ha ändrats".
+var changes: Array = []
+const CHANGES_MAX := 256
+# det tick() behöver, uträknat en gång per ändring av rutnätet i stället för en gång per tick
+var _t_rev := -1
+var _t_ents: Array = [] # entiteterna i tickordning
+var _t_fwd: Array = [] # för varje band: det som står på rutan framför (eller null)
+var _t_ports := {} # containerns id -> [version, x, y, rot, portar]
 
 static func opposite(d: int) -> int: return (d + 2) % 4
 static func left(d: int) -> int: return (d + 3) % 4
@@ -23,6 +33,16 @@ static func right(d: int) -> int: return (d + 1) % 4
 
 func touch() -> void:
 	rev += 1
+	power_rev += 1
+	_log_change([rev])
+
+func _log_change(c: Array) -> void:
+	changes.append(c)
+	if changes.size() > CHANGES_MAX:
+		changes = changes.slice(CHANGES_MAX / 2)
+
+static func _power_kind(e: Dictionary) -> bool:
+	return e.kind == "power" or e.kind == "drill" or e.kind == "instance"
 
 func index() -> Dictionary:
 	if _idx_rev == rev:
@@ -51,14 +71,39 @@ func add(e: Dictionary) -> Dictionary:
 	e.id = next_id
 	next_id += 1
 	entities.append(e)
+	var fresh := _idx_rev == rev
 	rev += 1
+	if fresh:
+		# rutregistret följer med i stället för att byggas om från början vid varje bygge
+		for dy in int(e.h):
+			for dx in int(e.w):
+				_idx[Vector2i(e.x + dx, e.y + dy)] = e
+		_idx_rev = rev
+	_log_change([rev, int(e.x), int(e.y), int(e.w), int(e.h), -1])
+	if _power_kind(e):
+		power_rev += 1
 	return e
 
 func remove(id: int) -> void:
 	for i in entities.size():
 		if entities[i].id == id:
+			var e: Dictionary = entities[i]
+			if _power_kind(e):
+				power_rev += 1
 			entities.remove_at(i)
+			var fresh := _idx_rev == rev
 			rev += 1
+			if fresh:
+				for dy in int(e.h):
+					for dx in int(e.w):
+						var c := Vector2i(e.x + dx, e.y + dy)
+						if is_same(_idx.get(c, null), e):
+							_idx.erase(c)
+						else:
+							fresh = false # något annat stod på samma ruta: bygg om registret
+				if fresh:
+					_idx_rev = rev
+			_log_change([rev, int(e.x), int(e.y), int(e.w), int(e.h), id])
 			return
 
 func find_id(id: int):
@@ -362,7 +407,7 @@ func offer(ctx, x: int, y: int, item: String, dir: int) -> bool:
 			var v = ctx.get_version(e.module_id, e.version)
 			if v == null:
 				return false
-			for p in instance_ports(e, ctx):
+			for p in _ports_of(e, ctx, v):
 				if p.dir != "in" or p.ax != x or p.ay != y or p.outward != opposite(dir) or p.item != item:
 					continue
 				var inp = null
@@ -381,16 +426,52 @@ func offer(ctx, x: int, y: int, item: String, dir: int) -> bool:
 
 # ---------- tick ----------
 
+func _tick_cache() -> void:
+	var idx := index()
+	_t_ents = entities.duplicate()
+	_t_fwd = []
+	_t_fwd.resize(_t_ents.size())
+	_t_ports = {}
+	for i in _t_ents.size():
+		var e: Dictionary = _t_ents[i]
+		if e.kind == "belt":
+			_t_fwd[i] = idx.get(Vector2i(e.x + DX[e.rot], e.y + DY[e.rot]), null)
+	_t_rev = rev
+
+## Containerns portar i världen. De räknas om bara när containern eller dess version har ändrats.
+func _ports_of(inst: Dictionary, ctx, v) -> Array:
+	var c = _t_ports.get(inst.id, null)
+	if c != null and is_same(c[0], v) and c[1] == inst.x and c[2] == inst.y and c[3] == inst.rot:
+		return c[4]
+	var ports := instance_ports(inst, ctx)
+	_t_ports[inst.id] = [v, inst.x, inst.y, inst.rot, ports]
+	return ports
+
 func tick(ctx) -> void:
-	for e in entities.duplicate():
+	if _t_rev != rev:
+		_tick_cache()
+	var ents := _t_ents
+	var fwd := _t_fwd
+	var bs: int = belt_step
+	for i in ents.size():
+		var e: Dictionary = ents[i]
 		match e.kind:
 			"belt":
 				if e.item == null:
 					continue
-				if e.prog < belt_step:
+				if e.prog < bs:
 					e.prog += 1
-				if e.prog >= belt_step and offer(ctx, e.x + DX[e.rot], e.y + DY[e.rot], e.item, e.rot):
-					e.item = null; e.prog = 0
+				if e.prog >= bs:
+					var t = fwd[i]
+					if t == null:
+						continue
+					if t.kind == "belt":
+						# band till band är det vanligaste: samma regel som offer(), utan omvägen
+						if t.item == null and int(e.rot) != (int(t.rot) + 2) % 4:
+							t.item = e.item; t.prog = 0
+							e.item = null; e.prog = 0
+					elif offer(ctx, e.x + DX[e.rot], e.y + DY[e.rot], e.item, e.rot):
+						e.item = null; e.prog = 0
 			"bridge":
 				for k in 2:
 					var l = e.lanes[k]
@@ -534,7 +615,7 @@ func _tick_instance(ctx, inst: Dictionary) -> void:
 				f.outacc[k] = f.outacc.get(k, 0.0) + o.rate / B.TICKS_PER_MIN
 			f.status = "work"; f.reason = ""
 	f.util += ((1.0 if ok else 0.0) - f.util) * UTIL_A
-	var ports := instance_ports(inst, ctx)
+	var ports := _ports_of(inst, ctx, v)
 	var used := {}
 	for o in card.outputs:
 		if used.has(o.port):

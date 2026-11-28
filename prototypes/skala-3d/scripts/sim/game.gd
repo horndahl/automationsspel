@@ -1098,7 +1098,8 @@ func _rebuild_power() -> void:
 				break
 
 func _tick_power() -> void:
-	var key := "%d:%d:%s" % [world.get_instance_id(), world.rev, power_required()]
+	# elnätet byggs bara om när något som har med el att göra ändras, inte för varje band
+	var key := "%d:%d:%s" % [world.get_instance_id(), world.power_rev, power_required()]
 	if key != _power_key:
 		_power_key = key
 		_rebuild_power()
@@ -1182,6 +1183,18 @@ func load_feeder(x: int, y: int):
 # Lagret och ryggsäcken är skilda. Band och lärlingar lämnar i lagret. Du bygger och forskar ur ryggsäcken,
 # så det du vill använda hämtar du själv i lagret.
 
+var _depot_world = null
+var _depot_rev := -1
+var _depot_list: Array = []
+
+## Alla lager i världen, i byggordning. Listan byggs om när något har byggts eller rivits.
+func depots() -> Array:
+	if not is_same(_depot_world, world) or _depot_rev != world.rev:
+		_depot_world = world
+		_depot_rev = world.rev
+		_depot_list = world.entities.filter(func(e): return e.kind == "sink" and e.role == "depot")
+	return _depot_list
+
 func _depot_at(x: int, y: int):
 	var e = world.at(x, y)
 	return e if e != null and e.kind == "sink" and e.role == "depot" else null
@@ -1236,8 +1249,8 @@ func lager_put(x: int, y: int, item: String, n := 0):
 func _nearest_depot(from: Vector2, item := ""):
 	var best = null
 	var bd := INF
-	for e in world.entities:
-		if e.kind == "sink" and e.role == "depot" and (Grid.inv_room(e, item) > 0 if item != "" else Grid.inv_slots(e) < B.LAGER_SLOTS):
+	for e in depots():
+		if Grid.inv_room(e, item) > 0 if item != "" else Grid.inv_slots(e) < B.LAGER_SLOTS:
 			var d := from.distance_squared_to(Vector2(e.x + 0.5, e.y + 0.5))
 			if d < bd:
 				bd = d
@@ -1573,12 +1586,11 @@ func truck_depot():
 		return null
 	var best = null
 	var bd := B.TRUCK_REACH
-	for e in world.entities:
-		if e.kind == "sink" and e.role == "depot":
-			var d := player.distance_to(Vector2(e.x + 0.5, e.y + 0.5))
-			if d <= bd:
-				bd = d
-				best = e
+	for e in depots():
+		var d := player.distance_to(Vector2(e.x + 0.5, e.y + 0.5))
+		if d <= bd:
+			bd = d
+			best = e
 	return best
 
 func _truck_check(x: int, y: int):
@@ -2002,9 +2014,7 @@ static func _missing(cost: Dictionary, carry: Dictionary) -> Dictionary:
 ## Sant om lagren tillsammans har allt i `need`. Materialet får ligga i olika lager.
 func _depots_cover(need: Dictionary) -> bool:
 	var left := need.duplicate()
-	for e in world.entities:
-		if e.kind != "sink" or e.role != "depot":
-			continue
+	for e in depots():
 		var inv: Dictionary = e.get("inv", {})
 		for it in left.keys():
 			left[it] = int(left[it]) - int(inv.get(it, 0))
@@ -2018,9 +2028,7 @@ func _depots_cover(need: Dictionary) -> bool:
 func _depot_with(from: Vector2, need: Dictionary):
 	var best = null
 	var bd := 1e18
-	for e in world.entities:
-		if e.kind != "sink" or e.role != "depot":
-			continue
+	for e in depots():
 		var inv: Dictionary = e.get("inv", {})
 		var any := false
 		for it in need:
@@ -2758,6 +2766,16 @@ const FIELDS := ["tick_n", "play_ms", "phase", "store", "unlocks", "order_idx", 
 
 func to_text() -> String:
 	return var_to_str(to_dict())
+
+## En fristående kopia av sparningen, för att skriva den i en annan tråd medan spelet går vidare.
+## Loggens rader ändras aldrig efter att de har lagts till, så där räcker en ny lista. Resten kopieras på djupet.
+func snapshot() -> Dictionary:
+	var d := to_dict()
+	var lg: Array = d.log
+	d.log = []
+	d = d.duplicate(true)
+	d.log = lg.duplicate()
+	return d
 
 ## För nätet: binärt, så att decimaltalen kommer fram exakt. Text avrundar dem i sista siffran,
 ## och då går två datorer isär.

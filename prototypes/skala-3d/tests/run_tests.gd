@@ -41,6 +41,7 @@ func _init() -> void:
 	_mall_tests()
 	_truck_tests()
 	_carrier_tests()
+	_speed_tests()
 	print("%d ok, %d fel" % [passed, failed])
 	quit(1 if failed > 0 else 0)
 
@@ -1278,6 +1279,78 @@ func _truck_tests() -> void:
 	check("och stannar vid stoppet i stället för att vända sig om", absf(absf(bk.angle_to(ax - hh)) - 1.1) < 0.001, bk.angle_to(ax - hh))
 	check("kommandona för flaket godkänns", Game.valid_cmd(cmd("buy_truck", [], p2)) and Game.valid_cmd(cmd("truck_load", [1, 2, "", 0], p2))
 		and Game.valid_cmd(cmd("truck_take", ["plat", 20], p2)) and not Game.valid_cmd(cmd("truck_put", ["guld", 1], p2)))
+
+## Det som räknas ut i förväg för fartens skull måste följa med när världen ändras.
+func _speed_tests() -> void:
+	print("fart: förhandsuträkningarna följer världen")
+	var g := Grid.new()
+	var a: Dictionary = g.add(Grid.make_belt(0, 0, 1))
+	var b: Dictionary = g.add(Grid.make_belt(1, 0, 1))
+	g.index()
+	var c: Dictionary = g.add(Grid.make_machine("press", 5, 5, 0))
+	var same := func(gr) -> bool:
+		var full: Dictionary = Grid.from_data(gr.to_data()).index()
+		var inc: Dictionary = gr.index()
+		if full.size() != inc.size():
+			return false
+		for k in full:
+			if not inc.has(k) or inc[k].id != full[k].id:
+				return false
+		return true
+	check("rutregistret följer med när något byggs", g._idx_rev == g.rev and same.call(g))
+	g.remove(c.id)
+	check("och när något rivs", g._idx_rev == g.rev and g.at(5, 5) == null and same.call(g))
+	check("ändringarna loggas: bygge, bygge, bygge, rivning", g.changes.size() == 4 and g.changes[0] == [1, 0, 0, 1, 1, -1] and g.changes[3][5] == c.id, g.changes)
+	g.touch()
+	check("touch loggas som 'allt kan ha ändrats'", g.changes[-1] == [g.rev])
+	for i in Grid.CHANGES_MAX + 10:
+		g.touch()
+	check("loggen växer inte utan gräns", g.changes.size() <= Grid.CHANGES_MAX and g.changes[-1] == [g.rev])
+	# bandens mål räknas ut i förväg: det ska märkas direkt när målet rivs, byggs eller vrids
+	a.item = "plat"
+	gticks(g, Grid.belt_step + 1)
+	check("varan går från band till band", a.item == null and b.item == "plat")
+	b.item = null
+	g.remove(b.id)
+	a.item = "plat"
+	gticks(g, Grid.belt_step + 3)
+	check("utan band framför står varan kvar", a.item == "plat")
+	var b2: Dictionary = g.add(Grid.make_belt(1, 0, 3))
+	gticks(g, 3)
+	check("ett band som pekar mot tar inte emot", a.item == "plat" and b2.item == null)
+	b2.rot = 2
+	g.touch()
+	gticks(g, 2)
+	check("efter vridning tar det emot från sidan", a.item == null and b2.item == "plat")
+	var pr := g.power_rev
+	g.add(Grid.make_belt(9, 9, 0))
+	check("ett band rör inte elnätets version", g.power_rev == pr)
+	var d: Dictionary = g.add(Grid.make_drill(12, 12, 0, "metall"))
+	check("en borr gör det, både byggd och riven", g.power_rev == pr + 1)
+	g.remove(d.id)
+	check("riven borr räknas också", g.power_rev == pr + 2)
+
+	var s = Demo.floor_phase()
+	if not s.has_unlock("lager"):
+		s.unlocks.append("lager")
+	s.player = Vector2(20.5, 30.5)
+	s.store = {"plat": 100}
+	var n0: int = s.depots().size()
+	s.build("floor", {"kind": "lager"}, 20, 33, 0, false)
+	check("lagerlistan får med ett nytt lager", s.depots().size() == n0 + 1 and s.depots()[-1] == s.world.at(20, 33))
+	s.world.remove(s.world.at(20, 33).id)
+	check("och tappar ett rivet", s.depots().size() == n0)
+	s.build("floor", {"kind": "lager"}, 20, 33, 0, false)
+	var s2 = Game.from_text(s.to_text())
+	check("lagerlistan gäller den värld som är laddad", s2.depots().size() == n0 + 1 and is_same(s2.depots()[-1], s2.world.at(20, 33)))
+	# sparning i bakgrunden: kopian ska ge samma text och inte ändras när spelet går vidare
+	var snap: Dictionary = s.snapshot()
+	var txt: String = s.to_text()
+	check("ögonblicksbilden ger samma spartext", var_to_str(snap) == txt)
+	ticks(s, 40)
+	s.log_event("build", {"kind": "belt"})
+	check("och står still när spelet går vidare", var_to_str(snap) == txt and s.to_text() != txt)
+	check("den går att ladda", Game.from_text(var_to_str(snap)) != null)
 
 func _carrier_tests() -> void:
 	print("bäraren")
