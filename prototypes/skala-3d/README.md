@@ -18,7 +18,7 @@ Spelets regel: **en färdig fabrik blir en maskin.** Det du bygger i arbetsbänk
 | `spela.cmd -- --demo` | startar med en färdig fabrik: två Motorlinjer som ger 24 motorer/min (sparar inte) |
 | `spela.cmd -- --demo=bank` | öppnar arbetsbänken med motorlinjen byggd (sparar inte) |
 | `redigera.cmd` | öppnar projektet i Godot-editorn (F5 kör spelet) |
-| `testa.cmd` | kör testerna av spelreglerna utan fönster (387 stycken) |
+| `testa.cmd` | kör testerna av spelreglerna utan fönster (407 stycken) |
 | `modeller.cmd` | genererar om modellerna i `models/` från `blender/make_models.py` |
 
 Spelet sparas automatiskt var tionde sekund och när fönstret stängs. Filen heter `skala3d.sav` och ligger i Godots användarmapp. *Nytt spel* i menyraden börjar om från början.
@@ -65,10 +65,11 @@ Beställningarna 1–6 leder fram till sondmodulen. Efter det räknas rekord: b�
 
 ### Större karta, malm som tar slut
 
-- Världen är 160 × 132 rutor, ungefär tio gånger den gamla ytan. Den sträcker sig västerut, norrut och söderut från garaget. Lastkajen ligger kvar vid östra kanten, och det som redan var byggt står kvar.
+- Världen är 640 × 528 rutor, sexton gånger den förra ytan, så att det lönar sig att köra. I de nya markerna finns skog, blomsterängar och 54 nya fält som blir större och rikare ju längre bort de ligger. Den sträcker sig västerut, norrut och söderut från garaget. Lastkajen ligger kvar vid östra kanten, och det som redan var byggt står kvar.
 - **Malmen tar slut.** Varje ruta har en mängd. Fälten nära garaget har ungefär 150 per ruta, mellanfälten 400 och de stora fälten långt i väster 700–900.
 - En borr tömmer de fyra rutorna under sig och stannar när de är slut. Granskaren visar hur mycket som finns kvar och ungefär hur länge det räcker. Stenarna försvinner när rutan är tom.
-- **Kartan** öppnas med **M**. Den visar fälten, det du har byggt och var du står.
+- **Berg och sjöar** finns i de nya markerna. Där går det inte att bygga, gå eller köra, så du får bygga och köra runt dem. Den gamla världen och marken runt varje malmfält är alltid fri, och alla fält går att nå med bil.
+- **Kartan** öppnas med **M**. Den visar hela världen: fälten, skogen, bergen, sjöarna, det du har byggt och var du står. **Zooma in** visar trakten runt dig, **Hela världen** går tillbaka.
 
 ### Forskning
 
@@ -323,6 +324,7 @@ scripts/sim/balance.gd   speltal, recept, maskiner, beställningar (samma som we
 scripts/sim/grid.gd      rutnätssimulering, geometri, mätning vid försegling, bandböjar
 scripts/sim/game.gd      spelets tillstånd: bänk, värld, gubbe, beställningar, försegling, våg, sparning
 scripts/grid_view.gd     ritar ett rutnät i 3D (världen, bänkens insida och insyn i skala 0,5)
+scripts/scenery.gd       gräs, buskar, träd, stenar, berg och vatten, byggda i bitar runt det kameran ser
 scripts/main.gd          kamera, gubbe, inmatning, bänkens bord, insyn, ljud, sparning, självtest
 scripts/hud.gd           verktygsrad, ryggsäck, beställning, bänk/ritbord, bibliotek, granskare, förhandsvisning
 scripts/models.gd        modellregister
@@ -335,7 +337,7 @@ blender/models_bil.py    bilen (SKALA_SKIP=bil bygger bara den)
 blender/models_el.py     elstolpe, vindsnurra och kolkraftverk (SKALA_SKIP=el bygger bara dem)
 blender/models_v4.py     de detaljerade maskinerna och föremålen till världen (SKALA_SKIP=v4 bygger bara dem)
 tools/make_sounds.py     syntetiserar ljuden (.wav) med Pythons standardbibliotek
-tests/run_tests.gd       387 tester
+tests/run_tests.gd       407 tester
 ```
 
 Spelets argument skrivs efter `--`:
@@ -344,6 +346,7 @@ Spelets argument skrivs efter `--`:
 - `--bag`, `--research`, `--map` och `--book[=vara]` öppnar ryggsäcken, forskningen, kartan eller receptboken direkt. `--select=montering` markerar första maskinen av den typen.
 - `--new` startar ett nytt spel.
 - `--selftest` spelar igenom brytning, bänken, borr, böjar, bandbro, försegling, insyn, ritbordet och vågen utan mus och skriver ut resultatet.
+- `--glid=vx,vy` låter gubben glida så många rutor i sekunden (för att mäta hack under färd, t.ex. `--glid=-16,0`).
 - `--shot=fil.png --frames=N` sparar en skärmbild och avslutar. Skriver också ut `PRESTANDA` (bilder/s, ritanrop, trianglar) och `BILDTID` (längsta bilden och hur många som tog över 20 ms).
 - `--zoom=Z` och `--yaw=grader` sätter kamerans startläge. `--at=x,y` ställer gubben på en plats. `--car` ger honom en bil, `--car=in` sätter honom i den.
 - `--ghost=copy|drill|pole|vind|kolkraft|maskintyp`, `--hover=x,y` och `--rot=0..3` håller ett verktyg över en ruta, för skärmbilder av spökbilden.

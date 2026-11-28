@@ -36,6 +36,19 @@ func touch() -> void:
 	power_rev += 1
 	_log_change([rev])
 
+## Byggena och rivningarna sedan version `since`, eller null om allt måste gås igenom
+## (touch() har anropats, eller så räcker loggen inte så långt bakåt).
+func changes_since(since: int):
+	var k: int = rev - since
+	if since < 0 or k <= 0 or k > changes.size():
+		return null
+	var out := changes.slice(changes.size() - k)
+	for i in k:
+		var c: Array = out[i]
+		if c.size() < 6 or c[0] != since + 1 + i:
+			return null
+	return out
+
 func _log_change(c: Array) -> void:
 	changes.append(c)
 	if changes.size() > CHANGES_MAX:

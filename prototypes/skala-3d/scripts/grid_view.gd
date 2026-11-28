@@ -142,7 +142,7 @@ func sync() -> void:
 		return
 	if built_rev == grid.rev:
 		return
-	var ch = _recent_changes()
+	var ch = grid.changes_since(built_rev)
 	built_rev = grid.rev
 	if ch != null:
 		# bara byggen och rivningar sedan sist: rita om det som står på och intill de rutorna.
@@ -173,20 +173,6 @@ func sync() -> void:
 			shapes.erase(id)
 	for e in grid.entities:
 		_sync_one(e)
-
-## Ändringarna sedan vyn senast byggdes, eller null om allt måste gås igenom
-## (första gången, efter touch(), eller om loggen inte räcker bakåt).
-func _recent_changes():
-	var k: int = grid.rev - built_rev
-	var ch: Array = grid.changes
-	if built_rev < 0 or k <= 0 or k > ch.size():
-		return null
-	var out := ch.slice(ch.size() - k)
-	for i in k:
-		var c: Array = out[i]
-		if c.size() < 6 or c[0] != built_rev + 1 + i:
-			return null
-	return out
 
 func _sync_one(e: Dictionary) -> void:
 	var shape := 0

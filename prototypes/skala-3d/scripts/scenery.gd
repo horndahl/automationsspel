@@ -1,0 +1,432 @@
+extends Node3D
+## Växtligheten på marken: gräs, blommor, buskar, småträd, stubbar, timmer och lösa stenar.
+## Världen är för stor för att allt ska finnas på en gång, så marken är delad i bitar om CHUNK × CHUNK rutor.
+## Bitarna runt det kameran ser byggs, och de som hamnat långt bort tas bort igen.
+## Allt räknas fram ur rutans koordinater, så samma ruta ser likadan ut varje gång.
+## Det som växer på en ruta göms när något byggs där, och gubben går rakt igenom det.
+
+const B = preload("res://scripts/sim/balance.gd")
+const Game = preload("res://scripts/sim/game.gd")
+const Models = preload("res://scripts/models.gd")
+const GRASS_SHADER := preload("res://shaders/grass.gdshader")
+const WATER_SHADER := preload("res://shaders/water.gdshader")
+
+const CHUNK := 32
+const EDGE := 6 # så långt utanför den byggbara världen växer gräset
+const LOAD_MARGIN := 14.0 # rutor utanför bilden som byggs i förväg
+const DROP_MARGIN := 80.0 # så långt utanför bilden får en bit ligga kvar
+const BUDGET_USEC := 2500 # så länge får bygget av nya bitar hålla på per bild när man rör sig
+const ROWS_PER_STEP := 4
+
+## Den gamla världen: där växer det som det alltid har gjort. Skogen och ängarna finns bara i de nya markerna.
+const OLD := Rect2i(-104, -48, 160, 132)
+const GRASS_A := Color("3f6a28")
+const GRASS_B := Color("7a9a3a")
+const GRASS_HILL := Color("5d8a3c")
+const ROCK_LOW := Color("6f6a61")
+const ROCK_HIGH := Color("8f8e8b")
+const MOSS := Color("5f8442")
+const FLOWERS := [Color("f2e14a"), Color("f2f2f2"), Color("d65fd0"), Color("6aa0f0")]
+
+var game # Game
+var chunks := {} # Vector2i -> {"nodes": [...], "cells": {ruta: [[mm, index, transform]]}, "hidden": {ruta: [platser]}}
+var _grass_mat: ShaderMaterial
+var _water_mat: ShaderMaterial
+var _rock_mat: StandardMaterial3D
+var _rev := -1
+var _grid = null
+var _first := true
+var _job = null # biten som byggs just nu, ett litet steg i taget
+
+func _ready() -> void:
+	_grass_mat = ShaderMaterial.new()
+	_grass_mat.shader = GRASS_SHADER
+	_water_mat = ShaderMaterial.new()
+	_water_mat.shader = WATER_SHADER
+	_rock_mat = StandardMaterial3D.new()
+	_rock_mat.vertex_color_use_as_albedo = true
+	_rock_mat.vertex_color_is_srgb = true
+	_rock_mat.roughness = 0.95
+
+## Ny värld (nytt spel, laddning, nätspel): bitarna står kvar, men det som är dolt räknas om.
+func reset(g) -> void:
+	game = g
+	_rev = -1
+	_grid = null
+
+static func noise(x: float, y: float, scale: float, seed: int) -> float:
+	return Game.noise(x, y, scale, seed)
+
+## Marken på rutan: "skog" (tät skog), "ang" (blomsteräng) eller "" (vanlig gräsmark).
+## Den gamla världen är alltid vanlig gräsmark, och skogen tunnas ut mot dess kant.
+static func biome(x: int, y: int) -> String:
+	if OLD.grow(10).has_point(Vector2i(x, y)):
+		return ""
+	var f := noise(x, y, 46.0, 91) * 0.75 + noise(x, y, 17.0, 92) * 0.25
+	if f > 0.6:
+		return "skog"
+	if noise(x, y, 38.0, 93) > 0.66:
+		return "ang"
+	return ""
+
+static func _bare(g, x: int, y: int, grow: int) -> bool:
+	return g.ore.has(Vector2i(x, y)) or B.GARAGE.grow(grow).has_point(Vector2i(x, y)) or (x >= 50 - grow and y >= 14 - grow and y < 22 + grow)
+
+func _in_range(cx: int, cy: int) -> bool:
+	var x0 := cx * CHUNK
+	var y0 := cy * CHUNK
+	return x0 + CHUNK > B.WORLD_X0 - EDGE and x0 < B.WORLD_X1 + EDGE and y0 + CHUNK > B.WORLD_Y0 - EDGE and y0 < B.WORLD_Y1 + EDGE
+
+## Kallas varje bild med rutorna kameran ser. En tom rektangel (bänken, ritbordet) ändrar ingenting.
+func update(rect: Rect2) -> void:
+	if game == null or rect.size.x <= 0.0:
+		return
+	var want := rect.grow(LOAD_MARGIN)
+	var c0 := Vector2i(floori(want.position.x / CHUNK), floori(want.position.y / CHUNK))
+	var c1 := Vector2i(floori(want.end.x / CHUNK), floori(want.end.y / CHUNK))
+	var mid := rect.get_center() / CHUNK
+	var todo := []
+	for cy in range(c0.y, c1.y + 1):
+		for cx in range(c0.x, c1.x + 1):
+			var key := Vector2i(cx, cy)
+			if not chunks.has(key) and _in_range(cx, cy) and (_job == null or _job.key != key):
+				todo.append(key)
+	if _first:
+		# första gången byggs allt som syns på en gång
+		for key in todo:
+			_build(key)
+		_first = false
+	elif _job != null or not todo.is_empty():
+		# sedan byggs en bit i taget i små steg, närmast mitten först, så att bilden inte hackar under färd
+		var t0 := Time.get_ticks_usec()
+		while Time.get_ticks_usec() - t0 < BUDGET_USEC:
+			if _job == null:
+				if todo.is_empty():
+					break
+				var best := 0
+				for i in todo.size():
+					if Vector2(todo[i].x + 0.5, todo[i].y + 0.5).distance_squared_to(mid) < Vector2(todo[best].x + 0.5, todo[best].y + 0.5).distance_squared_to(mid):
+						best = i
+				_job = _start(todo[best])
+				todo.remove_at(best)
+			if _step(_job):
+				_job = null
+	var keep := rect.grow(DROP_MARGIN)
+	for key in chunks.keys():
+		if not keep.intersects(Rect2(key.x * CHUNK, key.y * CHUNK, CHUNK, CHUNK)):
+			for node in chunks[key].nodes:
+				node.queue_free()
+			chunks.erase(key)
+	_update_hidden()
+
+## Bygger en hel bit på en gång.
+func _build(key: Vector2i) -> void:
+	var job := _start(key)
+	while not _step(job):
+		pass
+
+func _start(key: Vector2i) -> Dictionary:
+	var x_lo := maxi(key.x * CHUNK, B.WORLD_X0 - EDGE)
+	var x_hi := mini(key.x * CHUNK + CHUNK, B.WORLD_X1 + EDGE)
+	var y_lo := maxi(key.y * CHUNK, B.WORLD_Y0 - EDGE)
+	var y_hi := mini(key.y * CHUNK + CHUNK, B.WORLD_Y1 + EDGE)
+	var area := Rect2i(x_lo, y_lo, x_hi - x_lo, y_hi - y_lo)
+	return {"key": key, "y": y_lo, "area": area, "kinds": [], "bio": {}, "land": 0,
+		# bergets och vattnets fält i rutornas hörn, en rad mer än rutorna åt varje håll
+		"hill": PackedFloat32Array(), "lake": PackedFloat32Array(),
+		# bara bitarna vid garaget och lastkajen behöver fråga efter betongen
+		"base": area.intersects(B.GARAGE.grow(2)) or area.intersects(Rect2i(48, 12, 100, 12)),
+		"old": OLD.grow(10).encloses(area),
+		"lists": {"grass": [], "flower": [], "bush": [], "tree": [], "birch": [], "stump": [], "logs": [], "rock": [], "tree_big": [], "birch_big": []},
+		"ch": {"nodes": [], "cells": {}, "hidden": {}}}
+
+## Ett litet steg av bygget: några rader rutor, eller en sorts växter. Sant när biten är klar.
+func _step(job: Dictionary) -> bool:
+	var area: Rect2i = job.area
+	if job.y < area.end.y:
+		var y_end: int = mini(job.y + ROWS_PER_STEP, area.end.y)
+		_rows(job, job.y, y_end)
+		job.y = y_end
+		if job.y >= area.end.y:
+			if not job.old:
+				_corner_row(job, area.end.y)
+			for kind in job.lists:
+				if not job.lists[kind].is_empty():
+					job.kinds.append(kind)
+		return false
+	if job.land < 2:
+		# först berget, sedan vattnet
+		if not job.old:
+			_land(job, job.land == 0)
+		job.land += 1
+		return false
+	if not job.kinds.is_empty():
+		_plant(job, job.kinds.pop_back())
+		return false
+	var ch: Dictionary = job.ch
+	chunks[job.key] = ch
+	var idx: Dictionary = game.world.index()
+	for cc in ch.cells:
+		if idx.has(cc):
+			_set_hidden(ch, cc, true)
+	return true
+
+## Bergets och vattnets fält i hörnen på rad y (hörnet uppe till vänster på varje ruta, plus ett sist).
+func _corner_row(job: Dictionary, y: int) -> void:
+	var area: Rect2i = job.area
+	var hill: PackedFloat32Array = job.hill
+	var lake: PackedFloat32Array = job.lake
+	for x in range(area.position.x, area.end.x + 1):
+		var hf := Game.hill_field(x, y)
+		hill.append(hf)
+		lake.append(-1.0 if hf > 0.0 else Game.lake_field(x, y))
+	job.hill = hill
+	job.lake = lake
+
+## Berget eller vattnet i biten som ett nät. Bara rutor där fältet når över noll i något hörn får yta.
+func _land(job: Dictionary, is_hill: bool) -> void:
+	var area: Rect2i = job.area
+	var f: PackedFloat32Array = job.hill if is_hill else job.lake
+	var w: int = area.size.x + 1
+	var verts := PackedVector3Array()
+	var norms := PackedVector3Array()
+	var cols := PackedColorArray()
+	var uvs := PackedVector2Array()
+	for j in area.size.y:
+		for i in area.size.x:
+			var k: int = j * w + i
+			var f00: float = f[k]
+			var f10: float = f[k + 1]
+			var f01: float = f[k + w]
+			var f11: float = f[k + w + 1]
+			if f00 <= 0.0 and f10 <= 0.0 and f01 <= 0.0 and f11 <= 0.0:
+				continue
+			var x: float = area.position.x + i
+			var y: float = area.position.y + j
+			var p00: Vector3
+			var p10: Vector3
+			var p01: Vector3
+			var p11: Vector3
+			if is_hill:
+				# lite ojämnhet i höjden, så att sluttningarna inte blir släta
+				p00 = Vector3(x, _rough(x, y, f00), y)
+				p10 = Vector3(x + 1, _rough(x + 1, y, f10), y)
+				p01 = Vector3(x, _rough(x, y + 1, f01), y + 1)
+				p11 = Vector3(x + 1, _rough(x + 1, y + 1, f11), y + 1)
+			else:
+				p00 = Vector3(x, 0.035, y)
+				p10 = Vector3(x + 1, 0.035, y)
+				p01 = Vector3(x, 0.035, y + 1)
+				p11 = Vector3(x + 1, 0.035, y + 1)
+			for tri in [[p00, p10, p11, f00, f10, f11], [p00, p11, p01, f00, f11, f01]]:
+				var a: Vector3 = tri[0]
+				var b: Vector3 = tri[1]
+				var c: Vector3 = tri[2]
+				var n := (c - a).cross(b - a).normalized()
+				for q in 3:
+					var v: Vector3 = tri[q]
+					verts.append(v)
+					norms.append(n)
+					uvs.append(Vector2(tri[q + 3], 0.0))
+					if is_hill:
+						# gräs längst ner, sedan sten, ljusare ju brantare och högre
+						var steep := 1.0 - n.y
+						var col := GRASS_HILL.lerp(ROCK_LOW, clampf(v.y / 1.6 + steep * 1.5, 0.0, 1.0)).lerp(ROCK_HIGH, clampf((v.y - 3.0) / 5.0, 0.0, 1.0))
+						cols.append(col if steep > 0.08 or v.y < 2.6 else col.lerp(MOSS, 0.55))
+					else:
+						cols.append(Color.WHITE)
+	if verts.is_empty():
+		return
+	var arr := []
+	arr.resize(Mesh.ARRAY_MAX)
+	arr[Mesh.ARRAY_VERTEX] = verts
+	arr[Mesh.ARRAY_NORMAL] = norms
+	arr[Mesh.ARRAY_COLOR] = cols
+	arr[Mesh.ARRAY_TEX_UV] = uvs
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+	var mi := MeshInstance3D.new()
+	mi.mesh = mesh
+	mi.material_override = _rock_mat if is_hill else _water_mat
+	if not is_hill:
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(mi)
+	job.ch.nodes.append(mi)
+
+static func _rough(x: float, y: float, f: float) -> float:
+	if f <= 0.0:
+		return 0.0
+	return Game.hill_height(f) * (0.82 + 0.36 * Game.hash01(int(x), int(y), 111))
+
+func _rows(job: Dictionary, y_from: int, y_to: int) -> void:
+	var lists: Dictionary = job.lists
+	var area: Rect2i = job.area
+	var base: bool = job.base
+	var old: bool = job.old
+	var bios: Dictionary = job.bio
+	var ore: Dictionary = game.ore
+	for y in range(y_from, y_to):
+		if not old:
+			_corner_row(job, y)
+		for x in range(area.position.x, area.end.x):
+			var cc := Vector2i(x, y)
+			if ore.has(cc) or (base and _bare(game, x, y, 1)):
+				continue
+			if not old:
+				# inget växer i vattnet eller på berget (inte heller på sluttningen in mot det)
+				var k: int = (y - area.position.y) * (area.size.x + 1) + x - area.position.x
+				var hill: PackedFloat32Array = job.hill
+				var lake: PackedFloat32Array = job.lake
+				if hill[k] > -0.012 or hill[k + 1] > -0.012 or lake[k] > -0.004 or lake[k + 1] > -0.004:
+					continue
+			var bio := ""
+			if not old:
+				# marken ändras långsamt: den räknas ut en gång per 4 × 4 rutor
+				var bk := Vector2i(x >> 2, y >> 2)
+				if bios.has(bk):
+					bio = bios[bk]
+				else:
+					bio = biome(bk.x * 4 + 2, bk.y * 4 + 2)
+					bios[bk] = bio
+			if Game.hash01(x, y, 41) > (0.6 if bio == "ang" else 0.72):
+				lists.grass.append(cc)
+			if Game.hash01(x, y, 42) > (0.72 if bio == "ang" else 0.95):
+				lists.flower.append(cc)
+			if not B.in_world(x, y) or (base and _bare(game, x, y, 2)):
+				continue
+			var h := Game.hash01(x, y, 71)
+			if bio == "skog":
+				# tät skog med fullvuxna träd, och undervegetation emellan
+				if h < 0.2:
+					lists.tree_big.append(cc)
+				elif h < 0.3:
+					lists.birch_big.append(cc)
+				elif h < 0.38:
+					lists.bush.append(cc)
+				elif h < 0.4:
+					lists.stump.append(cc)
+				elif h < 0.415:
+					lists.logs.append(cc)
+				elif h < 0.43:
+					lists.rock.append(cc)
+				continue
+			if h >= 0.108 and h <= 0.984:
+				continue # det vanligaste: ingenting växer här
+			if h > 0.984:
+				lists.rock.append(cc)
+				continue
+			# tätare i dungar: ett långsamt brus avgör var det växer mycket
+			var k := 1.0 + (2.6 if Game.hash01(floori(x / 9.0), floori(y / 9.0), 72) > 0.7 else 0.0)
+			if h < 0.012 * k:
+				lists.bush.append(cc)
+			elif h < 0.019 * k:
+				lists.tree.append(cc)
+			elif h < 0.025 * k:
+				lists.birch.append(cc)
+			elif h < 0.028 * k:
+				lists.stump.append(cc)
+			elif h < 0.030 * k:
+				lists.logs.append(cc)
+
+## Sätter ut en sorts växter i biten som en MultiMesh.
+func _plant(job: Dictionary, kind: String) -> void:
+	var ch: Dictionary = job.ch
+	var cells: Array = job.lists[kind]
+	var grassy: bool = kind == "grass" or kind == "flower"
+	var per := 2 if kind == "grass" else 1
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.use_colors = grassy
+	mm.mesh = Models.mesh_of(kind.trim_suffix("_big"))
+	mm.instance_count = cells.size() * per
+	var sc0 := 0.8
+	var sc1 := 0.6
+	if kind == "tree" or kind == "birch":
+		sc0 = 0.45; sc1 = 0.35 # småträd, så att de inte skymmer fabriken
+	elif kind.ends_with("_big"):
+		sc0 = 0.9; sc1 = 0.8
+	elif kind == "rock":
+		sc1 = 0.9
+	var i := 0
+	for cc in cells:
+		var at: Array = ch.cells.get(cc, [])
+		if at.is_empty():
+			ch.cells[cc] = at
+		for j in per:
+			var t: Transform3D
+			if grassy:
+				var h1 := Game.hash01(cc.x * 3 + j, cc.y, 43)
+				var h2 := Game.hash01(cc.x, cc.y * 3 + j, 44)
+				t = Transform3D(Basis(Vector3.UP, h1 * TAU).scaled(Vector3.ONE * (0.8 + h2 * 0.7)), Vector3(cc.x + 0.15 + h1 * 0.7, 0, cc.y + 0.15 + h2 * 0.7))
+				if kind == "grass":
+					mm.set_instance_color(i, GRASS_A.lerp(GRASS_B, h2))
+				else:
+					mm.set_instance_color(i, FLOWERS[int(h1 * 4) % 4])
+			else:
+				var h1 := Game.hash01(cc.x, cc.y, 73)
+				var h2 := Game.hash01(cc.x, cc.y, 74)
+				t = Transform3D(Basis(Vector3.UP, h1 * TAU).scaled(Vector3.ONE * (sc0 + h2 * sc1)), Vector3(cc.x + 0.3 + h1 * 0.4, 0, cc.y + 0.3 + h2 * 0.4))
+			mm.set_instance_transform(i, t)
+			# det som växer på rutan: MultiMesh och index, parvis. Platsen läses ur MultiMeshen när det ska gömmas.
+			at.append(mm)
+			at.append(i)
+			i += 1
+	var mmi := MultiMeshInstance3D.new()
+	mmi.multimesh = mm
+	if grassy:
+		mmi.material_override = _grass_mat
+		mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(mmi)
+	ch.nodes.append(mmi)
+
+func _set_hidden(ch: Dictionary, cc: Vector2i, hide: bool) -> void:
+	if ch.hidden.has(cc) == hide:
+		return
+	var at: Array = ch.cells[cc]
+	if hide:
+		# platserna sparas, så att de kan ställas tillbaka när rutan blir fri
+		var saved := []
+		for i in range(0, at.size(), 2):
+			var t: Transform3D = at[i].get_instance_transform(at[i + 1])
+			saved.append(t)
+			at[i].set_instance_transform(at[i + 1], t.scaled_local(Vector3.ZERO))
+		ch.hidden[cc] = saved
+	else:
+		var saved: Array = ch.hidden[cc]
+		for i in range(0, at.size(), 2):
+			at[i].set_instance_transform(at[i + 1], saved[i / 2])
+		ch.hidden.erase(cc)
+
+func _touch_cell(cc: Vector2i, idx: Dictionary) -> void:
+	var ch = chunks.get(Vector2i(floori(float(cc.x) / CHUNK), floori(float(cc.y) / CHUNK)), null)
+	if ch != null and ch.cells.has(cc):
+		_set_hidden(ch, cc, idx.has(cc))
+
+## Göm det som växer under det som står i världen. Efter ett bygge eller en rivning rörs bara de rutorna.
+func _update_hidden() -> void:
+	var grid = game.world
+	if is_same(_grid, grid) and _rev == grid.rev:
+		return
+	var ch = grid.changes_since(_rev) if is_same(_grid, grid) else null
+	_grid = grid
+	_rev = grid.rev
+	var idx: Dictionary = grid.index()
+	if ch != null:
+		for c in ch:
+			for y in range(c[2], c[2] + c[4]):
+				for x in range(c[1], c[1] + c[3]):
+					_touch_cell(Vector2i(x, y), idx)
+		return
+	for key in chunks:
+		var k: Dictionary = chunks[key]
+		for cc in k.cells:
+			_set_hidden(k, cc, idx.has(cc))
+
+## För tester och mätning: antal bitar och antal instanser som finns just nu.
+func stats() -> Dictionary:
+	var n := 0
+	for key in chunks:
+		for node in chunks[key].nodes:
+			if node is MultiMeshInstance3D:
+				n += node.multimesh.instance_count
+	return {"chunks": chunks.size(), "instances": n}

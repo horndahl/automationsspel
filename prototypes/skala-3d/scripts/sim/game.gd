@@ -186,6 +186,106 @@ static func hash01(x: int, y: int, k: int = 0) -> float:
 	h = ((h ^ (h >> 13)) * 1274126177) & 0x7fffffff
 	return float(h % 10000) / 10000.0
 
+# ---------- landskapet: berg och sjöar ----------
+# I de nya markerna finns berg och sjöar. Där går det inte att bygga, gå eller köra, så de är något att
+# köra runt. Allt räknas fram ur rutans koordinater: ingenting sparas, och alla datorer får samma landskap.
+# Den gamla världen och marken runt malmfälten är alltid fri.
+
+const HILL_T := 0.615 # över det här värdet är det berg
+const LAKE_T := 0.66
+const CLEAR_OLD := 14.0 # så många rutor runt den gamla världen är alltid fria
+const CLEAR_ORE := 5.0 # och så många runt varje malmfält
+
+## Mjukt brus mellan 0 och 1: värden i ett glest rutnät, utjämnade emellan.
+static func noise(x: float, y: float, scale: float, seed: int) -> float:
+	var fx := x / scale
+	var fy := y / scale
+	var x0 := floori(fx)
+	var y0 := floori(fy)
+	var tx := fx - x0
+	var ty := fy - y0
+	tx = tx * tx * (3.0 - 2.0 * tx)
+	ty = ty * ty * (3.0 - 2.0 * ty)
+	var a := lerpf(hash01(x0, y0, seed), hash01(x0 + 1, y0, seed), tx)
+	var b := lerpf(hash01(x0, y0 + 1, seed), hash01(x0 + 1, y0 + 1, seed), tx)
+	return lerpf(a, b, ty)
+
+static var _ore_near := {} # grov ruta (32 × 32) -> fälten i närheten
+static var _ore_near_ok := false
+
+static func _ore_near_build() -> void:
+	_ore_near = {}
+	for p in B.ORE_PATCHES:
+		var m: float = p.r + CLEAR_ORE + 8.0
+		for gy in range(floori((p.cy - m) / 32.0), floori((p.cy + m) / 32.0) + 1):
+			for gx in range(floori((p.cx - m) / 32.0), floori((p.cx + m) / 32.0) + 1):
+				var k := Vector2i(gx, gy)
+				if not _ore_near.has(k):
+					_ore_near[k] = []
+				_ore_near[k].append(p)
+	_ore_near_ok = true
+
+## Hur fri marken måste vara här: 0 långt ute, 1 i den gamla världen och vid malmfälten, mjukt däremellan.
+static func keep_clear(x: float, y: float) -> float:
+	if not _ore_near_ok:
+		_ore_near_build()
+	var o := B.OLD_WORLD
+	var dx := maxf(maxf(o.position.x - x, x - o.end.x), 0.0)
+	var dy := maxf(maxf(o.position.y - y, y - o.end.y), 0.0)
+	var c := 1.0 - clampf((sqrt(dx * dx + dy * dy) - CLEAR_OLD) / 10.0, 0.0, 1.0)
+	var near = _ore_near.get(Vector2i(floori(x / 32.0), floori(y / 32.0)), null)
+	if near != null:
+		for p in near:
+			var d: float = Vector2(x - p.cx, y - p.cy).length() - p.r - CLEAR_ORE
+			c = maxf(c, 1.0 - clampf(d / 8.0, 0.0, 1.0))
+	# världens kant är också fri, så att man alltid kan köra längs den
+	var edge := minf(minf(x - B.WORLD_X0, B.WORLD_X1 - x), minf(y - B.WORLD_Y0, B.WORLD_Y1 - y))
+	return maxf(c, 1.0 - clampf((edge - 3.0) / 6.0, 0.0, 1.0))
+
+## Över 0 är det berg. Värdet växer inåt berget, och höjden följer det.
+static func hill_field(x: float, y: float) -> float:
+	var k := keep_clear(x, y)
+	if k >= 1.0:
+		return -1.0
+	return noise(x, y, 36.0, 101) * 0.7 + noise(x, y, 13.0, 102) * 0.3 - HILL_T - k * 0.5
+
+## Över 0 är det vatten.
+static func lake_field(x: float, y: float) -> float:
+	var k := keep_clear(x, y)
+	if k >= 1.0:
+		return -1.0
+	return noise(x, y, 44.0, 103) * 0.8 + noise(x, y, 15.0, 104) * 0.2 - LAKE_T - k * 0.5
+
+## Bergets höjd över marken där fältet är `f`: en brant kant och sedan en platå som stiger långsamt.
+static func hill_height(f: float) -> float:
+	if f <= 0.0:
+		return 0.0
+	var t := clampf(f / 0.045, 0.0, 1.0)
+	return 3.2 * t * t * (3.0 - 2.0 * t) + f * 22.0
+
+## Marken på rutan: "berg", "vatten" eller "" (fri mark).
+static func terrain_at(x: int, y: int) -> String:
+	if B.OLD_WORLD.has_point(Vector2i(x, y)):
+		return ""
+	if hill_field(x + 0.5, y + 0.5) > 0.0:
+		return "berg"
+	if lake_field(x + 0.5, y + 0.5) > 0.0:
+		return "vatten"
+	return ""
+
+## "" om marken under ytan är fri, annars varför det inte går att bygga där.
+static func ground_error(x: int, y: int, w := 1, h := 1) -> String:
+	if not B.in_world(x, y, w, h):
+		return "Utanför världen."
+	for dy in h:
+		for dx in w:
+			var t := terrain_at(x + dx, y + dy)
+			if t == "berg":
+				return "Det går inte att bygga på berget."
+			if t == "vatten":
+				return "Det går inte att bygga i vattnet."
+	return ""
+
 static func gen_ore() -> Dictionary:
 	var o := {}
 	for p in B.ORE_PATCHES:
@@ -397,9 +497,13 @@ func _blocked(p: Vector2, r := B.PLAYER_R) -> bool:
 	if p.x - r < B.WORLD_X0 or p.y - r < B.WORLD_Y0 or p.x + r > B.WORLD_X1 or p.y + r > B.WORLD_Y1:
 		return true
 	for o in [Vector2(-r, -r), Vector2(r, -r), Vector2(-r, r), Vector2(r, r), Vector2.ZERO]:
-		var e = world.at(floori(p.x + o.x), floori(p.y + o.y))
+		var cx := floori(p.x + o.x)
+		var cy := floori(p.y + o.y)
+		var e = world.at(cx, cy)
 		if e != null and SOLID.has(e.kind):
 			return true
+		if terrain_at(cx, cy) != "":
+			return true # berg och vatten
 	return false
 
 func move_player(dir: Vector2, dt: float) -> void:
@@ -839,7 +943,7 @@ func footprint_fits(inst: Dictionary, version: int):
 		return null
 	var b := Grid.box_size(v.frame)
 	var sz := Grid.rotated_size(b.x, b.y, inst.rot)
-	if not B.in_world(inst.x, inst.y, sz.x, sz.y):
+	if ground_error(inst.x, inst.y, sz.x, sz.y) != "":
 		return null
 	if not world.is_free(inst.x, inst.y, sz.x, sz.y, inst.id):
 		return null
@@ -1279,8 +1383,8 @@ func chore_users(id: String) -> int:
 func buy_robot(x: int, y: int):
 	if not has_unlock("robot"):
 		return "Forska fram Lärling först (F)."
-	if not B.in_world(x, y):
-		return "Utanför världen."
+	if ground_error(x, y) != "":
+		return ground_error(x, y)
 	if not in_reach(x, y):
 		return "För långt bort – gå närmare."
 	if robots.size() >= B.ROBOT_MAX:
@@ -1913,7 +2017,7 @@ func _site_block(tl: Dictionary, x: int, y: int, rot: int, taken: Dictionary) ->
 	if not tool_unlocked(tl) or (tl.kind == "copy" and get_module(tl.module_id) == null):
 		return "låst"
 	var sz := tool_size(tl, rot, self)
-	if not B.in_world(x, y, sz.x, sz.y):
+	if ground_error(x, y, sz.x, sz.y) != "":
 		return "utanför"
 	var under = world.at(x, y) if tl.kind == "bridge" else null
 	if not (under != null and under.kind == "belt") and not world.is_free(x, y, sz.x, sz.y):
@@ -2225,7 +2329,7 @@ func grid_of(view: String) -> Grid:
 
 func in_bounds(view: String, x: int, y: int, w: int, h: int) -> bool:
 	if view != "bench":
-		return B.in_world(x, y, w, h)
+		return ground_error(x, y, w, h) == ""
 	return x >= 0 and y >= 0 and x + w <= bench.frame.x and y + h <= bench.frame.y
 
 static func tool_size(t: Dictionary, rot: int, s = null) -> Vector2i:
@@ -2317,7 +2421,7 @@ func build(view: String, t: Dictionary, x: int, y: int, rot: int, check_reach :=
 		_:
 			return "Okänt verktyg."
 	if not in_bounds(view, e.x, e.y, e.w, e.h):
-		return "Utanför ramen." if view == "bench" else "Utanför världen."
+		return "Utanför ramen." if view == "bench" else ground_error(e.x, e.y, e.w, e.h)
 	# bandbron läggs ovanpå ett befintligt band: bandet ersätts och varan följer med
 	var under = grid.at(x, y) if t.kind == "bridge" else null
 	if under != null and under.kind != "belt":
@@ -2679,7 +2783,7 @@ func place_copy(module_id: String, x: int, y: int, rot: int, check_reach := true
 		log_event("copy_placed", {"module": module_id, "version": n, "view": "bench"})
 		return null
 	if not in_bounds("floor", e.x, e.y, e.w, e.h):
-		return "Utanför världen."
+		return ground_error(e.x, e.y, e.w, e.h)
 	if not world.is_free(e.x, e.y, e.w, e.h):
 		return "Upptaget."
 	if check_reach and not in_reach(e.x, e.y, e.w, e.h):

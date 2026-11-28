@@ -130,11 +130,14 @@ const HATCH_CAP := 50
 
 # världen
 # Världen sträcker sig västerut, norrut och söderut från garaget. Lastkajen ligger kvar vid östra kanten,
-# och allt som byggdes i den gamla världen (0..56, 0..36) står kvar där det stod.
-const WORLD_X0 := -104
-const WORLD_Y0 := -48
-const WORLD_W := 160
-const WORLD_H := 132
+# och allt som byggdes i de äldre världarna (0..56, 0..36 och sedan -104..56, -48..84) står kvar där det stod.
+# Från 2026-11-28 är världen 640 × 528 rutor: 16 gånger ytan, så att det lönar sig att köra.
+const WORLD_X0 := -584
+const WORLD_Y0 := -246
+const WORLD_W := 640
+const WORLD_H := 528
+## Världen som den var före 2026-11-28. Där ligger de gamla fälten, och där växer det som förut.
+const OLD_WORLD := Rect2i(-104, -48, 160, 132)
 const WORLD_X1 := WORLD_X0 + WORLD_W
 const WORLD_Y1 := WORLD_Y0 + WORLD_H
 
@@ -220,6 +223,61 @@ const ORE_PATCHES := [
 	{"item": "kisel", "cx": -95.0, "cy": 10.0, "r": 7.0, "rich": 900},
 	{"item": "kol", "cx": -70.0, "cy": -5.0, "r": 6.5, "rich": 700},
 	{"item": "kol", "cx": -40.0, "cy": 72.0, "r": 7.0, "rich": 900},
+	# de nya markerna: fälten blir större och rikare ju längre från garaget de ligger
+	{"item": "metall", "cx": -67.0, "cy": -63.0, "r": 8.2, "rich": 1300},
+	{"item": "koppar", "cx": -14.0, "cy": 136.0, "r": 8.3, "rich": 1300},
+	{"item": "kisel", "cx": -24.0, "cy": -102.0, "r": 8.3, "rich": 1350},
+	{"item": "kol", "cx": -72.0, "cy": 135.0, "r": 8.4, "rich": 1400},
+	{"item": "metall", "cx": 35.0, "cy": -132.0, "r": 8.5, "rich": 1450},
+	{"item": "koppar", "cx": -145.0, "cy": 30.0, "r": 8.5, "rich": 1450},
+	{"item": "kisel", "cx": -101.0, "cy": -104.0, "r": 8.5, "rich": 1500},
+	{"item": "kol", "cx": 12.0, "cy": 186.0, "r": 8.5, "rich": 1500},
+	{"item": "kristall", "cx": -47.0, "cy": -150.0, "r": 5.1, "rich": 440},
+	{"item": "metall", "cx": -152.0, "cy": -69.0, "r": 8.7, "rich": 1550},
+	{"item": "koppar", "cx": -51.0, "cy": 209.0, "r": 8.8, "rich": 1600},
+	{"item": "kisel", "cx": -121.0, "cy": 180.0, "r": 8.8, "rich": 1650},
+	{"item": "kol", "cx": -98.0, "cy": -170.0, "r": 8.9, "rich": 1650},
+	{"item": "metall", "cx": -212.0, "cy": 42.0, "r": 8.9, "rich": 1700},
+	{"item": "koppar", "cx": -46.0, "cy": -202.0, "r": 8.9, "rich": 1700},
+	{"item": "kisel", "cx": -202.0, "cy": 115.0, "r": 9.0, "rich": 1700},
+	{"item": "kol", "cx": 16.0, "cy": 254.0, "r": 9.0, "rich": 1750},
+	{"item": "kristall", "cx": -175.0, "cy": 185.0, "r": 5.3, "rich": 500},
+	{"item": "metall", "cx": -59.0, "cy": 261.0, "r": 9.1, "rich": 1800},
+	{"item": "koppar", "cx": -165.0, "cy": -162.0, "r": 9.1, "rich": 1800},
+	{"item": "kisel", "cx": -242.0, "cy": -8.0, "r": 9.1, "rich": 1800},
+	{"item": "kol", "cx": -239.0, "cy": -71.0, "r": 9.2, "rich": 1850},
+	{"item": "metall", "cx": -230.0, "cy": 159.0, "r": 9.3, "rich": 1900},
+	{"item": "koppar", "cx": -147.0, "cy": 253.0, "r": 9.3, "rich": 1900},
+	{"item": "kisel", "cx": -264.0, "cy": 99.0, "r": 9.3, "rich": 1900},
+	{"item": "kol", "cx": -226.0, "cy": -171.0, "r": 9.4, "rich": 1950},
+	{"item": "kristall", "cx": -294.0, "cy": -31.0, "r": 5.5, "rich": 540},
+	{"item": "metall", "cx": -319.0, "cy": 37.0, "r": 9.6, "rich": 2050},
+	{"item": "koppar", "cx": -291.0, "cy": 167.0, "r": 9.6, "rich": 2100},
+	{"item": "kisel", "cx": -284.0, "cy": -164.0, "r": 9.7, "rich": 2100},
+	{"item": "kol", "cx": -264.0, "cy": 234.0, "r": 9.7, "rich": 2150},
+	{"item": "metall", "cx": -329.0, "cy": 109.0, "r": 9.7, "rich": 2150},
+	{"item": "koppar", "cx": -365.0, "cy": -34.0, "r": 9.9, "rich": 2250},
+	{"item": "kisel", "cx": -352.0, "cy": -129.0, "r": 10.0, "rich": 2250},
+	{"item": "kol", "cx": -363.0, "cy": 169.0, "r": 10.0, "rich": 2300},
+	{"item": "kristall", "cx": -317.0, "cy": 264.0, "r": 5.9, "rich": 620},
+	{"item": "metall", "cx": -356.0, "cy": -224.0, "r": 10.3, "rich": 2450},
+	{"item": "koppar", "cx": -385.0, "cy": 223.0, "r": 10.3, "rich": 2450},
+	{"item": "kisel", "cx": -427.0, "cy": 146.0, "r": 10.4, "rich": 2500},
+	{"item": "kol", "cx": -447.0, "cy": -66.0, "r": 10.4, "rich": 2550},
+	{"item": "metall", "cx": -456.0, "cy": -4.0, "r": 10.4, "rich": 2550},
+	{"item": "koppar", "cx": -411.0, "cy": -193.0, "r": 10.5, "rich": 2550},
+	{"item": "kisel", "cx": -440.0, "cy": -122.0, "r": 10.5, "rich": 2550},
+	{"item": "kol", "cx": -451.0, "cy": 227.0, "r": 10.7, "rich": 2700},
+	{"item": "kristall", "cx": -484.0, "cy": 130.0, "r": 6.2, "rich": 700},
+	{"item": "metall", "cx": -484.0, "cy": -174.0, "r": 10.8, "rich": 2750},
+	{"item": "koppar", "cx": -538.0, "cy": 75.0, "r": 11.0, "rich": 2850},
+	{"item": "kisel", "cx": -547.0, "cy": 9.0, "r": 11.0, "rich": 2850},
+	{"item": "kol", "cx": -543.0, "cy": -63.0, "r": 11.0, "rich": 2850},
+	{"item": "metall", "cx": -508.0, "cy": 258.0, "r": 11.0, "rich": 2900},
+	{"item": "koppar", "cx": -550.0, "cy": 135.0, "r": 11.0, "rich": 2900},
+	{"item": "kisel", "cx": -511.0, "cy": -220.0, "r": 11.0, "rich": 2900},
+	{"item": "kol", "cx": -561.0, "cy": -174.0, "r": 11.0, "rich": 3000},
+	{"item": "kristall", "cx": -565.0, "cy": -230.0, "r": 6.5, "rich": 800},
 ]
 
 # mätning vid försegling

@@ -8,6 +8,7 @@ const Game = preload("res://scripts/sim/game.gd")
 const Demo = preload("res://scripts/demo.gd")
 const Models = preload("res://scripts/models.gd")
 const GridView = preload("res://scripts/grid_view.gd")
+const Scenery = preload("res://scripts/scenery.gd")
 const Icons = preload("res://scripts/icons.gd")
 const Hud = preload("res://scripts/hud.gd")
 const GROUND_SHADER := preload("res://shaders/ground.gdshader")
@@ -119,9 +120,7 @@ var sound_players := []
 var last_step_sound := 0.0
 var ground_mat: ShaderMaterial
 var cam_attr: CameraAttributesPractical
-var grass_mms := [] # [MultiMeshInstance3D, celler -> [instansindex]]
-var grass_cells := {} # Vector2i -> [[mm, index, transform]]
-var grass_hidden := {} # rutor där gräset är dolt just nu
+var scenery: Scenery # gräs, buskar, träd och stenar, i bitar runt det kameran ser
 var ore_rocks := {} # Vector2i -> [mm, index, transform]
 var prop_cells := {} # Vector2i -> [Node3D]: föremål som göms när något byggs på rutan
 var grass_rev := -1
@@ -359,6 +358,7 @@ func adopt(g, keep := false) -> void:
 	wb_key = ""
 	wires_key = ""
 	grass_rev = -1
+	scenery.reset(s)
 	for c in ore_rocks:
 		# stenarna på tömda rutor
 		var rk = ore_rocks[c]
@@ -1041,9 +1041,10 @@ func _ground_mask() -> ImageTexture:
 				if dx == 0 and dy == 0:
 					col.r = 1.0
 				img.set_pixel(px, py, col)
-	for y in range(B.WORLD_Y0, B.WORLD_Y1):
-		for x in range(B.WORLD_X0, B.WORLD_X1):
-			if B.GARAGE.has_point(Vector2i(x, y)) or (x >= 50 and y >= 14 and y < 22):
+	# betongen: garaget och plattan vid lastkajen
+	for r in [B.GARAGE, Rect2i(50, 14, B.WORLD_X1 - 50, 8)]:
+		for y in range(r.position.y, r.end.y):
+			for x in range(r.position.x, r.end.x):
 				var col := img.get_pixel(x - B.WORLD_X0, y - B.WORLD_Y0)
 				col.b = 1.0
 				img.set_pixel(x - B.WORLD_X0, y - B.WORLD_Y0, col)
@@ -1142,23 +1143,18 @@ func _build_ground() -> void:
 
 func _build_decor() -> void:
 	_build_mountains()
-	_build_grass()
+	scenery = Scenery.new()
+	add_child(scenery)
+	scenery.reset(s)
 	_build_landmarks()
 	var trees := []
-	var rocks := []
-	for i in 1400:
+	for i in 12000:
 		# skog i ett brett bälte runt världen
 		var x := B.WORLD_X0 - 40 + Game.hash01(i, 1, 21) * (B.WORLD_W + 80)
 		var y := B.WORLD_Y0 - 40 + Game.hash01(i, 2, 21) * (B.WORLD_H + 80)
 		if x > B.WORLD_X0 - 1 and y > B.WORLD_Y0 - 1 and x < B.WORLD_X1 + 1 and y < B.WORLD_Y1 + 1:
 			continue
 		trees.append(Vector2(x, y))
-	for i in 360:
-		var x := B.WORLD_X0 + Game.hash01(i, 5, 22) * B.WORLD_W
-		var y := B.WORLD_Y0 + Game.hash01(i, 6, 22) * B.WORLD_H
-		if s.ore.has(Vector2i(floori(x), floori(y))) or B.GARAGE.grow(1).has_point(Vector2i(floori(x), floori(y))) or (x > 49 and y > 13 and y < 22):
-			continue
-		rocks.append(Vector2(x, y))
 	# inga träd på vägen eller på uppskjutningsplatsen
 	var rz: float = B.DELIVERY.position.y + B.DELIVERY.size.y / 2.0
 	trees = trees.filter(func(v): return not (v.x > 55.0 and absf(v.y - rz) < 5.0) and Vector2(v.x - 72.0, v.y - 17.0).length() > 9.0)
@@ -1171,9 +1167,8 @@ func _build_decor() -> void:
 		else:
 			pines.append(trees[i])
 	trees = pines
-	_scatter_decor()
 	_build_props()
-	for pair in [["tree", trees], ["birch", birches], ["rock", rocks]]:
+	for pair in [["tree", trees], ["birch", birches]]:
 		var pts: Array = pair[1]
 		var mm := MultiMesh.new()
 		mm.transform_format = MultiMesh.TRANSFORM_3D
@@ -1182,51 +1177,6 @@ func _build_decor() -> void:
 		for i in pts.size():
 			var h := Game.hash01(i, 7, 23)
 			mm.set_instance_transform(i, Transform3D(Basis(Vector3.UP, h * TAU).scaled(Vector3.ONE * (0.8 + h * 0.9)), Vector3(pts[i].x, 0, pts[i].y)))
-		var mmi := MultiMeshInstance3D.new()
-		mmi.multimesh = mm
-		add_child(mmi)
-
-## Buskar, småträd, stubbar och timmer utspridda i världen. De göms när något byggs på rutan,
-## precis som gräset, och gubben går rakt igenom dem.
-func _scatter_decor() -> void:
-	var kinds := {"bush": [], "tree": [], "birch": [], "stump": [], "logs": []}
-	for y in range(B.WORLD_Y0, B.WORLD_Y1):
-		for x in range(B.WORLD_X0, B.WORLD_X1):
-			var cc := Vector2i(x, y)
-			if s.ore.has(cc) or B.GARAGE.grow(2).has_point(cc) or (x >= 48 and y >= 12 and y < 24):
-				continue
-			var h := Game.hash01(x, y, 71)
-			# tätare i dungar: ett långsamt brus avgör var det växer mycket
-			var grove := Game.hash01(floori(x / 9.0), floori(y / 9.0), 72)
-			var k := 1.0 + (2.6 if grove > 0.7 else 0.0)
-			if h < 0.012 * k:
-				kinds.bush.append(cc)
-			elif h < 0.019 * k:
-				kinds.tree.append(cc)
-			elif h < 0.025 * k:
-				kinds.birch.append(cc)
-			elif h < 0.028 * k:
-				kinds.stump.append(cc)
-			elif h < 0.030 * k:
-				kinds.logs.append(cc)
-	for kind in kinds:
-		var cells: Array = kinds[kind]
-		var mm := MultiMesh.new()
-		mm.transform_format = MultiMesh.TRANSFORM_3D
-		mm.mesh = Models.mesh_of(kind)
-		mm.instance_count = cells.size()
-		for i in cells.size():
-			var cc: Vector2i = cells[i]
-			var h1 := Game.hash01(cc.x, cc.y, 73)
-			var h2 := Game.hash01(cc.x, cc.y, 74)
-			var sc := 0.8 + h2 * 0.6
-			if kind == "tree" or kind == "birch":
-				sc = 0.45 + h2 * 0.35 # småträd, så att de inte skymmer fabriken
-			var tr := Transform3D(Basis(Vector3.UP, h1 * TAU).scaled(Vector3.ONE * sc), Vector3(cc.x + 0.3 + h1 * 0.4, 0, cc.y + 0.3 + h2 * 0.4))
-			mm.set_instance_transform(i, tr)
-			if not grass_cells.has(cc):
-				grass_cells[cc] = []
-			grass_cells[cc].append([mm, i, tr])
 		var mmi := MultiMeshInstance3D.new()
 		mmi.multimesh = mm
 		add_child(mmi)
@@ -1374,15 +1324,19 @@ func _build_mountains() -> void:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var c := Vector2(B.WORLD_X0 + B.WORLD_W / 2.0, B.WORLD_Y0 + B.WORLD_H / 2.0)
-	var segs := 200
-	var rings := [[165.0, 0.0], [200.0, 1.7], [245.0, 0.9], [300.0, 0.0]]
+	var segs := 420
+	# ringarna följer världens form (en rundad rektangel), så många rutor utanför kanten
+	var rings := [[85.0, 0.0], [120.0, 1.7], [165.0, 0.9], [225.0, 0.0]]
 	var pts := []
 	for i in segs + 1:
 		var a := TAU * i / segs
 		var row := []
 		for rr in rings:
 			var hgt: float = rr[1] * (14.0 + 26.0 * Game.hash01(i % segs, 1, 77) + 12.0 * sin(a * 3.0 + 1.3) + 8.0 * sin(a * 7.0))
-			row.append(Vector3(c.x + cos(a) * rr[0], max(0.0, hgt), c.y + sin(a) * rr[0] * 0.8))
+			var hx: float = B.WORLD_W / 2.0 + rr[0]
+			var hy: float = B.WORLD_H / 2.0 + rr[0] * 0.8
+			var rad: float = 1.0 / pow(pow(absf(cos(a)) / hx, 4.0) + pow(absf(sin(a)) / hy, 4.0), 0.25)
+			row.append(Vector3(c.x + cos(a) * rad, max(0.0, hgt), c.y + sin(a) * rad))
 		pts.append(row)
 	for i in segs:
 		for k in rings.size() - 1:
@@ -1405,72 +1359,13 @@ func _build_mountains() -> void:
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(mi)
 
-func _build_grass() -> void:
-	# grästuvor och blommor på gräsytan; döljs där något byggs
-	var mat := ShaderMaterial.new()
-	mat.shader = GRASS_SHADER
-	for kind in ["grass", "flower"]:
-		var cells := []
-		for y in range(B.WORLD_Y0 - 6, B.WORLD_Y1 + 6):
-			for x in range(B.WORLD_X0 - 6, B.WORLD_X1 + 6):
-				var cc := Vector2i(x, y)
-				if s.ore.has(cc) or B.GARAGE.grow(1).has_point(cc) or (x >= 49 and y >= 13 and y < 23):
-					continue
-				var hh := Game.hash01(x, y, 41 if kind == "grass" else 42)
-				var thr := 0.72 if kind == "grass" else 0.95
-				if hh > thr:
-					cells.append(cc)
-		var mm := MultiMesh.new()
-		mm.transform_format = MultiMesh.TRANSFORM_3D
-		mm.use_colors = true
-		mm.mesh = Models.mesh_of(kind)
-		var per := 2 if kind == "grass" else 1
-		mm.instance_count = cells.size() * per
-		var idx := 0
-		for cc in cells:
-			for k in per:
-				var h1 := Game.hash01(cc.x * 3 + k, cc.y, 43)
-				var h2 := Game.hash01(cc.x, cc.y * 3 + k, 44)
-				var pos := Vector3(cc.x + 0.15 + h1 * 0.7, 0, cc.y + 0.15 + h2 * 0.7)
-				var t := Transform3D(Basis(Vector3.UP, h1 * TAU).scaled(Vector3.ONE * (0.8 + h2 * 0.7)), pos)
-				mm.set_instance_transform(idx, t)
-				var col: Color
-				if kind == "grass":
-					col = Color("3f6a28").lerp(Color("7a9a3a"), h2)
-				else:
-					col = [Color("f2e14a"), Color("f2f2f2"), Color("d65fd0"), Color("6aa0f0")][int(h1 * 4) % 4]
-				mm.set_instance_color(idx, col)
-				if not grass_cells.has(cc):
-					grass_cells[cc] = []
-				grass_cells[cc].append([mm, idx, t])
-				idx += 1
-		var mmi := MultiMeshInstance3D.new()
-		mmi.multimesh = mm
-		mmi.material_override = mat
-		mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		add_child(mmi)
-
 ## Dölj gräs under det som står i världen (när världen ändras).
 func _update_grass() -> void:
+	scenery.update(world_view.view_rect if view == "floor" else Rect2())
 	if grass_rev == s.world.rev:
 		return
 	grass_rev = s.world.rev
-	# bara rutor som ändrats rörs: världen är stor, och det här körs vid varje bygge
 	var idx: Dictionary = s.world.index()
-	var now := {}
-	for cc in idx:
-		if grass_cells.has(cc):
-			now[cc] = true
-	for cc in grass_hidden:
-		if not now.has(cc):
-			for g in grass_cells[cc]:
-				g[0].set_instance_transform(g[1], g[2])
-	for cc in now:
-		if not grass_hidden.has(cc):
-			for g in grass_cells[cc]:
-				var t: Transform3D = g[2]
-				g[0].set_instance_transform(g[1], t.scaled_local(Vector3.ZERO))
-	grass_hidden = now
 	for cc in prop_cells:
 		var free: bool = not idx.has(cc)
 		for n in prop_cells[cc]:
@@ -3243,6 +3138,10 @@ func _process(dt: float) -> void:
 	if args.has("selftest"):
 		_selftest(frame_n)
 	var dir := _move_dir() if view == "floor" and preview == null and not _typing() else Vector2.ZERO
+	if args.has("glid"):
+		# för mätning: gubben glider så här många rutor i sekunden, t.ex. --glid=-16,0 (bilens fart västerut)
+		var gv: PackedStringArray = str(args.glid).split(",")
+		s.player += Vector2(float(gv[0]), float(gv[1])) * dt
 	if not paused:
 		s.play_ms += dt * 1000.0
 		if s.in_car:

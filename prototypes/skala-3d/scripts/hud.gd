@@ -776,24 +776,32 @@ func _build_map() -> void:
 	title.add_theme_font_size_override("font_size", 22)
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	head.add_child(title)
+	map_zoom_btn = _button("Zooma in", func():
+		map_zoom = not map_zoom
+		map_zoom_btn.text = "Hela världen" if map_zoom else "Zooma in"
+		map_t = 0.0)
+	head.add_child(map_zoom_btn)
 	head.add_child(_button("Stäng (M)", func(): show_map(false)))
 	vb.add_child(head)
 	map_rect = TextureRect.new()
-	map_rect.custom_minimum_size = Vector2(B.WORLD_W * 4, B.WORLD_H * 4)
+	map_rect.custom_minimum_size = Vector2(MAP_PX, MAP_PX * B.WORLD_H / B.WORLD_W)
 	map_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	map_rect.stretch_mode = TextureRect.STRETCH_SCALE
 	map_rect.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	vb.add_child(map_rect)
-	var legend := _rich(B.WORLD_W * 4)
+	var legend := _rich(MAP_PX)
 	var parts := []
 	for it in B.RAW:
 		parts.append("[color=#%s]■[/color] %s" % ["70757f" if it == "kol" else _map_color(it).to_html(false), "Kol (svart)" if it == "kol" else B.item_name(it)])
 	parts.append("[color=#ffffff]■[/color] du")
 	parts.append("[color=#ff9a2e]■[/color] bilen")
 	parts.append("[color=#c8c8c0]■[/color] garaget och lastkajen")
+	parts.append("[color=#214521]■[/color] skog")
+	parts.append("[color=#78736b]■[/color] berg")
+	parts.append("[color=#2966a0]■[/color] sjö")
 	parts.append("[color=#4aa0e8]■[/color] containrar")
 	parts.append("[color=#e0b040]■[/color] borrar")
-	legend.text = "   ".join(parts) + "\n[color=#aaaaaa]Fälten nära garaget är små. De stora fälten ligger i väster.[/color]"
+	legend.text = "   ".join(parts) + "\n[color=#aaaaaa]Fälten nära garaget är små. Ju längre bort, desto större och rikare. Zooma in för att se trakten runt dig.[/color]"
 	vb.add_child(legend)
 	map_panel.add_child(vb)
 	map_panel.visible = false
@@ -815,16 +823,55 @@ func show_map(v: bool) -> void:
 		show_research(false)
 		book_panel.visible = false
 		map_t = 0.0
+		_map_base = null
 
 func map_visible() -> bool:
 	return map_panel.visible
 
-func _update_map() -> void:
-	var s = main.s
+const MAP_PX := 800 # kartans bredd på skärmen
+const Scenery = preload("res://scripts/scenery.gd")
+const Game = preload("res://scripts/sim/game.gd")
+var _map_land: Image = null # skog, äng, berg och sjöar: ändras aldrig, så den ritas en enda gång
+var _map_thread: Thread = null
+const MAP_NEAR := Vector2i(160, 132) # så många rutor visar den inzoomade kartan
+var map_zoom := false
+var map_zoom_btn: Button
+var _map_base: Image = null # marken, malmen, garaget och lastkajen: ritas om var femte sekund
+var _map_base_n := 0
+
+## Skog, äng, berg och sjöar över hela världen, två gånger två rutor i taget. Ändras aldrig.
+static func _map_land_image() -> Image:
 	var img := Image.create(B.WORLD_W, B.WORLD_H, false, Image.FORMAT_RGB8)
 	img.fill(Color(0.24, 0.37, 0.18))
 	var x0: int = B.WORLD_X0
 	var y0: int = B.WORLD_Y0
+	for by in range(0, B.WORLD_H, 4):
+		for bx in range(0, B.WORLD_W, 4):
+			var bio: String = Scenery.biome(x0 + bx + 2, y0 + by + 2)
+			if bio != "":
+				img.fill_rect(Rect2i(bx, by, 4, 4), Color(0.13, 0.27, 0.13) if bio == "skog" else Color(0.36, 0.47, 0.2))
+	for by in range(0, B.WORLD_H, 2):
+		for bx in range(0, B.WORLD_W, 2):
+			var t: String = Game.terrain_at(x0 + bx, y0 + by)
+			if t != "":
+				img.fill_rect(Rect2i(bx, by, 2, 2), Color(0.47, 0.45, 0.42) if t == "berg" else Color(0.16, 0.4, 0.62))
+	return img
+
+func _exit_tree() -> void:
+	if _map_thread != null:
+		_map_thread.wait_to_finish()
+		_map_thread = null
+
+## Marken och malmen. Det ändras långsamt, så bilden återanvänds mellan uppdateringarna.
+func _map_ground(s) -> Image:
+	var x0: int = B.WORLD_X0
+	var y0: int = B.WORLD_Y0
+	var img: Image
+	if _map_land != null:
+		img = _map_land.duplicate()
+	else:
+		img = Image.create(B.WORLD_W, B.WORLD_H, false, Image.FORMAT_RGB8)
+		img.fill(Color(0.24, 0.37, 0.18))
 	for c in s.ore:
 		var px: int = c.x - x0
 		var py: int = c.y - y0
@@ -835,6 +882,35 @@ func _update_map() -> void:
 		for y in range(r.position.y, r.end.y):
 			for x in range(r.position.x, r.end.x):
 				img.set_pixel(x - x0, y - y0, Color(0.6, 0.6, 0.57))
+	return img
+
+## Rutorna som kartan visar: hela världen, eller trakten runt gubben.
+func map_region(s) -> Rect2i:
+	if not map_zoom:
+		return Rect2i(B.WORLD_X0, B.WORLD_Y0, B.WORLD_W, B.WORLD_H)
+	var x: int = clampi(floori(s.player.x) - MAP_NEAR.x / 2, B.WORLD_X0, B.WORLD_X1 - MAP_NEAR.x)
+	var y: int = clampi(floori(s.player.y) - MAP_NEAR.y / 2, B.WORLD_Y0, B.WORLD_Y1 - MAP_NEAR.y)
+	return Rect2i(x, y, MAP_NEAR.x, MAP_NEAR.y)
+
+func _update_map() -> void:
+	var s = main.s
+	if _map_land == null:
+		# landskapet ritas i en egen tråd (det tar en knapp sekund). Tills det är klart visas bara gräsmark.
+		if _map_thread == null:
+			Game.keep_clear(0.0, 0.0) # så att tråden inte är den som bygger fältens register
+			_map_thread = Thread.new()
+			_map_thread.start(_map_land_image)
+		elif not _map_thread.is_alive():
+			_map_land = _map_thread.wait_to_finish()
+			_map_thread = null
+			_map_base = null
+	if _map_base == null or _map_base_n % 10 == 0:
+		_map_base = _map_ground(s)
+	_map_base_n += 1
+	var img: Image = _map_base.duplicate()
+	var x0: int = B.WORLD_X0
+	var y0: int = B.WORLD_Y0
+	var big := 1 if map_zoom else 3 # på kartan över hela världen ritas gubben och bilen större, så att de syns
 	for e in s.world.entities:
 		var col := Color(0.16, 0.17, 0.2)
 		match e.kind:
@@ -850,17 +926,20 @@ func _update_map() -> void:
 				if px >= 0 and py >= 0 and px < B.WORLD_W and py < B.WORLD_H:
 					img.set_pixel(px, py, col)
 	if s.car != null:
-		for dy in 2:
-			for dx in 2:
-				var q := Vector2i(floori(s.car.x) - x0 + dx - 1, floori(s.car.y) - y0 + dy - 1)
+		for dy in range(-big, big + 1):
+			for dx in range(-big, big + 1):
+				var q := Vector2i(floori(s.car.x) - x0 + dx, floori(s.car.y) - y0 + dy)
 				if q.x >= 0 and q.y >= 0 and q.x < B.WORLD_W and q.y < B.WORLD_H:
 					img.set_pixel(q.x, q.y, Color("ff9a2e"))
 	var pp := Vector2i(floori(s.player.x) - x0, floori(s.player.y) - y0)
-	for dy in range(-1, 2):
-		for dx in range(-1, 2):
+	for dy in range(-big, big + 1):
+		for dx in range(-big, big + 1):
 			var q := pp + Vector2i(dx, dy)
 			if q.x >= 0 and q.y >= 0 and q.x < B.WORLD_W and q.y < B.WORLD_H:
 				img.set_pixel(q.x, q.y, Color.WHITE if (dx == 0 or dy == 0) else Color(0.9, 0.2, 0.2))
+	var reg := map_region(s)
+	if map_zoom:
+		img = img.get_region(Rect2i(reg.position.x - x0, reg.position.y - y0, reg.size.x, reg.size.y))
 	map_rect.texture = ImageTexture.create_from_image(img)
 
 ## Raden om el för en borr eller container.

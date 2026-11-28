@@ -7,6 +7,7 @@ const Grid = preload("res://scripts/sim/grid.gd")
 const Game = preload("res://scripts/sim/game.gd")
 const Demo = preload("res://scripts/demo.gd")
 const GridView = preload("res://scripts/grid_view.gd")
+const Scenery = preload("res://scripts/scenery.gd")
 
 var failed := 0
 var passed := 0
@@ -521,6 +522,108 @@ func _map_tests() -> void:
 	print("karta och forskning")
 	var s = Game.new_game()
 	check("världen är större än förut och den gamla delen ligger kvar", B.in_world(-100, -40) and B.in_world(55, 83) and not B.in_world(56, 0) and B.in_world(27, 9))
+	check("den stora världen: 640 × 528 rutor, och lastkajen ligger kvar vid östra kanten", B.WORLD_W == 640 and B.WORLD_H == 528 and B.WORLD_X1 == 56
+		and B.in_world(-584, -246) and B.in_world(55, 281) and not B.in_world(-585, 0) and not B.in_world(0, 282))
+	# de gamla fälten får inte röras av de nya: sparningar har borrar och urholkade rutor där
+	var old_n := 0
+	var far_ok := true
+	var by_item := {}
+	for p in B.ORE_PATCHES:
+		var box := Rect2(p.cx - p.r - 2, p.cy - p.r - 2, p.r * 2 + 4, p.r * 2 + 4)
+		if Rect2(B.OLD_WORLD).encloses(box):
+			old_n += 1
+		else:
+			far_ok = far_ok and not Rect2(B.OLD_WORLD).intersects(box) and B.in_world(floori(box.position.x), floori(box.position.y), ceili(box.size.x), ceili(box.size.y))
+			by_item[p.item] = by_item.get(p.item, 0) + 1
+	check("de 30 gamla fälten ligger kvar i den gamla världen", old_n == 30, old_n)
+	check("de nya fälten ligger utanför den, inne i världen", far_ok)
+	check("det finns nya fält av alla fem råvaror", by_item.size() == 5 and by_item.values().min() >= 5, by_item)
+	var far_cells := 0
+	var s0 = Game.new_game()
+	for c in s0.ore:
+		if not B.OLD_WORLD.has_point(c):
+			far_cells += 1
+			if not B.in_world(c.x, c.y):
+				far_ok = false
+	check("malmen i de nya markerna: över 10 000 rutor, alla i världen", far_cells > 10000 and far_ok, far_cells)
+	check("ett fält långt bort är rikare än de gamla", s0.ore_cap[Vector2i(-565, -230)] > 300 and s0.ore_left(-400, 200) >= 0)
+	var fx0 := -300
+	while Game.terrain_at(fx0, 200) != "" or Game.terrain_at(fx0 - 1, 200) != "" or Game.terrain_at(fx0 - 2, 200) != "":
+		fx0 -= 1
+	s0.player = Vector2(fx0 + 0.5, 200.5)
+	s0.move_player(Vector2(-1, 0), 0.1)
+	check("gubben kan gå i de nya markerna", s0.player.x < fx0 + 0.1 and s0.player.y == 200.5, s0.player)
+	s0.player = Vector2(B.WORLD_X0 + 0.4, 0.5)
+	s0.move_player(Vector2(-1, 0), 0.1)
+	check("men inte ut ur världen", is_equal_approx(s0.player.x, B.WORLD_X0 + 0.4), s0.player)
+	check("marken: den gamla världen är vanlig gräsmark, och det finns skog och äng längre bort", Scenery.biome(0, 0) == "" and Scenery.biome(-100, 80) == ""
+		and range(-580, -120, 7).any(func(x): return Scenery.biome(x, 100) == "skog") and range(-580, -120, 7).any(func(x): return Scenery.biome(x, 100) == "ang"))
+	# landskapet: berg och sjöar i de nya markerna
+	var berg = null
+	var sjo = null
+	var n_land := {"": 0, "berg": 0, "vatten": 0}
+	for y in range(B.WORLD_Y0, B.WORLD_Y1, 3):
+		for x in range(B.WORLD_X0, B.WORLD_X1, 3):
+			var tt: String = Game.terrain_at(x, y)
+			n_land[tt] += 1
+			if tt == "berg" and berg == null and Game.terrain_at(x - 1, y) == "":
+				berg = Vector2i(x, y)
+			if tt == "vatten" and sjo == null and Game.terrain_at(x - 1, y) == "":
+				sjo = Vector2i(x, y)
+	var tot: float = n_land[""] + n_land.berg + n_land.vatten
+	check("det finns berg och sjöar, men mest fri mark", berg != null and sjo != null and n_land.berg / tot > 0.05 and n_land.vatten / tot > 0.04 and n_land[""] / tot > 0.65, n_land)
+	var free_old := true
+	for y in range(B.OLD_WORLD.position.y - 10, B.OLD_WORLD.end.y + 10, 2):
+		for x in range(B.OLD_WORLD.position.x - 10, B.OLD_WORLD.end.x, 2):
+			free_old = free_old and Game.terrain_at(x, y) == ""
+	check("den gamla världen och marken närmast den är fri", free_old)
+	var free_ore := true
+	for c in s0.ore:
+		free_ore = free_ore and Game.terrain_at(c.x, c.y) == "" and Game.terrain_at(c.x + 3, c.y) == "" and Game.terrain_at(c.x, c.y - 3) == ""
+	check("malmfälten och marken runt dem är fria", free_ore)
+	check("berget är högst inne i berget och noll utanför", Game.hill_height(-0.1) == 0.0 and Game.hill_height(0.02) > 0.5 and Game.hill_height(0.2) > Game.hill_height(0.05) and Game.hill_height(0.05) > 3.0)
+	if berg != null and sjo != null:
+		check("det går inte att bygga på berg eller i vatten", Game.ground_error(berg.x, berg.y) == "Det går inte att bygga på berget." and Game.ground_error(sjo.x, sjo.y) == "Det går inte att bygga i vattnet."
+			and Game.ground_error(berg.x - 1, berg.y, 2, 1) != "" and Game.ground_error(berg.x - 1, berg.y) == "" and not s0.in_bounds("floor", sjo.x, sjo.y, 1, 1))
+		s0.store = {"plat": 50}
+		s0.player = Vector2(berg.x - 2.5, berg.y + 0.5)
+		check("ett band byggs intill berget men inte på det", s0.build("floor", {"kind": "belt"}, berg.x - 1, berg.y, 1) == null and s0.build("floor", {"kind": "belt"}, berg.x, berg.y, 1) == "Det går inte att bygga på berget.")
+		s0.player = Vector2(berg.x - 2.5, berg.y + 0.5)
+		s0.world.remove(s0.world.at(berg.x - 1, berg.y).id)
+		for i in 60:
+			s0.move_player(Vector2(1, 0), 0.05)
+		check("gubben stannar vid berget", s0.player.x > berg.x - 1.0 and s0.player.x < berg.x - 0.2, s0.player)
+		s0.player = Vector2(sjo.x - 2.5, sjo.y + 0.5)
+		for i in 60:
+			s0.move_player(Vector2(1, 0), 0.05)
+		check("och vid vattnet", s0.player.x > sjo.x - 1.0 and s0.player.x < sjo.x - 0.2, s0.player)
+	# alla fält ska gå att köra till: fyll ut från garaget över fri mark, med en bils bredd (två rutor)
+	var open := {}
+	for y in range(B.WORLD_Y0, B.WORLD_Y1, 2):
+		for x in range(B.WORLD_X0, B.WORLD_X1, 2):
+			if Game.terrain_at(x, y) == "" and Game.terrain_at(x + 1, y + 1) == "" and Game.terrain_at(x + 1, y) == "" and Game.terrain_at(x, y + 1) == "":
+				open[Vector2i(x, y)] = true
+	var start := Vector2i(12, 18)
+	var seen := {start: true}
+	var queue := [start]
+	var qi := 0
+	while qi < queue.size():
+		var q: Vector2i = queue[qi]
+		qi += 1
+		for d in [Vector2i(2, 0), Vector2i(-2, 0), Vector2i(0, 2), Vector2i(0, -2)]:
+			var nq: Vector2i = q + d
+			if open.has(nq) and not seen.has(nq):
+				seen[nq] = true
+				queue.append(nq)
+	var cut := []
+	for p in B.ORE_PATCHES:
+		var pc := Vector2i(floori(p.cx / 2.0) * 2, floori(p.cy / 2.0) * 2)
+		if not seen.has(pc):
+			cut.append(pc)
+	check("alla malmfält går att nå från garaget med bil", cut.is_empty(), cut)
+	check("det mesta av den fria marken hänger ihop", float(seen.size()) / open.size() > 0.97, [seen.size(), open.size()])
+	check("bruset håller sig mellan 0 och 1 och är mjukt", range(200).all(func(i): return Scenery.noise(i * 3.7, i * 1.3, 40.0, 5) >= 0.0 and Scenery.noise(i * 3.7, i * 1.3, 40.0, 5) <= 1.0)
+		and absf(Scenery.noise(10.0, 10.0, 40.0, 5) - Scenery.noise(10.5, 10.0, 40.0, 5)) < 0.05)
 	var far := 0
 	for c in s.ore:
 		if c.x < -40:
@@ -1144,8 +1247,8 @@ func _mall_tests() -> void:
 	check("mallen kostar sina delar", s.template_cost(m) == Grid.add_cost(B.LOGISTICS_COST.drill, B.LOGISTICS_COST.belt, 5), s.template_cost(m))
 	# en plats med malm där hela mallen får plats, med fritt under
 	var c = null
-	for y in range(B.WORLD_Y0, B.WORLD_Y1 - 12):
-		for x in range(B.WORLD_X0, B.WORLD_X1 - 8):
+	for y in range(B.OLD_WORLD.position.y, B.OLD_WORLD.end.y - 12):
+		for x in range(B.OLD_WORLD.position.x, B.OLD_WORLD.end.x - 8):
 			if c == null and s.stamp_fit("t1", x, y) == 6 and s.world.is_free(x, y + 2, 6, 9):
 				c = Vector2i(x, y)
 	check("det finns en plats för mallen", c != null)
