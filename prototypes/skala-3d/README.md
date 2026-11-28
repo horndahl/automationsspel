@@ -18,7 +18,7 @@ Spelets regel: **en färdig fabrik blir en maskin.** Det du bygger i arbetsbänk
 | `spela.cmd -- --demo` | startar med en färdig fabrik: två Motorlinjer som ger 24 motorer/min (sparar inte) |
 | `spela.cmd -- --demo=bank` | öppnar arbetsbänken med motorlinjen byggd (sparar inte) |
 | `redigera.cmd` | öppnar projektet i Godot-editorn (F5 kör spelet) |
-| `testa.cmd` | kör testerna av spelreglerna utan fönster (407 stycken) |
+| `testa.cmd` | kör testerna av spelreglerna utan fönster (425 stycken) |
 | `modeller.cmd` | genererar om modellerna i `models/` från `blender/make_models.py` |
 
 Spelet sparas automatiskt var tionde sekund och när fönstret stängs. Filen heter `skala3d.sav` och ligger i Godots användarmapp. *Nytt spel* i menyraden börjar om från början.
@@ -68,6 +68,9 @@ Beställningarna 1–6 leder fram till sondmodulen. Efter det räknas rekord: b�
 - Världen är 640 × 528 rutor, sexton gånger den förra ytan, så att det lönar sig att köra. I de nya markerna finns skog, blomsterängar och 54 nya fält som blir större och rikare ju längre bort de ligger. Den sträcker sig västerut, norrut och söderut från garaget. Lastkajen ligger kvar vid östra kanten, och det som redan var byggt står kvar.
 - **Malmen tar slut.** Varje ruta har en mängd. Fälten nära garaget har ungefär 150 per ruta, mellanfälten 400 och de stora fälten långt i väster 700–900.
 - En borr tömmer de fyra rutorna under sig och stannar när de är slut. Granskaren visar hur mycket som finns kvar och ungefär hur länge det räcker. Stenarna försvinner när rutan är tom.
+- **Dygnet** går runt på 12 minuter: soluppgång, dag, varm skymning och en blå natt med måne och stjärnor. På natten tänds lyktstolparna, bilens strålkastare och en pannlampa. Det är bara stämning: reglerna och solpanelerna märker inget. Stäng av det under **Ljud → Bild** om du vill ha dag hela tiden.
+- **Malmen** syns i stenen: blanka järnklumpar, kopparklumpar med grön ärg, blå kiselskärvor, blanka kolstycken och violetta kristallklungor. Stenen krymper när rutan töms.
+- **Skogen** har granar av två slag, tallar, björkar, breda lövträd och torrfuror, och på marken bärbuskar, stubbar med flugsvamp och timmertravar. Stammarna har fårad bark, kronorna består av många små lövklungor och granarna av taggiga grenkransar. Sten och berg har kornig yta. Träden går inte att hugga än.
 - **Berg och sjöar** finns i de nya markerna. Där går det inte att bygga, gå eller köra, så du får bygga och köra runt dem. Den gamla världen och marken runt varje malmfält är alltid fri, och alla fält går att nå med bil.
 - **Kartan** öppnas med **M**. Den visar hela världen: fälten, skogen, bergen, sjöarna, det du har byggt och var du står. **Zooma in** visar trakten runt dig, **Hela världen** går tillbaka.
 
@@ -324,6 +327,7 @@ scripts/sim/balance.gd   speltal, recept, maskiner, beställningar (samma som we
 scripts/sim/grid.gd      rutnätssimulering, geometri, mätning vid försegling, bandböjar
 scripts/sim/game.gd      spelets tillstånd: bänk, värld, gubbe, beställningar, försegling, våg, sparning
 scripts/grid_view.gd     ritar ett rutnät i 3D (världen, bänkens insida och insyn i skala 0,5)
+scripts/daylight.gd      dygnet: solens gång, himlens färger och natten
 scripts/scenery.gd       gräs, buskar, träd, stenar, berg och vatten, byggda i bitar runt det kameran ser
 scripts/main.gd          kamera, gubbe, inmatning, bänkens bord, insyn, ljud, sparning, självtest
 scripts/hud.gd           verktygsrad, ryggsäck, beställning, bänk/ritbord, bibliotek, granskare, förhandsvisning
@@ -337,7 +341,7 @@ blender/models_bil.py    bilen (SKALA_SKIP=bil bygger bara den)
 blender/models_el.py     elstolpe, vindsnurra och kolkraftverk (SKALA_SKIP=el bygger bara dem)
 blender/models_v4.py     de detaljerade maskinerna och föremålen till världen (SKALA_SKIP=v4 bygger bara dem)
 tools/make_sounds.py     syntetiserar ljuden (.wav) med Pythons standardbibliotek
-tests/run_tests.gd       407 tester
+tests/run_tests.gd       425 tester
 ```
 
 Spelets argument skrivs efter `--`:
@@ -346,6 +350,7 @@ Spelets argument skrivs efter `--`:
 - `--bag`, `--research`, `--map` och `--book[=vara]` öppnar ryggsäcken, forskningen, kartan eller receptboken direkt. `--select=montering` markerar första maskinen av den typen.
 - `--new` startar ett nytt spel.
 - `--selftest` spelar igenom brytning, bänken, borr, böjar, bandbro, försegling, insyn, ritbordet och vågen utan mus och skriver ut resultatet.
+- `--tid=0..1` låser tiden på dygnet (0 soluppgång, 0.35 mitt på dagen, 0.7 solnedgång, 0.85 natt).
 - `--glid=vx,vy` låter gubben glida så många rutor i sekunden (för att mäta hack under färd, t.ex. `--glid=-16,0`).
 - `--shot=fil.png --frames=N` sparar en skärmbild och avslutar. Skriver också ut `PRESTANDA` (bilder/s, ritanrop, trianglar) och `BILDTID` (längsta bilden och hur många som tog över 20 ms).
 - `--zoom=Z` och `--yaw=grader` sätter kamerans startläge. `--at=x,y` ställer gubben på en plats. `--car` ger honom en bil, `--car=in` sätter honom i den.

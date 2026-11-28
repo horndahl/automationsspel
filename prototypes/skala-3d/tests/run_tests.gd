@@ -8,6 +8,9 @@ const Game = preload("res://scripts/sim/game.gd")
 const Demo = preload("res://scripts/demo.gd")
 const GridView = preload("res://scripts/grid_view.gd")
 const Scenery = preload("res://scripts/scenery.gd")
+const Daylight = preload("res://scripts/daylight.gd")
+const Shapes = preload("res://scripts/shapes.gd")
+const Models = preload("res://scripts/models.gd")
 
 var failed := 0
 var passed := 0
@@ -43,6 +46,7 @@ func _init() -> void:
 	_truck_tests()
 	_carrier_tests()
 	_speed_tests()
+	_look_tests()
 	print("%d ok, %d fel" % [passed, failed])
 	quit(1 if failed > 0 else 0)
 
@@ -265,7 +269,7 @@ func _car_tests() -> void:
 		s.drive_car(1, 0, 0.05)
 	check("bilen stannar mot en borr", s.player.x > floori(-20.5 + 1.8) - 6 + 2 and s.car.v == 0.0)
 	# sparning
-	var s2 = Game.from_text(s.to_text())
+	var s2 = Game.from_bytes(s.to_bytes())
 	check("bilen följer med i sparningen", s2 != null and s2.car != null and s2.in_car and absf(s2.car.x - s.car.x) < 0.001)
 	s = Game.new_game()
 	var s3 = Game.from_text(s.to_text())
@@ -329,7 +333,7 @@ func _power_tests() -> void:
 	check("snurran rivs och varorna kommer tillbaka", s.remove_at("floor", 30, 6, false) == null and s.store.plat == n_plat + 2)
 	s.tick()
 	check("utan snurran bär kolkraftverket nätet", s.power_nets[0].supply == 240.0 and d1.pw == 1.0 and d2.pw == 1.0, [d1.pw, d2.pw])
-	var s2 = Game.from_text(s.to_text())
+	var s2 = Game.from_bytes(s.to_bytes())
 	s2.tick()
 	check("elnätet byggs upp igen efter laddning", s2 != null and s2.power_nets.size() == 1 and s2.world.at(26, 12).pw == 1.0 and s2.world.at(31, 11).fuel == s.world.at(31, 11).fuel)
 	s.remove_at("floor", 29, 12, false)
@@ -669,7 +673,7 @@ func _map_tests() -> void:
 	var sink = s.world.entities.filter(func(e): return e.kind == "sink" and e.role == "test")[0]
 	check("borren ger precis det som fanns kvar och stannar sedan", sink.counts.get("metall", 0) == total and drill.get("empty", false), [sink.counts, total])
 	check("tomma rutor räknas inte längre som malm", s.ore_at(26, 8) == null and s.build("floor", {"kind": "drill"}, 26, 8, 1, false) != null)
-	var s2 = Game.from_text(s.to_text())
+	var s2 = Game.from_bytes(s.to_bytes())
 	check("uttagen malm sparas", s2 != null and s2.ore_left(26, 8) == 0 and s2.ore_left(30, 9) == s.ore_left(30, 9))
 
 	# forskning
@@ -1444,7 +1448,7 @@ func _speed_tests() -> void:
 	s.world.remove(s.world.at(20, 33).id)
 	check("och tappar ett rivet", s.depots().size() == n0)
 	s.build("floor", {"kind": "lager"}, 20, 33, 0, false)
-	var s2 = Game.from_text(s.to_text())
+	var s2 = Game.from_bytes(s.to_bytes())
 	check("lagerlistan gäller den värld som är laddad", s2.depots().size() == n0 + 1 and is_same(s2.depots()[-1], s2.world.at(20, 33)))
 	# sparning i bakgrunden: kopian ska ge samma text och inte ändras när spelet går vidare
 	var snap: Dictionary = s.snapshot()
@@ -1454,6 +1458,89 @@ func _speed_tests() -> void:
 	s.log_event("build", {"kind": "belt"})
 	check("och står still när spelet går vidare", var_to_str(snap) == txt and s.to_text() != txt)
 	check("den går att ladda", Game.from_text(var_to_str(snap)) != null)
+
+## Dygnet och malmens modeller. Dygnet är bara stämning: reglerna ska inte märka det.
+func _look_tests() -> void:
+	print("dygnet och malmens modeller")
+	var d = Daylight.new()
+	d.enabled = true
+	check("ett nytt spel börjar på förmiddagen", is_equal_approx(d.time_of(0), Daylight.START) and Daylight.night_at(d.time_of(0)) == 0.0)
+	check("ett dygn är 12 minuter och går runt", is_equal_approx(d.time_of(Daylight.DAY_TICKS), d.time_of(0)) and Daylight.DAY_TICKS == 12 * 60 * B.TPS)
+	check("mitt på dagen är det ljust och inte varmt", Daylight.night_at(0.35) == 0.0 and Daylight.warm_at(0.35) < 0.01)
+	check("vid solnedgången är ljuset varmt", Daylight.warm_at(Daylight.DUSK - 0.01) > 0.9 and Daylight.warm_at(0.0) == 1.0)
+	check("natten kommer efter skymningen och är över till gryningen", is_equal_approx(Daylight.night_at(0.85), 1.0) and Daylight.night_at(Daylight.DUSK - 0.04) == 0.0 and Daylight.night_at(0.999) < 0.01)
+	var steps_ok := true
+	for i in 1000:
+		steps_ok = steps_ok and absf(Daylight.night_at((i + 1) / 1000.0) - Daylight.night_at(i / 1000.0)) < 0.05
+	check("natten kommer mjukt, utan hopp", steps_ok)
+	d.enabled = false
+	check("avstängt dygn står stilla på dagen", d.time_of(0) == Daylight.STILL and d.time_of(5000) == Daylight.STILL and Daylight.night_at(Daylight.STILL) == 0.0)
+	d.fixed = 0.8
+	check("tiden kan låsas för skärmbilder", d.time_of(123) == 0.8)
+	d.free()
+	var s = Demo.floor_phase()
+	var sum0: int = s.checksum()
+	var s2 = Game.from_bytes(s.to_bytes())
+	ticks(s2, Daylight.DAY_TICKS / 40)
+	ticks(s, Daylight.DAY_TICKS / 40)
+	check("reglerna går likadant oavsett tid på dygnet", s.checksum() == s2.checksum() and s.checksum() != sum0)
+	var all_ok := true
+	var tris := {}
+	for kind in B.RAW:
+		for v in ["a", "b"]:
+			var nm: String = "malm_%s_%s" % [kind, v]
+			if not Models.has(nm):
+				all_ok = false
+				continue
+			var m: Mesh = Models.mesh_of(nm)
+			var n := 0
+			for si in m.get_surface_count():
+				n += m.surface_get_array_len(si) / 3
+			tris[nm] = n
+			var box: AABB = m.get_aabb()
+			# en sten står på marken, ryms i ungefär en ruta och har flera material (sten och malm)
+			all_ok = all_ok and m.get_surface_count() >= 3 and n >= 80 and n <= 400 and box.size.x < 1.15 and box.size.z < 1.15 and box.end.y > 0.3 and box.end.y < 1.2
+	check("varje råvara har två malmmodeller med sten och synlig malm", all_ok and tris.size() == 10, tris)
+	check("varianterna ser olika ut", Models.mesh_of("malm_metall_a").get_aabb() != Models.mesh_of("malm_metall_b").get_aabb())
+	# träd, buskar, stubbar och timmer
+	var plants_ok := true
+	var ptris := {}
+	for nm in Shapes.PLANTS:
+		var m: Mesh = Models.mesh_of(nm)
+		var n := 0
+		for si in m.get_surface_count():
+			n += m.surface_get_array_len(si) / 3
+		ptris[nm] = n
+		var box: AABB = m.get_aabb()
+		var tree: bool = nm.begins_with("trad_")
+		# träden är ungefär två rutor höga och står på marken, det andra är lågt; inget är tyngre än 700 trianglar
+		plants_ok = plants_ok and n >= 20 and n <= 700 and m.get_surface_count() >= (1 if nm == "trad_torr" else 2) and box.position.y > -0.1 \
+			and (box.end.y > 1.4 and box.end.y < 2.8 if tree else box.end.y < 0.7)
+	check("alla växter har en egen modell i lagom storlek", plants_ok and ptris.size() == 13, ptris)
+	var used := {}
+	var shares_ok := true
+	for kind in Scenery.VARIANTS:
+		var last := 0.0
+		for v in Scenery.VARIANTS[kind]:
+			shares_ok = shares_ok and v[0] > last and Models.has(v[1])
+			last = v[0]
+			used[v[1]] = true
+		shares_ok = shares_ok and last == 1.0
+	check("varje sorts växt har sina varianter, och alla modeller används", shares_ok and used.size() == Shapes.PLANTS.size(), used.keys())
+	var r1: ArrayMesh = Shapes._rock_mesh(5, Vector3(0.3, 0.2, 0.3))
+	var r2: ArrayMesh = Shapes._rock_mesh(5, Vector3(0.3, 0.2, 0.3))
+	check("små block har 20 ytor, stora 80, och lövverk kan göras taggigare", Shapes._rock_mesh(5, Vector3(0.05, 0.05, 0.05)).surface_get_array_len(0) == 60
+		and Shapes._rock_mesh(5, Vector3(0.3, 0.2, 0.3), -1, 0.42).get_aabb() != r1.get_aabb())
+	check("en grankrans har taggig kant: dubbelt så många ytor som spetsar", Shapes._skirt_mesh(0.5, 0.4, 6, 1).surface_get_array_len(0) == 36)
+	var mx: StandardMaterial3D = Shapes._matx(Color("6b4a32"), "bark")
+	check("ytor med struktur har brus i färgen och i ytan, lagt på från tre håll", mx.albedo_texture != null and mx.normal_enabled and mx.normal_texture != null and mx.uv1_triplanar
+		and is_same(mx.albedo_texture, Shapes._matx(Color.WHITE, "bark").albedo_texture) and not is_same(mx.albedo_texture, Shapes._matx(Color.WHITE, "rock").albedo_texture))
+	var far_ok := true
+	for nm in ["trad_tall", "trad_lov", "malm_metall_a"]:
+		var lods: Array = RenderingServer.mesh_get_surface(Models.mesh_of(nm).get_rid(), 1).get("lods", [])
+		far_ok = far_ok and lods.size() >= 2
+	check("träd och malm har enklare modeller för långt håll", far_ok)
+	check("ett stort stenblock är fint delat, lika varje gång", r1.surface_get_array_len(0) == 240 and r1.get_aabb() == r2.get_aabb() and r1.get_aabb() != Shapes._rock_mesh(6, Vector3(0.3, 0.2, 0.3)).get_aabb())
 
 func _carrier_tests() -> void:
 	print("bäraren")

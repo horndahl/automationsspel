@@ -9,6 +9,7 @@ const Demo = preload("res://scripts/demo.gd")
 const Models = preload("res://scripts/models.gd")
 const GridView = preload("res://scripts/grid_view.gd")
 const Scenery = preload("res://scripts/scenery.gd")
+const Daylight = preload("res://scripts/daylight.gd")
 const Icons = preload("res://scripts/icons.gd")
 const Hud = preload("res://scripts/hud.gd")
 const GROUND_SHADER := preload("res://shaders/ground.gdshader")
@@ -121,6 +122,9 @@ var last_step_sound := 0.0
 var ground_mat: ShaderMaterial
 var cam_attr: CameraAttributesPractical
 var scenery: Scenery # gräs, buskar, träd och stenar, i bitar runt det kameran ser
+var daylight: Daylight # dygnet: solens gång, himlens färger och natten
+var sun: DirectionalLight3D
+var night_lights := [] # [ljus, styrka]: lyktstolpar, strålkastare och pannlampa, tända i takt med natten
 var ore_rocks := {} # Vector2i -> [mm, index, transform]
 var prop_cells := {} # Vector2i -> [Node3D]: föremål som göms när något byggs på rutan
 var grass_rev := -1
@@ -362,7 +366,7 @@ func adopt(g, keep := false) -> void:
 	for c in ore_rocks:
 		# stenarna på tömda rutor
 		var rk = ore_rocks[c]
-		rk[0].set_instance_transform(rk[1], rk[2] if s.ore_left(c.x, c.y) > 0 else rk[2].scaled_local(Vector3.ZERO))
+		rk[0].set_instance_transform(rk[1], _ore_tr(c))
 	hud.refresh_all()
 
 ## Blir värd för spelet som är igång. Sparningen kopieras först, och värden fortsätter spara som vanligt.
@@ -1005,7 +1009,7 @@ func _setup_environment() -> void:
 	var we := WorldEnvironment.new()
 	we.environment = env
 	add_child(we)
-	var sun := DirectionalLight3D.new()
+	sun = DirectionalLight3D.new()
 	sun.rotation_degrees = Vector3(-52, -38, 0)
 	sun.light_energy = 1.1
 	sun.light_color = Color("fff1dc")
@@ -1013,6 +1017,14 @@ func _setup_environment() -> void:
 	sun.shadow_blur = 1.4
 	sun.directional_shadow_max_distance = 80.0
 	add_child(sun)
+	env.fog_sun_scatter = 0.2 # solen lyser upp diset åt sitt håll
+	daylight = Daylight.new()
+	daylight.env = env
+	daylight.sun = sun
+	daylight.sky_mat = sm
+	if args.has("tid"):
+		daylight.fixed = clampf(float(args.tid), 0.0, 0.999)
+	add_child(daylight)
 	camera = Camera3D.new()
 	camera.fov = 38
 	camera.far = 900
@@ -1024,6 +1036,15 @@ func _setup_environment() -> void:
 	cam_attr.dof_blur_amount = 0.05
 	camera.attributes = cam_attr
 	add_child(camera)
+
+## Stenen på en malmruta som den ska stå just nu: krympt efter hur mycket som är kvar, borta när rutan är tom.
+func _ore_tr(c: Vector2i) -> Transform3D:
+	var tr: Transform3D = ore_rocks[c][2]
+	var left: int = s.ore_left(c.x, c.y)
+	if left <= 0:
+		return tr.scaled_local(Vector3.ZERO)
+	var f: float = clampf(float(left) / maxf(1.0, float(s.ore_cap.get(c, 1))), 0.0, 1.0)
+	return tr.scaled_local(Vector3.ONE * (0.6 + 0.4 * f))
 
 func _ground_mask() -> ImageTexture:
 	# r = malmruta, g = jord runt malm, b = betong. Bilden täcker hela världen från (WORLD_X0, WORLD_Y0).
@@ -1065,24 +1086,30 @@ func _build_ground() -> void:
 	mi.material_override = ground_mat
 	mi.position = Vector3(B.WORLD_X0 + B.WORLD_W / 2.0, 0, B.WORLD_Y0 + B.WORLD_H / 2.0)
 	root.add_child(mi)
-	for kind in B.RAW:
-		var cells := []
-		for c in s.ore:
-			if s.ore[c] == kind:
-				cells.append(c)
+	# Malmen ritas i grupper per trakt (48 × 48 rutor), sort och variant, så att bara fälten i bild ritas.
+	var groups := {}
+	for c in s.ore:
+		var variant := "a" if Game.hash01(c.x, c.y, 12) < 0.5 else "b"
+		var key := "%s_%s:%d:%d" % [s.ore[c], variant, floori(c.x / 48.0), floori(c.y / 48.0)]
+		if not groups.has(key):
+			groups[key] = []
+		groups[key].append(c)
+	for key in groups:
+		var cells: Array = groups[key]
 		var mm := MultiMesh.new()
 		mm.transform_format = MultiMesh.TRANSFORM_3D
-		mm.mesh = Models.mesh_of("ore_" + kind)
+		mm.mesh = Models.mesh_of("malm_" + str(key).get_slice(":", 0))
 		mm.instance_count = cells.size()
 		for i in cells.size():
 			var c: Vector2i = cells[i]
 			var h := Game.hash01(c.x, c.y, 9)
-			# rikare rutor har större stenar; tomma rutor syns inte
-			var rich: float = clampf(float(s.ore_cap.get(c, 150)) / 500.0, 0.0, 1.0)
-			var b := Basis(Vector3.UP, h * TAU).scaled(Vector3.ONE * (0.8 + h * 0.3 + rich * 0.55))
-			var tr := Transform3D(b, Vector3(c.x + 0.5 + (h - 0.5) * 0.2, 0, c.y + 0.5))
+			var h2 := Game.hash01(c.x, c.y, 10)
+			# rikare rutor har större stenar
+			var rich: float = clampf(float(s.ore_cap.get(c, 150)) / 1500.0, 0.0, 1.0)
+			var b := Basis(Vector3.UP, h * TAU).scaled(Vector3(1, 0.85 + h2 * 0.4, 1) * (0.95 + h * 0.2 + rich * 0.5))
+			var tr := Transform3D(b, Vector3(c.x + 0.5 + (h - 0.5) * 0.2, 0, c.y + 0.5 + (h2 - 0.5) * 0.2))
 			ore_rocks[c] = [mm, i, tr]
-			mm.set_instance_transform(i, tr if s.ore_left(c.x, c.y) > 0 else tr.scaled_local(Vector3.ZERO))
+			mm.set_instance_transform(i, _ore_tr(c))
 		var mmi := MultiMeshInstance3D.new()
 		mmi.multimesh = mm
 		root.add_child(mmi)
@@ -1168,7 +1195,15 @@ func _build_decor() -> void:
 			pines.append(trees[i])
 	trees = pines
 	_build_props()
-	for pair in [["tree", trees], ["birch", birches]]:
+	# skogsbältet runt världen: granar av två slag och björkar
+	var firs := []
+	var firs_b := []
+	for i in trees.size():
+		if i % 5 < 3:
+			firs.append(trees[i])
+		else:
+			firs_b.append(trees[i])
+	for pair in [["trad_gran_a", firs], ["trad_gran_b", firs_b], ["trad_bjork_a", birches]]:
 		var pts: Array = pair[1]
 		var mm := MultiMesh.new()
 		mm.transform_format = MultiMesh.TRANSFORM_3D
@@ -1187,6 +1222,16 @@ func _prop(model: String, pos: Vector3, yaw := 0.0, sc := 1.0) -> Node3D:
 	n.rotation.y = yaw
 	n.scale = Vector3.ONE * sc
 	add_child(n)
+	if model == "lamp_post":
+		# lyktan tänds när det blir natt
+		var lamp := OmniLight3D.new()
+		lamp.position = Vector3(0, 3.0, -0.7)
+		lamp.omni_range = 11.0
+		lamp.light_color = Color("ffd9a0")
+		lamp.light_energy = 0.0
+		lamp.visible = false
+		n.add_child(lamp)
+		night_lights.append([lamp, 2.6])
 	var cc := Vector2i(floori(pos.x), floori(pos.z))
 	if B.in_world(cc.x, cc.y):
 		if not prop_cells.has(cc):
@@ -1659,6 +1704,15 @@ var last_step_i := 0
 
 func _setup_player() -> void:
 	player_node = Models.inst("player")
+	# pannlampan: ett litet sken runt gubben på natten
+	var head_lamp := OmniLight3D.new()
+	head_lamp.position = Vector3(0, 1.7, 0)
+	head_lamp.omni_range = 8.0
+	head_lamp.light_color = Color("ffe6c0")
+	head_lamp.light_energy = 0.0
+	head_lamp.visible = false
+	player_node.add_child(head_lamp)
+	night_lights.append([head_lamp, 1.5])
 	add_child(player_node)
 	for nm in ["Hips", "Torso", "LegL", "LegR", "ShinL", "ShinR", "ArmL", "ArmR", "ForeL", "ForeR", "Head", "Pack", "PackLoad", "Antenna"]:
 		player_parts[nm] = player_node.find_child(nm, true, false)
@@ -1831,6 +1885,17 @@ func _update_car(dt: float) -> void:
 	if car_node == null:
 		car_node = Models.inst("car")
 		add_child(car_node)
+		# strålkastare som tänds på natten
+		var beam := SpotLight3D.new()
+		beam.position = Vector3(0, 0.9, -1.1)
+		beam.rotation_degrees = Vector3(-12, 0, 0)
+		beam.spot_range = 26.0
+		beam.spot_angle = 34.0
+		beam.light_color = Color("fff2d0")
+		beam.light_energy = 0.0
+		beam.visible = false
+		car_node.add_child(beam)
+		night_lights.append([beam, 7.0])
 		for nm in ["Body", "Driver", "SteerL", "SteerR", "WheelFL", "WheelFR", "WheelRL", "WheelRR"]:
 			car_parts[nm] = car_node.find_child(nm, true, false)
 		car_body_base = car_parts.Body.position
@@ -2701,6 +2766,8 @@ func _update_camera(dt: float) -> void:
 	var off := Vector3(0, 15.0, 11.5).rotated(Vector3.UP, yaw) * z * car_zoom
 	camera.position = focus + off
 	camera.look_at(focus + Vector3(0, 0.6, 0), Vector3.UP)
+	# skuggorna räcker längre när kameran är långt bort
+	sun.directional_shadow_max_distance = clampf(off.length() * 1.5 + 30.0, 80.0, 240.0)
 	if cam_attr:
 		var dist := off.length()
 		cam_attr.dof_blur_far_distance = dist + 10.0
@@ -3199,6 +3266,11 @@ func _process(dt: float) -> void:
 		insyn[id].view.sync()
 		insyn[id].view.animate(dt, frac)
 	_update_grass()
+	daylight.update(s.tick_n)
+	for nl in night_lights:
+		if is_instance_valid(nl[0]):
+			nl[0].visible = daylight.night > 0.03
+			nl[0].light_energy = nl[1] * daylight.night
 	_animate_landmarks(dt)
 	audio.update(dt)
 	anim_frac = frac

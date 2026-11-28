@@ -107,7 +107,13 @@ static func mesh_of(name: String) -> Mesh:
 	if _mesh_cache.has(name):
 		return _mesh_cache[name]
 	var n := inst(name)
-	var m: Mesh = find_mesh(n).mesh if SCENES.has(name) else Shapes.merged(n)
+	var m: Mesh
+	if SCENES.has(name):
+		m = find_mesh(n).mesh
+	elif name in Shapes.PLANTS or name.begins_with("malm_"):
+		m = Shapes.merged_lod(n) # träd och malm finns i tusental: enklare på avstånd
+	else:
+		m = Shapes.merged(n)
 	n.free()
 	_mesh_cache[name] = m
 	return m

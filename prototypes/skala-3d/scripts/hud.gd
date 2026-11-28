@@ -139,7 +139,7 @@ func refresh_top() -> void:
 	top_bar.add_child(_button("Karta", func(): show_map(not map_visible()), "M"))
 	top_bar.add_child(_button("Bil", func(): main.car_button(), "Bygg en bil, eller kliv i och ur den (G)"))
 	top_bar.add_child(_button("Tillsammans", func(): show_net(not net_visible()), "P: spela i samma värld med någon annan"))
-	top_bar.add_child(_button("Ljud", func(): sound_panel.visible = not sound_panel.visible, "Volym för musik, effekter och miljö"))
+	top_bar.add_child(_button("Ljud", func(): sound_panel.visible = not sound_panel.visible, "Volym för musik, effekter och miljö, och om dygnet ska gå"))
 	top_bar.add_child(_button("Hjälp", func(): show_help(not help_visible()), "H"))
 	top_bar.add_child(_button("Nytt spel", func(): confirm.popup_centered()))
 
@@ -315,6 +315,13 @@ func _build_sound_panel() -> void:
 	mute.focus_mode = Control.FOCUS_NONE
 	mute.toggled.connect(func(_on): au.toggle_mute())
 	vb.add_child(mute)
+	vb.add_child(_h("Bild"))
+	var dygn := CheckBox.new()
+	dygn.text = "Dygn: solen går upp och ner"
+	dygn.button_pressed = main.daylight.enabled
+	dygn.focus_mode = Control.FOCUS_NONE
+	dygn.toggled.connect(func(on): main.daylight.set_enabled(on))
+	vb.add_child(dygn)
 	sound_panel.add_child(vb)
 	sound_panel.visible = false
 	root.add_child(sound_panel)

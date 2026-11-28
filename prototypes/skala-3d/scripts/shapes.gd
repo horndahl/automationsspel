@@ -13,6 +13,76 @@ static func _mat(col: Color, glow := 0.0, rough := 0.6, metal := 0.0) -> Standar
 		m.emission_energy_multiplier = glow
 	return m
 
+# ---------- ytor med struktur ----------
+# Brus som läggs över färgen och som små ojämnheter i ytan, så att sten ser kornig ut, bark fårad och löv fläckiga.
+# Bilden läggs på från tre håll (triplanar), så modellerna behöver ingen egen kartläggning.
+
+static var _tex_cache := {}
+
+## [färgbrus, ojämnheter, skala] för "rock" (sten), "bark" eller "leaf" (löv och barr).
+static func _surface(kind: String) -> Array:
+	if _tex_cache.has(kind):
+		return _tex_cache[kind]
+	var fn := FastNoiseLite.new()
+	fn.seed = kind.hash() % 1000
+	var scale := Vector3(1.6, 1.6, 1.6)
+	var dark := 0.62
+	var bump := 5.0
+	match kind:
+		"bark":
+			# utdraget på höjden: fåror längs stammen
+			fn.noise_type = FastNoiseLite.TYPE_SIMPLEX
+			fn.frequency = 0.05
+			fn.fractal_octaves = 3
+			scale = Vector3(7.0, 0.9, 7.0)
+			dark = 0.5
+			bump = 7.0
+		"leaf":
+			# små celler: bladverk och barr
+			fn.noise_type = FastNoiseLite.TYPE_CELLULAR
+			fn.frequency = 0.09
+			fn.fractal_octaves = 2
+			scale = Vector3(3.2, 3.2, 3.2)
+			dark = 0.42
+			bump = 9.0
+		_:
+			fn.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+			fn.frequency = 0.035
+			fn.fractal_octaves = 4
+			scale = Vector3(2.0, 2.0, 2.0)
+	var ramp := Gradient.new()
+	ramp.set_color(0, Color(dark, dark, dark))
+	ramp.set_color(1, Color.WHITE)
+	var col := NoiseTexture2D.new()
+	col.width = 256
+	col.height = 256
+	col.seamless = true
+	col.generate_mipmaps = true
+	col.noise = fn
+	col.color_ramp = ramp
+	var nrm := NoiseTexture2D.new()
+	nrm.width = 256
+	nrm.height = 256
+	nrm.seamless = true
+	nrm.generate_mipmaps = true
+	nrm.noise = fn
+	nrm.as_normal_map = true
+	nrm.bump_strength = bump
+	_tex_cache[kind] = [col, nrm, scale]
+	return _tex_cache[kind]
+
+## Ett material med struktur. Färgen görs lite ljusare, eftersom bruset mörkar ner den.
+static func _matx(col: Color, kind: String, rough := 0.9, glow := 0.0, metal := 0.0) -> StandardMaterial3D:
+	var m := _mat(Color(minf(col.r * 1.22, 1.0), minf(col.g * 1.22, 1.0), minf(col.b * 1.22, 1.0)), glow, rough, metal)
+	var s := _surface(kind)
+	m.albedo_texture = s[0]
+	m.normal_enabled = true
+	m.normal_texture = s[1]
+	m.normal_scale = 0.8
+	m.uv1_triplanar = true
+	m.uv1_scale = s[2]
+	return m
+
 static func _part(parent: Node3D, mesh: Mesh, mat: Material, pos: Vector3, rot := Vector3.ZERO) -> MeshInstance3D:
 	var mi := MeshInstance3D.new()
 	mi.mesh = mesh
@@ -27,13 +97,16 @@ static func _box(x: float, y: float, z: float) -> BoxMesh:
 	b.size = Vector3(x, y, z)
 	return b
 
-static func _cyl(r_top: float, r_bot: float, h: float, seg := 16) -> CylinderMesh:
+## `caps` false hoppar över lock och botten: de syns ändå inte på stammar, grenar, grankransar och kristaller.
+static func _cyl(r_top: float, r_bot: float, h: float, seg := 16, caps := true) -> CylinderMesh:
 	var c := CylinderMesh.new()
+	c.cap_top = caps
+	c.cap_bottom = caps
 	c.top_radius = r_top
 	c.bottom_radius = r_bot
 	c.height = h
 	c.radial_segments = seg
-	c.rings = 1
+	c.rings = 0 # sidorna är plana, så inga extra ringar behövs
 	return c
 
 static func _ball(r: float, h: float) -> SphereMesh:
@@ -50,13 +123,367 @@ static func _crystal(parent: Node3D, mat: Material, pos: Vector3, r: float, h: f
 	piv.position = pos
 	piv.rotation = tilt
 	parent.add_child(piv)
-	_part(piv, _cyl(r, r * 0.8, h * 0.62, 6), mat, Vector3(0, h * 0.31, 0))
-	_part(piv, _cyl(0.0, r, h * 0.38, 6), mat, Vector3(0, h * 0.81, 0))
+	_part(piv, _cyl(r, r * 0.8, h * 0.62, 6, false), mat, Vector3(0, h * 0.31, 0))
+	_part(piv, _cyl(0.0, r, h * 0.38, 6, false), mat, Vector3(0, h * 0.81, 0))
+
+## Ett stenblock eller en lövklunga: en boll av små plana ytor där hörnen är indragna eller utskjutna.
+## `size` är halva måtten. Samma `seed` ger samma form. Stora block delas finare (80 ytor), små får 20.
+static func _rock_mesh(seed: int, size: Vector3, detail := -1, rough := 0.2) -> ArrayMesh:
+	if detail < 0:
+		detail = 1 if maxf(size.x, maxf(size.y, size.z)) >= 0.16 else 0
+	var g := (1.0 + sqrt(5.0)) / 2.0
+	var pts := [Vector3(-1, g, 0), Vector3(1, g, 0), Vector3(-1, -g, 0), Vector3(1, -g, 0), Vector3(0, -1, g), Vector3(0, 1, g),
+		Vector3(0, -1, -g), Vector3(0, 1, -g), Vector3(g, 0, -1), Vector3(g, 0, 1), Vector3(-g, 0, -1), Vector3(-g, 0, 1)]
+	for i in pts.size():
+		pts[i] = pts[i].normalized()
+	var faces := [0, 11, 5, 0, 5, 1, 0, 1, 7, 0, 7, 10, 0, 10, 11, 1, 5, 9, 5, 11, 4, 11, 10, 2, 10, 7, 6, 7, 1, 8,
+		3, 9, 4, 3, 4, 2, 3, 2, 6, 3, 6, 8, 3, 8, 9, 4, 9, 5, 2, 4, 11, 6, 2, 10, 8, 6, 7, 9, 8, 1]
+	for d in detail:
+		# varje triangel blir fyra: nya hörn mitt på kanterna, utskjutna till klotet
+		var mid := {}
+		var next := []
+		for f in range(0, faces.size(), 3):
+			var tri := [faces[f], faces[f + 1], faces[f + 2]]
+			var m := []
+			for e in 3:
+				var i0: int = tri[e]
+				var i1: int = tri[(e + 1) % 3]
+				var key := Vector2i(mini(i0, i1), maxi(i0, i1))
+				if not mid.has(key):
+					mid[key] = pts.size()
+					pts.append(((pts[i0] + pts[i1]) * 0.5).normalized())
+				m.append(mid[key])
+			next.append_array([tri[0], m[0], m[2], tri[1], m[1], m[0], tri[2], m[2], m[1], m[0], m[1], m[2]])
+		faces = next
+	# ojämnheten följer hörnets riktning, så att grannytor delar hörn och blocket hänger ihop
+	var out := []
+	var sd := float(seed)
+	for p in pts:
+		var q: Vector3 = p
+		var k := 0.5 * sin(q.x * 3.1 + sd * 1.7) * sin(q.y * 2.7 + sd * 0.9) + 0.3 * sin(q.z * 5.3 + sd * 2.3) + 0.2 * sin((q.x + q.y) * 7.9 + sd * 3.1)
+		out.append(q * (0.92 + rough * k) * size)
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for f in range(0, faces.size(), 3):
+		var a: Vector3 = out[faces[f]]
+		var b: Vector3 = out[faces[f + 2]]
+		var c: Vector3 = out[faces[f + 1]]
+		var n := (c - a).cross(b - a).normalized()
+		if n.dot(a + b + c) < 0.0:
+			n = -n
+			var tmp := b
+			b = c
+			c = tmp
+		for v in [a, b, c]:
+			st.set_normal(n)
+			st.add_vertex(v)
+	return st.commit()
+
+## En grankrans: en kjol av grenar där varannan spets sticker ut och hänger lite, så att kanten blir taggig.
+static func _skirt_mesh(r: float, h: float, points: int, seed: int) -> ArrayMesh:
+	var top := Vector3(0, h, 0)
+	var rim := []
+	for i in points * 2:
+		var a := PI * i / points + 0.2 * sin(seed * 1.3 + i * 2.1)
+		var tip: bool = i % 2 == 0
+		var rr := r * (1.0 + 0.12 * sin(seed + i * 1.9)) if tip else r * 0.58
+		rim.append(Vector3(cos(a) * rr, -0.1 * h if tip else 0.16 * h, sin(a) * rr))
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for i in rim.size():
+		var a: Vector3 = rim[i]
+		var b: Vector3 = rim[(i + 1) % rim.size()]
+		# samma ordning som i _rock_mesh: normalen är (tredje - första) × (andra - första), och den ska peka uppåt
+		var v2 := a
+		var v3 := b
+		var n := (v3 - top).cross(v2 - top).normalized()
+		if n.y < 0.0:
+			n = -n
+			v2 = b
+			v3 = a
+		for v in [top, v2, v3]:
+			st.set_normal(n)
+			st.add_vertex(v)
+	return st.commit()
+
+static func _rock(parent: Node3D, mat: Material, pos: Vector3, size: Vector3, seed: int, rot := Vector3.ZERO, detail := -1, rough := 0.2) -> void:
+	_part(parent, _rock_mesh(seed, size, detail, rough), mat, pos, rot)
+
+## En gren eller stam från `a` till `b`.
+static func _limb(parent: Node3D, mat: Material, a: Vector3, b: Vector3, r0: float, r1: float, seg := 5) -> void:
+	var d := b - a
+	var piv := Node3D.new()
+	piv.position = a
+	if absf(d.normalized().dot(Vector3.UP)) < 0.999:
+		piv.quaternion = Quaternion(Vector3.UP, d.normalized())
+	parent.add_child(piv)
+	_part(piv, _cyl(r1, r0, d.length(), seg, false), mat, Vector3(0, d.length() / 2.0, 0))
+
+## Rötter som breder ut sig från stammens fot.
+static func _roots(n: Node3D, mat: Material, r: float, count: int, seed: int) -> void:
+	for i in count:
+		var a := TAU * i / count + 0.5 * sin(seed + i * 1.7)
+		_limb(n, mat, Vector3(cos(a) * r * 0.5, r * 1.1, sin(a) * r * 0.5), Vector3(cos(a) * r * 2.6, -0.02, sin(a) * r * 2.6), r * 0.55, r * 0.18, 4)
+
+## En lövkrona: flera mindre klungor runt en mitt, i ett par gröna, så att kronan inte blir en enda klump.
+static func _crown(n: Node3D, mats: Array, c: Vector3, r: float, count: int, seed: int, flat := 0.8) -> void:
+	# mitten och varannan klunga är fint delade och taggiga som bladverk; de andra är enklare och sitter bakom
+	_rock(n, mats[0], c, Vector3(r * 0.6, r * 0.5 * flat, r * 0.58), seed, Vector3.ZERO, 1, 0.42)
+	for i in count:
+		var a := TAU * i / count + 0.6 * sin(seed * 0.7 + i * 2.3)
+		var up := 0.34 * sin(seed + i * 1.9)
+		var rr := r * (0.34 + 0.1 * sin(seed * 1.1 + i * 3.1))
+		_rock(n, mats[(i + 1) % mats.size()], c + Vector3(cos(a) * r * 0.56, r * up * flat, sin(a) * r * 0.56), Vector3(rr, rr * flat * 0.85, rr), seed + 1 + i,
+			Vector3(0, a, 0), 1 if i % 2 == 0 else 0, 0.42)
+
+## Träd, buskar, stubbar, timmer och stenar. Träden är ungefär två rutor höga här; skogen skalar dem större
+## och dungarna mindre. Ytorna har struktur: fårad bark, fläckigt bladverk och kornig sten.
+static func _plant_model(n: Node3D, name: String) -> void:
+	var bark := _matx(Color("6b4a32"), "bark", 0.95)
+	var bark_red := _matx(Color("a5683f"), "bark", 0.9)
+	var wood := _mat(Color("d9b98a"), 0.0, 0.85)
+	var g_dark := _matx(Color("2c6338"), "leaf")
+	var g_mid := _matx(Color("38793f"), "leaf")
+	var g_top := _matx(Color("4f9650"), "leaf")
+	var g_blue := _matx(Color("2f6b58"), "leaf")
+	var leaf := _matx(Color("6fb646"), "leaf", 0.85)
+	var leaf2 := _matx(Color("8ecb52"), "leaf", 0.85)
+	var leaf_y := _matx(Color("c3cf55"), "leaf", 0.85)
+	match name:
+		"trad_gran_a", "trad_gran_b":
+			# gran: många grenkransar med taggig kant som blir smalare uppåt, mörkare längst ner
+			var b := name.ends_with("_b")
+			var tiers := 8 if b else 7
+			var wide := 0.5 if b else 0.66
+			var mats := [g_blue, g_dark, g_blue, g_mid, g_dark, g_mid, g_top, g_top] if b else [g_dark, g_mid, g_dark, g_mid, g_dark, g_top, g_top]
+			_limb(n, bark, Vector3.ZERO, Vector3(0.01, 0.75, 0), 0.11, 0.07, 6)
+			_roots(n, bark, 0.06, 4, 3)
+			var y := 0.36
+			for i in tiers:
+				var k := float(i) / (tiers - 1)
+				var r := lerpf(wide, 0.13, pow(k, 0.85))
+				var h := lerpf(0.5, 0.36, k)
+				_part(n, _skirt_mesh(r, h, 6 if i < tiers - 2 else 5, i + (11 if b else 0)), mats[i], Vector3(0.015 * sin(i * 2.1), y, 0.015 * cos(i * 1.7)), Vector3(0, i * 0.7, 0))
+				y += h * (0.56 if b else 0.52)
+		"trad_tall":
+			# tall: hög, rödbrun stam som kröker lite, med kronan högt upp och ett par torra grenstumpar
+			_limb(n, bark_red, Vector3(0, 0, 0), Vector3(0.07, 0.9, -0.02), 0.115, 0.085, 6)
+			_limb(n, bark_red, Vector3(0.07, 0.88, -0.02), Vector3(0.03, 1.7, 0.03), 0.085, 0.05, 6)
+			_roots(n, bark_red, 0.065, 4, 5)
+			_limb(n, bark_red, Vector3(0.06, 0.95, 0), Vector3(0.34, 1.14, 0.1), 0.03, 0.012, 4)
+			_limb(n, bark_red, Vector3(0.05, 1.2, 0), Vector3(-0.26, 1.42, -0.12), 0.03, 0.012, 4)
+			_limb(n, bark_red, Vector3(0.04, 1.45, 0.02), Vector3(0.3, 1.75, -0.2), 0.035, 0.015, 4)
+			_crown(n, [g_dark, g_mid, g_top], Vector3(0.04, 1.86, 0.0), 0.62, 4, 51, 0.55)
+			_rock(n, g_top, Vector3(0.02, 2.14, 0.02), Vector3(0.26, 0.15, 0.24), 57)
+		"trad_torr":
+			# en torrfura: grå stam med kala grenar
+			var grey := _matx(Color("8b8780"), "bark", 0.95)
+			_limb(n, grey, Vector3(0, 0, 0), Vector3(-0.03, 0.8, 0.03), 0.1, 0.065, 6)
+			_limb(n, grey, Vector3(-0.03, 0.78, 0.03), Vector3(-0.06, 1.55, 0.02), 0.065, 0.02, 5)
+			_roots(n, grey, 0.055, 3, 9)
+			_limb(n, grey, Vector3(-0.02, 0.7, 0.02), Vector3(0.36, 1.05, 0.1), 0.035, 0.01, 4)
+			_limb(n, grey, Vector3(0.2, 0.9, 0.06), Vector3(0.3, 1.25, -0.08), 0.015, 0.006, 3)
+			_limb(n, grey, Vector3(-0.03, 0.95, 0.03), Vector3(-0.4, 1.3, -0.08), 0.03, 0.01, 4)
+			_limb(n, grey, Vector3(-0.04, 1.2, 0.03), Vector3(0.14, 1.55, -0.26), 0.025, 0.008, 4)
+			_rock(n, grey, Vector3(0.14, 0.05, 0.12), Vector3(0.09, 0.05, 0.08), 55)
+		"trad_bjork_a", "trad_bjork_b":
+			# björk: vit stam med svarta märken och en ljus, luftig krona av många små klungor
+			var b := name.ends_with("_b")
+			var white := _matx(Color("ebe8de"), "bark", 0.8)
+			var mark := _mat(Color("2a2a2c"), 0.0, 0.9)
+			var tops := [Vector3(0.05, 1.45, 0.0)] if not b else [Vector3(-0.2, 1.35, 0.05), Vector3(0.24, 1.2, -0.06)]
+			_roots(n, white, 0.045, 3, 13)
+			for ti in tops.size():
+				var top: Vector3 = tops[ti]
+				var knee := top * 0.5 + Vector3(0.04 * (1 - ti * 2), 0, 0.03)
+				_limb(n, white, Vector3(0, 0, 0), knee, 0.085 if not b else 0.065, 0.06 if not b else 0.048, 6)
+				_limb(n, white, knee, top, 0.06 if not b else 0.048, 0.03, 6)
+				for i in 5:
+					var k := 0.14 + i * 0.17
+					var p: Vector3 = knee * (k / 0.5) if k < 0.5 else knee.lerp(top, (k - 0.5) / 0.5)
+					var ang := i * 1.9 + ti
+					_part(n, _box(0.07 - k * 0.03, 0.022, 0.02), mark, p + Vector3(cos(ang), 0, sin(ang)) * (0.078 - k * 0.04), Vector3(0, -ang + PI / 2, 0))
+				_limb(n, white, top * 0.8, top + Vector3(0.3, 0.1, 0.12), 0.02, 0.008, 3)
+				_limb(n, white, top * 0.72, top + Vector3(-0.28, 0.06, -0.14), 0.02, 0.008, 3)
+				_crown(n, [leaf, leaf2, leaf_y if ti == 0 else leaf, leaf2], top + Vector3(0, 0.26, 0), 0.5 if not b else 0.42, 4 if not b else 3, 60 + ti * 7 + (20 if b else 0), 0.95)
+		"trad_lov":
+			# ett brett lövträd: grov stam som delar sig, och en stor krona i tre gröna
+			var oak := _matx(Color("54402f"), "bark", 0.95)
+			var c1 := _matx(Color("4a9440"), "leaf")
+			var c2 := _matx(Color("5eaa49"), "leaf")
+			var c3 := _matx(Color("3d8139"), "leaf")
+			_limb(n, oak, Vector3(0, 0, 0), Vector3(0.02, 0.8, 0), 0.17, 0.12, 7)
+			_roots(n, oak, 0.1, 5, 17)
+			_limb(n, oak, Vector3(0.02, 0.75, 0), Vector3(0.4, 1.3, 0.1), 0.09, 0.04)
+			_limb(n, oak, Vector3(0.02, 0.75, 0), Vector3(-0.36, 1.25, -0.16), 0.09, 0.04)
+			_limb(n, oak, Vector3(0.02, 0.78, 0), Vector3(0.0, 1.4, 0.32), 0.07, 0.03)
+			_crown(n, [c1, c2, c3, c2], Vector3(0.0, 1.58, 0.04), 0.86, 6, 71, 0.72)
+			_rock(n, c2, Vector3(-0.06, 1.98, -0.04), Vector3(0.34, 0.2, 0.32), 79)
+		"vaxt_buske", "vaxt_barbuske":
+			var berry := name == "vaxt_barbuske"
+			var ga := _matx(Color("3f8a3c"), "leaf")
+			var gb := _matx(Color("57a544"), "leaf")
+			_crown(n, [ga, gb, ga], Vector3(0, 0.2, 0), 0.4, 3, 81 + int(berry), 0.9)
+			_limb(n, _matx(Color("5a4330"), "bark"), Vector3(0, 0, 0), Vector3(0.02, 0.14, 0.0), 0.03, 0.02, 4)
+			if berry:
+				# röda bär som sticker fram ur bladverket
+				var red := _mat(Color("d8344a"), 0.25, 0.4)
+				for i in 7:
+					var a := i * 0.9 + 0.3
+					var rr := 0.34 if i % 2 == 0 else 0.24
+					_rock(n, red, Vector3(cos(a) * rr, 0.2 + 0.16 * sin(i * 1.7), sin(a) * rr * 0.95), Vector3(0.032, 0.032, 0.032), 90 + i)
+		"vaxt_stubbe":
+			# en stubbe med årsringar, rötter och ett par flugsvampar
+			_part(n, _cyl(0.19, 0.25, 0.26, 9, false), bark, Vector3(0, 0.13, 0))
+			_part(n, _cyl(0.19, 0.19, 0.02, 9), wood, Vector3(0, 0.265, 0))
+			_part(n, _cyl(0.12, 0.12, 0.022, 9), _mat(Color("c9a673"), 0.0, 0.85), Vector3(0.01, 0.268, 0.01))
+			_part(n, _cyl(0.05, 0.05, 0.024, 7), _mat(Color("b08d5c"), 0.0, 0.85), Vector3(0.015, 0.27, 0.012))
+			_roots(n, bark, 0.11, 5, 23)
+			var stem := _mat(Color("f1ead8"), 0.0, 0.8)
+			var cap := _mat(Color("d83a2c"), 0.0, 0.5)
+			for m in [[Vector3(0.3, 0, 0.14), 1.0], [Vector3(0.36, 0, -0.02), 0.7], [Vector3(-0.26, 0, 0.2), 0.55]]:
+				var p: Vector3 = m[0]
+				var sc: float = m[1]
+				_part(n, _cyl(0.018 * sc, 0.024 * sc, 0.11 * sc, 5, false), stem, p + Vector3(0, 0.055 * sc, 0))
+				_part(n, _cyl(0.012 * sc, 0.075 * sc, 0.05 * sc, 7, false), cap, p + Vector3(0, 0.13 * sc, 0))
+			_rock(n, _matx(Color("4f8a3e"), "leaf"), Vector3(-0.12, 0.27, -0.1), Vector3(0.08, 0.025, 0.07), 29)
+		"vaxt_timmer":
+			# en liten trave timmer: tre stockar med ljusa ändar och årsringar
+			for l in [[Vector3(0, 0.11, -0.12), 0.0], [Vector3(0, 0.11, 0.12), 0.06], [Vector3(0.02, 0.3, 0.0), -0.05]]:
+				var p: Vector3 = l[0]
+				var yaw: float = l[1]
+				var piv := Node3D.new()
+				piv.position = p
+				piv.rotation = Vector3(0, yaw, PI / 2)
+				n.add_child(piv)
+				_part(piv, _cyl(0.11, 0.11, 0.86, 8, false), bark, Vector3.ZERO)
+				_part(piv, _cyl(0.1, 0.1, 0.875, 8), wood, Vector3.ZERO)
+				_part(piv, _cyl(0.055, 0.055, 0.885, 7), _mat(Color("c19c68"), 0.0, 0.85), Vector3.ZERO)
+			_rock(n, bark, Vector3(0.3, 0.03, 0.3), Vector3(0.07, 0.03, 0.05), 97)
+		"sten_a", "sten_b":
+			# ett flyttblock med småsten runt om och mossa på ovansidan
+			var b := name.ends_with("_b")
+			var s1 := _matx(Color("8a8780"), "rock")
+			var s2 := _matx(Color("75726c"), "rock")
+			var moss := _matx(Color("5c8a3e"), "leaf")
+			if b:
+				_rock(n, s2, Vector3(-0.1, 0.16, 0.0), Vector3(0.3, 0.22, 0.26), 101, Vector3(0, 0.5, 0.1))
+				_rock(n, s1, Vector3(0.22, 0.12, 0.12), Vector3(0.2, 0.16, 0.2), 102)
+				_rock(n, moss, Vector3(-0.12, 0.33, -0.02), Vector3(0.16, 0.04, 0.14), 103)
+				_rock(n, s1, Vector3(0.05, 0.05, -0.3), Vector3(0.09, 0.06, 0.08), 104)
+			else:
+				_rock(n, s1, Vector3(0, 0.2, 0), Vector3(0.38, 0.28, 0.33), 105, Vector3(0.1, 0.2, 0))
+				_rock(n, moss, Vector3(0.05, 0.42, -0.04), Vector3(0.2, 0.05, 0.17), 106)
+				_rock(n, s2, Vector3(-0.34, 0.08, 0.2), Vector3(0.13, 0.1, 0.12), 107)
+				_rock(n, s2, Vector3(0.32, 0.06, -0.2), Vector3(0.1, 0.07, 0.09), 108)
+				_rock(n, s1, Vector3(0.2, 0.04, 0.32), Vector3(0.06, 0.04, 0.06), 109)
+
+## Malmrutans sten, i två varianter per sort (a och b). Den står på en ruta och är upp till en ruta bred.
+static func _ore(n: Node3D, kind: String, b: bool) -> void:
+	var s := 40 if b else 0 # varianten b har andra former
+	var sx := -1.0 if b else 1.0
+	match kind:
+		"metall":
+			# grå berggrund med blanka järnklumpar som sticker fram
+			var stone := _matx(Color("6c6e74"), "rock", 0.9)
+			var stone2 := _matx(Color("585a61"), "rock", 0.9)
+			var iron := _mat(Color("cfd6e0"), 0.0, 0.22, 0.9)
+			var rust := _matx(Color("9a5b3c"), "rock", 0.8)
+			_rock(n, stone, Vector3(0.02 * sx, 0.17, 0.0), Vector3(0.34, 0.26, 0.3), 1 + s, Vector3(0, 0.6 * sx, 0))
+			_rock(n, stone2, Vector3(-0.27 * sx, 0.1, 0.2), Vector3(0.17, 0.14, 0.16), 2 + s)
+			_rock(n, stone2, Vector3(0.3 * sx, 0.08, -0.2), Vector3(0.13, 0.11, 0.14), 3 + s)
+			_rock(n, iron, Vector3(0.1 * sx, 0.36, 0.06), Vector3(0.13, 0.1, 0.12), 4 + s, Vector3(0.3, 0, 0.2))
+			_rock(n, iron, Vector3(-0.13 * sx, 0.27, -0.12), Vector3(0.1, 0.09, 0.1), 5 + s)
+			_rock(n, iron, Vector3(0.24 * sx, 0.2, 0.18), Vector3(0.08, 0.07, 0.08), 6 + s)
+			_rock(n, rust, Vector3(-0.02, 0.3, 0.2 * sx), Vector3(0.09, 0.05, 0.08), 7 + s)
+			_rock(n, stone, Vector3(0.05, 0.04, 0.36 * sx), Vector3(0.07, 0.05, 0.07), 8 + s)
+			# små blänk av järn i stenen och på marken
+			for i in 5:
+				var a := i * 1.3 + (0.6 if b else 0.0)
+				_rock(n, iron, Vector3(cos(a) * 0.26, 0.12 + 0.1 * sin(i * 2.1), sin(a) * 0.24), Vector3(0.035, 0.03, 0.035), 110 + i + s)
+		"koppar":
+			# brun sten med rödgula kopparklumpar och ärgad, grön hinna
+			var stone := _matx(Color("6e5a4c"), "rock", 0.9)
+			var stone2 := _matx(Color("5a483d"), "rock", 0.9)
+			var copper := _mat(Color("e58a42"), 0.0, 0.28, 0.85)
+			var patina := _matx(Color("3fae93"), "rock", 0.75)
+			_rock(n, stone, Vector3(-0.03 * sx, 0.16, 0.02), Vector3(0.33, 0.24, 0.31), 11 + s, Vector3(0, 1.1 * sx, 0))
+			_rock(n, stone2, Vector3(0.28 * sx, 0.09, 0.22), Vector3(0.16, 0.13, 0.15), 12 + s)
+			_rock(n, stone2, Vector3(-0.3 * sx, 0.07, -0.18), Vector3(0.12, 0.1, 0.13), 13 + s)
+			_rock(n, copper, Vector3(0.12 * sx, 0.32, -0.08), Vector3(0.14, 0.1, 0.12), 14 + s, Vector3(0.2, 0.4, 0))
+			_rock(n, copper, Vector3(-0.15 * sx, 0.28, 0.12), Vector3(0.1, 0.09, 0.1), 15 + s)
+			_rock(n, copper, Vector3(0.3 * sx, 0.2, 0.14), Vector3(0.07, 0.06, 0.07), 16 + s)
+			_rock(n, patina, Vector3(-0.05 * sx, 0.36, -0.02), Vector3(0.12, 0.035, 0.1), 17 + s)
+			_rock(n, patina, Vector3(0.2 * sx, 0.14, -0.26), Vector3(0.08, 0.03, 0.07), 18 + s)
+			_rock(n, copper, Vector3(-0.08, 0.04, 0.37 * sx), Vector3(0.06, 0.045, 0.06), 19 + s)
+			for i in 5:
+				var a := i * 1.25 + (0.5 if b else 0.0)
+				_rock(n, copper if i % 2 == 0 else patina, Vector3(cos(a) * 0.27, 0.1 + 0.12 * sin(i * 1.9), sin(a) * 0.25), Vector3(0.04, 0.03, 0.035), 120 + i + s)
+		"kisel":
+			# ljus kvarts med blåa, svagt lysande kiselskärvor
+			var stone := _matx(Color("8d93a0"), "rock", 0.85)
+			var quartz := _matx(Color("e4e9f2"), "rock", 0.3)
+			var blue := _mat(Color("7f95ff"), 0.35, 0.2)
+			var blue2 := _mat(Color("5a74e8"), 0.25, 0.2)
+			_rock(n, stone, Vector3(0.0, 0.13, 0.03 * sx), Vector3(0.33, 0.2, 0.3), 21 + s, Vector3(0, 0.3 * sx, 0))
+			_rock(n, stone, Vector3(-0.28 * sx, 0.08, -0.2), Vector3(0.14, 0.11, 0.14), 22 + s)
+			_rock(n, quartz, Vector3(0.26 * sx, 0.1, 0.22), Vector3(0.11, 0.1, 0.1), 23 + s)
+			_rock(n, quartz, Vector3(-0.2 * sx, 0.24, 0.14), Vector3(0.08, 0.07, 0.08), 24 + s)
+			_crystal(n, blue, Vector3(0.04 * sx, 0.2, -0.02), 0.085, 0.4, Vector3(0.15, 0, -0.2 * sx))
+			_crystal(n, blue2, Vector3(0.18 * sx, 0.16, -0.12), 0.06, 0.28, Vector3(-0.3, 0, -0.55 * sx))
+			_crystal(n, blue, Vector3(-0.12 * sx, 0.18, -0.14), 0.055, 0.26, Vector3(-0.4, 0, 0.45 * sx))
+			_crystal(n, blue2, Vector3(0.0, 0.16, 0.2), 0.05, 0.22, Vector3(0.6, 0, 0.1 * sx))
+			_crystal(n, blue, Vector3(-0.24 * sx, 0.1, 0.02), 0.035, 0.16, Vector3(0.1, 0, 0.8 * sx))
+			_crystal(n, blue2, Vector3(0.3 * sx, 0.08, 0.06), 0.03, 0.14, Vector3(-0.2, 0, -0.9 * sx))
+			_crystal(n, blue, Vector3(0.1 * sx, 0.06, 0.34), 0.028, 0.12, Vector3(0.8, 0, 0.0))
+		"kol":
+			# svarta, blanka kolstycken i en hög, på en bädd av kolstybb
+			var dust := _matx(Color("1b1c20"), "rock", 0.95)
+			var coal := _matx(Color("17181c"), "rock", 0.32)
+			var coal2 := _matx(Color("2a2b31"), "rock", 0.45)
+			_part(n, _cyl(0.4, 0.46, 0.05, 9), dust, Vector3(0, 0.025, 0))
+			_rock(n, coal, Vector3(0.0, 0.16, 0.0), Vector3(0.28, 0.2, 0.25), 31 + s, Vector3(0.2, 0.7 * sx, 0))
+			_rock(n, coal2, Vector3(0.24 * sx, 0.11, 0.16), Vector3(0.16, 0.13, 0.15), 32 + s, Vector3(0, 0.4, 0.3))
+			_rock(n, coal, Vector3(-0.24 * sx, 0.1, -0.14), Vector3(0.15, 0.12, 0.16), 33 + s)
+			_rock(n, coal2, Vector3(-0.1 * sx, 0.32, 0.06), Vector3(0.13, 0.1, 0.12), 34 + s, Vector3(0.4, 0, 0.2))
+			_rock(n, coal, Vector3(0.12 * sx, 0.3, -0.12), Vector3(0.1, 0.09, 0.1), 35 + s)
+			_rock(n, coal, Vector3(0.05, 0.06, 0.34 * sx), Vector3(0.08, 0.06, 0.08), 36 + s)
+			_rock(n, coal2, Vector3(-0.3, 0.05, 0.22 * sx), Vector3(0.06, 0.05, 0.06), 37 + s)
+			# blanka brottytor som fångar ljuset
+			var shine := _mat(Color("3a3c46"), 0.0, 0.12, 0.3)
+			for i in 4:
+				var a := i * 1.6 + (0.7 if b else 0.0)
+				_rock(n, shine, Vector3(cos(a) * 0.2, 0.2 + 0.1 * sin(i * 2.3), sin(a) * 0.18), Vector3(0.05, 0.035, 0.045), 130 + i + s)
+		"kristall":
+			# en klunga violetta kristaller på en mörk stenfot, med småskärvor runt om
+			var foot := _matx(Color("5d5868"), "rock", 0.85)
+			var violet := _mat(Color("b47cff"), 0.55, 0.25)
+			var violet2 := _mat(Color("8a5cf0"), 0.4, 0.25)
+			var pale := _mat(Color("e3ccff"), 0.7, 0.2)
+			_rock(n, foot, Vector3(0, 0.07, 0), Vector3(0.36, 0.1, 0.33), 41 + s, Vector3(0, 0.5 * sx, 0))
+			_rock(n, foot, Vector3(0.28 * sx, 0.06, -0.22), Vector3(0.1, 0.07, 0.1), 42 + s)
+			if b:
+				_crystal(n, violet2, Vector3(-0.05, 0.08, 0.02), 0.13, 0.78, Vector3(-0.06, 0, 0.1))
+				_crystal(n, violet, Vector3(0.17, 0.07, 0.1), 0.09, 0.5, Vector3(0.2, 0.4, -0.45))
+				_crystal(n, pale, Vector3(-0.22, 0.07, -0.1), 0.07, 0.36, Vector3(-0.3, 0, 0.55))
+				_crystal(n, violet, Vector3(0.05, 0.07, -0.24), 0.075, 0.34, Vector3(-0.6, 0, -0.15))
+				_crystal(n, violet2, Vector3(-0.12, 0.07, 0.25), 0.06, 0.27, Vector3(0.6, 0, 0.3))
+				_crystal(n, pale, Vector3(0.27, 0.06, -0.08), 0.045, 0.2, Vector3(-0.2, 0, -0.75))
+			else:
+				_crystal(n, violet, Vector3(0, 0.08, 0), 0.11, 0.62, Vector3(0.08, 0, -0.06))
+				_crystal(n, violet2, Vector3(0.2, 0.06, 0.06), 0.085, 0.42, Vector3(0.1, 0.5, -0.5))
+				_crystal(n, violet, Vector3(-0.2, 0.06, -0.04), 0.08, 0.38, Vector3(-0.15, 0, 0.5))
+				_crystal(n, violet2, Vector3(0.02, 0.06, 0.22), 0.07, 0.3, Vector3(0.55, 0, 0.1))
+				_crystal(n, pale, Vector3(-0.05, 0.06, -0.22), 0.065, 0.28, Vector3(-0.55, 0, -0.1))
+				_crystal(n, pale, Vector3(-0.27, 0.06, 0.18), 0.04, 0.18, Vector3(0.3, 0, 0.7))
 
 const NAMES := ["ore_kristall", "item_kristall", "item_lins", "item_laser", "item_navigator", "slipverk", "power_sol", "funnel"]
 
 static func has(name: String) -> bool:
-	return name in NAMES
+	return name in NAMES or name.begins_with("malm_") or name in PLANTS
+
+const PLANTS := ["trad_gran_a", "trad_gran_b", "trad_tall", "trad_torr", "trad_bjork_a", "trad_bjork_b", "trad_lov",
+	"vaxt_buske", "vaxt_barbuske", "vaxt_stubbe", "vaxt_timmer", "sten_a", "sten_b"]
 
 static func build(name: String) -> Node3D:
 	var n := Node3D.new()
@@ -66,6 +493,14 @@ static func build(name: String) -> Node3D:
 	var steel := _mat(Color("aeb4bf"), 0.0, 0.4, 0.3)
 	var yellow := _mat(Color("f4b21a"))
 	var glass := _mat(Color("9fe8ff"), 0.5, 0.1)
+	if name in PLANTS:
+		_plant_model(n, name)
+		return n
+	if name.begins_with("malm_"):
+		# malm_<sort>_<a|b>
+		var parts := name.split("_")
+		_ore(n, parts[1], parts[2] == "b")
+		return n
 	match name:
 		"ore_kristall":
 			_part(n, _cyl(0.3, 0.4, 0.12, 7), _mat(Color("5d5868")), Vector3(0, 0.06, 0))
@@ -126,6 +561,18 @@ static func build(name: String) -> Node3D:
 			_part(n, _cyl(0.42, 0.2, 0.36, 4), violet2, Vector3(0, 0.78, 0), Vector3(0, PI / 4, 0))
 			_part(n, _box(0.62, 0.05, 0.62), yellow, Vector3(0, 0.97, 0))
 	return n
+
+## Som merged(), men med förenklade versioner för långt håll (LOD), som motorn väljer efter storleken på skärmen.
+static func merged_lod(n: Node3D) -> ArrayMesh:
+	var src := merged(n)
+	var im := ImporterMesh.new()
+	for si in src.get_surface_count():
+		var st := SurfaceTool.new()
+		st.create_from(src, si)
+		st.index()
+		im.add_surface(Mesh.PRIMITIVE_TRIANGLES, st.commit_to_arrays(), [], {}, src.surface_get_material(si))
+	im.generate_lods(60.0, 60.0, [])
+	return im.get_mesh()
 
 ## Alla delar i en modell som ett enda nät, med en yta per material (för MultiMesh).
 static func merged(n: Node3D) -> ArrayMesh:

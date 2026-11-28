@@ -10,6 +10,7 @@ const Game = preload("res://scripts/sim/game.gd")
 const Models = preload("res://scripts/models.gd")
 const GRASS_SHADER := preload("res://shaders/grass.gdshader")
 const WATER_SHADER := preload("res://shaders/water.gdshader")
+const Shapes = preload("res://scripts/shapes.gd")
 
 const CHUNK := 32
 const EDGE := 6 # så långt utanför den byggbara världen växer gräset
@@ -23,8 +24,8 @@ const OLD := Rect2i(-104, -48, 160, 132)
 const GRASS_A := Color("3f6a28")
 const GRASS_B := Color("7a9a3a")
 const GRASS_HILL := Color("5d8a3c")
-const ROCK_LOW := Color("6f6a61")
-const ROCK_HIGH := Color("8f8e8b")
+const ROCK_LOW := Color("8a847a")
+const ROCK_HIGH := Color("b0afac")
 const MOSS := Color("5f8442")
 const FLOWERS := [Color("f2e14a"), Color("f2f2f2"), Color("d65fd0"), Color("6aa0f0")]
 
@@ -41,12 +42,26 @@ var _job = null # biten som byggs just nu, ett litet steg i taget
 func _ready() -> void:
 	_grass_mat = ShaderMaterial.new()
 	_grass_mat.shader = GRASS_SHADER
+	# alla växtmodeller byggs vid start. Annars byggs de första gången de behövs, mitt under en färd, och det hackar.
+	for nm in Shapes.PLANTS:
+		Models.mesh_of(nm)
+	Models.mesh_of("grass")
+	Models.mesh_of("flower")
 	_water_mat = ShaderMaterial.new()
 	_water_mat.shader = WATER_SHADER
 	_rock_mat = StandardMaterial3D.new()
 	_rock_mat.vertex_color_use_as_albedo = true
 	_rock_mat.vertex_color_is_srgb = true
 	_rock_mat.roughness = 0.95
+	# kornig sten på bergen, lagd på från tre håll i världens mått
+	var rock_tex: Array = Shapes._surface("rock")
+	_rock_mat.albedo_texture = rock_tex[0]
+	_rock_mat.normal_enabled = true
+	_rock_mat.normal_texture = rock_tex[1]
+	_rock_mat.normal_scale = 1.0
+	_rock_mat.uv1_triplanar = true
+	_rock_mat.uv1_world_triplanar = true
+	_rock_mat.uv1_scale = Vector3(0.22, 0.22, 0.22)
 
 ## Ny värld (nytt spel, laddning, nätspel): bitarna står kvar, men det som är dolt räknas om.
 func reset(g) -> void:
@@ -297,10 +312,12 @@ func _rows(job: Dictionary, y_from: int, y_to: int) -> void:
 			var h := Game.hash01(x, y, 71)
 			if bio == "skog":
 				# tät skog med fullvuxna träd, och undervegetation emellan
-				if h < 0.2:
+				if h < 0.14:
 					lists.tree_big.append(cc)
-				elif h < 0.3:
+				elif h < 0.21:
 					lists.birch_big.append(cc)
+				elif h < 0.3:
+					pass # gläntor mellan träden
 				elif h < 0.38:
 					lists.bush.append(cc)
 				elif h < 0.4:
@@ -328,16 +345,42 @@ func _rows(job: Dictionary, y_from: int, y_to: int) -> void:
 			elif h < 0.030 * k:
 				lists.logs.append(cc)
 
-## Sätter ut en sorts växter i biten som en MultiMesh.
+## Modellerna för varje sorts växt: [andel upp till, modell]. Rutan avgör vilken variant som står där.
+const VARIANTS := {
+	"tree": [[0.42, "trad_gran_a"], [0.78, "trad_gran_b"], [0.95, "trad_tall"], [1.0, "trad_torr"]],
+	"birch": [[0.45, "trad_bjork_a"], [0.75, "trad_bjork_b"], [1.0, "trad_lov"]],
+	"bush": [[0.65, "vaxt_buske"], [1.0, "vaxt_barbuske"]],
+	"stump": [[1.0, "vaxt_stubbe"]],
+	"logs": [[1.0, "vaxt_timmer"]],
+	"rock": [[0.5, "sten_a"], [1.0, "sten_b"]],
+}
+
+## Sätter ut en sorts växter i biten, en MultiMesh per variant.
 func _plant(job: Dictionary, kind: String) -> void:
+	var vars = VARIANTS.get(kind.trim_suffix("_big"), null)
+	if vars == null:
+		_plant_as(job, kind, kind, job.lists[kind])
+		return
+	var split := {}
+	for cc in job.lists[kind]:
+		var h := Game.hash01(cc.x, cc.y, 75)
+		for v in vars:
+			if h < v[0]:
+				if not split.has(v[1]):
+					split[v[1]] = []
+				split[v[1]].append(cc)
+				break
+	for model in split:
+		_plant_as(job, kind, model, split[model])
+
+func _plant_as(job: Dictionary, kind: String, model: String, cells: Array) -> void:
 	var ch: Dictionary = job.ch
-	var cells: Array = job.lists[kind]
 	var grassy: bool = kind == "grass" or kind == "flower"
 	var per := 2 if kind == "grass" else 1
 	var mm := MultiMesh.new()
 	mm.transform_format = MultiMesh.TRANSFORM_3D
 	mm.use_colors = grassy
-	mm.mesh = Models.mesh_of(kind.trim_suffix("_big"))
+	mm.mesh = Models.mesh_of(model)
 	mm.instance_count = cells.size() * per
 	var sc0 := 0.8
 	var sc1 := 0.6
@@ -376,6 +419,7 @@ func _plant(job: Dictionary, kind: String) -> void:
 	if grassy:
 		mmi.material_override = _grass_mat
 		mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mmi.visibility_range_end = 85.0 # gräs och blommor ritas inte när kameran är långt bort
 	add_child(mmi)
 	ch.nodes.append(mmi)
 
