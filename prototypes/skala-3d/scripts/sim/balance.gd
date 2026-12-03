@@ -301,7 +301,7 @@ const ORDERS := [
 		"flavor": "Borren är upplåst: ställ den på malm och dra band till bänkens luckor (på bänkens vänstra sida i garaget). Koppla dragverket inne i bänken."},
 	{"id": 3, "text": "Leverera 20 motorer", "kind": "count", "item": "motor", "amount": 20,
 		"unlocks": ["floor"], "reward": {"plat": 80, "trad": 40},
-		"flavor": "Monteringen är upplåst. En motor = 1 plåt + 3 tråd."},
+		"flavor": "Monteringen är upplåst. En motor = 1 plåt + 3 tråd. Led både plåt och tråd in i monteringen, och lägg ett band från den gröna pilen till Förråd. Där räknas motorerna."},
 	{"id": 4, "text": "Motorer 45/min i 2 min", "kind": "flow", "item": "motor", "amount": 45, "minutes": 2,
 		"unlocks": [], "reward": {"plat": 120, "trad": 80},
 		"flavor": "En montering ger 12 motorer/min. Bygg inte bara fler containrar – öppna originalet på ritbordet (Tab) och ge det fler monteringar och dragverk. När du förseglar igen uppgraderas alla kopior. Forskningen (F) är öppen: där låser du upp bandbron, bilen och nya byggnader. Det som går till lastkajen är sålt, så forska fram Lagret och led en del av motorerna dit med en delare. Dem hämtar du när du ska forska."},

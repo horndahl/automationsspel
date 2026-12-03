@@ -260,6 +260,13 @@ func _make(e: Dictionary, shape: int) -> Node3D:
 			lamp_mats[e.id] = lm
 			# skylt ovanför maskinen: vad som går in och vad som kommer ut
 			var big: bool = e.mtype == "montering" or e.mtype == "smaltverk"
+			# varning när det färdiga inte kommer ut (visas av animate)
+			var warn := _label("", Vector3(0, 1.6 if big else 1.2, 0), 46)
+			warn.name = "Warn"
+			warn.modulate = Color("ffd75a")
+			warn.no_depth_test = true
+			warn.visible = false
+			n.add_child(warn)
 			if e.recipe == null:
 				n.add_child(_label("välj recept", Vector3(0, 1.9, 0), 40))
 			elif big or e.recipe != B.MACHINES[e.mtype].fixed:
@@ -548,6 +555,7 @@ func _ensure_cache() -> void:
 					p["glow"] = n.find_child("Glow", true, false)
 			"machine":
 				p["spin"] = n.find_child("Spin", true, false)
+				p["warn"] = n.get_node_or_null("Warn")
 				if e.mtype == "press":
 					p["ram"] = n.find_child("Ram", true, false)
 			"sink":
@@ -604,6 +612,12 @@ func animate(dt: float, frac: float) -> void:
 					var col := _status_color(e.status)
 					lm.albedo_color = col
 					lm.emission = col
+				var warn: Label3D = p.get("warn")
+				if warn:
+					var txt := stuck_text(e)
+					warn.visible = txt != ""
+					if txt != "" and warn.text != txt:
+						warn.text = txt
 			"sink":
 				if e.role == "depot":
 					var dl: Label3D = p.get("count")
@@ -649,6 +663,19 @@ func animate(dt: float, frac: float) -> void:
 					body.scale = Vector3(s, s, s)
 	_update_items(frac)
 	_update_arrows()
+
+## Varför det färdiga inte lämnar maskinen, eller "" om allt går som det ska.
+func stuck_text(e: Dictionary) -> String:
+	if e.kind != "machine" or e.status != "block" or grid == null:
+		return ""
+	# bara där felet sitter: maskinerna bakom en full maskin är också fulla, men de har ett band ut
+	var oc := Grid.machine_output_cell(e)
+	if grid.at(oc.x, oc.y) != null:
+		return ""
+	var txt := "Inget band vid gröna pilen"
+	if ctx != null and ctx.phase == "bench":
+		txt += "\nKlicka för att ta de %d färdiga" % int(e.out)
+	return txt
 
 static func _status_color(st: String) -> Color:
 	match st:

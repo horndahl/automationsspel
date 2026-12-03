@@ -422,6 +422,30 @@ static func build(name: String):
 			s.store = {"metall": 30}
 			s.set_mining(Vector2i(27, 11))
 			return s
+		"motorstart", "motorfel":
+			# där en nybörjare står vid beställningen "Leverera 20 motorer": startpaketet plus en trådlinje.
+			# "motorfel": en montering som får plåt och tråd men saknar band vid utkastet.
+			var s = Game.new_game()
+			s.unlocks.append_array(["drill", "montering", "recipe:motor", "splitter"])
+			s.order_idx = 2
+			s.store = {"plat": 60, "trad": 40, "metall": 20, "koppar": 20}
+			s.player = Vector2(12.5, 17.0)
+			line(s, [Vector2i(0, 3), Vector2i(1, 3)], "bench")
+			line(s, [Vector2i(3, 3), Vector2i(8, 3)], "bench")
+			for e in s.bench.grid.entities:
+				if e.kind == "source" and e.role == "hatch":
+					e.stock = 40
+			if name == "motorfel":
+				for c in [Vector2i(5, 1), Vector2i(6, 1), Vector2i(7, 1), Vector2i(8, 1), Vector2i(4, 3), Vector2i(5, 3), Vector2i(6, 3), Vector2i(7, 3), Vector2i(8, 3)]:
+					s.remove_at("bench", c.x, c.y, false)
+				s.build("bench", {"kind": "machine", "mtype": "montering", "recipe": "motor"}, 5, 1, 1, false)
+				s.build("bench", {"kind": "belt"}, 4, 3, 0, false)
+				s.build("bench", {"kind": "belt"}, 4, 2, 1, false)
+				for x in range(7, 9):
+					s.build("bench", {"kind": "belt"}, x, 2, 1, false)
+				for i in B.TICKS_PER_MIN:
+					s.tick()
+			return s
 		"bank":
 			var s = bench_phase()
 			s.player = Vector2(12.5, 17.0)

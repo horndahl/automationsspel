@@ -22,7 +22,7 @@ const Carrier = preload("res://scripts/carrier.gd")
 
 const SAVE_PATH := "user://skala3d.sav"
 const BACKUP_PATH := "user://skala3d.fore-natspel.sav" # kopia av sparningen från precis innan du blev värd
-const BENCH_ORIGIN := Vector3(28, 0, -400) # bänkens insida ritas långt norr om världen, bortom bergen
+const BENCH_ORIGIN := Vector3(28, 0, B.WORLD_Y0 - 900) # bänkens insida ritas långt norr om världen, bortom bergen (som når 180 rutor utanför kanten)
 const DX := [0, 1, 0, -1]
 const DY := [-1, 0, 1, 0]
 
@@ -832,7 +832,7 @@ func _done(c: Dictionary, r) -> void:
 					hud.push_message("Rivet. Ctrl+Z ställer tillbaka det du rev senast.")
 			undo_pending.erase(uk)
 	match c.op:
-		"build", "remove_at", "set_rot", "mine", "load_hatch", "queue_craft", "set_sorter_filter":
+		"build", "remove_at", "set_rot", "mine", "load_hatch", "take_output", "queue_craft", "set_sorter_filter":
 			if own:
 				err(msg)
 				if msg != null and c.op == "build" and drag != null and drag.kind == "build":
@@ -3106,6 +3106,8 @@ func left_press(c: Vector2i) -> void:
 					if s.store.get(e.item, 0) < 1:
 						err("Ryggsäcken har ingen %s. Bryt malm i världen först." % B.item_name(e.item).to_lower())
 					act("load_hatch", [c.x, c.y])
+				elif e != null and e.kind == "machine" and s.phase == "bench" and int(e.out) > 0:
+					act("take_output", [c.x, c.y]) # ett klick plockar det färdiga ur maskinen
 				selected_id = e.id if e != null else -1
 		"belt":
 			var g = s.grid_of(view)

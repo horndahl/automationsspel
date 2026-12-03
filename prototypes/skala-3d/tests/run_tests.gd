@@ -902,6 +902,22 @@ func _game_tests() -> void:
 	check("malm i luckan blir plåt i ryggsäcken via startpaketet", s.store.get("plat", 0) >= 10, s.store)
 	check("beställning 1 klar och borren upplåst", s.order_idx == 1 and s.has_unlock("drill"), s.order_idx)
 
+	# en nybörjare vid "Leverera 20 motorer": monteringen får plåt och tråd men saknar band vid utkastet
+	s = Demo.build("motorfel")
+	var mont = s.bench.grid.entities.filter(func(e): return e.kind == "machine" and e.mtype == "montering")[0]
+	check("utan band vid utkastet blir motorerna liggande i monteringen", mont.status == "block" and int(mont.out) == 5 and s.order_count == 0, [mont.status, mont.out])
+	var m_before: int = int(s.store.get("motor", 0))
+	s.exec_cmd({"op": "take_output", "a": [mont.x + 1, mont.y + 1]})
+	check("ett klick tar motorerna ur maskinen, och de räknas som levererade", int(mont.out) == 0 and int(s.store.get("motor", 0)) == m_before + 5 and s.order_count == 5, [mont.out, s.store, s.order_count])
+	for i in 4:
+		ticks(s, B.TICKS_PER_MIN / 2)
+		s.take_output(mont.x, mont.y)
+	check("beställningen går att klara för hand", s.order_idx == 3 and s.has_unlock("floor"), [s.order_idx, s.order_count])
+	s.phase = "floor"
+	mont.out = 3
+	s.take_output(mont.x, mont.y)
+	check("på ritbordet går det inte att plocka ur maskinerna", int(mont.out) == 3)
+
 	s = Game.new_game()
 	var wp = s.workbench_ports().filter(func(p): return p.item == "metall")[0]
 	var outside := Vector2i(wp.ax - 1, wp.ay)

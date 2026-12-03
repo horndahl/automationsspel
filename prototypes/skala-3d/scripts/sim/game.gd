@@ -762,6 +762,27 @@ func load_hatch(x: int, y: int) -> bool:
 		log_event("load", {"item": e.item, "n": n})
 	return true
 
+## Plocka det färdiga ur en maskin på arbetsbänken, för hand. Det hamnar i ryggsäcken och räknas som
+## levererat, precis som det som når Förrådet. Bara i bänkfasen: ritbordets provkörning ger inga varor.
+func take_output(x: int, y: int):
+	if phase != "bench":
+		return null
+	var e = bench.grid.at(x, y)
+	if e == null or e.kind != "machine" or e.recipe == null or int(e.out) < 1:
+		return null
+	var item: String = B.RECIPES[e.recipe].output
+	var n: int = int(e.out)
+	e.out = 0
+	store[item] = store.get(item, 0) + n
+	var o = current_order()
+	if o != null and o.kind == "count" and o.item == item:
+		order_count += n
+	var so = current_side_order()
+	if so != null and so.kind == "count" and so.item == item:
+		side_count += n
+	log_event("take", {"item": item, "n": n})
+	return null
+
 # ---------- beställningar ----------
 
 func flow_rate(item: String) -> float:
@@ -992,6 +1013,7 @@ const CMD_ARGS := {
 	"stop_research": [],
 	"load_coal": [TYPE_INT, TYPE_INT],
 	"load_hatch": [TYPE_INT, TYPE_INT],
+	"take_output": [TYPE_INT, TYPE_INT],
 	"load_feeder": [TYPE_INT, TYPE_INT],
 	"lager_take": [TYPE_INT, TYPE_INT, TYPE_STRING, TYPE_INT],
 	"lager_put": [TYPE_INT, TYPE_INT, TYPE_STRING, TYPE_INT],

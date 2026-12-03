@@ -2368,7 +2368,10 @@ func _inspect() -> String:
 				for it in r.inputs:
 					ins.append("%d %s" % [r.inputs[it], B.item_name(it).to_lower()])
 				rtxt = "\n%s → %d %s på %d s (%.0f/min)" % [", ".join(ins), r.count, B.item_name(r.output).to_lower(), r.seconds, 60.0 / r.seconds * r.count]
-			return "[b]%s[/b] · %s%s\n%d%% i arbete%s" % [B.MACHINES[e.mtype].name, st, rtxt, int(e.util * 100), _verbs_text(e.mtype)]
+			var out_txt := ""
+			if int(e.out) > 0 and s.phase == "bench" and main.view == "bench":
+				out_txt = "\n[color=#ffd75a]%d färdiga ligger kvar i maskinen. Klicka med Välj för att ta dem, eller lägg ett band vid den gröna pilen.[/color]" % int(e.out)
+			return "[b]%s[/b] · %s%s\n%d%% i arbete%s%s" % [B.MACHINES[e.mtype].name, st, rtxt, int(e.util * 100), _verbs_text(e.mtype), out_txt]
 		"source":
 			if e.role == "hatch":
 				return "[b]Lucka[/b] %s %s\n%d av %d · klicka för att fylla på ur ryggsäcken" % [dot(e.item), B.item_name(e.item), int(e.stock), e.cap]
