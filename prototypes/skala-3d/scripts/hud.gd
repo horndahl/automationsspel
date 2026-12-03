@@ -273,12 +273,12 @@ func _build_help() -> void:
 	t.add_theme_font_size_override("bold_font_size", 16)
 	t.text = "[font_size=24][b]Skala 3D[/b][/font_size]\n" \
 		+ "En färdig fabrik blir en maskin. Det du bygger i arbetsbänken förseglas till en container som du ställer ut i världen – och förbättrar du originalet följer alla kopior med.\n\n" \
-		+ "[b]WASD[/b] gå · håll [b]vänster musknapp[/b] på malm för att bryta · [b]E[/b] gå in i arbetsbänken\n" \
+		+ "[b]WASD[/b] gå · håll [b]vänster musknapp[/b] på malm för att bryta, eller på ett träd för att hugga ved · [b]E[/b] gå in i arbetsbänken\n" \
 		+ "[b]1–9, 0[/b] verktyg · [b]R[/b] vrid · [b]högerklick[/b] riv (håll och dra) · [b]hjulet[/b] zooma\n" \
 		+ "[b]Z / X[/b] eller [b]mittenknappen[/b] vrider kameran · [b]N[/b] norr upp\n" \
 		+ "[b]Q[/b] ryggsäcken (förädla plåt och tråd för hand) · [b]F[/b] forskning · [b]M[/b] karta · [b]G[/b] kliv i och ur bilen\n" \
 		+ "I bilen: [b]W[/b] gas · [b]A / D[/b] ratt · [b]S[/b] broms och back\n" \
-		+ "El: ställ en vindsnurra eller ett kolkraftverk och dra elstolpar till borrar och containrar. Utan el står de still.\n" \
+		+ "El: ställ en vindsnurra, en vedpanna eller ett kolkraftverk och dra elstolpar till borrar och containrar. Utan el står de still.\n" \
 		+ "[b]Tab[/b] ritbordet (efter första förseglingen) · [b]I[/b] insyn i en container · [b]mellanslag[/b] paus\n\n" \
 		+ "Gula pilar visar åt vilket håll banden och maskinerna går när du har ett byggverktyg valt.\n\n" \
 		+ "[i]Klicka för att börja. H visar hjälpen igen.[/i]"
@@ -390,7 +390,7 @@ func _build_bag() -> void:
 	head.add_child(title)
 	head.add_child(_button("Stäng (Q)", func(): show_bag(false)))
 	vb.add_child(head)
-	var groups := [["Råvaror", ["metall", "koppar", "kisel", "kol", "kristall"]],
+	var groups := [["Råvaror", ["metall", "koppar", "kisel", "kol", "kristall", "ved"]],
 		["Material", ["plat", "trad", "wafer", "stal", "kolfiber", "grafit", "folie", "lins"]],
 		["Komponenter", ["motor", "ram", "kretskort", "tryckkarl", "sensor", "servo", "sondmodul", "laser", "navigator"]]]
 	for g in groups:
@@ -1410,12 +1410,12 @@ func palette() -> Array:
 		out.append({"label": "Delare", "tool": {"kind": "splitter"}})
 		out.append({"label": "Sorterare", "tool": {"kind": "sorter", "filter": main.sorter_filter}})
 		out.append({"label": "Borr", "tool": {"kind": "drill"}})
-		for pt in ["pole", "vind", "kolkraft"]:
+		for pt in ["pole", "vind", "vedpanna", "kolkraft"]:
 			out.append({"label": B.POWER[pt].name, "tool": {"kind": "power", "ptype": pt}})
 		if s.has_unlock("sol"):
 			out.append({"label": "Solpanel", "tool": {"kind": "power", "ptype": "sol"}})
 		for m in s.library:
-			if out.size() >= 11:
+			if out.size() >= 12:
 				break
 			out.append({"label": m.name, "tool": {"kind": "copy", "module_id": m.id}})
 		out.append({"label": "Lager", "tool": {"kind": "lager"}})
@@ -2336,6 +2336,13 @@ func _inspect() -> String:
 				return "%s [b]%s[/b]-malm · %d kvar i rutan\nHåll vänster musknapp för att bryta%s" % [dot(it), B.item_name(it), s.ore_left(h.x, h.y), "" if s.in_reach(h.x, h.y) else " (gå närmare)"]
 			elif s.ore.has(Vector2i(h.x, h.y)):
 				return "[color=#aaaaaa]Här är malmen slut.[/color]"
+			var tree: String = s.tree_at(h.x, h.y)
+			if tree != "":
+				var left: int = int(B.CHOP_HITS[tree]) - int(s.chop_hits.get(Vector2i(h.x, h.y), 0))
+				return "%s [b]%s[/b] · ger %d ved\nHåll vänster musknapp för att hugga (%d hugg kvar)%s" % [dot("ved"), "Stort träd" if tree == "big" else "Träd", int(B.WOOD_YIELD[tree]), left, "" if s.in_reach(h.x, h.y) else " (gå närmare)"]
+			if s.felled.has(Vector2i(h.x, h.y)):
+				var mins: int = ceili(maxf(0.0, float(B.REGROW_TICKS - (s.tick_n - int(s.felled[Vector2i(h.x, h.y)]))) / B.TICKS_PER_MIN))
+				return "[color=#aaaaaa]En stubbe. Trädet växer upp igen om cirka %d min.[/color]" % mins
 		elif s.phase == "floor" and s.port_at_cell(h.x, h.y) != null:
 			return "Kant: här kan en port sitta (Inport / Utport)."
 		return ""
@@ -2420,7 +2427,11 @@ func _inspect() -> String:
 					return "[b]Vindsnurra[/b] · %d kW\nGår alltid och behöver inget bränsle.%s" % [d.kw, nt]
 				"sol":
 					return "[b]Solpanel[/b] · %d kW\nGår alltid och behöver inget bränsle.%s" % [d.kw, nt]
+				"vedpanna":
+					return "[b]Vedpanna[/b] · %d kW · %s\n%s Ved: %d av %d\nKlicka: lägg i ved ur ryggsäcken. Eller dra ett band hit. En ved räcker %d s vid full last och längre när lasten är liten.%s" % [
+						d.kw, "[color=#ffb060]eldar[/color]" if e.get("lit", false) else "släckt", dot("ved"), int(e.get("wood", 0)), Grid.wood_cap(e), int(d.wood_ticks) / B.TPS, nt]
 				"kolkraft":
-					return "[b]Kolkraftverk[/b] · %d kW · %s\n%s Kol: %d av %d\nKlicka: lägg i kol. Eller dra ett band hit.%s" % [
-						d.kw, "[color=#ffb060]eldar[/color]" if e.get("lit", false) else "släckt", dot("kol"), e.fuel, B.COAL_CAP, nt]
+					return "[b]Kolkraftverk[/b] · %d kW · %s\n%s Kol: %d av %d · %s Ved: %d av %d\nKlicka: lägg i kol, eller ved om du inte har kol. Eller dra ett band hit. Veden eldas först; en ved räcker %d s, ett kol %d s.%s" % [
+						d.kw, "[color=#ffb060]eldar[/color]" if e.get("lit", false) else "släckt", dot("kol"), e.fuel, B.COAL_CAP, dot("ved"), int(e.get("wood", 0)), Grid.wood_cap(e),
+						B.WOOD_BURN_TICKS / B.TPS, B.COAL_BURN_TICKS / B.TPS, nt]
 	return ""

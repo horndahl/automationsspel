@@ -477,7 +477,7 @@ static func _ore(n: Node3D, kind: String, b: bool) -> void:
 				_crystal(n, pale, Vector3(-0.05, 0.06, -0.22), 0.065, 0.28, Vector3(-0.55, 0, -0.1))
 				_crystal(n, pale, Vector3(-0.27, 0.06, 0.18), 0.04, 0.18, Vector3(0.3, 0, 0.7))
 
-const NAMES := ["ore_kristall", "item_kristall", "item_lins", "item_laser", "item_navigator", "slipverk", "power_sol", "funnel"]
+const NAMES := ["item_ved", "ore_kristall", "item_kristall", "item_lins", "item_laser", "item_navigator", "slipverk", "power_sol", "power_vedpanna", "funnel"]
 
 static func has(name: String) -> bool:
 	return name in NAMES or name.begins_with("malm_") or name in PLANTS
@@ -502,6 +502,17 @@ static func build(name: String) -> Node3D:
 		_ore(n, parts[1], parts[2] == "b")
 		return n
 	match name:
+		"item_ved":
+			# två vedträn med bark på ena sidan och ljust kluvet trä
+			var vbark := _mat(Color("6b4a32"), 0.0, 0.95)
+			var vwood := _mat(Color("d9b98a"), 0.0, 0.85)
+			for l in [[Vector3(-0.05, 0.07, 0.0), 0.25], [Vector3(0.07, 0.07, 0.02), -0.2], [Vector3(0.0, 0.17, 0.01), 0.05]]:
+				var piv := Node3D.new()
+				piv.position = l[0]
+				piv.rotation = Vector3(PI / 2, l[1], 0)
+				n.add_child(piv)
+				_part(piv, _cyl(0.055, 0.055, 0.3, 6, false), vbark, Vector3.ZERO)
+				_part(piv, _cyl(0.05, 0.05, 0.305, 6), vwood, Vector3.ZERO)
 		"ore_kristall":
 			_part(n, _cyl(0.3, 0.4, 0.12, 7), _mat(Color("5d5868")), Vector3(0, 0.06, 0))
 			_crystal(n, violet, Vector3(0, 0.08, 0), 0.11, 0.62, Vector3(0.08, 0, -0.06))
@@ -544,6 +555,39 @@ static func build(name: String) -> Node3D:
 				_part(n, _box(0.08, 0.6, 0.2), dark, Vector3(0.2 * sx, 0.44, -0.42))
 			_part(n, _box(0.5, 0.06, 0.34), glass, Vector3(0, 0.2, -0.76))
 			_part(n, _box(0.6, 0.3, 0.06), yellow, Vector3(0, 0.3, -0.93))
+		"power_vedpanna":
+			# en murad eldstad med en liggande panna, skorsten och en vedtrave. Luckan (Glow) lyser när det eldas.
+			var brick := _matx(Color("8a4a38"), "rock", 0.9)
+			var copper := _mat(Color("b8683a"), 0.0, 0.35, 0.7)
+			var soot := _mat(Color("2a2c31"), 0.0, 0.7)
+			_part(n, _box(1.7, 0.1, 1.7), dark, Vector3(0, 0.05, 0))
+			_part(n, _box(1.1, 0.7, 1.0), brick, Vector3(-0.2, 0.45, 0.1))
+			_part(n, _box(1.16, 0.08, 1.06), soot, Vector3(-0.2, 0.84, 0.1))
+			# pannan ovanpå eldstaden
+			_part(n, _cyl(0.4, 0.4, 1.05, 14), copper, Vector3(-0.2, 1.22, 0.1), Vector3(0, 0, PI / 2))
+			for sx in [-1.0, 1.0]:
+				_part(n, _ball(0.4, 0.34), copper, Vector3(-0.2 + 0.52 * sx, 1.22, 0.1))
+			for bx in [-0.5, -0.2, 0.1]:
+				_part(n, _cyl(0.415, 0.415, 0.05, 14), steel, Vector3(bx, 1.22, 0.1), Vector3(0, 0, PI / 2))
+			# skorstenen
+			_part(n, _cyl(0.13, 0.16, 1.5, 10), soot, Vector3(-0.3, 1.95, -0.3))
+			_part(n, _cyl(0.19, 0.19, 0.08, 10), steel, Vector3(-0.3, 2.68, -0.3))
+			# luckan med glöd bakom
+			_part(n, _box(0.5, 0.42, 0.06), soot, Vector3(-0.1, 0.4, 0.62))
+			var glow := _part(n, _box(0.36, 0.26, 0.04), _mat(Color("ff8a2a"), 3.0), Vector3(-0.1, 0.4, 0.655))
+			glow.name = "Glow"
+			glow.visible = false
+			# en liten ångmaskin med svänghjul och kopplingslåda
+			_part(n, _box(0.34, 0.5, 0.4), steel, Vector3(0.6, 0.35, -0.55))
+			_part(n, _cyl(0.24, 0.24, 0.07, 14), yellow, Vector3(0.8, 0.5, -0.55), Vector3(0, 0, PI / 2))
+			_part(n, _cyl(0.04, 0.04, 0.7, 8), copper, Vector3(0.45, 1.0, -0.3), Vector3(0.6, 0, -0.6))
+			# vedtraven
+			var vbark2 := _mat(Color("6b4a32"), 0.0, 0.95)
+			var vwood2 := _mat(Color("d9b98a"), 0.0, 0.85)
+			for l in [[-0.12, 0.17], [0.0, 0.17], [0.12, 0.17], [-0.06, 0.28], [0.06, 0.28], [0.0, 0.39]]:
+				var lp := Vector3(0.62, l[1], 0.35 + l[0] * 1.0)
+				_part(n, _cyl(0.06, 0.06, 0.5, 6, false), vbark2, lp, Vector3(0, 0, PI / 2))
+				_part(n, _cyl(0.054, 0.054, 0.505, 6), vwood2, lp, Vector3(0, 0, PI / 2))
 		"power_sol":
 			_part(n, _box(1.5, 0.12, 1.5), dark, Vector3(0, 0.06, 0))
 			_part(n, _cyl(0.09, 0.11, 0.9, 10), steel, Vector3(0, 0.55, 0.1))

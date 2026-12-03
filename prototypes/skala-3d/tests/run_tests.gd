@@ -47,6 +47,7 @@ func _init() -> void:
 	_carrier_tests()
 	_speed_tests()
 	_look_tests()
+	_tree_tests()
 	print("%d ok, %d fel" % [passed, failed])
 	quit(1 if failed > 0 else 0)
 
@@ -343,6 +344,42 @@ func _power_tests() -> void:
 	kk.burn = 0.0
 	ticks(s, 2)
 	check("när kolet tar slut slocknar verket och nätet står still", not kk.lit and s.power_nets[0].sat == 0.0 and s.world.at(28, 10).pw == 0.0)
+	# ved som bränsle
+	s.store["kol"] = 0
+	check("utan kol och ved går det inte att elda", s.load_coal(31, 11) == "Ryggsäcken har varken kol eller ved.")
+	s.store["ved"] = 30
+	check("utan kol läggs ved i för hand", s.load_coal(31, 11) == null and int(kk.get("wood", 0)) == 20 and s.store.ved == 10, [kk.get("wood", 0), s.store.ved])
+	ticks(s, 2)
+	check("veden tänder verket", kk.lit and int(kk.wood) == 19 and s.world.at(28, 10).pw == 1.0, [kk.lit, kk.wood])
+	kk.fuel = 5
+	ticks(s, 1500)
+	check("veden eldas före kolet, och räcker kortare", kk.fuel == 5 and int(kk.wood) < 19 and int(kk.wood) >= 14, [kk.fuel, kk.wood])
+	check("ved tas emot från band", s.world.offer(s, 31, 11, "ved", 1) and int(kk.wood) >= 15)
+	# vedpannan: finns från det att golvet öppnas, och eldas bara med ved
+	kk.wood = 0
+	kk.fuel = 0
+	kk.burn = 0.0
+	s.store["plat"] = 50
+	s.store["trad"] = 50
+	s.store["kol"] = 10
+	check("vedpannan behöver ingen forskning", s.tool_unlocked({"kind": "power", "ptype": "vedpanna"}) and s.build("floor", {"kind": "power", "ptype": "vedpanna"}, 26, 14, 0, false) == null, s.build("floor", {"kind": "power", "ptype": "vedpanna"}, 26, 14, 0, false))
+	var vp = s.world.at(26, 14)
+	s.player = Vector2(27.0, 16.5)
+	s.store["ved"] = 0
+	check("vedpannan tar inte kol", vp != null and s.load_coal(26, 14) != null and int(vp.fuel) == 0 and s.store.kol == 10 and not s.world.offer(s, 26, 14, "kol", 1))
+	s.store["ved"] = 50
+	check("ved läggs i pannan för hand, upp till 30", s.load_coal(26, 14) == null and int(vp.wood) == 20 and s.load_coal(26, 14) == null and int(vp.wood) == 30 and s.store.ved == 20 and s.load_coal(26, 14) == "Pannan är full.", [vp.get("wood", 0), s.store.ved])
+	ticks(s, 2)
+	var vnet = s.power_nets[int(vp.net)]
+	check("pannan tänds och ger 80 kW", vp.lit and int(vp.wood) == 29 and vnet.supply == 80.0 and vnet.demand > 0.0, [vp.lit, vp.wood, vnet.supply, vnet.demand])
+	var w0: int = int(vp.wood)
+	ticks(s, 2000)
+	var used: int = w0 - int(vp.wood)
+	check("pannan drar ved efter lasten", used >= 1 and used <= ceili(2000.0 / 200.0 * maxf(0.1, vnet.demand / 80.0)) + 1, [used, vnet.demand])
+	check("ved tas emot från band", s.world.offer(s, 26, 14, "ved", 1))
+	var s3 = Game.from_bytes(s.to_bytes())
+	check("veden i pannan följer med i sparningen", s3 != null and int(s3.world.at(26, 14).wood) == int(vp.wood))
+	check("veden i verket följer med i sparningen", s3 != null and int(s3.world.at(31, 11).wood) == int(kk.wood))
 	# containrar
 	s = Demo.floor_phase(false)
 	var inst = null
@@ -1476,6 +1513,99 @@ func _speed_tests() -> void:
 	check("den går att ladda", Game.from_text(var_to_str(snap)) != null)
 
 ## Dygnet och malmens modeller. Dygnet är bara stämning: reglerna ska inte märka det.
+func _tree_tests() -> void:
+	print("träd och ved")
+	var s = Game.new_game()
+	var sum0: int = s.checksum()
+	# spelets regler för vad som växer var är samma som det Scenery ritar
+	var sc = Scenery.new()
+	sc.game = s
+	var same := true
+	var n_trees := 0
+	var diff := []
+	for key in [Vector2i(0, 0), Vector2i(1, 0), Vector2i(-1, 1), Vector2i(-4, 0), Vector2i(-8, 3), Vector2i(-12, -5), Vector2i(-18, 7), Vector2i(1, 8), Vector2i(-19, -8)]:
+		var job: Dictionary = sc._start(key)
+		var area: Rect2i = job.area
+		sc._rows(job, area.position.y, area.end.y)
+		var drawn := {}
+		for kind in job.lists:
+			if kind != "grass" and kind != "flower":
+				for cc in job.lists[kind]:
+					drawn[cc] = kind
+		for y in range(area.position.y, area.end.y):
+			for x in range(area.position.x, area.end.x):
+				var k: String = s.plant_kind(x, y)
+				if k != drawn.get(Vector2i(x, y), ""):
+					same = false
+					if diff.size() < 5:
+						diff.append([x, y, k, drawn.get(Vector2i(x, y), "")])
+				if k in Game.TREE_KINDS:
+					n_trees += 1
+	sc.free()
+	check("spelet och bilden är överens om var träden står", same and n_trees > 100 and Game.SCENERY_CHUNK == Scenery.CHUNK and Game.SCENERY_EDGE == Scenery.EDGE, [n_trees, diff])
+
+	# ett litet träd nära garaget
+	var small := Vector2i(-999, 0)
+	for r in range(1, 60):
+		for y in range(14 - r, 14 + r + 1):
+			for x in range(13 - r, 13 + r + 1):
+				if small.x == -999 and s.tree_at(x, y) == "small" and s.world.at(x, y) == null:
+					small = Vector2i(x, y)
+		if small.x != -999:
+			break
+	check("det finns ett träd att hugga nära garaget", small.x != -999, small)
+	s.player = Vector2(small.x + 20.5, small.y + 0.5)
+	check("för långt bort går det inte att hugga", s.set_mining(small) != "" and s.mining == null)
+	s.player = Vector2(small.x + 1.5, small.y + 0.5)
+	check("trädet går att börja hugga", s.set_mining(small) == "" and s.mining != null and s.mining.tree)
+	ticks(s, s.mine_ticks() * (B.CHOP_HITS.small - 1))
+	check("efter tre hugg står trädet kvar", s.tree_at(small.x, small.y) == "small" and int(s.chop_hits.get(small, 0)) == 3 and int(s.store.get("ved", 0)) == 0, s.chop_hits)
+	s.events.clear()
+	ticks(s, s.mine_ticks())
+	check("det fjärde hugget fäller trädet och ger ved", s.tree_at(small.x, small.y) == "" and s.felled.has(small) and int(s.store.get("ved", 0)) == B.WOOD_YIELD.small and s.chop_hits.is_empty(), [s.store, s.felled])
+	check("fällningen syns som en händelse", s.events.any(func(e): return e.kind == "tree_fell" and e.cell == small))
+	ticks(s, 2)
+	check("huggningen slutar när trädet har fallit", s.mining == null)
+	check("en stubbe går inte att hugga", s.set_mining(small) == "" and s.mining == null and s.plant_kind(small.x, small.y) in Game.TREE_KINDS)
+	check("fällda träd räknas in i kontrollsumman", s.checksum() != sum0)
+	var s2 = Game.from_bytes(s.to_bytes())
+	check("fällda träd följer med i sparningen", s2 != null and s2.felled.has(small) and s2.tree_at(small.x, small.y) == "")
+	var t2 = Game.from_text(s.to_text())
+	check("fällda träd följer med i textsparningen", t2 != null and t2.felled.has(small))
+
+	# ett stort träd i skogen
+	var big := Vector2i(-999, 0)
+	for y in range(-40, 60):
+		for x in range(-300, -120):
+			if big.x == -999 and s.tree_at(x, y) == "big" and s.terrain_at(x + 1, y) == "":
+				big = Vector2i(x, y)
+	check("det finns stora träd i skogen", big.x != -999, big)
+	s.player = Vector2(big.x + 1.5, big.y + 0.5)
+	s.exec_cmd({"op": "chop", "a": [big], "pos": s.player})
+	check("ett hugg över nätet räknas", int(s.chop_hits.get(big, 0)) == 1)
+	s.set_mining(big)
+	ticks(s, s.mine_ticks() * B.CHOP_HITS.big)
+	check("ett stort träd tar åtta hugg och ger mer ved", s.felled.has(big) and int(s.store.ved) == B.WOOD_YIELD.small + B.WOOD_YIELD.big, s.store)
+
+	# träden växer upp igen efter ett dygn, men inte under en byggnad
+	s.store["plat"] = 50
+	s.player = Vector2(small.x + 1.5, small.y + 0.5)
+	check("det går att bygga på en stubbe", s.build("floor", {"kind": "belt"}, small.x, small.y, 1, false) == null)
+	s.events.clear()
+	ticks(s, B.REGROW_TICKS + 200)
+	check("det stora trädet har vuxit upp igen", not s.felled.has(big) and s.tree_at(big.x, big.y) == "big" and s.events.any(func(e): return e.kind == "tree_grew" and e.cell == big))
+	check("under bandet växer inget upp", s.felled.has(small))
+	s.remove_at("floor", small.x, small.y, false)
+	ticks(s, 200)
+	check("när bandet är rivet växer trädet upp", not s.felled.has(small) and s.tree_at(small.x, small.y) == "small")
+
+	# malm bryts som förut
+	s = Game.new_game()
+	s.player = Vector2(27.5, 12.6)
+	s.set_mining(Vector2i(27, 11))
+	check("malm är inte ett träd", s.mining != null and not s.mining.tree and s.tree_at(27, 11) == "")
+	check("veden har en modell och ett namn", Models.has("item_ved") and B.item_name("ved") == "Ved" and "ved" in B.ITEMS)
+
 func _look_tests() -> void:
 	print("dygnet och malmens modeller")
 	var d = Daylight.new()

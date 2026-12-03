@@ -26,7 +26,9 @@ var world: Grid
 var library := [] # {id, name, versions: [{frame, entities, ports, card}]}
 var next_module_id := 1
 var player := B.PLAYER_START
-var mining = null # {cell, prog, count}
+var mining = null # {cell, prog, count, tree}: tree är sant när det är ett träd som huggs
+var felled := {} # Vector2i -> tick när trädet fälldes. Det växer upp igen efter B.REGROW_TICKS.
+var chop_hits := {} # Vector2i -> antal hugg i ett träd som inte har fallit än
 var car = null # {x, y, dir}: bilen. dir är körriktningen i radianer, 0 = norrut
 var in_car := false
 var mined_total := 0
@@ -638,32 +640,143 @@ func set_mining(cell) -> String:
 	if in_car:
 		mining = null
 		return "Kliv ur bilen för att bryta (G)."
-	if ore_at(cell.x, cell.y) == null or world.at(cell.x, cell.y) != null:
+	var is_tree: bool = ore_at(cell.x, cell.y) == null and tree_at(cell.x, cell.y) != ""
+	if (ore_at(cell.x, cell.y) == null and not is_tree) or world.at(cell.x, cell.y) != null:
 		mining = null
 		return ""
 	if not in_reach(cell.x, cell.y):
 		mining = null
 		return "För långt bort – gå närmare."
 	if mining == null or mining.cell != cell:
-		mining = {"cell": cell, "prog": 0, "count": mining.count if mining != null else 0}
+		mining = {"cell": cell, "prog": 0, "count": mining.count if mining != null else 0, "tree": is_tree}
 	return ""
 
 func _tick_mining() -> void:
 	if mining == null:
 		return
 	var c: Vector2i = mining.cell
-	var it = ore_at(c.x, c.y)
-	if it == null or not in_reach(c.x, c.y):
+	var tree: bool = mining.get("tree", false)
+	if (tree and tree_at(c.x, c.y) == "") or (not tree and ore_at(c.x, c.y) == null) or not in_reach(c.x, c.y):
 		mining = null
 		return
 	mining.prog += 1
 	if mining.prog >= mine_ticks():
 		mining.prog = 0
 		mining.count += 1
+		var op := "chop" if tree else "mine"
 		if net_mode:
-			outbox.append({"op": "mine", "a": [c]}) # hackslaget räknas hos alla på samma steg
+			outbox.append({"op": op, "a": [c]}) # hackslaget räknas hos alla på samma steg
+		elif tree:
+			chop(c)
 		else:
 			mine(c)
+
+# ---------- träd ----------
+# Träden står inte i någon lista: vad som växer på en ruta räknas fram ur rutans koordinater, med samma
+# regler som Scenery ritar efter. Det enda som sparas är vilka träd som är fällda och när.
+
+const TREE_KINDS := ["tree", "birch", "tree_big", "birch_big"]
+const SCENERY_CHUNK := 32 # samma som Scenery.CHUNK
+const SCENERY_EDGE := 6 # samma som Scenery.EDGE
+
+## Marken på rutan: "skog" (tät skog), "ang" (blomsteräng) eller "" (vanlig gräsmark).
+## Den gamla världen är alltid vanlig gräsmark, och skogen tunnas ut mot dess kant.
+static func biome(x: int, y: int) -> String:
+	if B.OLD_WORLD.grow(10).has_point(Vector2i(x, y)):
+		return ""
+	var f := noise(x, y, 46.0, 91) * 0.75 + noise(x, y, 17.0, 92) * 0.25
+	if f > 0.6:
+		return "skog"
+	if noise(x, y, 38.0, 93) > 0.66:
+		return "ang"
+	return ""
+
+## Malm, garaget och vägen till lastkajen: där växer ingenting.
+func bare(x: int, y: int, grow: int) -> bool:
+	return ore.has(Vector2i(x, y)) or B.GARAGE.grow(grow).has_point(Vector2i(x, y)) or (x >= 50 - grow and y >= 14 - grow and y < 22 + grow)
+
+## Det större som växer på rutan: "tree", "birch", "tree_big", "birch_big", "bush", "stump", "logs", "rock" eller "".
+func plant_kind(x: int, y: int) -> String:
+	if ore.has(Vector2i(x, y)) or bare(x, y, 1):
+		return ""
+	# Scenery räknar per bit om 32 × 32 rutor: bitar helt inne i den gamla världen har varken berg eller skog
+	var kx := floori(float(x) / SCENERY_CHUNK) * SCENERY_CHUNK
+	var ky := floori(float(y) / SCENERY_CHUNK) * SCENERY_CHUNK
+	var x_lo := maxi(kx, B.WORLD_X0 - SCENERY_EDGE)
+	var x_hi := mini(kx + SCENERY_CHUNK, B.WORLD_X1 + SCENERY_EDGE)
+	var y_lo := maxi(ky, B.WORLD_Y0 - SCENERY_EDGE)
+	var y_hi := mini(ky + SCENERY_CHUNK, B.WORLD_Y1 + SCENERY_EDGE)
+	var old := B.OLD_WORLD.grow(10).encloses(Rect2i(x_lo, y_lo, x_hi - x_lo, y_hi - y_lo))
+	var bio := ""
+	if not old:
+		var h0 := hill_field(x, y)
+		var h1 := hill_field(x + 1, y)
+		var l0 := -1.0 if h0 > 0.0 else lake_field(x, y)
+		var l1 := -1.0 if h1 > 0.0 else lake_field(x + 1, y)
+		if h0 > -0.012 or h1 > -0.012 or l0 > -0.004 or l1 > -0.004:
+			return ""
+		bio = biome((x >> 2) * 4 + 2, (y >> 2) * 4 + 2)
+	if not B.in_world(x, y) or bare(x, y, 2):
+		return ""
+	var h := hash01(x, y, 71)
+	if bio == "skog":
+		if h < 0.14: return "tree_big"
+		if h < 0.21: return "birch_big"
+		if h < 0.3: return "" # gläntor mellan träden
+		if h < 0.38: return "bush"
+		if h < 0.4: return "stump"
+		if h < 0.415: return "logs"
+		if h < 0.43: return "rock"
+		return ""
+	if h >= 0.108 and h <= 0.984:
+		return ""
+	if h > 0.984:
+		return "rock"
+	# tätare i dungar: ett långsamt brus avgör var det växer mycket
+	var k := 1.0 + (2.6 if hash01(floori(x / 9.0), floori(y / 9.0), 72) > 0.7 else 0.0)
+	if h < 0.012 * k: return "bush"
+	if h < 0.019 * k: return "tree"
+	if h < 0.025 * k: return "birch"
+	if h < 0.028 * k: return "stump"
+	if h < 0.030 * k: return "logs"
+	return ""
+
+## "small" eller "big" om det står ett träd på rutan som går att hugga, annars "".
+func tree_at(x: int, y: int) -> String:
+	if felled.has(Vector2i(x, y)):
+		return ""
+	var k := plant_kind(x, y)
+	if not (k in TREE_KINDS):
+		return ""
+	return "big" if k.ends_with("_big") else "small"
+
+## Ett yxhugg. När trädet har fått nog faller det och veden hamnar i ryggsäcken.
+func chop(c: Vector2i):
+	var size := tree_at(c.x, c.y)
+	if size == "" or world.at(c.x, c.y) != null or not in_reach(c.x, c.y):
+		return null
+	last_action_ms = play_ms
+	var n: int = int(chop_hits.get(c, 0)) + 1
+	if n < int(B.CHOP_HITS[size]):
+		chop_hits[c] = n
+		events.append({"kind": "chopped", "cell": c})
+		return null
+	chop_hits.erase(c)
+	felled[c] = tick_n
+	var w: int = B.WOOD_YIELD[size]
+	store["ved"] = store.get("ved", 0) + w
+	events.append({"kind": "tree_fell", "cell": c, "big": size == "big", "n": w, "from": player})
+	return null
+
+## Fällda träd växer upp igen efter ett dygn, om ingenting har byggts på rutan.
+func _tick_regrow() -> void:
+	var back := []
+	for c in felled:
+		if tick_n - int(felled[c]) >= B.REGROW_TICKS and world.at(c.x, c.y) == null:
+			back.append(c)
+	for c in back:
+		felled.erase(c)
+		events.append({"kind": "tree_grew", "cell": c})
 
 ## Ett färdigt hackslag: en malm ur rutan till ryggsäcken.
 func mine(c: Vector2i):
@@ -1007,6 +1120,7 @@ const CMD_ARGS := {
 	"remove_at": [TYPE_STRING, TYPE_INT, TYPE_INT],
 	"set_rot": [TYPE_STRING, TYPE_INT, TYPE_INT, TYPE_INT],
 	"mine": [TYPE_VECTOR2I],
+	"chop": [TYPE_VECTOR2I],
 	"queue_craft": [TYPE_STRING, TYPE_INT],
 	"clear_craft": [TYPE_STRING],
 	"start_research": [TYPE_STRING],
@@ -1151,6 +1265,12 @@ static func _valid_tool(t: Dictionary) -> bool:
 
 ## Det av spelet som ska vara lika på alla datorer. Gubbarna, bilarna, loggen och meddelandena hör inte dit.
 func net_state() -> Dictionary:
+	var d := _net_state()
+	if not felled.is_empty() or not chop_hits.is_empty():
+		d["trad"] = [felled, chop_hits]
+	return d
+
+func _net_state() -> Dictionary:
 	return {"tick": tick_n, "phase": phase, "store": store, "unlocks": unlocks,
 		"orders": [order_idx, order_count, flow_hold, side_idx, side_count, side_hold],
 		"ore_used": ore_used, "research": [research_done, research_active, research_paid],
@@ -1233,7 +1353,7 @@ func _tick_power() -> void:
 		var wind := 0.0
 		var coal := []
 		for g in net.gens:
-			if g.ptype == "kolkraft":
+			if g.ptype in B.BURNERS:
 				coal.append(g)
 			else:
 				wind += B.POWER[g.ptype].kw
@@ -1241,12 +1361,17 @@ func _tick_power() -> void:
 		var need: float = net.demand - wind
 		var coal_kw := 0.0
 		for g in coal:
-			if g.burn <= 0.0 and g.fuel > 0 and need > 0.0:
-				g.fuel -= 1
-				g.burn = float(B.COAL_BURN_TICKS)
+			if g.burn <= 0.0 and need > 0.0:
+				# veden eldas först, så att kolet sparas
+				if int(g.get("wood", 0)) > 0:
+					g.wood -= 1
+					g.burn = float(B.POWER[g.ptype].get("wood_ticks", B.WOOD_BURN_TICKS))
+				elif g.fuel > 0:
+					g.fuel -= 1
+					g.burn = float(B.COAL_BURN_TICKS)
 			g.lit = g.burn > 0.0
 			if g.lit:
-				coal_kw += B.POWER.kolkraft.kw
+				coal_kw += B.POWER[g.ptype].kw
 		var load := clampf(need / coal_kw, B.COAL_IDLE, 1.0) if coal_kw > 0.0 else 0.0
 		for g in coal:
 			if g.lit:
@@ -1272,21 +1397,31 @@ func power_summary() -> Dictionary:
 		out.cons += net.cons.size()
 	return out
 
-## Lägger kol ur ryggsäcken i kraftverket på rutan. null om det gick.
+## Lägger kol ur ryggsäcken i kraftverket på rutan, och annars ved. null om det gick.
 func load_coal(x: int, y: int, n := 10):
 	var e = world.at(x, y)
-	if e == null or e.kind != "power" or e.ptype != "kolkraft":
+	if e == null or e.kind != "power" or not (e.ptype in B.BURNERS):
 		return "Det är inget kraftverk."
 	if not in_reach(e.x, e.y, e.w, e.h):
 		return "För långt bort – gå närmare."
-	var k := mini(mini(n, int(store.get("kol", 0))), B.COAL_CAP - int(e.fuel))
-	if int(store.get("kol", 0)) < 1:
-		return "Ryggsäcken har inget kol."
-	if k < 1:
-		return "Kraftverket är fullt."
-	store.kol -= k
-	e.fuel += k
-	return null
+	var only_wood: bool = e.ptype == "vedpanna"
+	var have_coal: int = 0 if only_wood else int(store.get("kol", 0))
+	var have_wood: int = int(store.get("ved", 0))
+	var k := mini(mini(n, have_coal), B.COAL_CAP - int(e.fuel))
+	if k > 0:
+		store.kol -= k
+		e.fuel += k
+		return null
+	var w := mini(mini(n * 2, have_wood), Grid.wood_cap(e) - int(e.get("wood", 0)))
+	if w > 0:
+		store.ved -= w
+		e["wood"] = int(e.get("wood", 0)) + w
+		return null
+	if only_wood and have_wood < 1:
+		return "Ryggsäcken har ingen ved. Hugg ett träd: håll vänster musknapp på det."
+	if have_coal < 1 and have_wood < 1:
+		return "Ryggsäcken har varken kol eller ved."
+	return "Pannan är full." if only_wood else "Kraftverket är fullt."
 
 ## Lägger kristall (eller det mataren tar) ur ryggsäcken i mataren på rutan. null om det gick.
 func load_feeder(x: int, y: int):
@@ -2282,6 +2417,8 @@ func tick() -> void:
 	if phase == "floor" and tick_n % 10 == 0:
 		_tick_wave()
 	_tick_mining()
+	if tick_n % 100 == 0 and not felled.is_empty():
+		_tick_regrow()
 	_tick_craft()
 	_tick_robots()
 	_tick_carriers()
@@ -2888,7 +3025,7 @@ func bench_has_content() -> bool:
 
 const FIELDS := ["tick_n", "play_ms", "phase", "store", "unlocks", "order_idx", "order_count", "flow_hold", "flow_buckets",
 	"flow_cur", "side_idx", "side_count", "side_hold", "ore_used", "research_done", "research_active", "research_paid", "library", "next_module_id", "player", "car", "in_car", "mined_total", "free_copies", "records", "log", "last_action_ms", "messages", "craft", "craft_prog", "crew", "tree", "robots", "chores", "next_robot_id", "next_chore_id",
-	"templates", "next_template_id", "sites", "next_site_id", "beds", "carriers", "next_carrier_id"]
+	"templates", "next_template_id", "sites", "next_site_id", "beds", "carriers", "next_carrier_id", "felled", "chop_hits"]
 
 func to_text() -> String:
 	return var_to_str(to_dict())

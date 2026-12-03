@@ -271,6 +271,10 @@ static func bench_port_cell(p: Dictionary, frame: Vector2i) -> Vector2i:
 static func edge_length(edge: int, frame: Vector2i) -> int:
 	return frame.x if edge % 2 == 0 else frame.y
 
+## Så mycket ved ett kraftverk rymmer.
+static func wood_cap(e: Dictionary) -> int:
+	return int(B.POWER[e.ptype].get("wood_cap", B.WOOD_CAP))
+
 static func machine_output_cell(m: Dictionary) -> Vector2i:
 	match int(m.rot):
 		0: return Vector2i(m.x, m.y - 1)
@@ -410,10 +414,15 @@ func offer(ctx, x: int, y: int, item: String, dir: int) -> bool:
 		"workbench":
 			return ctx != null and ctx.workbench_accept(e, x, y, item, dir)
 		"power":
-			if e.ptype != "kolkraft" or item != "kol" or e.fuel >= B.COAL_CAP:
+			if not (e.ptype in B.BURNERS):
 				return false
-			e.fuel += 1
-			return true
+			if item == "kol" and e.ptype == "kolkraft" and e.fuel < B.COAL_CAP:
+				e.fuel += 1
+				return true
+			if item == "ved" and int(e.get("wood", 0)) < wood_cap(e):
+				e["wood"] = int(e.get("wood", 0)) + 1
+				return true
+			return false
 		"instance":
 			if ctx == null:
 				return false

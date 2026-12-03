@@ -30,7 +30,8 @@ const MOSS := Color("5f8442")
 const FLOWERS := [Color("f2e14a"), Color("f2f2f2"), Color("d65fd0"), Color("6aa0f0")]
 
 var game # Game
-var chunks := {} # Vector2i -> {"nodes": [...], "cells": {ruta: [[mm, index, transform]]}, "hidden": {ruta: [platser]}}
+var chunks := {} # Vector2i -> {"nodes": [...], "cells": {ruta: [[mm, index, transform]]}, "hidden": {ruta: [platser]}, "trees": {ruta: [mm, index, plats]}, "stumps": {ruta: nod}}
+var _resync := false # efter ett nytt spel eller en laddning: stäm av vilka träd som är fällda
 var _grass_mat: ShaderMaterial
 var _water_mat: ShaderMaterial
 var _rock_mat: StandardMaterial3D
@@ -68,6 +69,7 @@ func reset(g) -> void:
 	game = g
 	_rev = -1
 	_grid = null
+	_resync = true
 
 static func noise(x: float, y: float, scale: float, seed: int) -> float:
 	return Game.noise(x, y, scale, seed)
@@ -75,14 +77,7 @@ static func noise(x: float, y: float, scale: float, seed: int) -> float:
 ## Marken på rutan: "skog" (tät skog), "ang" (blomsteräng) eller "" (vanlig gräsmark).
 ## Den gamla världen är alltid vanlig gräsmark, och skogen tunnas ut mot dess kant.
 static func biome(x: int, y: int) -> String:
-	if OLD.grow(10).has_point(Vector2i(x, y)):
-		return ""
-	var f := noise(x, y, 46.0, 91) * 0.75 + noise(x, y, 17.0, 92) * 0.25
-	if f > 0.6:
-		return "skog"
-	if noise(x, y, 38.0, 93) > 0.66:
-		return "ang"
-	return ""
+	return Game.biome(x, y)
 
 static func _bare(g, x: int, y: int, grow: int) -> bool:
 	return g.ore.has(Vector2i(x, y)) or B.GARAGE.grow(grow).has_point(Vector2i(x, y)) or (x >= 50 - grow and y >= 14 - grow and y < 22 + grow)
@@ -96,6 +91,12 @@ func _in_range(cx: int, cy: int) -> bool:
 func update(rect: Rect2) -> void:
 	if game == null or rect.size.x <= 0.0:
 		return
+	if _resync:
+		_resync = false
+		for key in chunks:
+			var k: Dictionary = chunks[key]
+			for cc in k.trees:
+				_apply_tree(k, cc)
 	var want := rect.grow(LOAD_MARGIN)
 	var c0 := Vector2i(floori(want.position.x / CHUNK), floori(want.position.y / CHUNK))
 	var c1 := Vector2i(floori(want.end.x / CHUNK), floori(want.end.y / CHUNK))
@@ -153,7 +154,7 @@ func _start(key: Vector2i) -> Dictionary:
 		"base": area.intersects(B.GARAGE.grow(2)) or area.intersects(Rect2i(48, 12, 100, 12)),
 		"old": OLD.grow(10).encloses(area),
 		"lists": {"grass": [], "flower": [], "bush": [], "tree": [], "birch": [], "stump": [], "logs": [], "rock": [], "tree_big": [], "birch_big": []},
-		"ch": {"nodes": [], "cells": {}, "hidden": {}}}
+		"ch": {"nodes": [], "cells": {}, "hidden": {}, "trees": {}, "stumps": {}}}
 
 ## Ett litet steg av bygget: några rader rutor, eller en sorts växter. Sant när biten är klar.
 func _step(job: Dictionary) -> bool:
@@ -180,6 +181,10 @@ func _step(job: Dictionary) -> bool:
 		return false
 	var ch: Dictionary = job.ch
 	chunks[job.key] = ch
+	# fällda träd först, så att det som sedan göms under byggnader sparas som det ska se ut
+	for cc in ch.trees:
+		if game.felled.has(cc):
+			_apply_tree(ch, cc)
 	var idx: Dictionary = game.world.index()
 	for cc in ch.cells:
 		if idx.has(cc):
@@ -410,6 +415,8 @@ func _plant_as(job: Dictionary, kind: String, model: String, cells: Array) -> vo
 				var h2 := Game.hash01(cc.x, cc.y, 74)
 				t = Transform3D(Basis(Vector3.UP, h1 * TAU).scaled(Vector3.ONE * (sc0 + h2 * sc1)), Vector3(cc.x + 0.3 + h1 * 0.4, 0, cc.y + 0.3 + h2 * 0.4))
 			mm.set_instance_transform(i, t)
+			if kind in Game.TREE_KINDS:
+				ch.trees[cc] = [mm, i, t]
 			# det som växer på rutan: MultiMesh och index, parvis. Platsen läses ur MultiMeshen när det ska gömmas.
 			at.append(mm)
 			at.append(i)
@@ -422,6 +429,92 @@ func _plant_as(job: Dictionary, kind: String, model: String, cells: Array) -> vo
 		mmi.visibility_range_end = 85.0 # gräs och blommor ritas inte när kameran är långt bort
 	add_child(mmi)
 	ch.nodes.append(mmi)
+
+# ---------- träd som huggs ----------
+
+func _chunk_of(cc: Vector2i):
+	return chunks.get(Vector2i(floori(float(cc.x) / CHUNK), floori(float(cc.y) / CHUNK)), null)
+
+## Trädet på rutan står eller är fällt, efter vad spelet säger. Ett fällt träd lämnar en stubbe.
+func _apply_tree(ch: Dictionary, cc: Vector2i) -> void:
+	var tr: Array = ch.trees[cc]
+	var down: bool = game.felled.has(cc)
+	if down == ch.stumps.has(cc):
+		return
+	var base: Transform3D = tr[2]
+	if down:
+		tr[0].set_instance_transform(tr[1], base.scaled_local(Vector3.ZERO))
+		var st := MeshInstance3D.new()
+		st.mesh = Models.mesh_of("vaxt_stubbe")
+		var sc := clampf(base.basis.get_scale().x * 0.75, 0.45, 1.1)
+		st.transform = Transform3D(Basis(Vector3.UP, base.basis.get_euler().y).scaled(Vector3(sc, sc * 0.8, sc)), base.origin)
+		add_child(st)
+		ch.nodes.append(st)
+		ch.stumps[cc] = st
+	else:
+		tr[0].set_instance_transform(tr[1], base)
+		var st: Node = ch.stumps[cc]
+		ch.nodes.erase(st)
+		st.queue_free()
+		ch.stumps.erase(cc)
+
+## Ett yxhugg: trädet skakar till.
+func shake_tree(cc: Vector2i) -> void:
+	var ch = _chunk_of(cc)
+	if ch == null or not ch.trees.has(cc) or ch.stumps.has(cc):
+		return
+	var tr: Array = ch.trees[cc]
+	var mm: MultiMesh = tr[0]
+	var i: int = tr[1]
+	var base: Transform3D = tr[2]
+	var axis := Vector3(1, 0, 0).rotated(Vector3.UP, Game.hash01(cc.x, cc.y, int(Time.get_ticks_msec()) % 97) * TAU)
+	var tw := create_tween()
+	tw.tween_method(func(v: float):
+		if not game.felled.has(cc):
+			var a := sin(v * TAU * 2.5) * (1.0 - v) * 0.07
+			mm.set_instance_transform(i, Transform3D(Basis(axis, a) * base.basis, base.origin)), 0.0, 1.0, 0.35)
+
+## Trädet har fällts (eller vuxit upp igen): visa det. `from` är varifrån det höggs, så att det faller bort från gubben.
+func tree_changed(cc: Vector2i, from = null) -> void:
+	var ch = _chunk_of(cc)
+	if ch == null or not ch.trees.has(cc):
+		return
+	var was_up: bool = not ch.stumps.has(cc)
+	var tr: Array = ch.trees[cc]
+	_apply_tree(ch, cc)
+	if not (was_up and game.felled.has(cc)):
+		if not game.felled.has(cc):
+			# ett nytt träd skjuter upp ur stubben
+			var mm: MultiMesh = tr[0]
+			var gi: int = tr[1]
+			var gb: Transform3D = tr[2]
+			var tg := create_tween()
+			tg.tween_method(func(v: float):
+				if not game.felled.has(cc):
+					mm.set_instance_transform(gi, gb.scaled_local(Vector3.ONE * v)), 0.05, 1.0, 1.2).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+		return
+	# en lös kopia av trädet välter och sjunker undan
+	var base: Transform3D = tr[2]
+	var dir := Vector3(1, 0, 0)
+	if from != null:
+		var d := Vector3(base.origin.x - from.x, 0, base.origin.z - from.y)
+		if d.length() > 0.05:
+			dir = d.normalized()
+	var axis := Vector3.UP.cross(dir).normalized()
+	var piv := Node3D.new()
+	piv.position = base.origin
+	var mi := MeshInstance3D.new()
+	mi.mesh = tr[0].mesh
+	mi.transform = Transform3D(base.basis, Vector3.ZERO)
+	piv.add_child(mi)
+	add_child(piv)
+	var tw := create_tween()
+	tw.tween_method(func(v: float): piv.basis = Basis(axis, v), 0.0, 1.48, 0.95).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+	tw.tween_method(func(v: float): piv.basis = Basis(axis, v), 1.48, 1.4, 0.12)
+	tw.tween_method(func(v: float): piv.basis = Basis(axis, v), 1.4, 1.5, 0.1)
+	tw.tween_interval(0.5)
+	tw.tween_property(piv, "position:y", -1.2, 0.9)
+	tw.tween_callback(piv.queue_free)
 
 func _set_hidden(ch: Dictionary, cc: Vector2i, hide: bool) -> void:
 	if ch.hidden.has(cc) == hide:

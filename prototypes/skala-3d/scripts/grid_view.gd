@@ -397,6 +397,18 @@ func _add_fx(e: Dictionary, n: Node3D) -> void:
 				l.position = Vector3(-0.35, 0.5, 0.75)
 				n.add_child(l)
 				fx[e.id] = l
+			elif e.ptype == "vedpanna":
+				var sm := _particles(Color(0.78, 0.78, 0.8, 0.5), 12, 2.6, Vector2(0.4, 0.8), 0.3, 3.0, 12)
+				sm.position = Vector3(-0.3, 2.75, -0.3)
+				n.add_child(sm)
+				smoke[e.id] = sm
+				var l := OmniLight3D.new()
+				l.light_color = Color("ff9a3a")
+				l.omni_range = 2.6
+				l.light_energy = 0.0
+				l.position = Vector3(-0.1, 0.45, 0.85)
+				n.add_child(l)
+				fx[e.id] = l
 		"instance":
 			var p := _particles(Color(0.92, 0.95, 1.0, 0.45), 8, 2.5, Vector2(0.4, 0.8), 0.3, 4.0, 15)
 			var v = ctx.get_version(e.module_id, e.version)
@@ -551,7 +563,7 @@ func _ensure_cache() -> void:
 			"power":
 				if e.ptype == "vind":
 					p["rotor"] = n.find_child("Rotor", true, false)
-				elif e.ptype == "kolkraft":
+				elif e.ptype in B.BURNERS:
 					p["glow"] = n.find_child("Glow", true, false)
 			"machine":
 				p["spin"] = n.find_child("Spin", true, false)
@@ -593,7 +605,7 @@ func animate(dt: float, frac: float) -> void:
 					var rotor: Node3D = p.get("rotor")
 					if rotor:
 						rotor.rotate_object_local(Vector3(0, 0, 1), dt * (2.2 + hash(e.id) % 7 * 0.1))
-				elif e.ptype == "kolkraft":
+				elif e.ptype in B.BURNERS:
 					var glow: Node3D = p.get("glow")
 					if glow:
 						glow.visible = e.get("lit", false)

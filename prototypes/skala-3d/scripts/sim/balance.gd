@@ -7,7 +7,7 @@ const BELT_STEP := 10 # ticks per ruta -> 120/min
 
 const ITEMS := ["metall", "koppar", "kisel", "kol", "plat", "trad", "wafer", "folie", "grafit", "kolfiber", "stal",
 	"motor", "ram", "kretskort", "tryckkarl", "sensor", "servo", "sondmodul",
-	"kristall", "lins", "laser", "navigator"]
+	"kristall", "lins", "laser", "navigator", "ved"]
 const RAW := ["metall", "koppar", "kisel", "kol", "kristall"]
 ## Det som inte går att borra. Det bryts för hand eller av en lärling.
 const HAND_ONLY := ["kristall"]
@@ -35,6 +35,7 @@ const ITEM_INFO := {
 	"lins": {"name": "Lins", "color": Color("9fe8ff")},
 	"laser": {"name": "Laser", "color": Color("ff4f7a")},
 	"navigator": {"name": "Navigator", "color": Color("ffd24a")},
+	"ved": {"name": "Ved", "color": Color("b9824a")},
 }
 
 const RECIPES := {
@@ -105,15 +106,21 @@ const HAND_NEEDS := {"wafer": "ugn", "folie": "recipe:folie", "grafit": "kol", "
 const POWER := {
 	"pole": {"name": "Elstolpe", "w": 1, "h": 1, "kw": 0, "cost": {"trad": 4}},
 	"vind": {"name": "Vindsnurra", "w": 2, "h": 2, "kw": 40, "cost": {"plat": 2, "motor": 4, "trad": 10}},
+	# vedpannan finns från det att golvet öppnas: billig el som måste matas med ved för hand
+	"vedpanna": {"name": "Vedpanna", "w": 2, "h": 2, "kw": 80, "cost": {"plat": 12, "trad": 6}, "wood_ticks": 200, "wood_cap": 30},
 	"kolkraft": {"name": "Kolkraftverk", "w": 2, "h": 2, "kw": 240, "cost": {"plat": 20, "stal": 10, "motor": 4, "trad": 20}},
 	"sol": {"name": "Solpanel", "w": 2, "h": 2, "kw": 100, "cost": {"plat": 10, "lins": 8, "kretskort": 4, "trad": 10}},
 }
+## Kraftverk som eldas. De tänds bara när vinden och solen inte räcker.
+const BURNERS := ["kolkraft", "vedpanna"]
 const POWER_WIRE := 8
 const POWER_REACH := 3
 const POWER_DRILL_KW := 20
 const POWER_MACHINE_KW := 10 # per maskin i containern
 const COAL_BURN_TICKS := 100 # ett kol räcker 5 sekunder vid full last
 const COAL_CAP := 20
+const WOOD_BURN_TICKS := 40 # en ved räcker 2 sekunder vid full last
+const WOOD_CAP := 40
 const COAL_IDLE := 0.1 # tomgång: så stor del av full förbrukning drar ett tänt verk som minst
 
 # bänken
@@ -172,6 +179,10 @@ const CAR_STEER_MAX := 0.5 # framhjulens största utslag i radianer
 const CAR_STEER_RATE := 4.0 # hur fort ratten vrids, utslag per sekund
 const CAR_TURN_MAX := 2.4 # radianer per sekund
 const MINE_TICKS := 12
+# Träd huggs för hand, ett yxhugg per hackslag. Ett fällt träd växer upp igen efter ett dygn.
+const CHOP_HITS := {"small": 4, "big": 8}
+const WOOD_YIELD := {"small": 3, "big": 8}
+const REGROW_TICKS := 14400
 # lärlingar: robotar som upprepar en syssla du har visat dem
 const ROBOT_COST := {"plat": 10, "motor": 2, "trad": 10}
 const ROBOT_SPEED := 4.0 # rutor per sekund; gubben går 6

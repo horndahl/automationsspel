@@ -18,7 +18,7 @@ Spelets regel: **en färdig fabrik blir en maskin.** Det du bygger i arbetsbänk
 | `spela.cmd -- --demo` | startar med en färdig fabrik: två Motorlinjer som ger 24 motorer/min (sparar inte) |
 | `spela.cmd -- --demo=bank` | öppnar arbetsbänken med motorlinjen byggd (sparar inte) |
 | `redigera.cmd` | öppnar projektet i Godot-editorn (F5 kör spelet) |
-| `testa.cmd` | kör testerna av spelreglerna utan fönster (429 stycken) |
+| `testa.cmd` | kör testerna av spelreglerna utan fönster (463 stycken) |
 | `modeller.cmd` | genererar om modellerna i `models/` från `blender/make_models.py` |
 
 Spelet sparas automatiskt var tionde sekund och när fönstret stängs. Filen heter `skala3d.sav` och ligger i Godots användarmapp. *Nytt spel* i menyraden börjar om från början.
@@ -70,7 +70,8 @@ Beställningarna 1–6 leder fram till sondmodulen. Efter det räknas rekord: b�
 - En borr tömmer de fyra rutorna under sig och stannar när de är slut. Granskaren visar hur mycket som finns kvar och ungefär hur länge det räcker. Stenarna försvinner när rutan är tom.
 - **Dygnet** går runt på 12 minuter: soluppgång, dag, varm skymning och en blå natt med måne och stjärnor. På natten tänds lyktstolparna, bilens strålkastare och en pannlampa. Det är bara stämning: reglerna och solpanelerna märker inget. Stäng av det under **Ljud → Bild** om du vill ha dag hela tiden.
 - **Malmen** syns i stenen: blanka järnklumpar, kopparklumpar med grön ärg, blå kiselskärvor, blanka kolstycken och violetta kristallklungor. Stenen krymper när rutan töms.
-- **Skogen** har granar av två slag, tallar, björkar, breda lövträd och torrfuror, och på marken bärbuskar, stubbar med flugsvamp och timmertravar. Stammarna har fårad bark, kronorna består av många små lövklungor och granarna av taggiga grenkransar. Sten och berg har kornig yta. Träden går inte att hugga än.
+- **Skogen** har granar av två slag, tallar, björkar, breda lövträd och torrfuror, och på marken bärbuskar, stubbar med flugsvamp och timmertravar. Stammarna har fårad bark, kronorna består av många små lövklungor och granarna av taggiga grenkransar. Sten och berg har kornig yta.
+- **Hugga träd:** håll vänster musknapp på ett träd. Ett litet träd tar 4 hugg och ger 3 ved, ett stort 8 hugg och 8 ved. Trädet lämnar en stubbe och växer upp igen efter ett dygn (12 minuter), om du inte har byggt på rutan.
 - **Berg och sjöar** finns i de nya markerna. Där går det inte att bygga, gå eller köra, så du får bygga och köra runt dem. Den gamla världen och marken runt varje malmfält är alltid fri, och alla fält går att nå med bil.
 - **Kartan** öppnas med **M**. Den visar hela världen: fälten, skogen, bergen, sjöarna, det du har byggt och var du står. **Zooma in** visar trakten runt dig, **Hela världen** går tillbaka.
 
@@ -273,7 +274,8 @@ Designen bakom står i `coordination/projects/automationsspel/design/foradlingss
   - El är ett krav från den första förseglingen: utan el står borrar och containrar i världen still. Före förseglingen går borrarna utan el. Maskinerna på arbetsbänken drar ingen el.
   - Tre nya verktyg i världen, upplåsta efter den första förseglingen:
     - **Vindsnurra** (2 plåt, 4 motorer, 10 tråd): 40 kW, går alltid.
-    - **Kolkraftverk** (20 plåt, 10 stål, 4 motorer, 20 tråd): 240 kW när det eldar. Klicka på det för att lägga i kol ur ryggsäcken, eller dra ett band med kol dit. Det rymmer 20 kol. Ett kol räcker 5 sekunder vid full last och längre när lasten är liten. Det tänds bara när vinden inte räcker.
+    - **Vedpanna** (12 plåt, 6 tråd): 80 kW när den eldar. Finns från början, utan forskning. Klicka på den för att lägga i ved ur ryggsäcken, eller dra ett band med ved dit. Den rymmer 30 ved, och en ved räcker 10 sekunder vid full last. Ved får du genom att hugga träd.
+    - **Kolkraftverk** (20 plåt, 10 stål, 4 motorer, 20 tråd): 240 kW när det eldar. Klicka på det för att lägga i kol ur ryggsäcken, eller dra ett band med kol dit. Det rymmer 20 kol. Ett kol räcker 5 sekunder vid full last och längre när lasten är liten. Det tar också ved (40 stycken, 2 sekunder per ved): har du inget kol i ryggsäcken lägger klicket i ved. Veden eldas före kolet. Det tänds bara när vinden inte räcker.
     - **Elstolpe** (4 tråd): för elen vidare.
   - Stolpar och kraftverk hänger ihop om det är högst 8 rutor mellan dem. Då dras en svart ledning.
   - En borr eller container får el om den står inom 3 rutor från en stolpe eller ett kraftverk. Då dras en kopparfärgad ledning till den. När du håller ett elverktyg visar en gul yta hur långt det når.
@@ -341,7 +343,7 @@ blender/models_bil.py    bilen (SKALA_SKIP=bil bygger bara den)
 blender/models_el.py     elstolpe, vindsnurra och kolkraftverk (SKALA_SKIP=el bygger bara dem)
 blender/models_v4.py     de detaljerade maskinerna och föremålen till världen (SKALA_SKIP=v4 bygger bara dem)
 tools/make_sounds.py     syntetiserar ljuden (.wav) med Pythons standardbibliotek
-tests/run_tests.gd       429 tester
+tests/run_tests.gd       463 tester
 ```
 
 Spelets argument skrivs efter `--`:

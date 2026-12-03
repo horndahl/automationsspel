@@ -832,7 +832,7 @@ func _done(c: Dictionary, r) -> void:
 					hud.push_message("Rivet. Ctrl+Z ställer tillbaka det du rev senast.")
 			undo_pending.erase(uk)
 	match c.op:
-		"build", "remove_at", "set_rot", "mine", "load_hatch", "take_output", "queue_craft", "set_sorter_filter":
+		"build", "remove_at", "set_rot", "mine", "chop", "load_hatch", "take_output", "queue_craft", "set_sorter_filter":
 			if own:
 				err(msg)
 				if msg != null and c.op == "build" and drag != null and drag.kind == "build":
@@ -2281,6 +2281,24 @@ func _handle_events() -> void:
 				_fly_chunk(ev.item, hit)
 				_hit_rock(c)
 				audio.play_at("mine", Vector3(c.x + 0.5, 0.3, c.y + 0.5), -4.0)
+			"chopped":
+				var tc: Vector2i = ev.cell
+				var bark_at := Vector3(tc.x + 0.5, 0.5, tc.y + 0.5)
+				_spawn_particles(bark_at, Color(0.82, 0.68, 0.45), 9) # flis
+				scenery.shake_tree(tc)
+				audio.play_at("chop", bark_at, -3.0)
+			"tree_fell":
+				var fc: Vector2i = ev.cell
+				var fell_at := Vector3(fc.x + 0.5, 0.4, fc.y + 0.5)
+				_spawn_particles(fell_at, Color(0.82, 0.68, 0.45), 14)
+				_spawn_particles(fell_at + Vector3(0, 1.2, 0), Color(0.35, 0.55, 0.25), 18) # löv och barr
+				scenery.tree_changed(fc, ev.get("from"))
+				audio.play_at("chop", fell_at, -3.0)
+				audio.play_at("treefall", fell_at, -2.0)
+				if ev.get("from") == s.player:
+					hud.push_message("+%d ved" % int(ev.n))
+			"tree_grew":
+				scenery.tree_changed(ev.cell)
 			"crafted":
 				play("load", -12.0)
 			"ore_out":
@@ -2633,6 +2651,7 @@ func _wire_point(e: Dictionary) -> Vector3:
 			"pole": return c + Vector3(0, 2.95, 0)
 			"vind": return c + Vector3(0.45, 0.85, 0.45)
 			"kolkraft": return c + Vector3(0.72, 1.68, -0.75)
+			"vedpanna": return c + Vector3(0.55, 0.62, -0.55)
 			"sol": return c + Vector3(0.5, 0.45, 0.5)
 	if e.kind == "drill":
 		return c + Vector3(0, 1.5, 0)
@@ -3087,14 +3106,14 @@ func left_press(c: Vector2i) -> void:
 						hud.refresh_context()
 						return
 			if view == "floor":
-				if e == null and s.ore_at(c.x, c.y) != null:
+				if e == null and (s.ore_at(c.x, c.y) != null or s.tree_at(c.x, c.y) != ""):
 					err(s.set_mining(c))
 				elif e != null:
 					selected_id = e.id
 					if e.kind == "workbench" and s.near_workbench():
 						toggle_bench()
-					elif e.kind == "power" and e.ptype == "kolkraft":
-						act("load_coal", [c.x, c.y]) # ett klick lägger i kol ur ryggsäcken
+					elif e.kind == "power" and e.ptype in B.BURNERS:
+						act("load_coal", [c.x, c.y]) # ett klick lägger i kol eller ved ur ryggsäcken
 					elif e.kind == "source" and e.role == "feeder":
 						act("load_feeder", [c.x, c.y]) # ett klick lägger i kristall ur ryggsäcken
 					elif e.kind == "sink" and e.role == "depot" and teach != null:
@@ -3248,7 +3267,7 @@ func _process(dt: float) -> void:
 		hover = Vector2i(int(hxy[0]), int(hxy[1]))
 	if drag != null and hover != null:
 		drag_to(hover)
-	if mouse_down and tool.kind == "select" and view == "floor" and hover != null and s.world.at(hover.x, hover.y) == null and s.ore_at(hover.x, hover.y) != null:
+	if mouse_down and tool.kind == "select" and view == "floor" and hover != null and s.world.at(hover.x, hover.y) == null and (s.ore_at(hover.x, hover.y) != null or s.tree_at(hover.x, hover.y) != ""):
 		s.set_mining(hover)
 	_handle_events()
 	_rebuild_bench_table()

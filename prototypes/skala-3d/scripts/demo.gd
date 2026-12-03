@@ -236,6 +236,21 @@ static func build(name: String):
 			for i in B.TICKS_PER_MIN:
 				s.tick()
 			return s
+		"ved":
+			# en vedpanna som eldar, med stolpar till borrarna och containrarna
+			var s = floor_phase(false)
+			s.store = {"plat": 400, "trad": 300, "ved": 12}
+			_near(s, "vedpanna", 31, 13)
+			_near(s, "pole", 26, 9)
+			_near(s, "pole", 36, 10)
+			_near(s, "pole", 36, 17)
+			for e in s.world.entities:
+				if e.kind == "power" and e.ptype == "vedpanna":
+					e["wood"] = 18
+					s.player = Vector2(e.x + 1.0, e.y + 3.4)
+			for i in B.TICKS_PER_MIN:
+				s.tick()
+			return s
 		"bil":
 			# gubben kör bilen västerut över gräset
 			var s = floor_phase()
@@ -398,6 +413,21 @@ static func build(name: String):
 			var s = Game.new_game()
 			s.player = Vector2(27.5, 12.6)
 			s.set_mining(Vector2i(27, 11))
+			return s
+		"hugg":
+			# gubben hugger ett stort träd i skogen, med en stubbe och ett halvhugget träd intill
+			var s = Game.new_game()
+			var found := []
+			for y in range(-10, 40):
+				for x in range(-190, -130):
+					if found.size() < 3 and s.tree_at(x, y) == "big" and (found.is_empty() or (Vector2(x, y).distance_to(Vector2(found[0])) < 6.0 and Vector2(x, y).distance_to(Vector2(found[0])) > 1.5)):
+						found.append(Vector2i(x, y))
+			s.player = Vector2(found[0].x + 1.6, found[0].y + 1.4)
+			s.store = {"ved": 8}
+			if found.size() > 1:
+				s.felled[found[1]] = 0
+			s.chop_hits[found[0]] = 5
+			s.set_mining(found[0])
 			return s
 		"stal":
 			var s = bench_phase()
