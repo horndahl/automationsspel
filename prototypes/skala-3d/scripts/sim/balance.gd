@@ -88,6 +88,9 @@ const LOGISTICS_COST := {
 }
 const FEEDER_CAP := 40
 const LAGER_SLOTS := 20 # platser i ett lager
+## Så mycket av varje vara ryggsäcken rymmer. Det som redan ligger över taket får ligga kvar,
+## men mer går inte att plocka upp. Lager, flak och bärare är till för resten.
+const BAG_CAP := 200
 const STACK := 20 # en bunt: så många av samma vara ryms på en plats
 const LAGER_CAP := LAGER_SLOTS * STACK # fullt lager med hela buntar
 

@@ -292,7 +292,8 @@ func _build_help() -> void:
 		+ "I bilen: [b]W[/b] gas · [b]A / D[/b] ratt · [b]S[/b] broms och back\n" \
 		+ "El: ställ en vindsnurra, en vedpanna eller ett kolkraftverk och dra elstolpar till borrar och containrar. Utan el står de still.\n" \
 		+ "[b]Tab[/b] ritbordet (efter första förseglingen) · [b]I[/b] insyn i en container · [b]mellanslag[/b] paus\n" \
-		+ "[b]Esc[/b] huvudmenyn: nytt spel, ladda, spara, inställningar, spela tillsammans\n\n" \
+		+ "Ryggsäcken rymmer %d av varje vara. Resten hör hemma i lager (forskas fram), och byggen betalas också ur lager inom räckhåll.
+" % B.BAG_CAP 		+ "[b]Esc[/b] huvudmenyn: nytt spel, ladda, spara, inställningar, spela tillsammans\n\n" \
 		+ "Gula pilar visar åt vilket håll banden och maskinerna går när du har ett byggverktyg valt.\n\n" \
 		+ "[i]Klicka för att börja. H visar hjälpen igen.[/i]"
 	help_panel.add_child(t)
@@ -672,6 +673,7 @@ func _update_bag() -> void:
 		var n: int = int(s.store.get(it, 0))
 		var sl: Dictionary = bag_slots[it]
 		sl.count.text = str(n)
+		sl.count.add_theme_color_override("font_color", Color(1.0, 0.72, 0.4) if n >= B.BAG_CAP else Color(1, 1, 1))
 		sl.panel.modulate = Color(1, 1, 1, 1) if n > 0 else Color(1, 1, 1, 0.38)
 	var active := ""
 	for k in s.HAND_RECIPES:
@@ -684,7 +686,8 @@ func _update_bag() -> void:
 		bag_craft[k].bar.value = float(s.craft_prog) / float(s.craft_ticks(k)) if k == active else 0.0
 		bag_craft[k].label.text = ("%d kvar" % (q * int(B.RECIPES[k].count))) if q > 0 else ""
 		bag_craft[k].stop.disabled = q <= 0
-	bag_foot.text = "Brutet för hand: %d malm · plåt och tråd betalar byggen · nya recept för hand kommer när maskinen eller receptet låses upp · Q öppnar och stänger" % s.mined_total
+	bag_foot.text = "Rymmer %d av varje vara (gult = fullt): lägg resten i lager · byggen betalas också ur lager inom räckhåll · " % B.BAG_CAP
+	bag_foot.text += "Brutet för hand: %d malm · plåt och tråd betalar byggen · nya recept för hand kommer när maskinen eller receptet låses upp · Q öppnar och stänger" % s.mined_total
 
 # ---------- forskning (F) ----------
 
@@ -2508,7 +2511,7 @@ func _update_texts() -> void:
 	for it in B.ITEMS:
 		var n: int = int(s.store.get(it, 0))
 		if n > 0 or it in ["metall", "koppar", "plat"]:
-			parts.append("%s %s [b]%d[/b]" % [dot(it), B.item_name(it), n])
+			parts.append("%s %s [b]%d[/b]%s" % [dot(it), B.item_name(it), n, " [color=#ffb866]full[/color]" if n >= B.BAG_CAP else ""])
 	for k in s.HAND_RECIPES:
 		var q: int = int(s.craft.get(k, 0))
 		if q > 0:

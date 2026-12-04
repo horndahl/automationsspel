@@ -18,7 +18,7 @@ Spelets regel: **en färdig fabrik blir en maskin.** Det du bygger i arbetsbänk
 | `spela.cmd -- --demo` | startar med en färdig fabrik: två Motorlinjer som ger 24 motorer/min (sparar inte) |
 | `spela.cmd -- --demo=bank` | öppnar arbetsbänken med motorlinjen byggd (sparar inte) |
 | `redigera.cmd` | öppnar projektet i Godot-editorn (F5 kör spelet) |
-| `testa.cmd` | kör testerna av spelreglerna utan fönster (485 stycken) |
+| `testa.cmd` | kör testerna av spelreglerna utan fönster (499 stycken) |
 | `modeller.cmd` | genererar om modellerna i `models/` från `blender/make_models.py` |
 
 Spelet sparas automatiskt var tionde sekund och när fönstret stängs. Filen heter `skala3d.sav` och ligger i Godots användarmapp. **Huvudmenyn** (Esc, eller *Meny* i menyraden) visas när spelet startar och har *Nytt spel*, *Ladda spel*, *Spara spel*, *Inställningar*, *Spela tillsammans*, *Hjälp* och *Avsluta*. Spelet står still medan den är framme. Sparade spel är kopior med namn i mappen `sparade` bredvid `skala3d.sav`. *Nytt spel* och *Ladda spel* lägger först undan spelet som är igång som `Auto <datum>`, så inget skrivs över.
@@ -42,7 +42,7 @@ Spelet sparas automatiskt var tionde sekund och när fönstret stängs. Filen he
 
 **Förädla för hand:** i ryggsäcksfönstret finns en rad för varje vara du kan göra för hand, med knapparna *+5* och *Allt*, och *×* som avbryter och tömmer kön för den varan. Inget material går förlorat vid ett avbrott, eftersom råvaran dras först när en omgång är klar. Från början är det plåt och tråd. Fler rader kommer när maskinen eller receptet låses upp: wafer, stål, grafit, kolfiber, folie och alla komponenter upp till sondmodulen. Det tar lika lång tid som i en maskin och räknas inte till beställningarna. Knapparna *Pressa plåt* och *Dra tråd* finns kvar under ryggsäcken.
 
-**Lager och ryggsäck är skilda saker.** Du bygger, forskar och förädlar för hand ur ryggsäcken, och den rymmer hur mycket som helst. Det som når **lastkajen** är sålt: det räknas som levererat men hamnar inte i ryggsäcken. Vill du ha motorer att forska för leder du en del av dem till ett lager med en delare och hämtar dem där. Verktyget **Lager** (6 plåt) ställer ut en låda i världen med **20 platser**. På varje plats ligger en bunt om högst 20 av samma vara, så ett lager rymmer 400 av en sort men bara 20 sorter:
+**Lager och ryggsäck är skilda saker.** Ryggsäcken rymmer **200 av varje vara**. När den är full av en vara går det inte att bryta, hugga, ta ur lager eller ta emot mer av den från bänkens Förråd (bandet dit stannar). Det som redan låg över taket i en äldre sparning ligger kvar. Du förädlar för hand ur ryggsäcken. Byggen och köp betalas ur ryggsäcken först, sedan ur lager inom räckhåll och ur flaket om du sitter i lastbilen. Forskningen dras ur ryggsäcken och ur alla lager, var de än står. Det som når **lastkajen** är sålt: det räknas som levererat men hamnar inte i ryggsäcken. Vill du ha motorer att forska för leder du en del av dem till ett lager med en delare och hämtar dem där. Verktyget **Lager** (6 plåt) ställer ut en låda i världen med **20 platser**. På varje plats ligger en bunt om högst 20 av samma vara, så ett lager rymmer 400 av en sort men bara 20 sorter:
 
 - Band och lärlingar lämnar varor i lagret. De stannar där, de hamnar inte i ryggsäcken. Ett fullt lager stoppar bandet.
 - Klicka på lagret (verktyget *Välj*) för att öppna det. Panelen visar de tjugo platserna med en bunt på varje, och ryggsäcken under. Ett klick på en bunt tar den, ett klick på en vara i ryggsäcken lägger i en bunt om 20. *Ta allt* och *Lägg i allt* flyttar allt som får plats. Du måste stå inom räckhåll för att flytta något.
@@ -344,7 +344,7 @@ blender/models_bil.py    bilen (SKALA_SKIP=bil bygger bara den)
 blender/models_el.py     elstolpe, vindsnurra och kolkraftverk (SKALA_SKIP=el bygger bara dem)
 blender/models_v4.py     de detaljerade maskinerna och föremålen till världen (SKALA_SKIP=v4 bygger bara dem)
 tools/make_sounds.py     syntetiserar ljuden (.wav) med Pythons standardbibliotek
-tests/run_tests.gd       485 tester
+tests/run_tests.gd       499 tester
 ```
 
 Spelets argument skrivs efter `--`:

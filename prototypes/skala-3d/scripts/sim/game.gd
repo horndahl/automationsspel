@@ -127,6 +127,36 @@ func get_version(id: String, version: int):
 func has_unlock(u: String) -> bool:
 	return u in unlocks
 
+# ---------- ryggsäckens tak ----------
+
+## Så mycket mer av varan som får plats i ryggsäcken.
+func bag_room(item: String) -> int:
+	return maxi(0, B.BAG_CAP - int(store.get(item, 0)))
+
+func bag_full_text(item: String) -> String:
+	return "Ryggsäcken är full av %s (%d). Lägg i ett lager eller använd det." % [B.item_name(item).to_lower(), B.BAG_CAP]
+
+## Förrådet på arbetsbänken tar inte emot mer när ryggsäcken är full: då stannar bandet.
+func bag_blocks(item: String) -> bool:
+	return phase == "bench" and bag_room(item) < 1
+
+## Lager inom räckhåll. Byggen och köp får betalas ur dem, efter ryggsäcken.
+func near_depots() -> Array:
+	var out := []
+	for e in depots():
+		if in_reach(e.x, e.y, e.w, e.h):
+			out.append(e)
+	return out
+
+## Det som finns att betala med: ryggsäcken, lager inom räckhåll och flaket om man sitter i lastbilen.
+func have(item: String) -> int:
+	var n: int = int(store.get(item, 0))
+	for e in near_depots():
+		n += int(e.get("inv", {}).get(item, 0))
+	if in_car and has_truck():
+		n += int(bed().inv.get(item, 0))
+	return n
+
 func on_deliver(sink: Dictionary, item: String) -> void:
 	if sink.role == "depot": # lagret har eget innehåll (Grid.offer) och räknas inte som levererat
 		return
@@ -135,6 +165,8 @@ func on_deliver(sink: Dictionary, item: String) -> void:
 	# Förrådet på arbetsbänken lägger varan i ryggsäcken. Det som når lastkajen är sålt och borta.
 	if sink.get("port_id", "") != "":
 		store[item] = store.get(item, 0) + 1
+		if phase == "bench" and bag_room(item) == 0:
+			say(bag_full_text(item))
 	var o = B.ORDERS[order_idx] if order_idx < B.ORDERS.size() else null
 	if o != null and o.kind == "count" and o.item == item:
 		order_count += 1
@@ -486,9 +518,29 @@ func research_waiting() -> bool:
 	if r == null:
 		return false
 	for it in r.cost:
-		if int(r.cost[it]) > int(research_paid.get(it, 0)) and int(store.get(it, 0)) > 0:
+		if int(r.cost[it]) > int(research_paid.get(it, 0)) and _research_stock(it) > 0:
 			return false
 	return true
+
+## Forskningen betalas ur ryggsäcken och ur alla lager, var de än står.
+func _research_stock(it: String) -> int:
+	var n: int = int(store.get(it, 0))
+	for e in depots():
+		n += int(e.get("inv", {}).get(it, 0))
+	return n
+
+func _research_take(it: String, n: int) -> int:
+	var k: int = mini(n, int(store.get(it, 0)))
+	if k > 0:
+		store[it] = int(store[it]) - k
+	for e in depots():
+		if k >= n:
+			break
+		var d: int = mini(n - k, int(e.get("inv", {}).get(it, 0)))
+		if d > 0:
+			Grid.inv_add(e, it, -d)
+			k += d
+	return k
 
 func research_progress() -> float:
 	var r = B.research_def(research_active)
@@ -510,9 +562,8 @@ func _tick_research() -> void:
 		var left: int = int(r.cost[it]) - int(research_paid.get(it, 0))
 		if left <= 0:
 			continue
-		var n: int = mini(left, mini(2, int(store.get(it, 0))))
+		var n: int = _research_take(it, mini(left, 2))
 		if n > 0:
-			store[it] = int(store[it]) - n
 			research_paid[it] = int(research_paid.get(it, 0)) + n
 		if left - n > 0:
 			done = false
@@ -728,6 +779,10 @@ func set_mining(cell) -> String:
 	if not in_reach(cell.x, cell.y):
 		mining = null
 		return "För långt bort – gå närmare."
+	var got: String = "ved" if is_tree else str(ore_at(cell.x, cell.y))
+	if bag_room(got) < 1:
+		mining = null
+		return bag_full_text(got)
 	if mining == null or mining.cell != cell:
 		mining = {"cell": cell, "prog": 0, "count": mining.count if mining != null else 0, "tree": is_tree}
 	return ""
@@ -739,6 +794,11 @@ func _tick_mining() -> void:
 	var tree: bool = mining.get("tree", false)
 	if (tree and tree_at(c.x, c.y) == "") or (not tree and ore_at(c.x, c.y) == null) or not in_reach(c.x, c.y):
 		mining = null
+		return
+	var got: String = "ved" if tree else str(ore_at(c.x, c.y))
+	if bag_room(got) < 1:
+		mining = null
+		say(bag_full_text(got))
 		return
 	mining.prog += 1
 	if mining.prog >= mine_ticks():
@@ -836,6 +896,8 @@ func chop(c: Vector2i):
 	var size := tree_at(c.x, c.y)
 	if size == "" or world.at(c.x, c.y) != null or not in_reach(c.x, c.y):
 		return null
+	if bag_room("ved") < 1:
+		return bag_full_text("ved")
 	last_action_ms = play_ms
 	var n: int = int(chop_hits.get(c, 0)) + 1
 	if n < int(B.CHOP_HITS[size]):
@@ -864,6 +926,8 @@ func mine(c: Vector2i):
 	var it = ore_at(c.x, c.y)
 	if it == null or world.at(c.x, c.y) != null or not in_reach(c.x, c.y):
 		return null
+	if bag_room(it) < 1:
+		return bag_full_text(it)
 	mined_total += 1
 	_take_ore(c)
 	store[it] = store.get(it, 0) + 1
@@ -931,6 +995,11 @@ func _tick_craft() -> void:
 			craft.erase(rec)
 			craft_prog = 0
 			return
+	if bag_room(r.output) < int(r.count):
+		craft.erase(rec)
+		craft_prog = 0
+		say(bag_full_text(r.output))
+		return
 	craft_prog += 1
 	if craft_prog >= craft_ticks(rec):
 		craft_prog = 0
@@ -965,8 +1034,10 @@ func take_output(x: int, y: int):
 	if e == null or e.kind != "machine" or e.recipe == null or int(e.out) < 1:
 		return null
 	var item: String = B.RECIPES[e.recipe].output
-	var n: int = int(e.out)
-	e.out = 0
+	var n: int = mini(int(e.out), bag_room(item))
+	if n < 1:
+		return bag_full_text(item)
+	e.out = int(e.out) - n
 	store[item] = store.get(item, 0) + n
 	var o = current_order()
 	if o != null and o.kind == "count" and o.item == item:
@@ -1141,13 +1212,36 @@ func _tick_records() -> void:
 
 func can_pay(c: Dictionary) -> bool:
 	for it in c:
-		if c[it] > 0 and store.get(it, 0) < c[it]:
+		if c[it] > 0 and have(it) < c[it]:
 			return false
 	return true
 
+## Betalar ur ryggsäcken först, sedan ur lager inom räckhåll, sist ur flaket.
 func pay(c: Dictionary) -> void:
 	for it in c:
-		store[it] = store.get(it, 0) - c[it]
+		var left: int = int(c[it])
+		if left <= 0:
+			store[it] = store.get(it, 0) - left # en mellanskillnad åt andra hållet kommer tillbaka
+			continue
+		var k: int = mini(left, int(store.get(it, 0)))
+		store[it] = int(store.get(it, 0)) - k
+		left -= k
+		if left > 0:
+			for e in near_depots():
+				k = mini(left, int(e.get("inv", {}).get(it, 0)))
+				if k > 0:
+					Grid.inv_add(e, it, -k)
+					left -= k
+		if left > 0 and in_car and has_truck():
+			var bi: Dictionary = bed().inv
+			k = mini(left, int(bi.get(it, 0)))
+			if k > 0:
+				bi[it] = int(bi[it]) - k
+				if int(bi[it]) <= 0:
+					bi.erase(it)
+				left -= k
+		if left > 0:
+			store[it] = int(store.get(it, 0)) - left
 
 func refund(c: Dictionary) -> void:
 	store = Grid.add_cost(store, c)
@@ -1554,13 +1648,21 @@ func lager_take(x: int, y: int, item: String, n := 0):
 		return "För långt bort – gå närmare."
 	var inv: Dictionary = e.get("inv", {})
 	var moved := 0
+	var full := false
 	for it in inv.keys():
 		if item == "" or it == item:
 			var k: int = int(inv[it]) if n <= 0 or item == "" else mini(n, int(inv[it]))
+			if k > bag_room(it):
+				k = bag_room(it)
+				full = true
+			if k < 1:
+				continue
 			store[it] = int(store.get(it, 0)) + k
 			Grid.inv_add(e, it, -k)
 			moved += k
 	if moved == 0:
+		if full:
+			return "Ryggsäcken är full (%d av varje vara)." % B.BAG_CAP
 		return "Lagret är tomt." if item == "" else "Lagret har ingen %s." % B.item_name(item).to_lower()
 	log_event("lager_take", {"n": moved})
 	return null
@@ -1907,7 +2009,8 @@ func buy_truck():
 
 ## Flyttar varor mellan två högar. `item` "" är alla sorter, `n` 0 är allt av sorten.
 ## `slots` är platserna hos mottagaren (0 = obegränsat). Returnerar antalet som flyttades.
-static func _move(src: Dictionary, dst: Dictionary, item: String, n: int, slots: int, prune: bool) -> int:
+## `cap` är taket per vara hos mottagaren (0 = inget tak): det används för ryggsäcken.
+static func _move(src: Dictionary, dst: Dictionary, item: String, n: int, slots: int, prune: bool, cap := 0) -> int:
 	var moved := 0
 	for it in src.keys():
 		if (item != "" and it != item) or int(src[it]) <= 0:
@@ -1917,6 +2020,8 @@ static func _move(src: Dictionary, dst: Dictionary, item: String, n: int, slots:
 			k = mini(k, n)
 		if slots > 0:
 			k = mini(k, Grid.inv_room({"inv": dst}, it, slots))
+		if cap > 0:
+			k = mini(k, cap - int(dst.get(it, 0)))
 		if k <= 0:
 			continue
 		dst[it] = int(dst.get(it, 0)) + k
@@ -1986,8 +2091,10 @@ func truck_take(item: String, n := 0):
 		return "Bilen har inget flak."
 	if not in_car:
 		return "Sätt dig i lastbilen först (G)."
-	if _move(bed().inv, store, item, n, 0, true) == 0:
+	if bed().inv.is_empty():
 		return "Flaket är tomt."
+	if _move(bed().inv, store, item, n, 0, true, B.BAG_CAP) == 0:
+		return "Ryggsäcken är full (%d av varje vara)." % B.BAG_CAP
 	return null
 
 ## Från ryggsäcken till flaket.

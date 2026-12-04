@@ -49,6 +49,7 @@ func _init() -> void:
 	_speed_tests()
 	_look_tests()
 	_tree_tests()
+	_bag_tests()
 	_music_tests()
 	print("%d ok, %d fel" % [passed, failed])
 	quit(1 if failed > 0 else 0)
@@ -1542,6 +1543,50 @@ func _speed_tests() -> void:
 	check("den går att ladda", Game.from_text(var_to_str(snap)) != null)
 
 ## Dygnet och malmens modeller. Dygnet är bara stämning: reglerna ska inte märka det.
+func _bag_tests() -> void:
+	print("ryggsäckens tak")
+	var s = Game.new_game()
+	var oc: Vector2i = s.ore.keys()[0]
+	var it: String = s.ore_at(oc.x, oc.y)
+	s.player = Vector2(oc.x + 0.5, oc.y + 1.5)
+	s.store[it] = B.BAG_CAP - 1
+	check("brytning går tills ryggsäcken är full", s.set_mining(oc) == "" and s.mine(oc) == null and s.store[it] == B.BAG_CAP)
+	check("full ryggsäck: brytningen nekas med besked", s.set_mining(oc).contains("full") and typeof(s.mine(oc)) == TYPE_STRING and s.store[it] == B.BAG_CAP)
+	s.store[it] = B.BAG_CAP + 500
+	check("det som redan ligger över taket ligger kvar", s.bag_room(it) == 0 and s.store[it] == B.BAG_CAP + 500)
+	check("Förrådet på bänken stannar när ryggsäcken är full, men bara i bänkfasen", s.bag_blocks(it) and not s.bag_blocks("plat"))
+	s.phase = "floor"
+	check("ritbordets provkörning hindras inte", not s.bag_blocks(it))
+	# betalning ur lager inom räckhåll
+	var g = Game.new_game()
+	g.phase = "floor"
+	g.unlocks.append_array(["floor", "lager", "drill"])
+	g.store = {"plat": 6}
+	g.player = Vector2(20.5, 20.5)
+	check("lagret byggs ur ryggsäcken", g.build("floor", {"kind": "lager"}, 22, 20, 0) == null and g.store.plat == 0)
+	var dep = g.world.at(22, 20)
+	Grid.inv_add(dep, "plat", 50)
+	Grid.inv_add(dep, "trad", 50)
+	Grid.inv_add(dep, "motor", 60)
+	check("lager inom räckhåll räknas när man betalar", g.have("plat") == 50 and g.can_pay({"plat": 8, "trad": 4}))
+	g.store.plat = 3
+	g.pay({"plat": 8, "trad": 4})
+	check("betalningen tar ryggsäcken först och resten ur lagret", g.store.plat == 0 and int(dep.inv.plat) == 45 and int(dep.inv.trad) == 46, [g.store, dep.inv])
+	g.player = Vector2(120.5, 20.5)
+	check("lager långt bort räknas inte", g.have("plat") == 0 and not g.can_pay({"plat": 1}))
+	check("forskningen dras ur lager var de än står", g.queue_research("band1") == "" and not g.research_waiting())
+	ticks(g, 400)
+	check("forskningen blev klar ur lagret", "band1" in g.research_done and int(dep.inv.motor) == 20, [g.research_done, dep.inv])
+	g.player = Vector2(20.5, 20.5)
+	g.store = {"plat": B.BAG_CAP - 10}
+	check("ur lagret får man bara det som ryms", g.lager_take(22, 20, "plat") == null and g.store.plat == B.BAG_CAP and int(dep.inv.plat) == 35, [g.store, dep.inv])
+	check("full ryggsäck: lagret säger till", str(g.lager_take(22, 20, "plat")).contains("full"))
+	g.store = {"plat": B.BAG_CAP, "metall": 40}
+	g.unlocks.append("hand:plat")
+	g.craft = {"plat": 3}
+	ticks(g, 5)
+	check("för hand: full ryggsäck stoppar tillverkningen", g.craft.is_empty() and g.store.plat == B.BAG_CAP, [g.craft, g.store])
+
 func _music_tests() -> void:
 	print("musik")
 	check("ritbordet har eget spår", Audio.music_mood("bench", true, true, 1.0, 0.9, 0.7) == "ritbord")
