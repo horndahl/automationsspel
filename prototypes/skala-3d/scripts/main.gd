@@ -269,6 +269,10 @@ func _ready() -> void:
 		join_game(args.join if args.join != "1" else "127.0.0.1")
 	if args.has("net"):
 		hud.show_net(true)
+	if args.has("meny") or (saving and not args.has("save")):
+		# spelet börjar i huvudmenyn. --meny=ladda visar en viss sida (för skärmbilder).
+		hud.show_help(false)
+		hud.show_menu(true, args.get("meny", ""))
 	_update_camera(1.0)
 
 func _notification(what: int) -> void:
@@ -323,17 +327,85 @@ func new_game() -> void:
 	if net.active:
 		err("Lämna nätspelet först (Tillsammans, P).")
 		return
-	s = Game.new_game()
-	world_view.setup(s.world, s, true)
-	bench_view.setup(s.bench.grid, s, false)
-	_clear_insyn()
-	view = "floor"
-	tool = {"kind": "select"}
-	preview = null
-	bench_key = ""
-	wb_key = ""
+	keep_current()
+	adopt(Game.new_game())
+	paused = false
 	_save()
 	hud.refresh_all()
+
+# ---------- sparade spel (huvudmenyn) ----------
+# Spelet som är igång sparas hela tiden i save_path, precis som förut. Sparade spel är kopior med namn
+# i mappen sparade bredvid. Inget skrivs över utan att man själv har valt namnet.
+
+func saves_dir() -> String:
+	return save_path.get_base_dir().path_join("sparade")
+
+## Ett namn som går att ha som filnamn.
+static func save_name(raw: String) -> String:
+	var out := ""
+	for ch in raw.strip_edges():
+		out += "." if ch == ":" else ("" if ch in "\\/*?\"<>|" or ch.unicode_at(0) < 32 else ch)
+	return out.strip_edges().trim_suffix(".").left(60)
+
+static func stamp() -> String:
+	return Time.get_datetime_string_from_system(false, true).left(16).replace(":", ".")
+
+## De sparade spelen, det senaste först: [{"name", "path", "time"}]
+func list_saves() -> Array:
+	var out := []
+	var dir := DirAccess.open(saves_dir())
+	if dir == null:
+		return out
+	for f in dir.get_files():
+		if f.ends_with(".sav"):
+			var p := saves_dir().path_join(f)
+			out.append({"name": f.get_basename(), "path": p, "time": FileAccess.get_modified_time(p)})
+	out.sort_custom(func(a, b): return a.time > b.time)
+	return out
+
+## Sparar en kopia av spelet som det är nu. Ger felet som text, eller null.
+func save_as(raw: String):
+	var nm := save_name(raw)
+	if nm == "":
+		return "Ge sparningen ett namn."
+	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(saves_dir()))
+	var f := FileAccess.open(saves_dir().path_join(nm + ".sav"), FileAccess.WRITE)
+	if f == null:
+		return "Det gick inte att spara."
+	f.store_string(s.to_text())
+	return null
+
+## Innan spelet som är igång byts mot ett annat sparas det undan, så att inget går förlorat.
+func keep_current() -> void:
+	if not saving or s == null or s.play_ms < 60000.0:
+		return
+	save_as("Auto " + stamp())
+
+func load_save(path: String):
+	if net.active:
+		return "Lämna nätspelet först (Tillsammans, P)."
+	var f := FileAccess.open(path, FileAccess.READ)
+	var g = Game.from_text(f.get_as_text()) if f != null else null
+	if g == null:
+		return "Sparningen gick inte att läsa."
+	keep_current()
+	adopt(g)
+	paused = false
+	_save()
+	hud.refresh_all()
+	return null
+
+func delete_save(path: String) -> void:
+	if path.get_base_dir() == saves_dir() and path.ends_with(".sav"):
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
+
+func quit_game() -> void:
+	_save()
+	get_tree().quit()
+
+## Simuleringen står still: paus, eller huvudmenyn framme när man spelar ensam.
+func halted() -> bool:
+	return paused or (hud.menu_visible() and not net.active)
 
 # ---------- nätspel ----------
 
@@ -2326,6 +2398,7 @@ func _handle_events() -> void:
 				play("seal", -3.0)
 			"order_done", "goal_reached":
 				play("order", -2.0)
+				audio.play_jingle()
 				launch_rocket()
 			"upgrade":
 				var e = s.world.find_id(ev.data.get("id", -1))
@@ -2947,6 +3020,10 @@ func _unhandled_input(ev: InputEvent) -> void:
 
 func _key(ev: InputEventKey) -> void:
 	var k := ev.keycode
+	if hud.menu_visible():
+		if k == KEY_ESCAPE:
+			hud.show_menu(false)
+		return
 	if (k >= KEY_1 and k <= KEY_9) or k == KEY_0:
 		var i: int = 9 if k == KEY_0 else k - KEY_1
 		var pal: Array = hud.palette()
@@ -2981,6 +3058,8 @@ func _key(ev: InputEventKey) -> void:
 				set_tool({"kind": "select"})
 			elif view == "bench":
 				_leave_bench()
+			else:
+				hud.show_menu(true)
 		KEY_SPACE:
 			toggle_pause()
 		KEY_I:
@@ -3225,15 +3304,15 @@ func _process(dt: float) -> void:
 			slow_n += 1
 	if args.has("selftest"):
 		_selftest(frame_n)
-	var dir := _move_dir() if view == "floor" and preview == null and not _typing() else Vector2.ZERO
+	var dir := _move_dir() if view == "floor" and preview == null and not _typing() and not hud.menu_visible() else Vector2.ZERO
 	if args.has("glid"):
 		# för mätning: gubben glider så här många rutor i sekunden, t.ex. --glid=-16,0 (bilens fart västerut)
 		var gv: PackedStringArray = str(args.glid).split(",")
 		s.player += Vector2(float(gv[0]), float(gv[1])) * dt
-	if not paused:
+	if not halted():
 		s.play_ms += dt * 1000.0
 		if s.in_car:
-			var ci := _car_input() if view == "floor" and preview == null else Vector2.ZERO
+			var ci := _car_input() if view == "floor" and preview == null and not hud.menu_visible() else Vector2.ZERO
 			s.drive_car(ci.y, ci.x, dt)
 		else:
 			s.move_player(dir, dt)
@@ -3279,7 +3358,7 @@ func _process(dt: float) -> void:
 	bench_view.sync()
 	for id in insyn:
 		_set_container_hidden(id, true)
-	var frac: float = clampf(acc * B.TPS, 0.0, 1.0) if not paused else 0.0
+	var frac: float = clampf(acc * B.TPS, 0.0, 1.0) if not halted() else 0.0
 	world_view.view_rect = _view_rect()
 	world_view.animate(dt, frac)
 	bench_view.animate(dt, frac)
@@ -3610,6 +3689,31 @@ func _selftest(f: int) -> void:
 			_st("Nytt utkast ger ett vanligt ritbord igen", s.bench_level() == 1 and s.bench.frame == Vector2i(B.BENCH_W, B.BENCH_H))
 			toggle_bench(true)
 			set_tool({"kind": "belt"})
+		390:
+			# huvudmenyn: Esc öppnar den när inget annat finns att stänga, och spelet står still
+			set_tool({"kind": "select"})
+			if view == "bench":
+				_leave_bench()
+			var esc := InputEventKey.new()
+			esc.keycode = KEY_ESCAPE
+			_key(esc)
+			_st("Esc öppnar huvudmenyn", hud.menu_visible() and halted())
+			for pg in ["ladda", "spara", "installningar"]:
+				hud.show_menu(true, pg)
+			_key(esc)
+			_st("Esc stänger huvudmenyn", not hud.menu_visible() and not halted())
+			_st("namn på sparningar blir filnamn", save_name("  Min: fabrik/2?  ") == "Min. fabrik2")
+			if args.has("save"):
+				# bara med --save=fil, så att provet aldrig skriver bland de riktiga sparningarna
+				var n_lib: int = s.library.size()
+				s.play_ms = 120000.0
+				_st("spara med namn", save_as("Prov ett") == null and list_saves().any(func(q): return q.name == "Prov ett"))
+				new_game()
+				_st("nytt spel börjar om", s.library.is_empty() and s.tick_n == 0)
+				_st("nytt spel lägger undan det gamla", list_saves().any(func(q): return q.name.begins_with("Auto ")))
+				_st("ladda ger spelet tillbaka", load_save(saves_dir().path_join("Prov ett.sav")) == null and s.library.size() == n_lib)
+				delete_save(saves_dir().path_join("Prov ett.sav"))
+				_st("ta bort en sparning", not list_saves().any(func(q): return q.name == "Prov ett"))
 		400:
 			for l in selftest_log:
 				print("SJÄLVTEST ", l)

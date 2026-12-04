@@ -18,10 +18,10 @@ Spelets regel: **en färdig fabrik blir en maskin.** Det du bygger i arbetsbänk
 | `spela.cmd -- --demo` | startar med en färdig fabrik: två Motorlinjer som ger 24 motorer/min (sparar inte) |
 | `spela.cmd -- --demo=bank` | öppnar arbetsbänken med motorlinjen byggd (sparar inte) |
 | `redigera.cmd` | öppnar projektet i Godot-editorn (F5 kör spelet) |
-| `testa.cmd` | kör testerna av spelreglerna utan fönster (463 stycken) |
+| `testa.cmd` | kör testerna av spelreglerna utan fönster (471 stycken) |
 | `modeller.cmd` | genererar om modellerna i `models/` från `blender/make_models.py` |
 
-Spelet sparas automatiskt var tionde sekund och när fönstret stängs. Filen heter `skala3d.sav` och ligger i Godots användarmapp. *Nytt spel* i menyraden börjar om från början.
+Spelet sparas automatiskt var tionde sekund och när fönstret stängs. Filen heter `skala3d.sav` och ligger i Godots användarmapp. **Huvudmenyn** (Esc, eller *Meny* i menyraden) visas när spelet startar och har *Nytt spel*, *Ladda spel*, *Spara spel*, *Inställningar*, *Spela tillsammans*, *Hjälp* och *Avsluta*. Spelet står still medan den är framme. Sparade spel är kopior med namn i mappen `sparade` bredvid `skala3d.sav`. *Nytt spel* och *Ladda spel* lägger först undan spelet som är igång som `Auto <datum>`, så inget skrivs över.
 
 ## Spela
 
@@ -68,7 +68,7 @@ Beställningarna 1–6 leder fram till sondmodulen. Efter det räknas rekord: b�
 - Världen är 640 × 528 rutor, sexton gånger den förra ytan, så att det lönar sig att köra. I de nya markerna finns skog, blomsterängar och 54 nya fält som blir större och rikare ju längre bort de ligger. Den sträcker sig västerut, norrut och söderut från garaget. Lastkajen ligger kvar vid östra kanten, och det som redan var byggt står kvar.
 - **Malmen tar slut.** Varje ruta har en mängd. Fälten nära garaget har ungefär 150 per ruta, mellanfälten 400 och de stora fälten långt i väster 700–900.
 - En borr tömmer de fyra rutorna under sig och stannar när de är slut. Granskaren visar hur mycket som finns kvar och ungefär hur länge det räcker. Stenarna försvinner när rutan är tom.
-- **Dygnet** går runt på 12 minuter: soluppgång, dag, varm skymning och en blå natt med måne och stjärnor. På natten tänds lyktstolparna, bilens strålkastare och en pannlampa. Det är bara stämning: reglerna och solpanelerna märker inget. Stäng av det under **Ljud → Bild** om du vill ha dag hela tiden.
+- **Dygnet** går runt på 12 minuter: soluppgång, dag, varm skymning och en blå natt med måne och stjärnor. På natten tänds lyktstolparna, bilens strålkastare och en pannlampa. Det är bara stämning: reglerna och solpanelerna märker inget. Stäng av det under **Meny → Inställningar** om du vill ha dag hela tiden.
 - **Malmen** syns i stenen: blanka järnklumpar, kopparklumpar med grön ärg, blå kiselskärvor, blanka kolstycken och violetta kristallklungor. Stenen krymper när rutan töms.
 - **Skogen** har granar av två slag, tallar, björkar, breda lövträd och torrfuror, och på marken bärbuskar, stubbar med flugsvamp och timmertravar. Stammarna har fårad bark, kronorna består av många små lövklungor och granarna av taggiga grenkransar. Sten och berg har kornig yta.
 - **Hugga träd:** håll vänster musknapp på ett träd. Ett litet träd tar 4 hugg och ger 3 ved, ett stort 8 hugg och 8 ved. Trädet lämnar en stubbe och växer upp igen efter ett dygn (12 minuter), om du inte har byggt på rutan.
@@ -319,7 +319,8 @@ Designen bakom står i `coordination/projects/automationsspel/design/foradlingss
   - Fotstegen låter olika på gräs och på betong.
   - Maskinbrum och bandskrammel blir starkare ju mer som arbetar nära kameran.
   - Miljöljudet består av vind och fåglar, och bakgrundsmusiken är en lugn loop på 48 sekunder.
-  - **Ljud** i menyraden har reglage för Musik, Effekter och Miljö. Inställningarna sparas i `user://skala3d_ljud.cfg`.
+  - **Egen musik:** lägg mp3- eller ogg-filer i mappen `music`. `main` spelas när inget annat passar och räcker ensam. Finns `ritbord`, `bil`, `skymning`, `natt` eller `problem` (elbrist) tonar musiken över till dem när läget byter, och `framgang` spelas en gång när en beställning blir klar. Filerna läses som de är när spelet startar, utan import.
+  - **Meny → Inställningar** har reglage för Musik, Effekter och Miljö. Inställningarna sparas i `user://skala3d_ljud.cfg`.
   - Alla ljud syntetiseras av `tools/make_sounds.py`, och modellerna skapas av `blender/make_models.py` och `blender/models_v3.py`.
 
 ## Struktur
@@ -343,7 +344,7 @@ blender/models_bil.py    bilen (SKALA_SKIP=bil bygger bara den)
 blender/models_el.py     elstolpe, vindsnurra och kolkraftverk (SKALA_SKIP=el bygger bara dem)
 blender/models_v4.py     de detaljerade maskinerna och föremålen till världen (SKALA_SKIP=v4 bygger bara dem)
 tools/make_sounds.py     syntetiserar ljuden (.wav) med Pythons standardbibliotek
-tests/run_tests.gd       463 tester
+tests/run_tests.gd       471 tester
 ```
 
 Spelets argument skrivs efter `--`:

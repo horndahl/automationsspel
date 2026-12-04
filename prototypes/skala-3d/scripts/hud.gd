@@ -42,17 +42,17 @@ func _ready() -> void:
 	_build_messages()
 	_build_help()
 	_build_preview()
-	_build_sound_panel()
 	_build_bag()
 	_build_research()
 	_build_map()
 	_build_book()
 	_build_net()
+	_build_menu()
 	confirm = ConfirmationDialog.new()
-	confirm.dialog_text = "Börja om från början? Det sparade spelet raderas."
-	confirm.ok_button_text = "Nytt spel"
 	confirm.cancel_button_text = "Avbryt"
-	confirm.confirmed.connect(func(): main.new_game())
+	confirm.confirmed.connect(func():
+		if _confirm_cb.is_valid():
+			_confirm_cb.call())
 	add_child(confirm)
 	refresh_all()
 
@@ -127,6 +127,7 @@ func refresh_top() -> void:
 	title.text = "Skala 3D  "
 	title.add_theme_font_size_override("font_size", 18)
 	top_bar.add_child(title)
+	top_bar.add_child(_button("Meny", func(): show_menu(true), "Esc: nytt spel, ladda, spara, inställningar, spela tillsammans"))
 	var pb := _button("▶" if main.paused else "❚❚", func(): main.toggle_pause(), "Paus (mellanslag)")
 	top_bar.add_child(pb)
 	for sp in [1, 2, 4]:
@@ -138,10 +139,7 @@ func refresh_top() -> void:
 	top_bar.add_child(_button("Forskning", func(): show_research(not research_visible()), "F"))
 	top_bar.add_child(_button("Karta", func(): show_map(not map_visible()), "M"))
 	top_bar.add_child(_button("Bil", func(): main.car_button(), "Bygg en bil, eller kliv i och ur den (G)"))
-	top_bar.add_child(_button("Tillsammans", func(): show_net(not net_visible()), "P: spela i samma värld med någon annan"))
-	top_bar.add_child(_button("Ljud", func(): sound_panel.visible = not sound_panel.visible, "Volym för musik, effekter och miljö, och om dygnet ska gå"))
 	top_bar.add_child(_button("Hjälp", func(): show_help(not help_visible()), "H"))
-	top_bar.add_child(_button("Nytt spel", func(): confirm.popup_centered()))
 
 func _build_pack() -> void:
 	var p := _panel()
@@ -185,6 +183,8 @@ func _build_order() -> void:
 	right_col.offset_left = -396
 	right_col.offset_right = -16
 	right_col.offset_top = 12
+	# skulle något ändå bli för brett växer kolumnen inåt, aldrig ut över skärmkanten
+	right_col.grow_horizontal = Control.GROW_DIRECTION_BEGIN
 	right_col.add_theme_constant_override("separation", 8)
 	right_col.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(right_col)
@@ -207,7 +207,18 @@ func _build_context() -> void:
 
 var context_scroll: ScrollContainer
 
+## För felsökning (--bredd): skriver ut det i högerkolumnen som är bredare än kolumnen.
+func _wide(n: Control, depth: int) -> void:
+	if n.get_combined_minimum_size().x > 381.0:
+		var t = n.get("text")
+		print("BRED ", "  ".repeat(depth), n.get_class(), " ", n.get_combined_minimum_size().x, " ", str(t).left(40) if t != null else "")
+		for c in n.get_children():
+			if c is Control:
+				_wide(c, depth + 1)
+
 func _fit_context() -> void:
+	if main.args.has("bredd") and main.frame_n == 30:
+		_wide(right_col, 0)
 	var want: float = context_box.get_combined_minimum_size().y
 	var avail: float = root.size.y - 176.0 - context_panel.global_position.y - 20.0
 	context_scroll.custom_minimum_size = Vector2(372, minf(want, maxf(140.0, avail)))
@@ -279,15 +290,184 @@ func _build_help() -> void:
 		+ "[b]Q[/b] ryggsäcken (förädla plåt och tråd för hand) · [b]F[/b] forskning · [b]M[/b] karta · [b]G[/b] kliv i och ur bilen\n" \
 		+ "I bilen: [b]W[/b] gas · [b]A / D[/b] ratt · [b]S[/b] broms och back\n" \
 		+ "El: ställ en vindsnurra, en vedpanna eller ett kolkraftverk och dra elstolpar till borrar och containrar. Utan el står de still.\n" \
-		+ "[b]Tab[/b] ritbordet (efter första förseglingen) · [b]I[/b] insyn i en container · [b]mellanslag[/b] paus\n\n" \
+		+ "[b]Tab[/b] ritbordet (efter första förseglingen) · [b]I[/b] insyn i en container · [b]mellanslag[/b] paus\n" \
+		+ "[b]Esc[/b] huvudmenyn: nytt spel, ladda, spara, inställningar, spela tillsammans\n\n" \
 		+ "Gula pilar visar åt vilket håll banden och maskinerna går när du har ett byggverktyg valt.\n\n" \
 		+ "[i]Klicka för att börja. H visar hjälpen igen.[/i]"
 	help_panel.add_child(t)
 	root.add_child(help_panel)
 
-func _build_sound_panel() -> void:
-	sound_panel = _panel(Color(0.06, 0.08, 0.1, 0.95))
-	sound_panel.position = Vector2(330, 62)
+# ---------- huvudmenyn ----------
+
+var menu_layer: ColorRect
+var menu_page: VBoxContainer
+var menu_now := ""
+var menu_buttons: VBoxContainer
+var _confirm_cb := Callable()
+
+func ask(text: String, ok_text: String, cb: Callable) -> void:
+	confirm.dialog_text = text
+	confirm.ok_button_text = ok_text
+	_confirm_cb = cb
+	confirm.popup_centered()
+
+func _menu_button(text: String, cb: Callable, tip := "") -> Button:
+	var b := _button(text, cb, tip)
+	b.custom_minimum_size = Vector2(230, 40)
+	b.add_theme_font_size_override("font_size", 18)
+	b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	return b
+
+func _build_menu() -> void:
+	menu_layer = ColorRect.new()
+	menu_layer.color = Color(0.02, 0.03, 0.05, 0.62)
+	menu_layer.set_anchors_preset(Control.PRESET_FULL_RECT)
+	menu_layer.mouse_filter = Control.MOUSE_FILTER_STOP # klick går inte igenom till spelet
+	var p := _panel(Color(0.06, 0.08, 0.1, 0.98))
+	_center(p)
+	var hb := HBoxContainer.new()
+	hb.add_theme_constant_override("separation", 22)
+	menu_buttons = VBoxContainer.new()
+	menu_buttons.add_theme_constant_override("separation", 6)
+	hb.add_child(menu_buttons)
+	menu_page = VBoxContainer.new()
+	menu_page.custom_minimum_size = Vector2(460, 380)
+	menu_page.add_theme_constant_override("separation", 8)
+	hb.add_child(menu_page)
+	p.add_child(hb)
+	menu_layer.add_child(p)
+	menu_layer.visible = false
+	root.add_child(menu_layer)
+
+func menu_visible() -> bool:
+	return menu_layer != null and menu_layer.visible
+
+func show_menu(v: bool, page := "") -> void:
+	menu_layer.visible = v
+	if v:
+		show_bag(false)
+		show_research(false)
+		show_map(false)
+		show_net(false)
+		book_panel.visible = false
+		_menu_page(page)
+	else:
+		get_viewport().gui_release_focus()
+
+func _menu_page(page: String) -> void:
+	menu_now = page
+	for c in menu_buttons.get_children():
+		c.queue_free()
+	var title := Label.new()
+	title.text = "Skala 3D"
+	title.add_theme_font_size_override("font_size", 34)
+	menu_buttons.add_child(title)
+	menu_buttons.add_child(_small("Spelet står still medan menyn är framme." if not main.net.active else "Ni spelar tillsammans: spelet går vidare."))
+	var items := [
+		["Fortsätt", "", func(): show_menu(false), "Esc"],
+		["Nytt spel", "", func(): _menu_new(), ""],
+		["Ladda spel", "ladda", func(): _menu_page("ladda"), ""],
+		["Spara spel", "spara", func(): _menu_page("spara"), ""],
+		["Inställningar", "installningar", func(): _menu_page("installningar"), "Ljud och bild"],
+		["Spela tillsammans", "", func(): show_menu(false); show_net(true), "P"],
+		["Hjälp", "", func(): show_menu(false); show_help(true), "H"],
+		["Avsluta", "", func(): main.quit_game(), "Spelet sparas först"],
+	]
+	for it in items:
+		var b := _menu_button(it[0], it[2], it[3])
+		if it[1] != "" and it[1] == page:
+			b.modulate = Color(1.0, 0.85, 0.5)
+		menu_buttons.add_child(b)
+	for c in menu_page.get_children():
+		c.queue_free()
+	match page:
+		"ladda": _menu_load()
+		"spara": _menu_save()
+		"installningar": menu_page.add_child(_settings_box())
+		_: _menu_front()
+
+func _menu_front() -> void:
+	var s = main.s
+	menu_page.add_child(_h("Spelet som är igång"))
+	var mins := int(s.play_ms / 60000.0)
+	var ord: String = "alla beställningar klara" if s.order_idx >= B.ORDERS.size() else "beställning %d av %d" % [s.order_idx + 1, B.ORDERS.size()]
+	menu_page.add_child(_p("Speltid %d h %02d min · %s\nDet sparas av sig självt var tionde sekund och när du stänger spelet." % [mins / 60, mins % 60, ord]))
+	menu_page.add_child(_p("[color=#9aa7b5]Esc öppnar och stänger menyn. Nytt spel och Ladda spel lägger först undan det du spelar nu under Ladda spel, så inget går förlorat.[/color]"))
+
+func _menu_new() -> void:
+	ask("Börja ett nytt spel?\nDet du spelar nu läggs undan under Ladda spel.", "Nytt spel", func():
+		main.new_game()
+		show_menu(false))
+
+func _when(unix: int) -> String:
+	var bias: int = int(Time.get_time_zone_from_system().bias) * 60
+	return Time.get_datetime_string_from_unix_time(unix + bias, true).left(16)
+
+func _save_rows(with_load: bool) -> void:
+	var saves: Array = main.list_saves()
+	if saves.is_empty():
+		menu_page.add_child(_p("[color=#9aa7b5]Det finns inga sparade spel än. Spara ett under Spara spel.[/color]"))
+		return
+	var sc := ScrollContainer.new()
+	sc.custom_minimum_size = Vector2(460, 300)
+	sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	var vb := VBoxContainer.new()
+	vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	for sv in saves:
+		var row := HBoxContainer.new()
+		var l := Label.new()
+		l.text = sv.name
+		l.clip_text = true
+		l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		row.add_child(l)
+		row.add_child(_small(_when(sv.time) + " "))
+		var path: String = sv.path
+		var nm: String = sv.name
+		if with_load:
+			row.add_child(_button("Ladda", func():
+				var r = main.load_save(path)
+				if r != null:
+					main.err(r)
+				else:
+					push_message("Laddade %s." % nm)
+					show_menu(false)))
+		row.add_child(_button("Ta bort", func():
+			ask("Ta bort sparningen %s?\nDen går inte att få tillbaka." % nm, "Ta bort", func():
+				main.delete_save(path)
+				_menu_page(menu_now))))
+		vb.add_child(row)
+	sc.add_child(vb)
+	menu_page.add_child(sc)
+
+func _menu_load() -> void:
+	menu_page.add_child(_h("Ladda spel"))
+	menu_page.add_child(_small("Det du spelar nu läggs undan här innan ett annat spel laddas."))
+	_save_rows(true)
+
+func _menu_save() -> void:
+	menu_page.add_child(_h("Spara spel"))
+	menu_page.add_child(_small("En kopia av spelet som det är nu. Samma namn skriver över den gamla."))
+	var row := HBoxContainer.new()
+	var ed := LineEdit.new()
+	ed.text = "Fabrik " + main.stamp()
+	ed.max_length = 60
+	ed.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	ed.select_all_on_focus = true
+	row.add_child(ed)
+	var do_save := func():
+		var r = main.save_as(ed.text)
+		if r != null:
+			main.err(r)
+		else:
+			push_message("Sparade %s." % main.save_name(ed.text))
+			_menu_page("spara")
+	ed.text_submitted.connect(func(_t): do_save.call())
+	row.add_child(_button("Spara", do_save))
+	menu_page.add_child(row)
+	_save_rows(false)
+
+## Ljud och bild, på sidan Inställningar i menyn.
+func _settings_box() -> VBoxContainer:
 	var vb := VBoxContainer.new()
 	vb.add_theme_constant_override("separation", 6)
 	vb.add_child(_h("Ljud"))
@@ -322,9 +502,7 @@ func _build_sound_panel() -> void:
 	dygn.focus_mode = Control.FOCUS_NONE
 	dygn.toggled.connect(func(on): main.daylight.set_enabled(on))
 	vb.add_child(dygn)
-	sound_panel.add_child(vb)
-	sound_panel.visible = false
-	root.add_child(sound_panel)
+	return vb
 
 func _build_preview() -> void:
 	preview_panel = _panel(Color(0.06, 0.08, 0.1, 0.96))
@@ -2016,11 +2194,20 @@ func _library_line(label: String, items: Array, empty := "") -> HBoxContainer:
 	row.add_child(_grey(label, 62))
 	if items.is_empty() and empty != "":
 		row.add_child(_small(empty))
+	# varorna bryts på flera rader när de är många, annars blir kortet bredare än panelen
+	var flow := HFlowContainer.new()
+	flow.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	flow.add_theme_constant_override("h_separation", 4)
+	flow.add_theme_constant_override("v_separation", 2)
 	for it in items:
-		row.add_child(Models.icons._icon_rect(it[0], 24))
+		var pair := HBoxContainer.new()
+		pair.add_theme_constant_override("separation", 4)
+		pair.add_child(Models.icons._icon_rect(it[0], 24))
 		var n := _small(it[1])
 		n.custom_minimum_size = Vector2(46, 0)
-		row.add_child(n)
+		pair.add_child(n)
+		flow.add_child(pair)
+	row.add_child(flow)
 	return row
 
 ## Ett kort per modul i biblioteket: namn, vad den ger, vad den behöver, vad en kopia kostar, och två knappar.
@@ -2116,6 +2303,8 @@ func _templates_block() -> void:
 		var srow := HBoxContainer.new()
 		var sl := _small("%d byggplatser väntar · %d %s" % [s.sites.size(), free, "ledig lärling" if free == 1 else "lediga lärlingar"])
 		sl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		sl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		sl.custom_minimum_size = Vector2(120, 0)
 		srow.add_child(sl)
 		srow.add_child(_cta("Ta bort alla", func(): main.act("clear_sites", []), "Alla byggplatser försvinner. Inget är betalt än."))
 		var sg := MarginContainer.new()

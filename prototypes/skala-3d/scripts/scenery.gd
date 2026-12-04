@@ -10,6 +10,7 @@ const Game = preload("res://scripts/sim/game.gd")
 const Models = preload("res://scripts/models.gd")
 const GRASS_SHADER := preload("res://shaders/grass.gdshader")
 const WATER_SHADER := preload("res://shaders/water.gdshader")
+const ROCK_SHADER := preload("res://shaders/rock.gdshader")
 const Shapes = preload("res://scripts/shapes.gd")
 
 const CHUNK := 32
@@ -34,7 +35,7 @@ var chunks := {} # Vector2i -> {"nodes": [...], "cells": {ruta: [[mm, index, tra
 var _resync := false # efter ett nytt spel eller en laddning: stäm av vilka träd som är fällda
 var _grass_mat: ShaderMaterial
 var _water_mat: ShaderMaterial
-var _rock_mat: StandardMaterial3D
+var _rock_mat: ShaderMaterial
 var _rev := -1
 var _grid = null
 var _first := true
@@ -50,19 +51,10 @@ func _ready() -> void:
 	Models.mesh_of("flower")
 	_water_mat = ShaderMaterial.new()
 	_water_mat.shader = WATER_SHADER
-	_rock_mat = StandardMaterial3D.new()
-	_rock_mat.vertex_color_use_as_albedo = true
-	_rock_mat.vertex_color_is_srgb = true
-	_rock_mat.roughness = 0.95
-	# kornig sten på bergen, lagd på från tre håll i världens mått
-	var rock_tex: Array = Shapes._surface("rock")
-	_rock_mat.albedo_texture = rock_tex[0]
-	_rock_mat.normal_enabled = true
-	_rock_mat.normal_texture = rock_tex[1]
-	_rock_mat.normal_scale = 1.0
-	_rock_mat.uv1_triplanar = true
-	_rock_mat.uv1_world_triplanar = true
-	_rock_mat.uv1_scale = Vector3(0.22, 0.22, 0.22)
+	# kornig sten på bergen, lagd på från tre håll i världens mått, och gräs längst ner (rock.gdshader)
+	_rock_mat = ShaderMaterial.new()
+	_rock_mat.shader = ROCK_SHADER
+	_rock_mat.set_shader_parameter("rock_tex", Shapes._surface("rock")[0])
 
 ## Ny värld (nytt spel, laddning, nätspel): bitarna står kvar, men det som är dolt räknas om.
 func reset(g) -> void:
@@ -199,19 +191,39 @@ func _corner_row(job: Dictionary, y: int) -> void:
 	for x in range(area.position.x, area.end.x + 1):
 		var hf := Game.hill_field(x, y)
 		hill.append(hf)
-		lake.append(-1.0 if hf > 0.0 else Game.lake_field(x, y))
+		lake.append(Game.lake_field(x, y)) # vattnet går in under bergets fot, så att stranden mot berget inte följer rutorna
 	job.hill = hill
 	job.lake = lake
 
 ## Berget eller vattnet i biten som ett nät. Bara rutor där fältet når över noll i något hörn får yta.
+## Berget klipps längs linjen där fältet är noll, så att foten följer bergets form och inte rutorna,
+## och hörnen får mjuka normaler ur höjderna runt om.
 func _land(job: Dictionary, is_hill: bool) -> void:
 	var area: Rect2i = job.area
 	var f: PackedFloat32Array = job.hill if is_hill else job.lake
 	var w: int = area.size.x + 1
+	var any := false
+	for v in f:
+		if v > 0.0:
+			any = true
+			break
+	if not any:
+		return
 	var verts := PackedVector3Array()
 	var norms := PackedVector3Array()
 	var cols := PackedColorArray()
 	var uvs := PackedVector2Array()
+	# höjden i hörnen, med en ring utanför biten så att normalerna stämmer över skarven
+	var hw: int = w + 2
+	var hs := PackedFloat32Array()
+	if is_hill:
+		hs.resize(hw * (area.size.y + 3))
+		for j in range(-1, area.size.y + 2):
+			for i in range(-1, w + 1):
+				var x: float = area.position.x + i
+				var y: float = area.position.y + j
+				var ff: float = f[j * w + i] if i >= 0 and i < w and j >= 0 and j <= area.size.y else Game.hill_field(x, y)
+				hs[(j + 1) * hw + i + 1] = _rough(x, y, ff)
 	for j in area.size.y:
 		for i in area.size.x:
 			var k: int = j * w + i
@@ -223,38 +235,44 @@ func _land(job: Dictionary, is_hill: bool) -> void:
 				continue
 			var x: float = area.position.x + i
 			var y: float = area.position.y + j
-			var p00: Vector3
-			var p10: Vector3
-			var p01: Vector3
-			var p11: Vector3
-			if is_hill:
-				# lite ojämnhet i höjden, så att sluttningarna inte blir släta
-				p00 = Vector3(x, _rough(x, y, f00), y)
-				p10 = Vector3(x + 1, _rough(x + 1, y, f10), y)
-				p01 = Vector3(x, _rough(x, y + 1, f01), y + 1)
-				p11 = Vector3(x + 1, _rough(x + 1, y + 1, f11), y + 1)
-			else:
-				p00 = Vector3(x, 0.035, y)
-				p10 = Vector3(x + 1, 0.035, y)
-				p01 = Vector3(x, 0.035, y + 1)
-				p11 = Vector3(x + 1, 0.035, y + 1)
-			for tri in [[p00, p10, p11, f00, f10, f11], [p00, p11, p01, f00, f11, f01]]:
-				var a: Vector3 = tri[0]
-				var b: Vector3 = tri[1]
-				var c: Vector3 = tri[2]
-				var n := (c - a).cross(b - a).normalized()
-				for q in 3:
-					var v: Vector3 = tri[q]
-					verts.append(v)
-					norms.append(n)
-					uvs.append(Vector2(tri[q + 3], 0.0))
-					if is_hill:
-						# gräs längst ner, sedan sten, ljusare ju brantare och högre
-						var steep := 1.0 - n.y
-						var col := GRASS_HILL.lerp(ROCK_LOW, clampf(v.y / 1.6 + steep * 1.5, 0.0, 1.0)).lerp(ROCK_HIGH, clampf((v.y - 3.0) / 5.0, 0.0, 1.0))
-						cols.append(col if steep > 0.08 or v.y < 2.6 else col.lerp(MOSS, 0.55))
-					else:
+			if not is_hill:
+				var p00 := Vector3(x, 0.035, y)
+				var p10 := Vector3(x + 1, 0.035, y)
+				var p01 := Vector3(x, 0.035, y + 1)
+				var p11 := Vector3(x + 1, 0.035, y + 1)
+				for tri in [[p00, p10, p11, f00, f10, f11], [p00, p11, p01, f00, f11, f01]]:
+					for q in 3:
+						verts.append(tri[q])
+						norms.append(Vector3.UP)
+						uvs.append(Vector2(tri[q + 3], 0.0))
 						cols.append(Color.WHITE)
+				continue
+			# hörnen: [plats, normal, fält]
+			var c00 := _hill_corner(hs, hw, i, j, x, y, f00)
+			var c10 := _hill_corner(hs, hw, i + 1, j, x + 1, y, f10)
+			var c01 := _hill_corner(hs, hw, i, j + 1, x, y + 1, f01)
+			var c11 := _hill_corner(hs, hw, i + 1, j + 1, x + 1, y + 1, f11)
+			for tri in [[c00, c10, c11], [c00, c11, c01]]:
+				# klipp trekanten mot linjen där fältet är noll
+				var poly := []
+				for q in 3:
+					var a: Array = tri[q]
+					var b: Array = tri[(q + 1) % 3]
+					if a[2] > 0.0:
+						poly.append(a)
+					if (a[2] > 0.0) != (b[2] > 0.0):
+						var t: float = a[2] / (a[2] - b[2])
+						var pp: Vector3 = (a[0] as Vector3).lerp(b[0], t)
+						pp.y = 0.0
+						poly.append([pp, ((a[1] as Vector3).lerp(b[1], t) + Vector3.UP * 0.6).normalized(), 0.0])
+				for q in range(1, poly.size() - 1):
+					for c in [poly[0], poly[q], poly[q + 1]]:
+						var v: Vector3 = c[0]
+						var n: Vector3 = c[1]
+						verts.append(v)
+						norms.append(n)
+						uvs.append(Vector2(c[2], 0.0))
+						cols.append(_rock_color(v, n))
 	if verts.is_empty():
 		return
 	var arr := []
@@ -273,10 +291,24 @@ func _land(job: Dictionary, is_hill: bool) -> void:
 	add_child(mi)
 	job.ch.nodes.append(mi)
 
+## Ett hörn på berget: plats, mjuk normal (ur höjderna i grannhörnen) och fältet.
+static func _hill_corner(hs: PackedFloat32Array, hw: int, i: int, j: int, x: float, y: float, f: float) -> Array:
+	var k: int = (j + 1) * hw + i + 1
+	var n := Vector3(hs[k - 1] - hs[k + 1], 2.0, hs[k - hw] - hs[k + hw]).normalized()
+	return [Vector3(x, hs[k], y), n, f]
+
+## Stenens ton i ett hörn (linjär färg, till rock.gdshader): ljusare högre upp, mossa på flacka hyllor.
+static func _rock_color(v: Vector3, n: Vector3) -> Color:
+	var col := ROCK_LOW.lerp(ROCK_HIGH, clampf((v.y - 2.5) / 6.0, 0.0, 1.0))
+	var flat := clampf((n.y - 0.86) / 0.1, 0.0, 1.0)
+	var moss := flat * clampf(Game.noise(v.x, v.z, 5.0, 112) * 2.2 - 0.5, 0.0, 1.0)
+	return col.lerp(MOSS, 0.6 * moss).srgb_to_linear()
+
+## Bergets höjd i ett hörn. Lite ojämnhet, i mjuka vågor, så att sluttningarna inte blir släta.
 static func _rough(x: float, y: float, f: float) -> float:
 	if f <= 0.0:
 		return 0.0
-	return Game.hill_height(f) * (0.82 + 0.36 * Game.hash01(int(x), int(y), 111))
+	return Game.hill_height(f) * (0.84 + 0.2 * Game.noise(x, y, 2.6, 111) + 0.12 * Game.hash01(int(x), int(y), 111))
 
 func _rows(job: Dictionary, y_from: int, y_to: int) -> void:
 	var lists: Dictionary = job.lists

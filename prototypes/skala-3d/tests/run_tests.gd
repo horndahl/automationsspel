@@ -11,6 +11,7 @@ const Scenery = preload("res://scripts/scenery.gd")
 const Daylight = preload("res://scripts/daylight.gd")
 const Shapes = preload("res://scripts/shapes.gd")
 const Models = preload("res://scripts/models.gd")
+const Audio = preload("res://scripts/audio.gd")
 
 var failed := 0
 var passed := 0
@@ -48,6 +49,7 @@ func _init() -> void:
 	_speed_tests()
 	_look_tests()
 	_tree_tests()
+	_music_tests()
 	print("%d ok, %d fel" % [passed, failed])
 	quit(1 if failed > 0 else 0)
 
@@ -1513,6 +1515,20 @@ func _speed_tests() -> void:
 	check("den går att ladda", Game.from_text(var_to_str(snap)) != null)
 
 ## Dygnet och malmens modeller. Dygnet är bara stämning: reglerna ska inte märka det.
+func _music_tests() -> void:
+	print("musik")
+	check("ritbordet har eget spår", Audio.music_mood("bench", true, true, 1.0, 0.9, 0.7) == "ritbord")
+	check("elbrist går före bilen", Audio.music_mood("floor", true, true, 0.0, 0.3, 0.7) == "problem")
+	check("bilen går före natten", Audio.music_mood("floor", false, true, 1.0, 0.9, 0.7) == "bil")
+	check("natt", Audio.music_mood("floor", false, false, 1.0, 0.9, 0.7) == "natt")
+	check("skymning", Audio.music_mood("floor", false, false, 0.1, 0.68, 0.7) == "skymning")
+	check("dag ger main", Audio.music_mood("floor", false, false, 0.0, 0.3, 0.7) == "main")
+	var files: Dictionary = Audio.music_files("res://music")
+	for nm in files:
+		var st: AudioStream = Audio.load_music_file(files[nm])
+		check("musikfilen %s går att läsa" % nm, st != null and st.get_length() > 1.0, files[nm])
+	check("okänd mapp ger inga spår", Audio.music_files("res://finns_inte").is_empty())
+
 func _tree_tests() -> void:
 	print("träd och ved")
 	var s = Game.new_game()
