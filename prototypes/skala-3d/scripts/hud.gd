@@ -136,7 +136,8 @@ func refresh_top() -> void:
 		b.button_pressed = main.speed == sp and not main.paused
 		top_bar.add_child(b)
 	top_bar.add_child(_button("Recept", func(): show_book(not book_visible()), "K: vad leder till vad"))
-	top_bar.add_child(_button("Forskning", func(): show_research(not research_visible()), "F"))
+	research_btn = _button(_research_short(), func(): show_research(not research_visible()), "F: forskningsträdet och kön")
+	top_bar.add_child(research_btn)
 	top_bar.add_child(_button("Karta", func(): show_map(not map_visible()), "M"))
 	top_bar.add_child(_button("Bil", func(): main.car_button(), "Bygg en bil, eller kliv i och ur den (G)"))
 	top_bar.add_child(_button("Hjälp", func(): show_help(not help_visible()), "H"))
@@ -703,7 +704,7 @@ func _center(p: PanelContainer, top := 0.45) -> void:
 
 func _build_research() -> void:
 	research_panel = _panel(Color(0.06, 0.08, 0.1, 0.99))
-	_center(research_panel)
+	_center(research_panel, 0.5)
 	research_box = VBoxContainer.new()
 	research_box.add_theme_constant_override("separation", 10)
 	research_panel.add_child(research_box)
@@ -731,13 +732,39 @@ func _paid_text(r: Dictionary) -> String:
 
 var research_sel := "" # projektet som visas i rutan under trädet
 const RES_W := 110.0
-const RES_H := 104.0
+const RES_H := 94.0
 const RES_GX := 6.0
-const RES_GY := 30.0
+const RES_GY := 22.0
+
+var research_btn: Button
+var _research_btn_t := 0.0
+
+## Texten på knappen i menyraden: vad som forskas nu, hur långt det har kommit och hur många som står i kö.
+func _research_short() -> String:
+	var s = main.s
+	var r = B.research_def(s.research_active)
+	if r == null:
+		return "Forskning"
+	var t := "Forskning: %s %d %%" % [r.name, int(s.research_progress() * 100.0)]
+	if s.research_waiting():
+		t += " (väntar på varor)"
+	if not s.research_queue.is_empty():
+		t += " · %d i kö" % s.research_queue.size()
+	return t
+
+func _update_research_btn(dt: float) -> void:
+	_research_btn_t -= dt
+	if _research_btn_t > 0.0 or research_btn == null or not is_instance_valid(research_btn):
+		return
+	_research_btn_t = 0.3
+	var t := _research_short()
+	if research_btn.text != t:
+		research_btn.text = t
+		research_btn.add_theme_color_override("font_color", Color(1.0, 0.75, 0.45) if main.s.research_waiting() else Color(0.6, 0.85, 1.0) if main.s.research_active != "" else Color(0.88, 0.88, 0.88))
 
 func _update_research() -> void:
 	var s = main.s
-	var key := "%s|%s|%s|%d|%s" % [str(s.research_done), s.research_active, s.phase, s.unlocks.size(), research_sel]
+	var key := "%s|%s|%s|%d|%s|%s" % [str(s.research_done), s.research_active, s.phase, s.unlocks.size(), research_sel, str(s.research_queue)]
 	if key != research_key:
 		research_key = key
 		_rebuild_research()
@@ -810,22 +837,43 @@ func _rebuild_research() -> void:
 		research_sel = s.research_active
 	var head := HBoxContainer.new()
 	var title := Label.new()
-	title.text = "Forskning"
+	title.text = "Forskning   "
 	title.add_theme_font_size_override("font_size", 22)
-	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	head.add_child(title)
+	# det som pågår och kön, på samma rad som rubriken: klicka på ett namn för att se projektet
+	var qrow := HBoxContainer.new()
+	qrow.add_theme_constant_override("separation", 6)
+	qrow.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	qrow.clip_contents = true
+	head.add_child(qrow)
 	head.add_child(_button("Stäng (F)", func(): show_research(false)))
 	research_box.add_child(head)
 	var info := Label.new()
 	info.add_theme_color_override("font_color", Color(0.7, 0.73, 0.78))
 	info.add_theme_font_size_override("font_size", 14)
 	if s.research_open():
-		info.text = "Välj ett projekt i trädet. Ett i taget: varorna dras ur ryggsäcken medan det pågår. Det som ligger längre ner kräver det ovanför."
-		if s.research_active != "":
-			info.text += "  Pågår: %s." % B.research_def(s.research_active).name
+		info.text = "Välj ett projekt i trädet. Ett i taget forskas: varorna dras ur ryggsäcken medan det pågår. Ställ fler i kö, så tar de vid i tur och ordning."
 	else:
 		info.text = "Forskningen öppnar när du har förseglat din första container."
 	research_box.add_child(info)
+	if s.research_active != "" or not s.research_queue.is_empty():
+		var ids: Array = ([s.research_active] if s.research_active != "" else []) + s.research_queue
+		for qi in ids.size():
+			var qr = B.research_def(ids[qi])
+			if qr == null:
+				continue
+			var now: bool = ids[qi] == s.research_active
+			var qid: String = ids[qi]
+			var n_q: int = qi if s.research_active != "" else qi + 1
+			var qb := _cta(("Forskas nu: %s" % qr.name) if now else "%d. %s" % [n_q, qr.name], func():
+				research_sel = qid
+				_update_research(), qr.text, now)
+			qb.icon = _research_icon(qr.icon)
+			qb.expand_icon = true
+			qb.add_theme_constant_override("icon_max_width", 22)
+			qrow.add_child(qb)
+			if qi < ids.size() - 1:
+				qrow.add_child(_small("→"))
 	# trädet
 	var kids := {}
 	for r in B.RESEARCH:
@@ -869,6 +917,9 @@ func _rebuild_research() -> void:
 			"active":
 				sub = "Forskas nu"
 				bg = Color(0.14, 0.24, 0.4)
+			"queued":
+				sub = "I kö · %d" % (s.research_queue.find(r.id) + 1)
+				bg = Color(0.26, 0.21, 0.36)
 			"locked":
 				bg = Color(0.11, 0.13, 0.16)
 		var card := _research_card(r.name, sub, _research_icon(r.icon), bg, r.id == research_sel, st == "locked" or not open_now)
@@ -880,10 +931,10 @@ func _rebuild_research() -> void:
 			main.play("click", -14.0)
 			_update_research())
 		tree.add_child(card)
+	# trädet rullar om fönstret är för litet för hela, så att rubriken och rutan under alltid syns
 	var sc := ScrollContainer.new()
-	sc.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	var vw: float = get_viewport().get_visible_rect().size.x
-	sc.custom_minimum_size = Vector2(minf(tree.custom_minimum_size.x + 4.0, vw - 90.0), tree.custom_minimum_size.y + 16.0)
+	var vp: Vector2 = get_viewport().get_visible_rect().size
+	sc.custom_minimum_size = Vector2(minf(tree.custom_minimum_size.x + 4.0, vp.x - 90.0), minf(tree.custom_minimum_size.y + 16.0, vp.y - 330.0))
 	sc.add_child(tree)
 	research_box.add_child(sc)
 	# det valda projektet
@@ -928,7 +979,17 @@ func _rebuild_research() -> void:
 			research_paid_label = _rich(620)
 			dv.add_child(research_paid_label)
 			var brow := HBoxContainer.new()
-			brow.add_child(_button("Avbryt (varorna kommer tillbaka)", func(): main.act("stop_research")))
+			brow.add_child(_button("Avbryt (varorna kommer tillbaka)", func(): main.act("stop_research"),
+				"Nästa projekt i kön tar vid" if not s.research_queue.is_empty() else ""))
+			dv.add_child(brow)
+		elif st == "queued":
+			var ql := _small("Står i kö, plats %d av %d." % [s.research_queue.find(r.id) + 1, s.research_queue.size()])
+			ql.add_theme_color_override("font_color", Color(0.78, 0.7, 1.0))
+			dv.add_child(ql)
+			var brow := HBoxContainer.new()
+			brow.add_theme_constant_override("separation", 8)
+			brow.add_child(_button("Ta ur kön", func(): main.act("unqueue_research", [rid2]), "Det i kön som bygger på det här tas också bort"))
+			brow.add_child(_button("Forska nu i stället", func(): main.act("start_research", [rid2]), "Det som pågår ställs först i kön, och det som var betalt på det kommer tillbaka"))
 			dv.add_child(brow)
 		elif not open_now:
 			dv.add_child(_small("Forskningen öppnar när du har förseglat din första container."))
@@ -936,10 +997,21 @@ func _rebuild_research() -> void:
 			var ll := _small(s.research_block(r.id))
 			ll.add_theme_color_override("font_color", Color(1.0, 0.7, 0.45))
 			dv.add_child(ll)
+			# det går att köa om det ovanför redan pågår eller står i kön
+			var par: String = r.get("needs", "")
+			if par != "" and (s.research_active == par or par in s.research_queue) and (not r.has("when") or s.has_unlock(r.when)):
+				var brow := HBoxContainer.new()
+				brow.add_child(_cta("Lägg i kö", func(): main.act("queue_research", [rid2]), "Börjar när %s är klart" % B.research_def(par).name, true))
+				dv.add_child(brow)
+		elif s.research_active == "":
+			var brow := HBoxContainer.new()
+			brow.add_child(_cta("Forska", func(): main.act("start_research", [rid2]), "", true))
+			dv.add_child(brow)
 		else:
 			var brow := HBoxContainer.new()
-			brow.add_child(_button("Forska", func(): main.act("start_research", [rid2]),
-				"Byter du projekt kommer det som var betalt på det förra tillbaka" if s.research_active != "" else ""))
+			brow.add_theme_constant_override("separation", 8)
+			brow.add_child(_cta("Lägg i kö", func(): main.act("queue_research", [rid2]), "Börjar när det som pågår och det som står före i kön är klart", true))
+			brow.add_child(_button("Forska nu i stället", func(): main.act("start_research", [rid2]), "Det som pågår ställs först i kön, och det som var betalt på det kommer tillbaka"))
 			dv.add_child(brow)
 	det.add_child(dv)
 	research_box.add_child(det)
@@ -2392,6 +2464,7 @@ func _context_floor(sel) -> void:
 
 func update(dt: float) -> void:
 	_fit_context()
+	_update_research_btn(dt)
 	if bag_panel.visible:
 		_update_bag()
 	if research_panel.visible:

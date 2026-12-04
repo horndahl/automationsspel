@@ -236,6 +236,15 @@ static func build(name: String):
 			for i in B.TICKS_PER_MIN:
 				s.tick()
 			return s
+		"forskning":
+			# forskningsfönstret (--research) med ett projekt på gång och tre i kö
+			var s = build("ved")
+			s.store = {"plat": 200, "trad": 100, "motor": 12}
+			for id in ["bro", "band1", "lager", "band2"]:
+				s.queue_research(id)
+			for i in 12:
+				s._tick_research()
+			return s
 		"ved":
 			# en vedpanna som eldar, med stolpar till borrarna och containrarna
 			var s = floor_phase(false)

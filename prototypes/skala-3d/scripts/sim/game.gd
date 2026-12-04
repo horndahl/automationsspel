@@ -56,6 +56,7 @@ var tree := 1 # forskningsträdets version; sparningar utan fältet är från f�
 var research_done := []
 var research_active := ""
 var research_paid := {}
+var research_queue := [] # projekt som forskas i tur och ordning efter det som pågår
 var free_copies := 0
 var records := {"best_rate": 0.0, "min_area": null, "min_cost": null}
 var net_mode := false # nätspel: allt som ändrar den delade världen går som kommandon (exec_cmd)
@@ -370,6 +371,8 @@ func research_state(id: String) -> String:
 		return "done"
 	if research_active == id:
 		return "active"
+	if id in research_queue:
+		return "queued"
 	var r = B.research_def(id)
 	if r == null:
 		return "locked"
@@ -396,19 +399,96 @@ func start_research(id: String) -> String:
 		return ""
 	if st == "locked":
 		return research_block(id)
+	if st == "queued" and not _research_ready(id):
+		return "Forska fram %s först." % B.research_def(B.research_def(id).needs).name
 	if research_active != id:
+		research_queue.erase(id)
 		if research_active != "":
-			stop_research() # det som var betalt på det förra projektet kommer tillbaka
+			# det som var betalt på det förra projektet kommer tillbaka, och det ställs först i kön
+			var prev := research_active
+			store = Grid.add_cost(store, research_paid)
+			research_queue.push_front(prev)
 		research_active = id
 		research_paid = {}
 		log_event("research_start", {"id": id})
 	return ""
 
+## Sant när projektet går att börja på just nu (det ovanför är klart och villkoret uppfyllt).
+func _research_ready(id: String) -> bool:
+	var r = B.research_def(id)
+	if r == null or research_is_done(id):
+		return false
+	if r.has("needs") and not research_is_done(r.needs):
+		return false
+	return not r.has("when") or has_unlock(r.when)
+
+## Ställer ett projekt sist i kön. Pågår inget börjar det direkt. Det som ligger ovanför i trädet
+## måste vara klart, pågå eller stå tidigare i kön.
+func queue_research(id: String) -> String:
+	if not research_open():
+		return "Forskningen öppnar när du har förseglat din första container."
+	var r = B.research_def(id)
+	if r == null:
+		return "Det projektet finns inte."
+	if research_is_done(id) or research_active == id or id in research_queue:
+		return ""
+	if r.has("when") and not has_unlock(r.when):
+		return r.get("when_text", "Inte upplåst ännu.")
+	if r.has("needs") and not research_is_done(r.needs) and research_active != r.needs and not (r.needs in research_queue):
+		return "Forska fram %s först, eller ställ det i kön." % B.research_def(r.needs).name
+	if research_active == "" and _research_ready(id):
+		return start_research(id)
+	research_queue.append(id)
+	return ""
+
+## Tar ett projekt ur kön, och det i kön som bygger på det.
+func unqueue_research(id: String) -> void:
+	if not (id in research_queue):
+		return
+	research_queue.erase(id)
+	_research_prune()
+
+## Rensar kön från det som inte längre kan bli av: det som bygger på något som varken är klart, pågår eller står före i kön.
+func _research_prune() -> void:
+	var keep := []
+	for q in research_queue:
+		var r = B.research_def(q)
+		if r == null or research_is_done(q):
+			continue
+		if r.has("needs") and not research_is_done(r.needs) and research_active != r.needs and not (r.needs in keep):
+			continue
+		keep.append(q)
+	research_queue = keep
+
+## Börjar på det första i kön som går att börja på.
+func _research_next() -> void:
+	if research_active != "":
+		return
+	_research_prune()
+	for q in research_queue:
+		if _research_ready(q):
+			research_queue.erase(q)
+			research_active = q
+			research_paid = {}
+			log_event("research_start", {"id": q})
+			return
+
 func stop_research() -> void:
-	# det som redan är betalt går tillbaka till ryggsäcken
+	# det som redan är betalt går tillbaka till ryggsäcken. Kön går vidare med nästa projekt.
 	store = Grid.add_cost(store, research_paid)
 	research_active = ""
 	research_paid = {}
+	_research_next()
+
+## Sant när forskningen står still för att ryggsäcken saknar det som är kvar att betala.
+func research_waiting() -> bool:
+	var r = B.research_def(research_active)
+	if r == null:
+		return false
+	for it in r.cost:
+		if int(r.cost[it]) > int(research_paid.get(it, 0)) and int(store.get(it, 0)) > 0:
+			return false
+	return true
 
 func research_progress() -> float:
 	var r = B.research_def(research_active)
@@ -448,6 +528,7 @@ func _tick_research() -> void:
 		log_event("research_done", {"id": r.id})
 		events.append({"kind": "research_done", "id": r.id})
 		say("Forskningen är klar: %s. %s" % [r.name, r.text])
+		_research_next()
 
 func max_frame() -> Vector2i:
 	if bench_level() >= 2:
@@ -1125,6 +1206,8 @@ const CMD_ARGS := {
 	"clear_craft": [TYPE_STRING],
 	"start_research": [TYPE_STRING],
 	"stop_research": [],
+	"queue_research": [TYPE_STRING],
+	"unqueue_research": [TYPE_STRING],
 	"load_coal": [TYPE_INT, TYPE_INT],
 	"load_hatch": [TYPE_INT, TYPE_INT],
 	"take_output": [TYPE_INT, TYPE_INT],
@@ -1209,7 +1292,7 @@ static func valid_cmd(c) -> bool:
 		"remove_at": return a[0] in VIEWS
 		"set_rot": return a[0] in VIEWS and a[3] >= 0 and a[3] <= 3
 		"queue_craft": return a[1] > 0
-		"start_research": return B.research_def(a[0]) != null
+		"start_research", "queue_research", "unqueue_research": return B.research_def(a[0]) != null
 		"set_recipe": return B.RECIPES.has(a[1])
 		"set_sorter_filter": return a[0] in VIEWS and a[2] in B.ITEMS
 		"place_port": return a[2] in ["in", "out"] and (a[3] == null or a[3] in B.ITEMS)
@@ -1268,6 +1351,8 @@ func net_state() -> Dictionary:
 	var d := _net_state()
 	if not felled.is_empty() or not chop_hits.is_empty():
 		d["trad"] = [felled, chop_hits]
+	if not research_queue.is_empty():
+		d["forskningsko"] = research_queue
 	return d
 
 func _net_state() -> Dictionary:
@@ -3024,7 +3109,7 @@ func bench_has_content() -> bool:
 # ---------- sparning ----------
 
 const FIELDS := ["tick_n", "play_ms", "phase", "store", "unlocks", "order_idx", "order_count", "flow_hold", "flow_buckets",
-	"flow_cur", "side_idx", "side_count", "side_hold", "ore_used", "research_done", "research_active", "research_paid", "library", "next_module_id", "player", "car", "in_car", "mined_total", "free_copies", "records", "log", "last_action_ms", "messages", "craft", "craft_prog", "crew", "tree", "robots", "chores", "next_robot_id", "next_chore_id",
+	"flow_cur", "side_idx", "side_count", "side_hold", "ore_used", "research_done", "research_active", "research_paid", "research_queue", "library", "next_module_id", "player", "car", "in_car", "mined_total", "free_copies", "records", "log", "last_action_ms", "messages", "craft", "craft_prog", "crew", "tree", "robots", "chores", "next_robot_id", "next_chore_id",
 	"templates", "next_template_id", "sites", "next_site_id", "beds", "carriers", "next_carrier_id", "felled", "chop_hits"]
 
 func to_text() -> String:

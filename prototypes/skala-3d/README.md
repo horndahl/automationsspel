@@ -18,7 +18,7 @@ Spelets regel: **en färdig fabrik blir en maskin.** Det du bygger i arbetsbänk
 | `spela.cmd -- --demo` | startar med en färdig fabrik: två Motorlinjer som ger 24 motorer/min (sparar inte) |
 | `spela.cmd -- --demo=bank` | öppnar arbetsbänken med motorlinjen byggd (sparar inte) |
 | `redigera.cmd` | öppnar projektet i Godot-editorn (F5 kör spelet) |
-| `testa.cmd` | kör testerna av spelreglerna utan fönster (473 stycken) |
+| `testa.cmd` | kör testerna av spelreglerna utan fönster (485 stycken) |
 | `modeller.cmd` | genererar om modellerna i `models/` från `blender/make_models.py` |
 
 Spelet sparas automatiskt var tionde sekund och när fönstret stängs. Filen heter `skala3d.sav` och ligger i Godots användarmapp. **Huvudmenyn** (Esc, eller *Meny* i menyraden) visas när spelet startar och har *Nytt spel*, *Ladda spel*, *Spara spel*, *Inställningar*, *Spela tillsammans*, *Hjälp* och *Avsluta*. Spelet står still medan den är framme. Sparade spel är kopior med namn i mappen `sparade` bredvid `skala3d.sav`. *Nytt spel* och *Ladda spel* lägger först undan spelet som är igång som `Auto <datum>`, så inget skrivs över.
@@ -77,7 +77,7 @@ Beställningarna 1–6 leder fram till sondmodulen. Efter det räknas rekord: b�
 
 ### Forskning
 
-Forskningen öppnas med **F** när du har förseglat din första container. Den är ett träd som växer nedåt från förseglingen. Där låser du upp nya byggnader, farkoster, recept och uppgraderingar. Det som ligger längre ner kräver det ovanför.
+Forskningen öppnas med **F** när du har förseglat din första container. Den är ett träd som växer nedåt från förseglingen. Där låser du upp nya byggnader, farkoster, recept och uppgraderingar. Det som ligger längre ner kräver det ovanför. Ett projekt forskas i taget. Pågår något kan du ställa fler i **kö** (*Lägg i kö*), även sådant som bygger på något som redan står i kön, och de tar vid i tur och ordning. *Forska nu i stället* ställer det som pågår först i kön. Knappen i menyraden visar vad som forskas, hur långt det har kommit, om det väntar på varor och hur många som står i kö.
 
 Klicka på ett projekt för att se vad det ger och vad det kostar, och tryck *Forska*. Ett projekt är aktivt i taget, och varorna dras ur ryggsäcken medan det pågår. Avbryter du eller byter projekt kommer varorna tillbaka.
 
@@ -344,7 +344,7 @@ blender/models_bil.py    bilen (SKALA_SKIP=bil bygger bara den)
 blender/models_el.py     elstolpe, vindsnurra och kolkraftverk (SKALA_SKIP=el bygger bara dem)
 blender/models_v4.py     de detaljerade maskinerna och föremålen till världen (SKALA_SKIP=v4 bygger bara dem)
 tools/make_sounds.py     syntetiserar ljuden (.wav) med Pythons standardbibliotek
-tests/run_tests.gd       473 tester
+tests/run_tests.gd       485 tester
 ```
 
 Spelets argument skrivs efter `--`:

@@ -729,6 +729,31 @@ func _map_tests() -> void:
 	s.start_research("band1")
 	ticks(s, 300)
 	check("klar forskning drar varorna och ger snabbare band", "band1" in s.research_done and s.store.motor == 160 and Grid.belt_step == 8, [s.research_done, s.store, Grid.belt_step])
+	# forskningskön
+	var q = Game.new_game()
+	q.phase = "floor"
+	q.store = {"motor": 400, "stal": 100, "plat": 200, "trad": 100}
+	check("kön: det första börjar direkt", q.queue_research("bro") == "" and q.research_active == "bro" and q.research_queue.is_empty())
+	check("kön: nästa ställs i kö", q.queue_research("band1") == "" and q.research_queue == ["band1"] and q.research_state("band1") == "queued")
+	check("kön: det som bygger på något i kön får köas", q.queue_research("band2") == "" and q.queue_research("lager") == "" and q.research_queue == ["band1", "band2", "lager"])
+	var q2 = Game.new_game()
+	q2.phase = "floor"
+	check("kön: det som bygger på något ostartat får inte köas", q2.queue_research("band2") != "" and q2.research_queue.is_empty())
+	check("kön: samma projekt köas inte två gånger", q.queue_research("band1") == "" and q.research_queue.size() == 3)
+	q.unqueue_research("band1")
+	check("kön: tas ett projekt ur kön följer det som bygger på det med", q.research_queue == ["lager"], q.research_queue)
+	q.queue_research("band1")
+	var q_text: String = q.to_text()
+	check("kön sparas", Game.from_text(q_text).research_queue == ["lager", "band1"])
+	check("kön: forska nu ställer det som pågick först i kön", q.start_research("band1") == "" and q.research_active == "band1" and q.research_queue == ["bro", "lager"] and q.store.plat == 200, [q.research_queue, q.store])
+	ticks(q, 2000)
+	check("kön forskas i tur och ordning", q.research_done == ["band1", "bro", "lager"] and q.research_active == "" and q.research_queue.is_empty(), [q.research_done, q.research_queue])
+	q.queue_research("band2")
+	q.queue_research("borr1")
+	q.stop_research()
+	check("kön: avbryts det som pågår tar nästa vid", q.research_active == "borr1" and q.research_queue.is_empty(), [q.research_active, q.research_queue])
+	q.store = {}
+	check("forskningen väntar när varorna saknas", q.research_waiting())
 	var g: Grid = s.world
 	g.add(Grid.make_source(-20, 60, 1, "metall", "test", 0, 0, 0))
 	for x in range(-19, -14):
@@ -767,6 +792,8 @@ func _map_tests() -> void:
 	var paid: int = int(t3.research_paid.get("plat", 0))
 	t3.start_research("bil")
 	check("byter man projekt kommer det betalda tillbaka", paid > 0 and t3.research_active == "bil" and t3.store.plat == 200, t3.store)
+	check("det avbrutna projektet står först i kön", t3.research_queue == ["bro"])
+	t3.unqueue_research("bro")
 	ticks(t3, 300)
 	check("Bilen låser upp bilen", t3.has_unlock("bil") and t3.research_state("bil") == "done" and t3.research_state("bil2") == "open" and t3.store.plat == 170)
 	t3.start_research("bro")
