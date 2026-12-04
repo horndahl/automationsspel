@@ -1,0 +1,57 @@
+SKALA 3D – NYHETER
+==================
+Version 2026-12-04. Det här har hänt sedan versionen från 27 november.
+
+Viktigt först
+-------------
+- Din gamla sparning fungerar. Den ligger kvar där den låg.
+- Ryggsäcken har fått ett tak: 200 av varje vara. Har du mer än så
+  ligger det kvar, men du kan inte plocka upp mer av den varan förrän
+  du är under 200. Bygg lager (forskas fram) för resten.
+- Spelar ni tillsammans måste alla ha den här versionen.
+
+Rättat efter ditt test
+----------------------
+- Motorerna gick inte att få ut ur monteringen i arbetsbänken. Nu kan
+  du klicka på maskinen för att ta det färdiga, och maskinen varnar
+  med "Inget band vid gröna pilen" när den står full.
+- Beställningen "Leverera 20 motorer" förklarar tydligare hur bandet
+  ska dras till Förråd.
+- Arbetsbänkens insida syntes inte i den större världen. Rättat.
+- Panelen till höger hamnade utanför skärmen, särskilt i helskärm.
+- Pilarna på banden pekade bakåt. Nu pekar de dit bandet går.
+
+Nytt
+----
+- Huvudmeny. Tryck Esc. Där finns Nytt spel, Ladda spel, Spara spel,
+  Inställningar, Spela tillsammans, Hjälp och Avsluta. Spelet står
+  still medan menyn är framme.
+- Spara och ladda med namn. Nytt spel och Ladda spel lägger först
+  undan det du spelar, så inget skrivs över.
+- Mycket större värld: 16 gånger ytan, med skog, ängar, berg, sjöar
+  och 54 nya malmfält. Kartan (M) går att zooma.
+- Dygn: solen går upp och ner på 12 minuter. På natten tänds lyktor,
+  strålkastare och en pannlampa. Går att stänga av i Inställningar.
+- Hugg träd: håll vänster musknapp på ett träd. Du får ved, och
+  trädet växer upp igen efter ett dygn.
+- Vedpannan: ett billigt kraftverk som finns från början och eldas
+  med ved. Kolkraftverket tar också ved.
+- Forskningskö: ställ flera projekt i kö. Knappen Forskning överst
+  visar vad som forskas, hur långt det har kommit och om det väntar
+  på varor.
+- Byggen betalas också ur lager som står inom räckhåll, och
+  forskningen dras ur alla lager. Du behöver inte bära allt själv.
+- Musik.
+
+Snyggare och snabbare
+---------------------
+- Stora fabriker hackar inte längre var tionde sekund.
+- Bergen har mjukare former och går över i gräset. Vattnet har
+  riktiga vågor.
+- Träd, sten, malm och kristall har fler detaljer.
+
+Styrning som ändrats
+--------------------
+- Esc öppnar huvudmenyn (när inget annat finns att stänga).
+- Spela tillsammans, ljudet och Nytt spel ligger nu i menyn. P öppnar
+  fortfarande Spela tillsammans direkt.

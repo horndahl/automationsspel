@@ -2665,6 +2665,7 @@ func tool_unlocked(t: Dictionary) -> bool:
 			if t.mtype == "smaltverk": return has_unlock("smaltverk")
 			if t.mtype == "slipverk": return has_unlock("slipverk")
 			if t.mtype == "montering": return has_unlock("montering")
+			if t.mtype == "slutmontering": return has_unlock("slutmontering")
 			return true
 		"power":
 			return has_unlock(t.ptype) if t.ptype in ["kolkraft", "sol"] else has_unlock("floor")
@@ -2718,8 +2719,13 @@ func build(view: String, t: Dictionary, x: int, y: int, rot: int, check_reach :=
 		return "Kliv ur bilen för att bygga (G)."
 	if t.kind == "copy":
 		return place_copy(t.module_id, x, y, rot, check_reach, view)
-	if view == "bench" and bench_level() >= 2 and t.kind == "machine":
-		return "I en hall ställer du containrar och band. Maskinerna sitter i containrarna."
+	if t.kind == "machine":
+		var in_hall: bool = view == "bench" and bench_level() >= 2
+		var hall_only: bool = B.MACHINES[t.mtype].get("hall_only", false)
+		if in_hall and not hall_only:
+			return "I en hall ställer du containrar, band och slutmonteringen. De andra maskinerna sitter i containrarna."
+		if hall_only and not in_hall:
+			return "%s står bara i en hall. Gör Ny hall på ritbordet (Tab)." % B.MACHINES[t.mtype].name
 	var grid := grid_of(view)
 	var e: Dictionary
 	match t.kind:

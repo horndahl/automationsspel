@@ -155,6 +155,23 @@ static func hall_draft(s, id := "m1") -> void:
 		line(s, [Vector2i(0, y + 1), Vector2i(3, y + 1)], "bench")
 		line(s, [Vector2i(8, y + 1), Vector2i(s.bench.frame.x - 1, y + 1)], "bench")
 
+## Ett hallutkast med slutmonteringen: sondmoduler, navigatorer och ramar in från vänster, månlandare ut till höger.
+static func landare_draft(s) -> void:
+	for u in ["hall", "slutmontering"]:
+		if not s.has_unlock(u):
+			s.unlocks.append(u)
+	s.new_hall()
+	s.bench.ports = []
+	s.place_port(-1, 1, "in", "sondmodul")
+	s.place_port(-1, 3, "in", "navigator")
+	s.place_port(-1, 5, "in", "ram")
+	s.place_port(s.bench.frame.x, 1, "out", null)
+	s.build("bench", {"kind": "machine", "mtype": "slutmontering"}, 6, 1, 1, false)
+	line(s, [Vector2i(0, 1), Vector2i(5, 1)], "bench")
+	line(s, [Vector2i(0, 3), Vector2i(5, 3)], "bench")
+	line(s, [Vector2i(0, 5), Vector2i(7, 5), Vector2i(7, 4)], "bench")
+	line(s, [Vector2i(10, 1), Vector2i(s.bench.frame.x - 1, 1)], "bench")
+
 ## Golvfasen: motorlinjen förseglad, två containrar, fyra borrar, band till lastkajen och en bandbro.
 ## `power` false lämnar fabriken utan el (demot el bygger sitt eget nät).
 static func floor_phase(power := true):
@@ -394,6 +411,30 @@ static func build(name: String):
 				for i in 20:
 					s.tick()
 			s.store = {"plat": 160, "trad": 90}
+			return s
+		"landare":
+			# en hall med slutmonteringen, förseglad och utställd. Lager matar den med delarna och tar emot månlandarna.
+			var s = floor_phase()
+			s.store = {"plat": 400, "trad": 300, "stal": 100, "motor": 60, "kretskort": 40}
+			landare_draft(s)
+			var lid: String = s.seal("Landarhall").module_id
+			s.store = s.get_module(lid).versions[-1].card.cost.duplicate()
+			s.store["plat"] = int(s.store.get("plat", 0)) + 200
+			var lp := Vector2i(42, 29)
+			s.place_copy(lid, lp.x, lp.y, 0, false)
+			var feed := ["sondmodul", "navigator", "ram"]
+			for k in 3:
+				s.build("floor", {"kind": "lager"}, lp.x - 2, lp.y + k, 1, false)
+				s.build("floor", {"kind": "belt"}, lp.x - 1, lp.y + k, 1, false)
+				Grid.inv_add(s.world.at(lp.x - 2, lp.y + k), feed[k], B.LAGER_CAP)
+			s.build("floor", {"kind": "belt"}, lp.x + 10, lp.y, 1, false)
+			s.build("floor", {"kind": "belt"}, lp.x + 11, lp.y, 1, false)
+			s.build("floor", {"kind": "lager"}, lp.x + 12, lp.y, 1, false)
+			power_all(s)
+			s.store = {"plat": 160, "trad": 90}
+			s.player = Vector2(lp.x + 5.0, lp.y + 10.5)
+			for i in B.TICKS_PER_MIN * 3:
+				s.tick()
 			return s
 		"hall":
 			# en hall med två motorcontainrar, förseglad och utställd. Lager matar den och tar emot motorerna.

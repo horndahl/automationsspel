@@ -50,6 +50,7 @@ func _init() -> void:
 	_look_tests()
 	_tree_tests()
 	_bag_tests()
+	_lander_tests()
 	_music_tests()
 	print("%d ok, %d fel" % [passed, failed])
 	quit(1 if failed > 0 else 0)
@@ -1256,8 +1257,9 @@ func _hall_tests() -> void:
 	check("utan krock finns inga utpekade portar", s.clashing_ports().is_empty())
 	var insts: Array = s.bench.grid.entities.filter(func(e): return e.kind == "instance")
 	check("två containrar står på ritbordet och kostade ingenting", insts.size() == 2 and s.store == store0 and insts[0].w == 5 and insts[0].h == 4, s.store)
-	check("maskiner går inte att ställa i en hall",
-		s.build("bench", {"kind": "machine", "mtype": "press"}, 12, 12, 1, false) == "I en hall ställer du containrar och band. Maskinerna sitter i containrarna.")
+	check("vanliga maskiner går inte att ställa i en hall",
+		str(s.build("bench", {"kind": "machine", "mtype": "press"}, 12, 12, 1, false)).begins_with("I en hall ställer du containrar, band och slutmonteringen."))
+	check("slutmonteringen kräver forskning", s.build("bench", {"kind": "machine", "mtype": "slutmontering"}, 12, 10, 1, false) == "Inte upplåst ännu.")
 	check("ramen kan växa till hallens mått", s.set_frame(30, 24) == null and s.bench.frame == Vector2i(30, 24) and s.set_frame(20, 16) == null)
 	ticks(s, B.TICKS_PER_MIN)
 	check("containrarna går på ritbordet", insts[0].flow.status == "work" and insts[1].flow.status == "work", insts[0].flow)
@@ -1543,6 +1545,31 @@ func _speed_tests() -> void:
 	check("den går att ladda", Game.from_text(var_to_str(snap)) != null)
 
 ## Dygnet och malmens modeller. Dygnet är bara stämning: reglerna ska inte märka det.
+func _lander_tests() -> void:
+	print("månlandaren och slutmonteringen")
+	check("månlandaren är sista beställningen och kräver slutmonteringen", B.ORDERS[-1].item == "manlandare" and B.MACHINES.slutmontering.fixed == "manlandare" and B.research_def("slutmontering").needs == "hall")
+	var f = Demo.floor_phase()
+	f.unlocks.append_array(["hall", "slutmontering"])
+	f.store = {"plat": 400, "trad": 300, "stal": 100, "motor": 60, "kretskort": 40}
+	f.player = Vector2(30.5, 20.5)
+	check("slutmonteringen går inte att ställa i världen", str(f.build("floor", {"kind": "machine", "mtype": "slutmontering"}, 30, 22, 1, false)).contains("bara i en hall"))
+	check("slutmonteringen går inte att ställa på ett vanligt ritbord", str(f.build("bench", {"kind": "machine", "mtype": "slutmontering"}, 2, 2, 1, false)).contains("bara i en hall"))
+	Demo.landare_draft(f)
+	var sm = f.bench.grid.entities.filter(func(e): return e.kind == "machine")
+	check("slutmonteringen står i hallen, fyra gånger fyra rutor", sm.size() == 1 and sm[0].mtype == "slutmontering" and sm[0].w == 4 and sm[0].h == 4 and sm[0].recipe == "manlandare")
+	var r: Dictionary = f.seal("Landarhall")
+	check("hallen med slutmonteringen går att försegla", r.has("module_id"), r)
+	var card: Dictionary = f.get_module(r.get("module_id", "")).versions[-1].card if r.has("module_id") else {}
+	var outs: Array = card.get("outputs", [])
+	check("hallens kort ger månlandare och räknar maskinen", outs.size() == 1 and outs[0].item == "manlandare" and outs[0].rate >= 1.0 and int(card.get("machines", 0)) == 1, card)
+	var w = Demo.build("landare")
+	var got := 0
+	for e in w.depots():
+		got += int(e.get("inv", {}).get("manlandare", 0))
+	check("hallen i världen bygger månlandare av delarna", got >= 2, got)
+	w.order_idx = B.ORDERS.size() - 1
+	check("sista beställningen mäter månlandare", w.current_order().item == "manlandare" and w.current_order().kind == "flow")
+
 func _bag_tests() -> void:
 	print("ryggsäckens tak")
 	var s = Game.new_game()

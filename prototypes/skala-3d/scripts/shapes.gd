@@ -477,7 +477,7 @@ static func _ore(n: Node3D, kind: String, b: bool) -> void:
 				_crystal(n, pale, Vector3(-0.05, 0.06, -0.22), 0.065, 0.28, Vector3(-0.55, 0, -0.1))
 				_crystal(n, pale, Vector3(-0.27, 0.06, 0.18), 0.04, 0.18, Vector3(0.3, 0, 0.7))
 
-const NAMES := ["item_ved", "ore_kristall", "item_kristall", "item_lins", "item_laser", "item_navigator", "slipverk", "power_sol", "power_vedpanna", "funnel"]
+const NAMES := ["item_manlandare", "slutmontering", "item_ved", "ore_kristall", "item_kristall", "item_lins", "item_laser", "item_navigator", "slipverk", "power_sol", "power_vedpanna", "funnel"]
 
 static func has(name: String) -> bool:
 	return name in NAMES or name.begins_with("malm_") or name in PLANTS
@@ -502,6 +502,58 @@ static func build(name: String) -> Node3D:
 		_ore(n, parts[1], parts[2] == "b")
 		return n
 	match name:
+		"item_manlandare":
+			# en liten landare: kapsel på fyra ben, med en guldfärgad kjol
+			var hull := _mat(Color("e8e2d0"), 0.0, 0.5, 0.3)
+			var gold := _mat(Color("d9a93a"), 0.0, 0.35, 0.8)
+			_part(n, _cyl(0.1, 0.13, 0.09, 8), gold, Vector3(0, 0.13, 0))
+			_part(n, _cyl(0.06, 0.1, 0.1, 8), hull, Vector3(0, 0.225, 0))
+			_part(n, _ball(0.06, 0.07), hull, Vector3(0, 0.275, 0))
+			for a in 4:
+				var ang := PI / 4 + a * PI / 2
+				var d := Vector3(cos(ang), 0, sin(ang))
+				_part(n, _cyl(0.012, 0.012, 0.17, 5), dark, d * 0.13 + Vector3(0, 0.075, 0), Vector3(-d.z * 0.5, 0, d.x * 0.5))
+				_part(n, _cyl(0.03, 0.03, 0.012, 8), dark, d * 0.17 + Vector3(0, 0.008, 0))
+		"slutmontering":
+			# fyra rutor i fyrkant: en monteringsplatta med en landare under en travers. Det färdiga går ut fram (-Z).
+			var deck := _mat(Color("3a3f48"), 0.0, 0.8)
+			var hull2 := _mat(Color("e8e2d0"), 0.0, 0.5, 0.3)
+			var gold2 := _mat(Color("d9a93a"), 0.0, 0.35, 0.8)
+			_part(n, _box(3.9, 0.18, 3.9), dark, Vector3(0, 0.09, 0))
+			_part(n, _box(3.5, 0.06, 3.5), deck, Vector3(0, 0.21, 0))
+			# gula kantmarkeringar
+			for sx in [-1.0, 1.0]:
+				_part(n, _box(0.1, 0.02, 3.5), yellow, Vector3(1.7 * sx, 0.245, 0))
+				_part(n, _box(3.5, 0.02, 0.1), yellow, Vector3(0, 0.245, 1.7 * sx))
+			# fyra pelare och en ram överst
+			for sx in [-1.0, 1.0]:
+				for sz in [-1.0, 1.0]:
+					_part(n, _box(0.22, 2.9, 0.22), steel, Vector3(1.6 * sx, 1.65, 1.6 * sz))
+				_part(n, _box(0.2, 0.2, 3.42), steel, Vector3(1.6 * sx, 3.0, 0))
+				_part(n, _box(3.42, 0.2, 0.2), steel, Vector3(0, 3.0, 1.6 * sx))
+			# traversen med lyftblock: snurrar långsamt när maskinen går (Spin)
+			var spin := Node3D.new()
+			spin.name = "Spin"
+			spin.position = Vector3(0, 2.86, 0)
+			n.add_child(spin)
+			_part(spin, _box(3.2, 0.14, 0.2), yellow, Vector3.ZERO)
+			_part(spin, _box(0.34, 0.2, 0.34), dark, Vector3(0.9, -0.12, 0))
+			_part(spin, _cyl(0.02, 0.02, 0.7, 5), dark, Vector3(0.9, -0.55, 0))
+			_part(spin, _box(0.16, 0.1, 0.16), steel, Vector3(0.9, -0.92, 0))
+			# landaren på plattan
+			_part(n, _cyl(0.62, 0.8, 0.5, 8), gold2, Vector3(0, 0.95, 0))
+			_part(n, _cyl(0.36, 0.6, 0.55, 8), hull2, Vector3(0, 1.47, 0))
+			_part(n, _ball(0.36, 0.4), hull2, Vector3(0, 1.74, 0))
+			_part(n, _box(0.2, 0.16, 0.05), glass, Vector3(0, 1.55, -0.47))
+			for a in 4:
+				var ang2 := PI / 4 + a * PI / 2
+				var d2 := Vector3(cos(ang2), 0, sin(ang2))
+				_part(n, _cyl(0.05, 0.05, 0.95, 6), steel, d2 * 0.82 + Vector3(0, 0.6, 0), Vector3(-d2.z * 0.55, 0, d2.x * 0.55))
+				_part(n, _cyl(0.17, 0.17, 0.05, 10), dark, d2 * 1.08 + Vector3(0, 0.265, 0))
+			# styrskåp i ett hörn och utlastningen fram
+			_part(n, _box(0.5, 0.9, 0.36), steel, Vector3(-1.2, 0.69, 1.25))
+			_part(n, _box(0.36, 0.22, 0.04), glass, Vector3(-1.2, 0.9, 1.06))
+			_part(n, _box(0.9, 0.3, 0.3), yellow, Vector3(-1.5, 0.39, -1.82))
 		"item_ved":
 			# två vedträn med bark på ena sidan och ljust kluvet trä
 			var vbark := _mat(Color("6b4a32"), 0.0, 0.95)

@@ -18,7 +18,7 @@ Spelets regel: **en färdig fabrik blir en maskin.** Det du bygger i arbetsbänk
 | `spela.cmd -- --demo` | startar med en färdig fabrik: två Motorlinjer som ger 24 motorer/min (sparar inte) |
 | `spela.cmd -- --demo=bank` | öppnar arbetsbänken med motorlinjen byggd (sparar inte) |
 | `redigera.cmd` | öppnar projektet i Godot-editorn (F5 kör spelet) |
-| `testa.cmd` | kör testerna av spelreglerna utan fönster (499 stycken) |
+| `testa.cmd` | kör testerna av spelreglerna utan fönster (509 stycken) |
 | `modeller.cmd` | genererar om modellerna i `models/` från `blender/make_models.py` |
 
 Spelet sparas automatiskt var tionde sekund och när fönstret stängs. Filen heter `skala3d.sav` och ligger i Godots användarmapp. **Huvudmenyn** (Esc, eller *Meny* i menyraden) visas när spelet startar och har *Nytt spel*, *Ladda spel*, *Spara spel*, *Inställningar*, *Spela tillsammans*, *Hjälp* och *Avsluta*. Spelet står still medan den är framme. Sparade spel är kopior med namn i mappen `sparade` bredvid `skala3d.sav`. *Nytt spel* och *Ladda spel* lägger först undan spelet som är igång som `Auto <datum>`, så inget skrivs över.
@@ -117,6 +117,7 @@ En container är en fabrik av maskiner. **Hallen** är nästa nivå: en fabrik a
 
 - **Vågen går genom nivåerna.** Ändrar du en container och förseglar om den får varje hall som innehåller den en ny version, mäts om, och hallarna i världen uppgraderas mot mellanskillnaden. Fungerar hallen inte med den nya containern (den får inte plats, eller portarna har flyttat så att inget kommer ut) står hallen kvar på sin gamla version, och du får ett besked.
 - **Insyn (I)** i en hall visar containrarna och banden mellan dem.
+- **Slutmonteringen** är hallens egen maskin (forskning under Hallen: 40 sondmoduler, 20 navigatorer). Den står bara i en hall, tar 4 × 4 rutor och sätter ihop en **månlandare** av 2 sondmoduler, 1 navigator och 4 ramar på 30 s. Sista beställningen, Månlandare 1/min i 3 min, går därför bara att klara med en hall. `spela.cmd -- --demo=landare --insyn` visar en.
 - En hall kan inte stå i en hall. **Nytt utkast** ger ett vanligt ritbord för en container igen.
 
 `spela.cmd -- --demo=hall` visar en hall med två motorcontainrar som matas från lager. Lägg till `--ritbord` för hallen på ritbordet eller `--insyn` för insynen.
@@ -344,7 +345,7 @@ blender/models_bil.py    bilen (SKALA_SKIP=bil bygger bara den)
 blender/models_el.py     elstolpe, vindsnurra och kolkraftverk (SKALA_SKIP=el bygger bara dem)
 blender/models_v4.py     de detaljerade maskinerna och föremålen till världen (SKALA_SKIP=v4 bygger bara dem)
 tools/make_sounds.py     syntetiserar ljuden (.wav) med Pythons standardbibliotek
-tests/run_tests.gd       499 tester
+tests/run_tests.gd       509 tester
 ```
 
 Spelets argument skrivs efter `--`:

@@ -259,7 +259,7 @@ func _make(e: Dictionary, shape: int) -> Node3D:
 			n.add_child(lamp)
 			lamp_mats[e.id] = lm
 			# skylt ovanför maskinen: vad som går in och vad som kommer ut
-			var big: bool = e.mtype == "montering" or e.mtype == "smaltverk"
+			var big: bool = e.mtype == "montering" or e.mtype == "smaltverk" or e.mtype == "slutmontering"
 			# varning när det färdiga inte kommer ut (visas av animate)
 			var warn := _label("", Vector3(0, 1.6 if big else 1.2, 0), 46)
 			warn.name = "Warn"

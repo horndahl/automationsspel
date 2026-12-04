@@ -572,7 +572,7 @@ func _build_bag() -> void:
 	vb.add_child(head)
 	var groups := [["Råvaror", ["metall", "koppar", "kisel", "kol", "kristall", "ved"]],
 		["Material", ["plat", "trad", "wafer", "stal", "kolfiber", "grafit", "folie", "lins"]],
-		["Komponenter", ["motor", "ram", "kretskort", "tryckkarl", "sensor", "servo", "sondmodul", "laser", "navigator"]]]
+		["Komponenter", ["motor", "ram", "kretskort", "tryckkarl", "sensor", "servo", "sondmodul", "laser", "navigator", "manlandare"]]]
 	for g in groups:
 		var gl := Label.new()
 		gl.text = g[0].to_upper()
@@ -1260,6 +1260,8 @@ func recipe_known(rid: String) -> bool:
 		return false
 	if mt == "smaltverk" and not s.has_unlock("smaltverk"):
 		return false
+	if mt == "slutmontering" and not s.has_unlock("slutmontering"):
+		return false
 	if B.RECIPES[rid].inputs.has("kol") and not s.has_unlock("kol"):
 		return false
 	return true
@@ -1685,6 +1687,8 @@ func palette() -> Array:
 				break
 			if s.module_level(m.id) < s.bench_level():
 				out.append({"label": m.name, "tool": {"kind": "copy", "module_id": m.id}})
+		if s.has_unlock("slutmontering"):
+			out.append({"label": "Slutmontering", "tool": {"kind": "machine", "mtype": "slutmontering"}})
 		out.append({"label": "Inport", "tool": {"kind": "inport"}})
 		out.append({"label": "Utport", "tool": {"kind": "outport"}})
 	else:

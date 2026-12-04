@@ -7,7 +7,7 @@ const BELT_STEP := 10 # ticks per ruta -> 120/min
 
 const ITEMS := ["metall", "koppar", "kisel", "kol", "plat", "trad", "wafer", "folie", "grafit", "kolfiber", "stal",
 	"motor", "ram", "kretskort", "tryckkarl", "sensor", "servo", "sondmodul",
-	"kristall", "lins", "laser", "navigator", "ved"]
+	"kristall", "lins", "laser", "navigator", "ved", "manlandare"]
 const RAW := ["metall", "koppar", "kisel", "kol", "kristall"]
 ## Det som inte går att borra. Det bryts för hand eller av en lärling.
 const HAND_ONLY := ["kristall"]
@@ -36,6 +36,7 @@ const ITEM_INFO := {
 	"laser": {"name": "Laser", "color": Color("ff4f7a")},
 	"navigator": {"name": "Navigator", "color": Color("ffd24a")},
 	"ved": {"name": "Ved", "color": Color("b9824a")},
+	"manlandare": {"name": "Månlandare", "color": Color("e8e2d0")},
 }
 
 const RECIPES := {
@@ -58,6 +59,8 @@ const RECIPES := {
 	"lins": {"inputs": {"kristall": 2}, "output": "lins", "count": 1, "seconds": 4},
 	"laser": {"inputs": {"lins": 1, "kretskort": 1, "stal": 1}, "output": "laser", "count": 1, "seconds": 6},
 	"navigator": {"inputs": {"laser": 1, "sensor": 1, "tryckkarl": 1}, "output": "navigator", "count": 1, "seconds": 10},
+	# slutmonteringen står bara i en hall: det är här de två kundernas grenar möts
+	"manlandare": {"inputs": {"sondmodul": 2, "navigator": 1, "ram": 4}, "output": "manlandare", "count": 1, "seconds": 30},
 	# ritningar (alternativa recept)
 	"trad_folie": {"inputs": {"folie": 1}, "output": "trad", "count": 3, "seconds": 2, "name": "Tråd av folie"},
 	"motor_stal": {"inputs": {"stal": 1, "trad": 2}, "output": "motor", "count": 1, "seconds": 5, "name": "Motor (stål)"},
@@ -73,6 +76,9 @@ const MACHINES := {
 		"by_input": {"kisel": "wafer", "kol": "grafit"}},
 	"smaltverk": {"name": "Smältverk", "w": 2, "h": 2, "fixed": "stal", "cost": {"plat": 10, "trad": 4}},
 	"slipverk": {"name": "Slipverk", "w": 1, "h": 2, "fixed": "lins", "cost": {"plat": 10, "stal": 6, "kretskort": 4}},
+	# hallens egen maskin: den går bara att ställa i en hall, bredvid containrarna
+	"slutmontering": {"name": "Slutmontering", "w": 4, "h": 4, "fixed": "manlandare", "hall_only": true,
+		"cost": {"plat": 60, "stal": 40, "motor": 20, "kretskort": 10}},
 	"montering": {"name": "Montering", "w": 2, "h": 2, "fixed": "",
 		"recipes": ["motor", "motor_stal", "ram", "kretskort", "tryckkarl", "sensor", "servo", "sondmodul", "laser", "navigator"], "cost": {"plat": 6, "trad": 6}},
 }
@@ -325,6 +331,9 @@ const ORDERS := [
 	{"id": 6, "text": "Sondmodul 6/min i 3 min", "kind": "flow", "item": "sondmodul", "amount": 6, "minutes": 3,
 		"unlocks": [], "reward": {},
 		"flavor": "Sondmodulen ska till månlandaren. Den kräver ram, två servon och en sensor. Forska fram Sensor, Servo och Sondmodul (F)."},
+	{"id": 7, "text": "Månlandare 1/min i 3 min", "kind": "flow", "item": "manlandare", "amount": 1, "minutes": 3,
+		"unlocks": [], "reward": {},
+		"flavor": "Nu ska allt bli en farkost. Månlandare = 2 sondmoduler + 1 navigator + 4 ramar, och den sätts ihop i Slutmonteringen, som bara står i en hall. Forska fram Hallen och Slutmonteringen (F), gör Ny hall på ritbordet (Tab), ställ dina containrar och slutmonteringen där och dra band emellan. Navigatorn kommer från Bergslagets gren."},
 ]
 
 ## Forskningsträdet. Roten är förseglingen (beställning 3). Varje projekt betalas med varor ur ryggsäcken
@@ -407,6 +416,8 @@ const RESEARCH := [
 		"text": "Markera ett område i världen och spara det som en mall. Stämpla mallen där du vill ha den igen. Lediga lärlingar bygger den med varor ur lagren.", "fx": {}, "unlocks": ["mall"]},
 	{"id": "hall", "name": "Hallen", "icon": "tool:copy", "cost": {"motor": 60, "kretskort": 30}, "needs": "ram2",
 		"text": "Ny nivå: hallen. På ritbordet ställer du containrar i en ram på upp till 30 × 24 och förseglar dem till en enda byggnad. Ändrar du en container följer hallarna med.", "fx": {}, "unlocks": ["hall"]},
+	{"id": "slutmontering", "name": "Slutmontering", "icon": "item:manlandare", "cost": {"sondmodul": 40, "navigator": 20}, "needs": "hall",
+		"text": "Hallens egen maskin. Den sätter ihop en månlandare av 2 sondmoduler, 1 navigator och 4 ramar, och går bara att ställa i en hall bredvid containrarna som matar den.", "fx": {}, "unlocks": ["slutmontering"]},
 	{"id": "frikopior", "name": "Två fria kopior", "icon": "tool:copy", "cost": {"motor": 60}, "needs": "ram1",
 		"text": "Du får ställa ut två containrar utan att betala.", "fx": {"free_copies": 2}},
 ]
@@ -446,7 +457,7 @@ const UNLOCK_NAMES := {
 	"belt": "Rullband", "drill": "Borr", "montering": "Montering", "splitter": "Delare", "floor": "Försegling",
 	"ugn": "Ugn", "sorter": "Sorterare", "bridge": "Bandbro", "el": "Elförsörjning",
 	"bil": "Bilen", "lager": "Lager", "kolkraft": "Kolkraftverk", "robot": "Lärling",
-	"kristall": "Kristall", "slipverk": "Slipverk", "matare": "Matare", "sol": "Solpanel", "hall": "Hallen", "mall": "Ritningsstämpeln", "lastbil": "Lastbilen", "barare": "Bäraren",
+	"kristall": "Kristall", "slipverk": "Slipverk", "matare": "Matare", "sol": "Solpanel", "hall": "Hallen", "mall": "Ritningsstämpeln", "lastbil": "Lastbilen", "barare": "Bäraren", "slutmontering": "Slutmontering",
 }
 
 static func item_name(it) -> String:
