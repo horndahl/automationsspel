@@ -3,6 +3,7 @@ shader_type spatial;
 uniform sampler2D mask : filter_linear, repeat_disable;
 uniform vec2 world_size = vec2(56.0, 36.0);
 uniform vec2 world_origin = vec2(0.0, 0.0);
+uniform vec3 snow = vec3(0.0, 0.0, 0.0); // isfältets mitt (x, z) och snöns radie
 varying vec3 wp;
 
 float h(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
@@ -34,6 +35,14 @@ void fragment() {
 	vec3 dirt = mix(vec3(0.27, 0.21, 0.15), vec3(0.38, 0.31, 0.22), n(p * 3.0));
 	vec3 c = mix(grass, dirt, smoothstep(0.1, 0.6, m.g));
 	c = mix(c, dirt * 0.75, smoothstep(0.3, 0.9, m.r));
+	// snön runt isfältet: ojämn kant, blå skuggor i drivorna och bar is närmast malmen
+	if (snow.z > 0.0) {
+		float sd = distance(p, snow.xy) + (n(p * 0.11 + vec2(4.0, 17.0)) - 0.5) * 12.0;
+		float sk = 1.0 - smoothstep(snow.z * 0.75, snow.z, sd);
+		vec3 sn = mix(vec3(0.42, 0.49, 0.60), vec3(0.62, 0.65, 0.69), n(p * 0.25) * 0.55 + n(p * 1.3) * 0.3 + n(p * 5.0) * 0.15);
+		sn = mix(sn, vec3(0.30, 0.47, 0.60), smoothstep(0.3, 0.9, m.g) * 0.85);
+		c = mix(c, sn, sk * (0.85 + 0.15 * n(p * 5.0)));
+	}
 	vec3 conc = mix(vec3(0.40, 0.40, 0.38), vec3(0.50, 0.49, 0.46), n(p * 2.0));
 	c = mix(c, conc, smoothstep(0.45, 0.55, m.b));
 	bool inside = q.x > 0.0 && q.y > 0.0 && q.x < world_size.x && q.y < world_size.y;

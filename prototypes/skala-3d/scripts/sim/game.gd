@@ -35,6 +35,9 @@ var mined_total := 0
 var side_idx := 0 # Bergslagets beställningar
 var side_count := 0
 var side_hold := 0
+var ice_idx := 0 # Frostvikens beställningar
+var ice_count := 0
+var ice_hold := 0
 var craft := {} # handförädling: recept -> antal kvar i kön
 var craft_prog := 0
 var ore := {}
@@ -173,6 +176,9 @@ func on_deliver(sink: Dictionary, item: String) -> void:
 	var so = current_side_order()
 	if so != null and so.kind == "count" and so.item == item:
 		side_count += 1
+	var io = current_ice_order()
+	if io != null and io.kind == "count" and io.item == item:
+		ice_count += 1
 	if phase == "floor":
 		flow_cur[item] = flow_cur.get(item, 0) + 1
 
@@ -1128,6 +1134,56 @@ func _tick_side_orders() -> void:
 	if side_hold >= o.get("minutes", 1) * B.TICKS_PER_MIN:
 		_complete_side_order()
 
+## Frostvikens beställning just nu, eller null om bilen inte finns eller stegen är klar.
+func current_ice_order():
+	if not has_unlock("frostviken") or ice_idx >= B.ICE_ORDERS.size():
+		return null
+	return B.ICE_ORDERS[ice_idx]
+
+func _complete_ice_order() -> void:
+	var o: Dictionary = B.ICE_ORDERS[ice_idx]
+	store = Grid.add_cost(store, o.reward)
+	log_event("order_done", {"order": "F%d" % o.id})
+	ice_idx += 1
+	ice_count = 0
+	ice_hold = 0
+	var nxt = current_ice_order()
+	if nxt != null:
+		say("Frostviken: klart, %s. %s" % [o.text.to_lower(), nxt.flavor])
+	else:
+		say("Frostviken har en islinje som går av sig själv. Den kommer till nytta när isen ska förädlas.")
+
+func _tick_ice_orders() -> void:
+	if not has_unlock("frostviken"):
+		if has_unlock("bil"):
+			unlocks.append("frostviken")
+			log_event("discover", {"item": "is"})
+			say("En ny kund, Frostviken Drivmedel, vill köpa is. %s" % B.ICE_ORDERS[0].flavor)
+		return
+	var o = current_ice_order()
+	if o == null:
+		return
+	if o.kind == "count":
+		if ice_count >= o.amount:
+			_complete_ice_order()
+		return
+	if phase != "floor":
+		return
+	if flow_rate(o.item) >= o.amount:
+		ice_hold += 1
+	else:
+		ice_hold = 0
+	if ice_hold >= o.get("minutes", 1) * B.TICKS_PER_MIN:
+		_complete_ice_order()
+
+## Hur mycket snö som ligger på rutan: 1 vid isfältet, 0 utanför. Kanten är ojämn.
+static func snow(x: float, y: float) -> float:
+	var d := Vector2(x, y).distance_to(B.ICE_FIELD)
+	if d > B.SNOW_R + 8.0:
+		return 0.0
+	d += (noise(x, y, 9.0, 131) - 0.5) * 12.0
+	return 1.0 - clampf((d - B.SNOW_R * 0.75) / (B.SNOW_R * 0.25), 0.0, 1.0)
+
 ## Ritningar som inte är upplåsta (formarna byter inte till dem) och takterna som forskningen ger.
 func sync_locks() -> void:
 	Grid.belt_step = int(fx("belt_step", B.BELT_STEP))
@@ -1140,6 +1196,7 @@ func sync_locks() -> void:
 
 func _tick_orders() -> void:
 	_tick_side_orders()
+	_tick_ice_orders()
 	var o = current_order()
 	if o == null:
 		return
@@ -1451,7 +1508,7 @@ func net_state() -> Dictionary:
 
 func _net_state() -> Dictionary:
 	return {"tick": tick_n, "phase": phase, "store": store, "unlocks": unlocks,
-		"orders": [order_idx, order_count, flow_hold, side_idx, side_count, side_hold],
+		"orders": [order_idx, order_count, flow_hold, side_idx, side_count, side_hold, ice_idx, ice_count, ice_hold],
 		"ore_used": ore_used, "research": [research_done, research_active, research_paid],
 		"library": library.map(func(m): return [m.id, m.name, m.versions.size()]), "next_module": next_module_id,
 		"free_copies": free_copies, "craft": [craft, craft_prog], "robots": [robots, chores, next_robot_id, next_chore_id],
@@ -3222,7 +3279,7 @@ func bench_has_content() -> bool:
 # ---------- sparning ----------
 
 const FIELDS := ["tick_n", "play_ms", "phase", "store", "unlocks", "order_idx", "order_count", "flow_hold", "flow_buckets",
-	"flow_cur", "side_idx", "side_count", "side_hold", "ore_used", "research_done", "research_active", "research_paid", "research_queue", "library", "next_module_id", "player", "car", "in_car", "mined_total", "free_copies", "records", "log", "last_action_ms", "messages", "craft", "craft_prog", "crew", "tree", "robots", "chores", "next_robot_id", "next_chore_id",
+	"flow_cur", "side_idx", "side_count", "side_hold", "ice_idx", "ice_count", "ice_hold", "ore_used", "research_done", "research_active", "research_paid", "research_queue", "library", "next_module_id", "player", "car", "in_car", "mined_total", "free_copies", "records", "log", "last_action_ms", "messages", "craft", "craft_prog", "crew", "tree", "robots", "chores", "next_robot_id", "next_chore_id",
 	"templates", "next_template_id", "sites", "next_site_id", "beds", "carriers", "next_carrier_id", "felled", "chop_hits"]
 
 func to_text() -> String:

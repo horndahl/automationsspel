@@ -490,6 +490,14 @@ static func build(name: String):
 			for i in B.TICKS_PER_MIN:
 				s.tick()
 			return s
+		"is":
+			# gubben har kört till isfältet långt norrut och bryter is
+			var s = floor_phase()
+			s.unlocks.append_array(["bil"])
+			s.store = {"plat": 120, "trad": 60, "motor": 10, "is": 12}
+			s.player = Vector2(B.ICE_FIELD.x + 0.5, B.ICE_FIELD.y + 9.6)
+			s.set_mining(Vector2i(int(B.ICE_FIELD.x), int(B.ICE_FIELD.y) + 6))
+			return s
 		"kol":
 			var s = Game.new_game()
 			s.player = Vector2(16.5, 7.2)

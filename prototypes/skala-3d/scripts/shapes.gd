@@ -436,6 +436,19 @@ static func _ore(n: Node3D, kind: String, b: bool) -> void:
 			_crystal(n, blue, Vector3(-0.24 * sx, 0.1, 0.02), 0.035, 0.16, Vector3(0.1, 0, 0.8 * sx))
 			_crystal(n, blue2, Vector3(0.3 * sx, 0.08, 0.06), 0.03, 0.14, Vector3(-0.2, 0, -0.9 * sx))
 			_crystal(n, blue, Vector3(0.1 * sx, 0.06, 0.34), 0.028, 0.12, Vector3(0.8, 0, 0.0))
+		"is":
+			# kantiga isblock, blåvita och halvblanka, i en driva av snö
+			var snow := _mat(Color("b9c2cc"), 0.0, 0.9)
+			var ice := _mat(Color("5fb4dc"), 0.0, 0.15, 0.1)
+			var ice2 := _mat(Color("8fd0ec"), 0.0, 0.2, 0.1)
+			_part(n, _cyl(0.38, 0.46, 0.06, 9), snow, Vector3(0, 0.03, 0))
+			_crystal(n, ice, Vector3(-0.02 * sx, 0.05, 0.0), 0.2, 0.5, Vector3(0.08, 0.3 * sx, -0.1))
+			_crystal(n, ice2, Vector3(0.24 * sx, 0.05, 0.14), 0.13, 0.34, Vector3(0.15, 0.6, -0.4))
+			_crystal(n, ice, Vector3(-0.24 * sx, 0.05, -0.12), 0.12, 0.3, Vector3(-0.2, 0.2, 0.45))
+			_crystal(n, ice2, Vector3(0.04, 0.05, 0.28 * sx), 0.09, 0.22, Vector3(0.5, 0, 0.1))
+			_crystal(n, ice, Vector3(-0.1, 0.05, -0.28 * sx), 0.08, 0.2, Vector3(-0.5, 0, -0.1))
+			_rock(n, snow, Vector3(0.3 * sx, 0.07, -0.22), Vector3(0.12, 0.07, 0.11), 141 + s)
+			_rock(n, snow, Vector3(-0.3 * sx, 0.06, 0.24), Vector3(0.1, 0.06, 0.1), 142 + s)
 		"kol":
 			# svarta, blanka kolstycken i en hög, på en bädd av kolstybb
 			var dust := _matx(Color("1b1c20"), "rock", 0.95)
@@ -477,7 +490,7 @@ static func _ore(n: Node3D, kind: String, b: bool) -> void:
 				_crystal(n, pale, Vector3(-0.05, 0.06, -0.22), 0.065, 0.28, Vector3(-0.55, 0, -0.1))
 				_crystal(n, pale, Vector3(-0.27, 0.06, 0.18), 0.04, 0.18, Vector3(0.3, 0, 0.7))
 
-const NAMES := ["item_manlandare", "slutmontering", "item_ved", "ore_kristall", "item_kristall", "item_lins", "item_laser", "item_navigator", "slipverk", "power_sol", "power_vedpanna", "funnel"]
+const NAMES := ["item_is", "item_manlandare", "slutmontering", "item_ved", "ore_kristall", "item_kristall", "item_lins", "item_laser", "item_navigator", "slipverk", "power_sol", "power_vedpanna", "funnel"]
 
 static func has(name: String) -> bool:
 	return name in NAMES or name.begins_with("malm_") or name in PLANTS
@@ -502,6 +515,11 @@ static func build(name: String) -> Node3D:
 		_ore(n, parts[1], parts[2] == "b")
 		return n
 	match name:
+		"item_is":
+			# ett isblock med en skärva bredvid
+			var iceb := _mat(Color("6fbfe4"), 0.0, 0.15, 0.1)
+			_part(n, _box(0.2, 0.16, 0.18), iceb, Vector3(0, 0.09, 0), Vector3(0, 0.3, 0))
+			_part(n, _box(0.09, 0.07, 0.08), _mat(Color("9fd8f0"), 0.0, 0.2, 0.1), Vector3(0.1, 0.045, 0.1), Vector3(0, 0.9, 0))
 		"item_manlandare":
 			# en liten landare: kapsel på fyra ben, med en guldfärgad kjol
 			var hull := _mat(Color("e8e2d0"), 0.0, 0.5, 0.3)

@@ -1151,6 +1151,7 @@ func _build_ground() -> void:
 	ground_mat.set_shader_parameter("mask", _ground_mask())
 	ground_mat.set_shader_parameter("world_size", Vector2(B.WORLD_W, B.WORLD_H))
 	ground_mat.set_shader_parameter("world_origin", Vector2(B.WORLD_X0, B.WORLD_Y0))
+	ground_mat.set_shader_parameter("snow", Vector3(B.ICE_FIELD.x, B.ICE_FIELD.y, B.SNOW_R))
 	var plane := PlaneMesh.new()
 	plane.size = Vector2(B.WORLD_W + 400, B.WORLD_H + 400)
 	var mi := MeshInstance3D.new()

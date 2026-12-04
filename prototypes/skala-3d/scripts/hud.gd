@@ -570,7 +570,7 @@ func _build_bag() -> void:
 	head.add_child(title)
 	head.add_child(_button("Stäng (Q)", func(): show_bag(false)))
 	vb.add_child(head)
-	var groups := [["Råvaror", ["metall", "koppar", "kisel", "kol", "kristall", "ved"]],
+	var groups := [["Råvaror", ["metall", "koppar", "kisel", "kol", "kristall", "is", "ved"]],
 		["Material", ["plat", "trad", "wafer", "stal", "kolfiber", "grafit", "folie", "lins"]],
 		["Komponenter", ["motor", "ram", "kretskort", "tryckkarl", "sensor", "servo", "sondmodul", "laser", "navigator", "manlandare"]]]
 	for g in groups:
@@ -1074,6 +1074,7 @@ static func _map_color(it: String) -> Color:
 		"kisel": return Color("7f95ff")
 		"kol": return Color("15161a")
 		"kristall": return Color("c58cff")
+		"is": return Color("d8f6ff")
 	return B.item_color(it)
 
 func show_map(v: bool) -> void:
@@ -1386,7 +1387,7 @@ func _rebuild_book() -> void:
 	var groups := [["Slutprodukter och aggregat", ["sondmodul", "navigator", "servo", "sensor"]],
 		["Delar", ["motor", "ram", "kretskort", "tryckkarl", "laser"]],
 		["Material", ["plat", "trad", "wafer", "stal", "kolfiber", "grafit", "folie", "lins"]],
-		["Råvaror", ["metall", "koppar", "kisel", "kol", "kristall"]]]
+		["Råvaror", ["metall", "koppar", "kisel", "kol", "kristall", "is"]]]
 	for g in groups:
 		book_list.add_child(_group_label(g[0]))
 		for it in g[1]:
@@ -2583,6 +2584,19 @@ func _update_texts() -> void:
 			so.id, B.SIDE_ORDERS.size(), dot(so.item), so.text, sp, so.flavor, ", ".join(sun)]
 	elif s.has_unlock("kol"):
 		order_label.text += "\n\n[color=#aaaaaa]BERGSLAGET[/color]\nAlla beställningar klara."
+	# Frostvikens beställning (isen långt norrut)
+	var io = s.current_ice_order()
+	if io != null:
+		var ip := ""
+		if io.kind == "count":
+			ip = "%d / %d\n%s\n[color=#aaaaaa]Räknas vid lastkajen.[/color]" % [s.ice_count, io.amount, _bar(float(s.ice_count) / io.amount)]
+		else:
+			var irate: float = s.flow_rate(io.item)
+			ip = "Vid lastkajen: [b]%.0f/min[/b] av %d/min\n%s\nHållen tid: %.1f av %d min" % [irate, io.amount, _bar(irate / io.amount), s.ice_hold / 1200.0, io.minutes]
+		order_label.text += "\n\n[color=#aaaaaa]FROSTVIKEN DRIVMEDEL %d AV %d[/color]\n%s [b]%s[/b]\n%s\n[color=#bbbbbb]%s[/color]" % [
+			io.id, B.ICE_ORDERS.size(), dot(io.item), io.text, ip, io.flavor]
+	elif s.has_unlock("frostviken"):
+		order_label.text += "\n\n[color=#aaaaaa]FROSTVIKEN DRIVMEDEL[/color]\nAlla beställningar klara."
 	# granskaren: det musen pekar på
 	inspector.text = _inspect()
 	inspector_panel.visible = inspector.text != ""

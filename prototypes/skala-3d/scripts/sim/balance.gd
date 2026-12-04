@@ -7,8 +7,8 @@ const BELT_STEP := 10 # ticks per ruta -> 120/min
 
 const ITEMS := ["metall", "koppar", "kisel", "kol", "plat", "trad", "wafer", "folie", "grafit", "kolfiber", "stal",
 	"motor", "ram", "kretskort", "tryckkarl", "sensor", "servo", "sondmodul",
-	"kristall", "lins", "laser", "navigator", "ved", "manlandare"]
-const RAW := ["metall", "koppar", "kisel", "kol", "kristall"]
+	"kristall", "lins", "laser", "navigator", "ved", "manlandare", "is"]
+const RAW := ["metall", "koppar", "kisel", "kol", "kristall", "is"]
 ## Det som inte går att borra. Det bryts för hand eller av en lärling.
 const HAND_ONLY := ["kristall"]
 
@@ -37,6 +37,7 @@ const ITEM_INFO := {
 	"navigator": {"name": "Navigator", "color": Color("ffd24a")},
 	"ved": {"name": "Ved", "color": Color("b9824a")},
 	"manlandare": {"name": "Månlandare", "color": Color("e8e2d0")},
+	"is": {"name": "Is", "color": Color("bfe6f5")},
 }
 
 const RECIPES := {
@@ -225,6 +226,8 @@ const ORE_PATCHES := [
 	{"item": "kristall", "cx": 10.0, "cy": -22.0, "r": 3.0, "rich": 140},
 	{"item": "kristall", "cx": -60.0, "cy": 40.0, "r": 4.0, "rich": 260},
 	{"item": "kristall", "cx": -75.0, "cy": -40.0, "r": 4.0, "rich": 260},
+	# is: ett enda fält, långt norrut bakom berg och sjö. Dit måste man bygga en linje.
+	{"item": "is", "cx": -6.0, "cy": -165.0, "r": 7.5, "rich": 2400},
 	# mellanfälten
 	{"item": "metall", "cx": -12.0, "cy": 14.0, "r": 5.5, "rich": 400},
 	{"item": "metall", "cx": 20.0, "cy": -30.0, "r": 5.0, "rich": 400},
@@ -299,6 +302,10 @@ const ORE_PATCHES := [
 	{"item": "kol", "cx": -561.0, "cy": -174.0, "r": 11.0, "rich": 3000},
 	{"item": "kristall", "cx": -565.0, "cy": -230.0, "r": 6.5, "rich": 800},
 ]
+
+## Isfältet och snön runt det.
+const ICE_FIELD := Vector2(-6.0, -165.0)
+const SNOW_R := 30.0
 
 # mätning vid försegling
 const MEASURE_TICKS := 12000 # 10 minuter
@@ -447,6 +454,16 @@ const SIDE_ORDERS := [
 		"flavor": "Forska fram Laser och Navigator (F). Navigator = 1 laser + 1 sensor + 1 tryckkärl."},
 ]
 
+## Frostvikens beställningar. De öppnas när bilen finns: isen ligger för långt bort för att gå till.
+const ICE_ORDERS := [
+	{"id": 1, "text": "Leverera 200 is", "kind": "count", "item": "is", "amount": 200,
+		"unlocks": [], "reward": {"stal": 60, "motor": 20},
+		"flavor": "Is finns bara på ett ställe: långt norrut, bakom berg och sjö (kartan, M: det ljusblå fältet rakt upp från garaget). Kör dit, bryt eller borra, och frakta hem isen. Den räknas vid lastkajen: lossa i ett lager där och dra ett band till kajen."},
+	{"id": 2, "text": "Is 30/min i 3 min", "kind": "flow", "item": "is", "amount": 30, "minutes": 3,
+		"unlocks": [], "reward": {"stal": 120, "motor": 40},
+		"flavor": "Nu ska isen komma av sig själv. Borrarna där uppe behöver egen el: en stolpe når inte så långt. Sedan ett band hela vägen, eller bärare på en rutt runt berg och vatten."},
+]
+
 static func recipe_name(rid) -> String:
 	if rid == null or not RECIPES.has(rid):
 		return "–"
@@ -457,7 +474,7 @@ const UNLOCK_NAMES := {
 	"belt": "Rullband", "drill": "Borr", "montering": "Montering", "splitter": "Delare", "floor": "Försegling",
 	"ugn": "Ugn", "sorter": "Sorterare", "bridge": "Bandbro", "el": "Elförsörjning",
 	"bil": "Bilen", "lager": "Lager", "kolkraft": "Kolkraftverk", "robot": "Lärling",
-	"kristall": "Kristall", "slipverk": "Slipverk", "matare": "Matare", "sol": "Solpanel", "hall": "Hallen", "mall": "Ritningsstämpeln", "lastbil": "Lastbilen", "barare": "Bäraren", "slutmontering": "Slutmontering",
+	"kristall": "Kristall", "slipverk": "Slipverk", "matare": "Matare", "sol": "Solpanel", "hall": "Hallen", "mall": "Ritningsstämpeln", "lastbil": "Lastbilen", "barare": "Bäraren", "slutmontering": "Slutmontering", "frostviken": "Frostviken",
 }
 
 static func item_name(it) -> String:

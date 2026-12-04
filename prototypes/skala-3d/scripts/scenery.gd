@@ -340,9 +340,10 @@ func _rows(job: Dictionary, y_from: int, y_to: int) -> void:
 				else:
 					bio = biome(bk.x * 4 + 2, bk.y * 4 + 2)
 					bios[bk] = bio
-			if Game.hash01(x, y, 41) > (0.6 if bio == "ang" else 0.72):
+			var snowy: bool = not old and Game.snow(x + 0.5, y + 0.5) > 0.4 # i snön växer varken gräs eller blommor
+			if not snowy and Game.hash01(x, y, 41) > (0.6 if bio == "ang" else 0.72):
 				lists.grass.append(cc)
-			if Game.hash01(x, y, 42) > (0.72 if bio == "ang" else 0.95):
+			if not snowy and Game.hash01(x, y, 42) > (0.72 if bio == "ang" else 0.95):
 				lists.flower.append(cc)
 			if not B.in_world(x, y) or (base and _bare(game, x, y, 2)):
 				continue

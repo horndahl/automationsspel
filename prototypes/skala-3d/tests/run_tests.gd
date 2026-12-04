@@ -51,6 +51,7 @@ func _init() -> void:
 	_tree_tests()
 	_bag_tests()
 	_lander_tests()
+	_ice_tests()
 	_music_tests()
 	print("%d ok, %d fel" % [passed, failed])
 	quit(1 if failed > 0 else 0)
@@ -582,7 +583,9 @@ func _map_tests() -> void:
 			by_item[p.item] = by_item.get(p.item, 0) + 1
 	check("de 30 gamla fälten ligger kvar i den gamla världen", old_n == 30, old_n)
 	check("de nya fälten ligger utanför den, inne i världen", far_ok)
-	check("det finns nya fält av alla fem råvaror", by_item.size() == 5 and by_item.values().min() >= 5, by_item)
+	var ice_n: int = by_item.get("is", 0)
+	by_item.erase("is") # isen finns med flit bara på ett ställe
+	check("det finns nya fält av alla fem råvaror, och ett enda av is", by_item.size() == 5 and by_item.values().min() >= 5 and ice_n == 1, by_item)
 	var far_cells := 0
 	var s0 = Game.new_game()
 	for c in s0.ore:
@@ -1570,6 +1573,59 @@ func _lander_tests() -> void:
 	w.order_idx = B.ORDERS.size() - 1
 	check("sista beställningen mäter månlandare", w.current_order().item == "manlandare" and w.current_order().kind == "flow")
 
+func _ice_tests() -> void:
+	print("isen långt norrut")
+	var fields: Array = B.ORE_PATCHES.filter(func(p): return p.item == "is")
+	var g := Vector2(12, 14)
+	check("is finns på ett enda ställe, långt från garaget", fields.size() == 1 and Vector2(fields[0].cx, fields[0].cy) == B.ICE_FIELD and g.distance_to(B.ICE_FIELD) > 150.0)
+	var berg := 0
+	var vatten := 0
+	for i in 160:
+		var q: Vector2 = g.lerp(B.ICE_FIELD, i / 180.0)
+		var t: String = Game.terrain_at(int(q.x), int(q.y))
+		berg += 1 if t == "berg" else 0
+		vatten += 1 if t == "vatten" else 0
+	check("raka vägen dit korsar både berg och sjö", berg >= 5 and vatten >= 5, [berg, vatten])
+	var s = Demo.floor_phase()
+	var cells: Array = s.ore.keys().filter(func(c): return s.ore[c] == "is")
+	var free := true
+	for c in cells:
+		if Game.terrain_at(c.x, c.y) != "":
+			free = false
+	check("isfältet ligger på fri mark", cells.size() > 100 and free, cells.size())
+	check("snön ligger vid isfältet och inte vid garaget", Game.snow(B.ICE_FIELD.x, B.ICE_FIELD.y) == 1.0 and Game.snow(12, 14) == 0.0 and Game.snow(B.ICE_FIELD.x, B.ICE_FIELD.y + 60) == 0.0)
+	var s0 = Game.new_game()
+	s0.tick()
+	check("Frostviken är stängd utan bil", s0.current_ice_order() == null and not s0.has_unlock("frostviken"), s0.unlocks)
+	s.tick()
+	check("bilen öppnar Frostviken", s.current_ice_order() != null and s.current_ice_order().item == "is" and s.current_ice_order().kind == "count")
+	s.player = Vector2(B.ICE_FIELD.x + 0.5, B.ICE_FIELD.y + 0.5)
+	s.store = {"plat": 100, "trad": 50, "motor": 10}
+	var ic := Vector2i(int(B.ICE_FIELD.x), int(B.ICE_FIELD.y))
+	check("is går att bryta för hand", s.mine(ic) == null or not (s.mine(ic) is String) or int(s.store.get("is", 0)) > 0, s.store)
+	var dr = s.build("floor", {"kind": "drill"}, ic.x + 3, ic.y, 1, false)
+	check("en borr går att ställa på isen", not (dr is String), dr)
+	for i in 199:
+		s.on_deliver({"role": "store"}, "is")
+	s.tick()
+	check("199 is räcker inte", s.ice_idx == 0 and s.ice_count == 199)
+	s.on_deliver({"role": "store"}, "is")
+	s.tick()
+	check("200 is vid lastkajen klarar första beställningen", s.ice_idx == 1 and s.current_ice_order().kind == "flow")
+	for i in 2 * B.TICKS_PER_MIN:
+		if i % 30 == 0:
+			s.on_deliver({"role": "store"}, "is")
+		s.tick()
+	check("flödet måste hållas i tre minuter", s.ice_idx == 1 and s.ice_hold > 0, s.ice_hold)
+	for i in 3 * B.TICKS_PER_MIN:
+		if i % 30 == 0:
+			s.on_deliver({"role": "store"}, "is")
+		s.tick()
+	check("is 30/min i tre minuter klarar den andra", s.ice_idx == 2 and s.current_ice_order() == null, [s.ice_idx, s.ice_hold])
+	var back = Game.from_text(s.to_text())
+	check("Frostvikens läge följer med i sparningen", back != null and back.ice_idx == 2 and back.has_unlock("frostviken"))
+	check("isen har modeller", Shapes.has("item_is") and Shapes.has("malm_is_a"))
+
 func _bag_tests() -> void:
 	print("ryggsäckens tak")
 	var s = Game.new_game()
@@ -1762,7 +1818,7 @@ func _look_tests() -> void:
 			var box: AABB = m.get_aabb()
 			# en sten står på marken, ryms i ungefär en ruta och har flera material (sten och malm)
 			all_ok = all_ok and m.get_surface_count() >= 3 and n >= 80 and n <= 400 and box.size.x < 1.15 and box.size.z < 1.15 and box.end.y > 0.3 and box.end.y < 1.2
-	check("varje råvara har två malmmodeller med sten och synlig malm", all_ok and tris.size() == 10, tris)
+	check("varje råvara har två malmmodeller med sten och synlig malm", all_ok and tris.size() == B.RAW.size() * 2, tris)
 	check("varianterna ser olika ut", Models.mesh_of("malm_metall_a").get_aabb() != Models.mesh_of("malm_metall_b").get_aabb())
 	# träd, buskar, stubbar och timmer
 	var plants_ok := true
