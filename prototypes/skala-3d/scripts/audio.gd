@@ -22,6 +22,7 @@ var belt_level := 0.0
 const MUSIC_DIR := "res://music"
 const MUSIC_MOODS := ["main", "ritbord", "bil", "skymning", "natt", "problem"]
 const MUSIC_JINGLE := "framgang" # spelas en gång när en beställning blir klar
+const MUSIC_ALIAS := {"build": "ritbord"} # andra filnamn som betyder samma läge
 const MUSIC_DB := -7.0
 const MUSIC_FADE := 3.0 # sekunder för att tona över mellan två spår
 var music := {} # namn -> AudioStreamPlayer
@@ -106,7 +107,8 @@ static func music_files(dir_path: String) -> Dictionary:
 	var files := dir.get_files()
 	files.sort()
 	for f in files:
-		var nm := f.get_basename().to_lower()
+		var nm: String = f.get_basename().to_lower()
+		nm = MUSIC_ALIAS.get(nm, nm)
 		if (f.ends_with(".mp3") or f.ends_with(".ogg")) and (nm in MUSIC_MOODS or nm == MUSIC_JINGLE) and not out.has(nm):
 			out[nm] = dir_path + "/" + f
 	return out

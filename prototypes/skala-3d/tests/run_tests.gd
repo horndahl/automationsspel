@@ -1527,6 +1527,7 @@ func _music_tests() -> void:
 	for nm in files:
 		var st: AudioStream = Audio.load_music_file(files[nm])
 		check("musikfilen %s går att läsa" % nm, st != null and st.get_length() > 1.0, files[nm])
+	check("build.mp3 är bänkens spår", not FileAccess.file_exists("res://music/build.mp3") or str(files.get("ritbord", "")).ends_with("build.mp3"))
 	check("okänd mapp ger inga spår", Audio.music_files("res://finns_inte").is_empty())
 
 func _tree_tests() -> void:

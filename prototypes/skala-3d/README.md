@@ -18,7 +18,7 @@ Spelets regel: **en färdig fabrik blir en maskin.** Det du bygger i arbetsbänk
 | `spela.cmd -- --demo` | startar med en färdig fabrik: två Motorlinjer som ger 24 motorer/min (sparar inte) |
 | `spela.cmd -- --demo=bank` | öppnar arbetsbänken med motorlinjen byggd (sparar inte) |
 | `redigera.cmd` | öppnar projektet i Godot-editorn (F5 kör spelet) |
-| `testa.cmd` | kör testerna av spelreglerna utan fönster (471 stycken) |
+| `testa.cmd` | kör testerna av spelreglerna utan fönster (473 stycken) |
 | `modeller.cmd` | genererar om modellerna i `models/` från `blender/make_models.py` |
 
 Spelet sparas automatiskt var tionde sekund och när fönstret stängs. Filen heter `skala3d.sav` och ligger i Godots användarmapp. **Huvudmenyn** (Esc, eller *Meny* i menyraden) visas när spelet startar och har *Nytt spel*, *Ladda spel*, *Spara spel*, *Inställningar*, *Spela tillsammans*, *Hjälp* och *Avsluta*. Spelet står still medan den är framme. Sparade spel är kopior med namn i mappen `sparade` bredvid `skala3d.sav`. *Nytt spel* och *Ladda spel* lägger först undan spelet som är igång som `Auto <datum>`, så inget skrivs över.
@@ -319,7 +319,7 @@ Designen bakom står i `coordination/projects/automationsspel/design/foradlingss
   - Fotstegen låter olika på gräs och på betong.
   - Maskinbrum och bandskrammel blir starkare ju mer som arbetar nära kameran.
   - Miljöljudet består av vind och fåglar, och bakgrundsmusiken är en lugn loop på 48 sekunder.
-  - **Egen musik:** lägg mp3- eller ogg-filer i mappen `music`. `main` spelas när inget annat passar och räcker ensam. Finns `ritbord`, `bil`, `skymning`, `natt` eller `problem` (elbrist) tonar musiken över till dem när läget byter, och `framgang` spelas en gång när en beställning blir klar. Filerna läses som de är när spelet startar, utan import.
+  - **Egen musik:** lägg mp3- eller ogg-filer i mappen `music`. `main` spelas när inget annat passar och räcker ensam. Finns `ritbord` (eller `build`), `bil`, `skymning`, `natt` eller `problem` (elbrist) tonar musiken över till dem när läget byter, och `framgang` spelas en gång när en beställning blir klar. Filerna läses som de är när spelet startar, utan import.
   - **Meny → Inställningar** har reglage för Musik, Effekter och Miljö. Inställningarna sparas i `user://skala3d_ljud.cfg`.
   - Alla ljud syntetiseras av `tools/make_sounds.py`, och modellerna skapas av `blender/make_models.py` och `blender/models_v3.py`.
 
@@ -344,7 +344,7 @@ blender/models_bil.py    bilen (SKALA_SKIP=bil bygger bara den)
 blender/models_el.py     elstolpe, vindsnurra och kolkraftverk (SKALA_SKIP=el bygger bara dem)
 blender/models_v4.py     de detaljerade maskinerna och föremålen till världen (SKALA_SKIP=v4 bygger bara dem)
 tools/make_sounds.py     syntetiserar ljuden (.wav) med Pythons standardbibliotek
-tests/run_tests.gd       471 tester
+tests/run_tests.gd       473 tester
 ```
 
 Spelets argument skrivs efter `--`:
