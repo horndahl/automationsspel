@@ -37,6 +37,12 @@ var save_timer := 0.0
 var save_thread: Thread = null
 var slow_max := 0.0
 var slow_n := 0
+var proc_sum := 0.0 # skriptens tid per bild, för --shot
+var proc_max := 0.0
+var sim_sum := 0.0 # därav simuleringen
+var sim_cut := 0 # bilder där simuleringens tidsbudget tog slut
+var sim_ticks0 := -1
+const SIM_BUDGET_USEC := 5000
 
 # vy och verktyg
 var view := "floor" # floor | bench
@@ -48,6 +54,7 @@ var inport_item := "metall"
 var selected_id := -1
 var drag = null # {"kind": "build"|"remove", "last": Vector2i}
 var selected_robot := -1 # lärlingen som är vald i världen
+var watch_robot := -1 # lärlingen som kameran följer i stället för gubben (från lärlingsfönstret)
 var teach = null # {"robot": id, "steps": []} medan jag visar en syssla
 var robot_nodes := {} # id -> Node3D
 var selected_carrier := -1 # bäraren som är vald i världen
@@ -131,6 +138,8 @@ var grass_rev := -1
 var truck: Node3D
 var truck_home := Vector3.ZERO
 var truck_state := {"phase": "parked", "t": 0.0, "count": 0}
+var dock_key := ""
+var dock_ent = null
 var rocket: Node3D
 var rocket_home := Vector3.ZERO
 var rocket_state := {"phase": "idle", "t": 0.0}
@@ -228,6 +237,12 @@ func _ready() -> void:
 		hud.show_map(true)
 	if args.has("bibliotek"):
 		hud.show_library(true)
+	if args.has("larlingar"):
+		hud.show_robots(true)
+	if args.has("fart"):
+		speed = int(args.fart) # för mätning: --fart=4
+	if args.has("titta"):
+		watch(int(args.titta))
 	if args.has("book"):
 		hud.show_book(true, args.get("book", ""))
 	if args.has("car"):
@@ -426,6 +441,7 @@ func adopt(g, keep := false) -> void:
 	hud.hide_preview()
 	drag = null
 	selected_robot = -1
+	watch_robot = -1
 	selected_carrier = -1
 	route_rec = null
 	teach = null
@@ -751,6 +767,21 @@ func bench_mates() -> Array:
 	out.sort()
 	return out
 
+## Kameran går till lärlingen och följer den tills du går själv eller trycker Esc. Lärlingen blir vald.
+func watch(id: int) -> void:
+	if s.robot_by_id(id) == null or view != "floor":
+		return
+	watch_robot = id
+	selected_robot = id
+	selected_id = -1
+	selected_carrier = -1
+	set_tool({"kind": "select"})
+	hud.show_robots(false)
+	hud.refresh_context()
+
+func stop_watch() -> void:
+	watch_robot = -1
+
 ## Ändras när något som rör lärlingarna i panelen ändras.
 func robot_key() -> String:
 	return "%d|%s|%d|%d" % [selected_robot, str(teach.steps) if teach != null else "-", s.robots.size(), hash(s.chores)] \
@@ -781,6 +812,13 @@ func _update_robots(dt: float) -> void:
 			n.position = target
 			add_child(n)
 			robot_nodes[id] = n
+		# en lärling utanför bilden flyttas bara, den animeras inte
+		var seen_rect: Rect2 = world_view.view_rect
+		if seen_rect.size.x > 0.0 and not seen_rect.grow(4.0).has_point(Vector2(r.x, r.y)):
+			n.position = target
+			n.visible = false
+			continue
+		n.visible = true
 		var move := target - n.position
 		if move.length() > 3.0:
 			n.position = target
@@ -1583,10 +1621,15 @@ func _animate_landmarks(dt: float) -> void:
 				rocket.visible = true
 				rocket_state = {"phase": "idle", "t": 0.0}
 	# lastbilen kör iväg med var tjugonde leverans och kommer tillbaka
-	var dock = null
-	for e in s.world.entities:
-		if e.kind == "sink" and e.role == "store":
-			dock = e
+	# lastkajen letas upp bara när världen har ändrats: att gå igenom alla byggnader varje bild kostar i en stor fabrik
+	var dkey := "%d:%d" % [s.get_instance_id(), s.world.rev]
+	if dkey != dock_key:
+		dock_key = dkey
+		dock_ent = null
+		for e in s.world.entities:
+			if e.kind == "sink" and e.role == "store":
+				dock_ent = e
+	var dock = dock_ent
 	var total := 0
 	if dock != null:
 		for k in dock.counts:
@@ -2856,6 +2899,11 @@ func _update_camera(dt: float) -> void:
 		z = zoom * 0.85 * maxf(1.0, maxf(fr.x / 13.0, fr.y / 10.0)) # hallens ram är större: backa så att allt syns
 	else:
 		target = _player_pos()
+		var wr = s.robot_by_id(watch_robot) if watch_robot >= 0 else null
+		if wr != null:
+			target = Vector3(wr.x, 0, wr.y)
+		else:
+			watch_robot = -1
 	focus = focus.lerp(target, min(1.0, dt * 6.0))
 	car_zoom = lerp(car_zoom, 1.3 if (s.in_car and view == "floor") else 1.0, min(1.0, dt * 2.5)) # längre sikt i bilen
 	var off := Vector3(0, 15.0, 11.5).rotated(Vector3.UP, yaw) * z * car_zoom
@@ -3051,13 +3099,16 @@ func _key(ev: InputEventKey) -> void:
 		KEY_TAB:
 			toggle_bench(true)
 		KEY_ESCAPE:
-			if hud.bag_visible() or hud.research_visible() or hud.map_visible() or hud.book_visible() or hud.net_visible() or hud.library_visible():
+			if hud.bag_visible() or hud.research_visible() or hud.map_visible() or hud.book_visible() or hud.net_visible() or hud.library_visible() or hud.robots_visible():
+				hud.show_robots(false)
 				hud.show_library(false)
 				hud.show_net(false)
 				hud.show_book(false)
 				hud.show_bag(false)
 				hud.show_research(false)
 				hud.show_map(false)
+			elif watch_robot >= 0:
+				stop_watch()
 			elif tool.kind != "select":
 				set_tool({"kind": "select"})
 			elif view == "bench":
@@ -3082,6 +3133,9 @@ func _key(ev: InputEventKey) -> void:
 			hud.show_bag(not hud.bag_visible())
 		KEY_B:
 			hud.show_library(not hud.library_visible())
+		KEY_L:
+			if s.has_unlock("robot"):
+				hud.show_robots(not hud.robots_visible())
 		KEY_F:
 			hud.show_research(not hud.research_visible())
 		KEY_M:
@@ -3318,7 +3372,10 @@ func resolve_preview(choice: String) -> void:
 # ---------- loop ----------
 
 func _process(dt: float) -> void:
+	var proc_t0 := Time.get_ticks_usec()
 	frame_n += 1
+	if frame_n == 60:
+		sim_ticks0 = s.tick_n
 	if frame_n > 60:
 		# bildtider för --shot: den längsta bilden och hur många som tog över 20 ms
 		slow_max = maxf(slow_max, dt)
@@ -3327,6 +3384,8 @@ func _process(dt: float) -> void:
 	if args.has("selftest"):
 		_selftest(frame_n)
 	var dir := _move_dir() if view == "floor" and preview == null and not _typing() and not hud.menu_visible() else Vector2.ZERO
+	if dir != Vector2.ZERO:
+		watch_robot = -1 # går du själv kommer kameran tillbaka till dig
 	if args.has("glid"):
 		# för mätning: gubben glider så här många rutor i sekunden, t.ex. --glid=-16,0 (bilens fart västerut)
 		var gv: PackedStringArray = str(args.glid).split(",")
@@ -3351,7 +3410,15 @@ func _process(dt: float) -> void:
 		else:
 			acc += dt * speed
 			var steps := 0
+			var sim_t0 := Time.get_ticks_usec()
+			# Simuleringen får en tidsbudget per bild. Räcker den inte (stor fabrik på ×2 eller ×4) går spelet
+			# hellre lite långsammare än begärt än att bilden hackar: det som inte hanns med släpps.
+			var budget: bool = not args.has("selftest")
 			while acc >= 1.0 / B.TPS and steps < 40:
+				if budget and steps > 0 and Time.get_ticks_usec() - sim_t0 > SIM_BUDGET_USEC:
+					acc = minf(acc, 1.0 / B.TPS)
+					sim_cut += 1
+					break
 				var cmds: Array = net.take_cmds() if net.is_host else []
 				_run_cmds(cmds)
 				s.tick()
@@ -3361,6 +3428,8 @@ func _process(dt: float) -> void:
 					_send_outbox()
 				acc -= 1.0 / B.TPS
 				steps += 1
+			if frame_n > 60:
+				sim_sum += (Time.get_ticks_usec() - sim_t0) / 1000000.0
 	hover = _cell_under_mouse() if preview == null else null
 	if args.has("hover"):
 		# för skärmbilder: håll muspekaren på en ruta, t.ex. --hover=24,18
@@ -3406,6 +3475,10 @@ func _process(dt: float) -> void:
 	_update_camera(dt)
 	hud.update(dt)
 	net.update(dt)
+	if frame_n > 60:
+		var pt: float = (Time.get_ticks_usec() - proc_t0) / 1000000.0
+		proc_sum += pt
+		proc_max = maxf(proc_max, pt)
 	save_timer += dt
 	if save_timer > 10.0:
 		save_timer = 0.0
@@ -3421,6 +3494,8 @@ func _process(dt: float) -> void:
 	if args.has("shot") and frame_n == int(args.get("frames", "90")):
 		print("PRESTANDA: %d bilder/s, %d ritanrop, %d trianglar" % [Performance.get_monitor(Performance.TIME_FPS), Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME), Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME)])
 		print("BILDTID: längsta %.1f ms, %d av %d bilder över 20 ms" % [slow_max * 1000.0, slow_n, frame_n - 60])
+		print("FART: %.1f steg per bild, budgeten tog slut i %d bilder" % [float(s.tick_n - sim_ticks0) / maxi(1, frame_n - 60), sim_cut])
+		print("SKRIPTTID: snitt %.1f ms per bild (därav simulering %.1f ms), längst %.1f ms" % [proc_sum * 1000.0 / maxi(1, frame_n - 60), sim_sum * 1000.0 / maxi(1, frame_n - 60), proc_max * 1000.0])
 		var img := get_viewport().get_texture().get_image()
 		img.save_png(args.shot)
 		print("skärmbild: ", args.shot)

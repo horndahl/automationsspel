@@ -645,8 +645,16 @@ func animate(dt: float, frac: float) -> void:
 	_update_alerts(dt)
 	_ensure_cache()
 	var now := Time.get_ticks_msec() / 1000.0
+	# det som ligger utanför bilden animeras inte: i en stor fabrik syns bara en liten del åt gången
+	var acull := is_world and view_rect.size.x > 0.0
+	var ax0 := view_rect.position.x - 3.0
+	var ay0 := view_rect.position.y - 3.0
+	var ax1 := view_rect.end.x + 3.0
+	var ay1 := view_rect.end.y + 3.0
 	for a in _anim:
 		var e: Dictionary = a[0]
+		if acull and (e.x > ax1 or e.y > ay1 or e.x + int(e.get("w", 1)) < ax0 or e.y + int(e.get("h", 1)) < ay0):
+			continue
 		var p: Dictionary = a[2]
 		_update_fx(e)
 		match e.kind:

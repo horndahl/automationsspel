@@ -1633,6 +1633,14 @@ func _site_copy_tests() -> void:
 	s.player = Vector2(c.x + sz.x + 3.5, c.y + 1.5)
 	check("också ett lager går att lägga som byggplats", s.place_site({"kind": "lager"}, c.x + sz.x + 1, c.y, 0) == null and s.sites.size() == 1 and s.sites[0].t.kind == "lager", s.sites)
 	var Hud = load("res://scripts/hud.gd")
+	# lärlingsfönstret
+	var s2 = Demo.floor_phase()
+	s2.robots = [{"id": 1, "x": 10.5, "y": 10.5, "chore": "", "step": 0, "prog": 0, "n": 0, "tc": null, "state": "idle", "carry": {}},
+		{"id": 2, "x": 10.5, "y": -40.5, "chore": "", "step": 0, "prog": 0, "n": 0, "tc": null, "state": "nomat", "carry": {"plat": 3}}]
+	var rr: Array = Hud.robot_rows(s2, Vector2(10.5, 10.5), Main.ROBOT_STATE)
+	check("lärlingsfönstret listar alla, den med problem först", rr.size() == 2 and rr[0].id == 2 and rr[0].bad and not rr[1].bad and rr[1].free, rr)
+	check("raden säger var lärlingen är och vad den bär", rr[0].where == "51 rutor norrut" and rr[1].where == "här intill" and rr[0].carry == "3 plåt", rr)
+	check("en ledig lärling väntar på en byggplats", rr[1].doing == "ledig, väntar på en byggplats" and Hud.robot_row_text(rr[0]).contains("Lärling 2"), rr[1])
 	var h = Demo.build("hall")
 	h.templates.append({"id": "t9", "name": "Prov", "w": 1, "h": 1, "parts": []})
 	var halls: Array = Hud.library_entries(h, "hall")

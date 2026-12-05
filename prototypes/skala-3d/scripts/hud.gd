@@ -45,6 +45,7 @@ func _ready() -> void:
 	_build_bag()
 	_build_research()
 	_build_library()
+	_build_robots()
 	_build_map()
 	_build_book()
 	_build_net()
@@ -138,6 +139,9 @@ func refresh_top() -> void:
 		top_bar.add_child(b)
 	top_bar.add_child(_button("Recept", func(): show_book(not book_visible()), "K: vad leder till vad"))
 	top_bar.add_child(_button("Bibliotek", func(): show_library(not library_visible()), "B: dina containrar, hallar och mallar"))
+	robots_btn = _button("Lärlingar", func(): show_robots(not robots_visible()), "L: vad varje lärling gör och var den är")
+	robots_btn.visible = false
+	top_bar.add_child(robots_btn)
 	research_btn = _button(_research_short(), func(): show_research(not research_visible()), "F: forskningsträdet och kön")
 	top_bar.add_child(research_btn)
 	top_bar.add_child(_button("Karta", func(): show_map(not map_visible()), "M"))
@@ -214,6 +218,14 @@ func _build_order() -> void:
 	alert_btn.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	alert_btn.visible = false
 	ovb.add_child(alert_btn)
+	# kameran följer en lärling: ett klick (eller Esc, eller att gå) tar den tillbaka
+	watch_btn = _cta("", func(): main.stop_watch(), "Kameran går tillbaka till dig", true)
+	watch_btn.anchor_left = 0.5
+	watch_btn.anchor_right = 0.5
+	watch_btn.offset_top = 70
+	watch_btn.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	watch_btn.visible = false
+	root.add_child(watch_btn)
 	p.add_child(ovb)
 	right_col.add_child(p)
 
@@ -738,6 +750,144 @@ func _build_research() -> void:
 	research_panel.visible = false
 	root.add_child(research_panel)
 
+# ---------- lärlingsfönstret: vad var och en gör och var den är ----------
+
+var rob_panel: PanelContainer
+var rob_box: VBoxContainer
+var rob_head: RichTextLabel
+var rob_rows := {} # id -> texten på raden
+var rob_key := "-"
+var rob_t := 0.0
+var robots_btn: Button
+var watch_btn: Button
+
+func _build_robots() -> void:
+	rob_panel = _panel(Color(0.06, 0.08, 0.1, 0.99))
+	_center(rob_panel, 0.5)
+	rob_box = VBoxContainer.new()
+	rob_box.add_theme_constant_override("separation", 8)
+	rob_panel.add_child(rob_box)
+	rob_panel.visible = false
+	root.add_child(rob_panel)
+
+func show_robots(v: bool) -> void:
+	rob_panel.visible = v
+	if v:
+		lib_panel.visible = false
+		show_bag(false)
+		show_map(false)
+		research_panel.visible = false
+		book_panel.visible = false
+		rob_key = "-"
+		rob_t = 0.0
+		_update_robots_window(0.0)
+
+func robots_visible() -> bool:
+	return rob_panel != null and rob_panel.visible
+
+## En rad per lärling, de med problem först: {id, name, chore, doing, carry, where, bad, free}.
+## `states` är texterna för lärlingens tillstånd, `from` platsen avståndet räknas från.
+static func robot_rows(s, from: Vector2, states: Dictionary) -> Array:
+	var out := []
+	for r in s.robots:
+		var ch = s.chore_by_id(r.chore) if r.chore != "" else null
+		var bad: bool = r.state in ["empty", "nolager", "nomat"]
+		var doing: String = states.get(r.state, str(r.state))
+		if ch == null and r.state == "idle":
+			doing = "ledig, väntar på en byggplats" if s.sites.is_empty() else "ledig, på väg att ta en byggplats"
+		elif ch == null and r.state == "nomat":
+			doing = "väntar: lagren har inte allt till bygget"
+		var parts := []
+		var carry: Dictionary = r.get("carry", {})
+		for it in carry:
+			if int(carry[it]) > 0:
+				parts.append("%d %s" % [int(carry[it]), B.item_name(it).to_lower()])
+		var where: String = Game.trouble_where([{"x": r.x, "y": r.y}], from)
+		out.append({"id": int(r.id), "name": "Lärling %d" % int(r.id), "chore": ch.name if ch != null else "Ingen syssla (bygger byggplatser)",
+			"doing": doing, "carry": ", ".join(parts), "where": where if where != "" else "här intill", "bad": bad, "free": ch == null})
+	out.sort_custom(func(a, b): return a.id < b.id if a.bad == b.bad else a.bad)
+	return out
+
+static func robot_row_text(row: Dictionary) -> String:
+	var t := "[b]%s[/b]  ·  %s\n" % [row.name, row.chore]
+	t += ("[color=#ff9a7a][b]%s[/b][/color]" if row.bad else "[color=#cfe8ff]%s[/color]") % row.doing
+	if row.carry != "":
+		t += "  ·  bär %s" % row.carry
+	return t + "  ·  [color=#aaaaaa]%s[/color]" % row.where
+
+func _update_robots_window(dt: float) -> void:
+	rob_t -= dt
+	if rob_t > 0.0:
+		return
+	rob_t = 0.4
+	var s = main.s
+	var rows := robot_rows(s, s.player, main.ROBOT_STATE)
+	var key := str(rows.map(func(r): return r.id)) + str(main.selected_robot)
+	var bad: int = rows.filter(func(r): return r.bad).size()
+	var free: int = rows.filter(func(r): return r.free).size()
+	var head := "%d %s  ·  %d utan syssla  ·  %s" % [rows.size(), "lärling" if rows.size() == 1 else "lärlingar", free,
+		"[color=#ff9a7a]%d har problem[/color]" % bad if bad > 0 else "[color=#8fe0a0]ingen har problem[/color]"]
+	if key != rob_key:
+		rob_key = key
+		rob_rows = {}
+		for c in rob_box.get_children():
+			c.queue_free()
+		var top := HBoxContainer.new()
+		top.add_child(_h("Lärlingar"))
+		var gap := Control.new()
+		gap.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		top.add_child(gap)
+		top.add_child(_button("Stäng (L)", func(): show_robots(false)))
+		rob_box.add_child(top)
+		rob_head = _rich(620)
+		rob_box.add_child(rob_head)
+		if rows.is_empty():
+			rob_box.add_child(_p("[color=#aaaaaa]Du har inga lärlingar ännu. Ställ ut en från verktygsraden.[/color]"))
+		var vp: Vector2 = root.get_viewport_rect().size if root.is_inside_tree() else Vector2(1600, 900)
+		var scroll := ScrollContainer.new()
+		scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+		scroll.custom_minimum_size = Vector2(650, minf(rows.size() * 62.0, clampf(vp.y - 260.0, 240.0, 620.0)))
+		var list := VBoxContainer.new()
+		list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		list.add_theme_constant_override("separation", 4)
+		for row in rows:
+			var id: int = row.id
+			var card := _panel(Color(1, 1, 1, 0.1 if id == main.selected_robot else 0.04))
+			var hb := HBoxContainer.new()
+			hb.add_theme_constant_override("separation", 10)
+			var txt := _rich(500)
+			txt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			hb.add_child(txt)
+			var go := _cta("Visa", func(): main.watch(id), "Kameran går till lärlingen och följer den. Gå eller tryck Esc för att komma tillbaka.", true)
+			go.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+			hb.add_child(go)
+			card.add_child(hb)
+			list.add_child(card)
+			rob_rows[id] = txt
+		scroll.add_child(list)
+		rob_box.add_child(scroll)
+		var foot := _small("Visa: kameran går till lärlingen och följer den, och lärlingen blir vald så att du kan byta syssla. Gå själv eller tryck Esc så kommer kameran tillbaka.")
+		foot.add_theme_color_override("font_color", Color(0.7, 0.7, 0.7))
+		foot.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		foot.custom_minimum_size = Vector2(620, 0)
+		rob_box.add_child(foot)
+	if rob_head.text != head:
+		rob_head.text = head
+	for row in rows:
+		var t := robot_row_text(row)
+		if rob_rows.has(row.id) and rob_rows[row.id].text != t:
+			rob_rows[row.id].text = t
+
+func _update_watch() -> void:
+	var s = main.s
+	robots_btn.visible = s.has_unlock("robot")
+	var on: bool = main.watch_robot >= 0
+	watch_btn.visible = on
+	if on:
+		var t := "Följer lärling %d · tillbaka till mig (Esc)" % main.watch_robot
+		if watch_btn.text != t:
+			watch_btn.text = t
+
 # ---------- biblioteksfönstret: containrar, hallar och mallar i ett rutnät ----------
 
 var lib_panel: PanelContainer
@@ -758,6 +908,7 @@ func _build_library() -> void:
 func show_library(v: bool) -> void:
 	lib_panel.visible = v
 	if v:
+		rob_panel.visible = false
 		show_bag(false)
 		show_map(false)
 		research_panel.visible = false
@@ -1899,7 +2050,7 @@ Kostar: %s" % [p.label, full_cost]
 		tools_box.add_child(b)
 	var dirs := ["norr", "öster", "söder", "väster"]
 	var where := "Arbetsbänken" if main.view == "bench" and s.phase == "bench" else ("Ritbordet" if main.view == "bench" else "Världen")
-	tools_info.text = "%s · riktning: %s · WASD gå · vänster bygg/bryt · högerklick riv · Ctrl+Z ångra rivning · R vrid · Z/X kamera · Shift+klick låt lärling bygga · Q ryggsäck · B bibliotek · K recept · F forskning · M karta · G bil · E bänken%s · I insyn · H hjälp" % [
+	tools_info.text = "%s · riktning: %s · WASD gå · vänster bygg/bryt · högerklick riv · Ctrl+Z ångra rivning · R vrid · Z/X kamera · Shift+klick låt lärling bygga · Q ryggsäck · B bibliotek · L lärlingar · K recept · F forskning · M karta · G bil · E bänken%s · I insyn · H hjälp" % [
 		where, dirs[main.rot], " · Tab ritbord" if s.phase == "floor" else ""]
 
 # ---------- sammanhangspanel ----------
@@ -2693,7 +2844,10 @@ func _update_trouble(dt: float) -> void:
 	if alert_btn.text != an:
 		alert_btn.text = an
 	var where: String = Game.trouble_where(list, s.player)
-	var t: String = "Står still: " + Game.trouble_summary(list) + ("\nNärmast: " + where if where != "" else "")
+	# högst fyra slag av fel i rutan: en lång lista trycker ner det som ligger under bakom verktygsraden
+	var kinds: PackedStringArray = Game.trouble_summary(list).split(" · ")
+	var sum_txt: String = " · ".join(kinds.slice(0, 4)) + (" · och %d slag till (kartan, M)" % (kinds.size() - 4) if kinds.size() > 4 else "")
+	var t: String = "Står still: " + sum_txt + ("\nNärmast: " + where if where != "" else "")
 	if trouble_btn.text != t:
 		trouble_btn.text = t
 
@@ -2701,6 +2855,9 @@ func update(dt: float) -> void:
 	_fit_context()
 	_update_research_btn(dt)
 	_update_trouble(dt)
+	_update_watch()
+	if robots_visible():
+		_update_robots_window(dt)
 	if library_visible():
 		_update_library()
 	if bag_panel.visible:
@@ -2772,7 +2929,8 @@ func _update_texts() -> void:
 		truck_btn.visible = s.car != null and s.has_unlock("lastbil") and not s.beds.has(s.me)
 		truck_btn.text = "Bygg flak · " + s.cost_text(B.TRUCK_COST)
 		truck_btn.modulate = Color.WHITE if s.can_pay(B.TRUCK_COST) else Color(1, 1, 1, 0.75)
-	# beställningen
+	# beställningen. Är något valt behövs platsen under till dess ruta: då visas bara det korta.
+	var tight: bool = main.selected_robot >= 0 or main.selected_carrier >= 0
 	var o = s.current_order()
 	if o == null:
 		var r: Dictionary = s.records
@@ -2791,13 +2949,13 @@ func _update_texts() -> void:
 		var un := []
 		for u in o.unlocks:
 			un.append("recept " + B.recipe_name(u.substr(7)).to_lower() if u.begins_with("recipe:") else B.UNLOCK_NAMES.get(u, u))
-		order_label.text = "[color=#aaaaaa]BESTÄLLNING %d AV %d · NORRSKEN RYMDTEKNIK[/color]\n%s [b]%s[/b]\n%s\n[color=#bbbbbb]%s[/color]%s" % [
-			o.id, B.ORDERS.size(), dot(o.item), o.text, prog, o.flavor,
+		order_label.text = "[color=#aaaaaa]BESTÄLLNING %d AV %d · NORRSKEN RYMDTEKNIK[/color]\n%s [b]%s[/b]\n%s%s%s" % [
+			o.id, B.ORDERS.size(), dot(o.item), o.text, prog, "" if tight else "\n[color=#bbbbbb]%s[/color]" % o.flavor,
 			("\n[color=#aaaaaa]Låser upp: %s[/color]" % ", ".join(un)) if un.size() > 0 else ""]
 	# Bergslagets beställning (kolgrenen)
 	var so = s.current_side_order()
 	var io = s.current_ice_order()
-	var both: bool = so != null and io != null # två sidokunder samtidigt: då får de korta texter
+	var both: bool = (so != null and io != null) or tight # två sidokunder samtidigt: då får de korta texter
 	if so != null:
 		var sp := ""
 		if so.kind == "count":

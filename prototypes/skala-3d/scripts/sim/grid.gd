@@ -24,6 +24,11 @@ var _t_rev := -1
 var _t_ents: Array = [] # entiteterna i tickordning
 var _t_fwd: Array = [] # för varje band: det som står på rutan framför (eller null)
 var _t_ports := {} # containerns id -> [version, x, y, rot, portar]
+## Band som står i kö vilar: ett fullt band vars band framför också är fullt kan inte göra något förrän det
+## framför har lämnat sin vara. Då väcks det. Resultatet är detsamma steg för steg, men en fabrik som
+## står och väntar kostar nästan ingenting.
+var _t_sleep := PackedByteArray()
+var _t_back: Array = [] # för varje entitet: index på banden som matar in i den (eller null)
 
 static func opposite(d: int) -> int: return (d + 2) % 4
 static func left(d: int) -> int: return (d + 3) % 4
@@ -460,6 +465,20 @@ func _tick_cache() -> void:
 		var e: Dictionary = _t_ents[i]
 		if e.kind == "belt":
 			_t_fwd[i] = idx.get(Vector2i(e.x + DX[e.rot], e.y + DY[e.rot]), null)
+	_t_sleep = PackedByteArray()
+	_t_sleep.resize(_t_ents.size())
+	_t_back = []
+	_t_back.resize(_t_ents.size())
+	var at_i := {}
+	for i in _t_ents.size():
+		at_i[_t_ents[i].id] = i
+	for i in _t_ents.size():
+		var t = _t_fwd[i]
+		if t != null and t.kind == "belt":
+			var j: int = at_i[t.id]
+			if _t_back[j] == null:
+				_t_back[j] = PackedInt32Array()
+			_t_back[j].append(i)
 	_t_rev = rev
 
 ## Containerns portar i världen. De räknas om bara när containern eller dess version har ändrats.
@@ -476,26 +495,44 @@ func tick(ctx) -> void:
 		_tick_cache()
 	var ents := _t_ents
 	var fwd := _t_fwd
+	var back := _t_back
 	var bs: int = belt_step
 	for i in ents.size():
+		if _t_sleep[i] != 0:
+			continue
 		var e: Dictionary = ents[i]
 		match e.kind:
 			"belt":
-				if e.item == null:
+				var bi = e.item
+				if bi == null:
 					continue
-				if e.prog < bs:
-					e.prog += 1
-				if e.prog >= bs:
-					var t = fwd[i]
-					if t == null:
+				var bp: int = e.prog
+				if bp < bs:
+					bp += 1
+					e.prog = bp
+					if bp < bs:
 						continue
-					if t.kind == "belt":
-						# band till band är det vanligaste: samma regel som offer(), utan omvägen
-						if t.item == null and int(e.rot) != (int(t.rot) + 2) % 4:
-							t.item = e.item; t.prog = 0
-							e.item = null; e.prog = 0
-					elif offer(ctx, e.x + DX[e.rot], e.y + DY[e.rot], e.item, e.rot):
+				var t = fwd[i]
+				if t == null:
+					continue
+				if t.kind == "belt":
+					# band till band är det vanligaste: samma regel som offer(), utan omvägen.
+					# Ett fullt band framför är det allra vanligaste i en fabrik som står och väntar: det avgörs först.
+					if t.item == null and int(e.rot) != (int(t.rot) + 2) % 4:
+						t.item = bi; t.prog = 0
 						e.item = null; e.prog = 0
+						var bk = back[i]
+						if bk != null:
+							for k in bk:
+								_t_sleep[k] = 0
+					else:
+						_t_sleep[i] = 1 # vilar tills bandet framför har lämnat sin vara
+				elif offer(ctx, e.x + DX[e.rot], e.y + DY[e.rot], bi, e.rot):
+					e.item = null; e.prog = 0
+					var bk2 = back[i]
+					if bk2 != null:
+						for k in bk2:
+							_t_sleep[k] = 0
 			"bridge":
 				for k in 2:
 					var l = e.lanes[k]
