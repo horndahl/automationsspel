@@ -585,9 +585,52 @@ func _ensure_cache() -> void:
 		rec[3] = [e, n, p]
 		_anim.append(rec[3])
 
+var _alerts := {} # id -> skylt över det som står still (bara i världen)
+var _alert_t := 0.0
+
+static func trouble_color(kind: String) -> Color:
+	return Color("ffb347") if kind == "starve" else Color("ff5a4a")
+
+## Skyltar över det som står still. De är lika stora på skärmen hur långt bort kameran än är,
+## så att felen syns också när man har zoomat ut.
+func _update_alerts(dt: float) -> void:
+	if not is_world or ctx == null:
+		return
+	var pulse := 0.75 + 0.25 * sin(Time.get_ticks_msec() / 1000.0 * 4.0)
+	for l in _alerts.values():
+		l.modulate.a = pulse
+	_alert_t -= dt
+	if _alert_t > 0.0:
+		return
+	_alert_t = 0.5
+	var seen := {}
+	for t in ctx.troubles():
+		seen[t.id] = true
+		var l: Label3D = _alerts.get(t.id)
+		if l == null:
+			l = Label3D.new()
+			l.fixed_size = true
+			l.pixel_size = 0.00062
+			l.font_size = 30
+			l.outline_size = 10
+			l.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+			l.no_depth_test = true
+			l.render_priority = 5
+			add_child(l)
+			_alerts[t.id] = l
+		l.text = "! " + ctx.trouble_text(t)
+		var col := trouble_color(t.kind)
+		l.modulate = Color(col.r, col.g, col.b, pulse)
+		l.position = Vector3(t.x, 3.4 if t.what == "instance" else 2.4, t.y)
+	for id in _alerts.keys():
+		if not seen.has(id):
+			_alerts[id].queue_free()
+			_alerts.erase(id)
+
 func animate(dt: float, frac: float) -> void:
 	if grid == null:
 		return
+	_update_alerts(dt)
 	_ensure_cache()
 	var now := Time.get_ticks_msec() / 1000.0
 	for a in _anim:

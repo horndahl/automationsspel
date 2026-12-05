@@ -18,7 +18,7 @@ Spelets regel: **en färdig fabrik blir en maskin.** Det du bygger i arbetsbänk
 | `spela.cmd -- --demo` | startar med en färdig fabrik: två Motorlinjer som ger 24 motorer/min (sparar inte) |
 | `spela.cmd -- --demo=bank` | öppnar arbetsbänken med motorlinjen byggd (sparar inte) |
 | `redigera.cmd` | öppnar projektet i Godot-editorn (F5 kör spelet) |
-| `testa.cmd` | kör testerna av spelreglerna utan fönster (523 stycken) |
+| `testa.cmd` | kör testerna av spelreglerna utan fönster (534 stycken) |
 | `modeller.cmd` | genererar om modellerna i `models/` från `blender/make_models.py` |
 
 Spelet sparas automatiskt var tionde sekund och när fönstret stängs. Filen heter `skala3d.sav` och ligger i Godots användarmapp. **Huvudmenyn** (Esc, eller *Meny* i menyraden) visas när spelet startar och har *Nytt spel*, *Ladda spel*, *Spara spel*, *Inställningar*, *Spela tillsammans*, *Hjälp* och *Avsluta*. Spelet står still medan den är framme. Sparade spel är kopior med namn i mappen `sparade` bredvid `skala3d.sav`. *Nytt spel* och *Ladda spel* lägger först undan spelet som är igång som `Auto <datum>`, så inget skrivs över.
@@ -216,6 +216,7 @@ Norr om garaget och långt i sydost finns **kol**, de svarta stenarna. Första g
 
 - **Smältverket** (2×2) gör stål av 2 metall och 1 kol, 15 stål/min.
 - **Maskinerna är verb.** En tom press, ugn eller dragverk ställer om sig efter råvaran som kommer in. Dragverket drar kolfiber av kol, och ugnen bränner grafit av kol. En skylt på maskinen visar vad den gör när det inte är det vanliga.
+- **Det som står still syns på håll.** En container som väntar på en vara, en borr eller container utan el, en borr på tomt fält och en bärare som inte hittar sitt lager får en skylt som är lika stor hur långt du än zoomar ut. Under beställningarna står samma sak i klartext ("Står still: 1 container väntar på koppar · 1 borr på tomt fält") med riktning och avstånd till det närmaste, och ett klick öppnar kartan där felen är utmärkta i rött och orange. En container som är full ut räknas inte. `spela.cmd -- --demo=fel` visar en fabrik med två fel.
 - **Frostviken Drivmedel** är en tredje kund, som öppnar när bilen finns. Den vill ha **is**, och is finns bara på ett fält cirka 180 rutor norr om garaget, i snön bakom berg och sjö. Först 200 is, sedan 30/min i 3 minuter, räknat vid lastkajen. Den andra går bara med en linje som går av sig själv: borrar med egen el där uppe, och band eller bärare hem. `spela.cmd -- --demo=is` ställer dig vid fältet.
 - **Bergslaget** är en andra kund. Dess beställningar står under Norrskens och löper bredvid dem:
   1. *Leverera 20 stål.* Smältverket forskas fram först.
@@ -346,7 +347,7 @@ blender/models_bil.py    bilen (SKALA_SKIP=bil bygger bara den)
 blender/models_el.py     elstolpe, vindsnurra och kolkraftverk (SKALA_SKIP=el bygger bara dem)
 blender/models_v4.py     de detaljerade maskinerna och föremålen till världen (SKALA_SKIP=v4 bygger bara dem)
 tools/make_sounds.py     syntetiserar ljuden (.wav) med Pythons standardbibliotek
-tests/run_tests.gd       523 tester
+tests/run_tests.gd       534 tester
 ```
 
 Spelets argument skrivs efter `--`:

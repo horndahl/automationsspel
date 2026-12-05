@@ -490,6 +490,17 @@ static func build(name: String):
 			for i in B.TICKS_PER_MIN:
 				s.tick()
 			return s
+		"fel":
+			# en fabrik där två saker har gått sönder: kopparbandet till den övre containern är brutet,
+			# och en metallborr står på tomt fält
+			var s = floor_phase()
+			s.remove_at("floor", 35, 18, false)
+			for e in s.world.entities:
+				if e.kind == "drill" and e.x == 27 and e.y == 11:
+					e["empty"] = true
+			for i in 2 * B.TICKS_PER_MIN:
+				s.tick()
+			return s
 		"is":
 			# gubben har kört till isfältet långt norrut och bryter is
 			var s = floor_phase()

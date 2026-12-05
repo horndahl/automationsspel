@@ -638,6 +638,8 @@ func _tick_instance(ctx, inst: Dictionary) -> void:
 				var k: String = o.port + "|" + o.item
 				f.outacc[k] = f.outacc.get(k, 0.0) + o.rate / B.TICKS_PER_MIN
 			f.status = "work"; f.reason = ""
+	if not ok and f.status != "work":
+		f["why"] = [f.status, f.reason] # det senaste som stoppade containern: felöversikten läser det
 	f.util += ((1.0 if ok else 0.0) - f.util) * UTIL_A
 	var ports := _ports_of(inst, ctx, v)
 	var used := {}

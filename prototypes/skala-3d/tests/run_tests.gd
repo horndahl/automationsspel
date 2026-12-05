@@ -52,6 +52,7 @@ func _init() -> void:
 	_bag_tests()
 	_lander_tests()
 	_ice_tests()
+	_trouble_tests()
 	_music_tests()
 	print("%d ok, %d fel" % [passed, failed])
 	quit(1 if failed > 0 else 0)
@@ -1572,6 +1573,37 @@ func _lander_tests() -> void:
 	check("hallen i världen bygger månlandare av delarna", got >= 2, got)
 	w.order_idx = B.ORDERS.size() - 1
 	check("sista beställningen mäter månlandare", w.current_order().item == "manlandare" and w.current_order().kind == "flow")
+
+func _trouble_tests() -> void:
+	print("det som står still")
+	var ok = Demo.floor_phase()
+	ticks(ok, 2 * B.TICKS_PER_MIN)
+	check("en fabrik som går har inga fel", ok.troubles().is_empty(), ok.troubles())
+	var s = Demo.build("fel")
+	var ts: Array = s.troubles()
+	var starve: Array = ts.filter(func(t): return t.kind == "starve")
+	var empty: Array = ts.filter(func(t): return t.kind == "empty")
+	var items: Array = starve.map(func(t): return t.item)
+	items.sort()
+	check("brutet kopparband och tom borr: en container väntar på koppar och en på metall", starve.size() == 2 and items == ["koppar", "metall"] and starve[0].what == "instance", ts)
+	check("borren på tomt fält är med", empty.size() == 1 and empty[0].what == "drill" and Vector2(empty[0].x, empty[0].y) == Vector2(28, 12), ts)
+	check("felen i klartext", Game.trouble_summary(ts).contains("1 container väntar på koppar") and Game.trouble_summary(ts).contains("1 borr på tomt fält"), Game.trouble_summary(ts))
+	check("skylten säger vad som är fel", Game.trouble_text(starve[0]) == "väntar på " + starve[0].item and Game.trouble_text(empty[0]) == "tomt fält")
+	check("två av samma slag räknas ihop", Game.trouble_summary([{"what": "drill", "kind": "noel", "item": ""}, {"what": "drill", "kind": "noel", "item": ""}]) == "2 borrar utan el")
+	var far := [{"what": "drill", "kind": "empty", "item": "", "x": 10.0, "y": -90.0}]
+	check("riktning och avstånd till närmaste fel", Game.trouble_where(far, Vector2(10, 10)) == "100 rutor norrut" and Game.trouble_where(far, Vector2(110, -90)) == "100 rutor västerut", Game.trouble_where(far, Vector2(10, 10)))
+	check("inget avstånd när felet är intill", Game.trouble_where(far, Vector2(12, -88)) == "")
+	# lagar man bandet försvinner felet efter en stund
+	Demo.line(s, [Vector2i(35, 19), Vector2i(35, 17)])
+	ticks(s, B.TICKS_PER_MIN)
+	check("lagat band: bara den som saknar metall står kvar", s.troubles().filter(func(t): return t.kind == "starve").map(func(t): return t.item) == ["metall"], s.troubles())
+	var dark = Demo.floor_phase(false)
+	ticks(dark, 40)
+	var nd: Array = dark.troubles().filter(func(t): return t.kind == "noel")
+	check("utan el står borrar och containrar still", nd.size() == 6, dark.troubles())
+	var b0 = Game.new_game()
+	b0.tick()
+	check("på bänken finns inga fel att visa", b0.troubles().is_empty())
 
 func _ice_tests() -> void:
 	print("isen långt norrut")

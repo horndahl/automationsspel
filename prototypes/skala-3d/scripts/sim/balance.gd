@@ -457,10 +457,10 @@ const SIDE_ORDERS := [
 ## Frostvikens beställningar. De öppnas när bilen finns: isen ligger för långt bort för att gå till.
 const ICE_ORDERS := [
 	{"id": 1, "text": "Leverera 200 is", "kind": "count", "item": "is", "amount": 200,
-		"unlocks": [], "reward": {"stal": 60, "motor": 20},
+		"unlocks": [], "reward": {"stal": 60, "motor": 20}, "short": "Isfältet ligger rakt norrut på kartan (M).",
 		"flavor": "Is finns bara på ett ställe: långt norrut, bakom berg och sjö (kartan, M: det ljusblå fältet rakt upp från garaget). Kör dit, bryt eller borra, och frakta hem isen. Den räknas vid lastkajen: lossa i ett lager där och dra ett band till kajen."},
 	{"id": 2, "text": "Is 30/min i 3 min", "kind": "flow", "item": "is", "amount": 30, "minutes": 3,
-		"unlocks": [], "reward": {"stal": 120, "motor": 40},
+		"unlocks": [], "reward": {"stal": 120, "motor": 40}, "short": "Borrar med egen el vid isfältet, och band eller bärare hem.",
 		"flavor": "Nu ska isen komma av sig själv. Borrarna där uppe behöver egen el: en stolpe når inte så långt. Sedan ett band hela vägen, eller bärare på en rutt runt berg och vatten."},
 ]
 

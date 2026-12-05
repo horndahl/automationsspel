@@ -1134,6 +1134,85 @@ func _tick_side_orders() -> void:
 	if side_hold >= o.get("minutes", 1) * B.TICKS_PER_MIN:
 		_complete_side_order()
 
+# ---------- det som står still ----------
+
+## Det i världen som står still just nu, och varför: {"id", "what", "kind", "item", "x", "y"}.
+## `kind` är "starve" (väntar på en vara), "noel" (ingen el), "empty" (borr på tomt fält) eller "lost" (bärare utan lager).
+## En container som är full ut räknas inte: det betyder oftast bara att nästa led inte hinner med.
+func troubles() -> Array:
+	var out := []
+	var need_el := power_required()
+	for e in world.entities:
+		var kind := ""
+		var item := ""
+		if e.kind == "instance":
+			if e.pending != null:
+				continue
+			var f: Dictionary = e.flow
+			if need_el and f.status == "noel":
+				kind = "noel"
+			elif f.util < TROUBLE_UTIL:
+				var why: Array = f.get("why", [f.status, f.reason])
+				if why[0] == "starve" and why[1] in B.ITEMS:
+					kind = "starve"
+					item = why[1]
+		elif e.kind == "drill":
+			if e.get("empty", false):
+				kind = "empty"
+			elif need_el and e.get("pw", 1.0) <= 0.0:
+				kind = "noel"
+		if kind != "":
+			out.append({"id": e.id, "what": e.kind, "kind": kind, "item": item, "x": e.x + e.w / 2.0, "y": e.y + e.h / 2.0})
+	for c in carriers:
+		if c.state == "lost":
+			out.append({"id": "b%d" % c.id, "what": "carrier", "kind": "lost", "item": "", "x": float(c.x), "y": float(c.y)})
+	return out
+
+## En container räknas som stillastående när den har arbetat mindre än så här stor del av den senaste halvminuten.
+const TROUBLE_UTIL := 0.4
+
+static func trouble_text(t: Dictionary) -> String:
+	match t.kind:
+		"starve": return "väntar på %s" % B.item_name(t.item).to_lower()
+		"noel": return "ingen el"
+		"empty": return "tomt fält"
+		"lost": return "hittar inte lagret"
+	return ""
+
+## Felen i klartext, grupperade: "2 containrar väntar på koppar · 1 borr på tomt fält".
+static func trouble_summary(list: Array) -> String:
+	var groups := {}
+	var order := []
+	for t in list:
+		var k: String = "%s|%s|%s" % [t.what, t.kind, t.item]
+		if not groups.has(k):
+			groups[k] = 0
+			order.append([k, t])
+		groups[k] += 1
+	var parts := []
+	for o in order:
+		var t: Dictionary = o[1]
+		var n: int = groups[o[0]]
+		var noun: String = {"instance": ["container", "containrar"], "drill": ["borr", "borrar"], "carrier": ["bärare", "bärare"]}[t.what][0 if n == 1 else 1]
+		var txt: String = {"starve": "väntar på %s" % B.item_name(t.item).to_lower(), "noel": "utan el", "empty": "på tomt fält", "lost": "hittar inte lagret"}[t.kind]
+		parts.append("%d %s %s" % [n, noun, txt])
+	return " · ".join(parts)
+
+## Var det närmaste felet ligger, sett från en plats: "34 rutor norrut". Tomt om det är alldeles intill.
+static func trouble_where(list: Array, from: Vector2) -> String:
+	var best = null
+	var bd := 1e9
+	for t in list:
+		var d := from.distance_to(Vector2(t.x, t.y))
+		if d < bd:
+			bd = d
+			best = t
+	if best == null or bd < 12.0:
+		return ""
+	var a := Vector2(best.x - from.x, best.y - from.y).angle() # 0 = öster, medurs på kartan (y växer söderut)
+	var dirs := ["österut", "åt sydost", "söderut", "åt sydväst", "västerut", "åt nordväst", "norrut", "åt nordost"]
+	return "%d rutor %s" % [int(bd), dirs[posmod(roundi(a / (PI / 4.0)), 8)]]
+
 ## Frostvikens beställning just nu, eller null om bilen inte finns eller stegen är klar.
 func current_ice_order():
 	if not has_unlock("frostviken") or ice_idx >= B.ICE_ORDERS.size():

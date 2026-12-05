@@ -190,8 +190,20 @@ func _build_order() -> void:
 	right_col.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(right_col)
 	var p := _panel()
+	var ovb := VBoxContainer.new()
+	ovb.add_theme_constant_override("separation", 6)
 	order_label = _rich(356)
-	p.add_child(order_label)
+	ovb.add_child(order_label)
+	# det som står still, i klartext. Ett klick öppnar kartan, där felen är utmärkta.
+	trouble_btn = _button("", func(): show_map(true), "Visa på kartan (M): det som står still är utmärkt i rött och orange")
+	trouble_btn.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	trouble_btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	trouble_btn.custom_minimum_size = Vector2(356, 0)
+	trouble_btn.add_theme_font_size_override("font_size", 14)
+	trouble_btn.add_theme_color_override("font_color", Color("ffb347"))
+	trouble_btn.visible = false
+	ovb.add_child(trouble_btn)
+	p.add_child(ovb)
 	right_col.add_child(p)
 
 func _build_context() -> void:
@@ -1061,6 +1073,7 @@ func _build_map() -> void:
 	parts.append("[color=#2966a0]■[/color] sjö")
 	parts.append("[color=#4aa0e8]■[/color] containrar")
 	parts.append("[color=#e0b040]■[/color] borrar")
+	parts.append("[color=#ff5a4a]■[/color][color=#ffb347]■[/color] står still (rött: ingen el eller tomt fält, orange: väntar på en vara)")
 	legend.text = "   ".join(parts) + "\n[color=#aaaaaa]Fälten nära garaget är små. Ju längre bort, desto större och rikare. Zooma in för att se trakten runt dig.[/color]"
 	vb.add_child(legend)
 	map_panel.add_child(vb)
@@ -1092,6 +1105,7 @@ func map_visible() -> bool:
 const MAP_PX := 800 # kartans bredd på skärmen
 const Scenery = preload("res://scripts/scenery.gd")
 const Game = preload("res://scripts/sim/game.gd")
+const GridView = preload("res://scripts/grid_view.gd")
 var _map_land: Image = null # skog, äng, berg och sjöar: ändras aldrig, så den ritas en enda gång
 var _map_thread: Thread = null
 const MAP_NEAR := Vector2i(160, 132) # så många rutor visar den inzoomade kartan
@@ -1186,6 +1200,15 @@ func _update_map() -> void:
 				var py: int = e.y + dy - y0
 				if px >= 0 and py >= 0 and px < B.WORLD_W and py < B.WORLD_H:
 					img.set_pixel(px, py, col)
+	# det som står still: en fyrkant med vit kant, så att den syns också på kartan över hela världen
+	var tb := 2 if map_zoom else 4
+	for t in s.troubles():
+		var tc: Color = GridView.trouble_color(t.kind)
+		for dy in range(-tb, tb + 1):
+			for dx in range(-tb, tb + 1):
+				var q := Vector2i(floori(t.x) - x0 + dx, floori(t.y) - y0 + dy)
+				if q.x >= 0 and q.y >= 0 and q.x < B.WORLD_W and q.y < B.WORLD_H:
+					img.set_pixel(q.x, q.y, Color.WHITE if (absi(dx) == tb or absi(dy) == tb) else tc)
 	if s.car != null:
 		for dy in range(-big, big + 1):
 			for dx in range(-big, big + 1):
@@ -2470,9 +2493,29 @@ func _context_floor(sel) -> void:
 
 # ---------- texter som uppdateras löpande ----------
 
+var trouble_btn: Button
+var _trouble_t := 0.0
+
+## Raden under beställningarna: vad som står still och var det närmaste felet ligger.
+func _update_trouble(dt: float) -> void:
+	_trouble_t -= dt
+	if _trouble_t > 0.0 or trouble_btn == null:
+		return
+	_trouble_t = 0.5
+	var s = main.s
+	var list: Array = s.troubles() if s.phase == "floor" else []
+	trouble_btn.visible = not list.is_empty()
+	if list.is_empty():
+		return
+	var where: String = Game.trouble_where(list, s.player)
+	var t: String = "Står still: " + Game.trouble_summary(list) + ("\nNärmast: " + where if where != "" else "")
+	if trouble_btn.text != t:
+		trouble_btn.text = t
+
 func update(dt: float) -> void:
 	_fit_context()
 	_update_research_btn(dt)
+	_update_trouble(dt)
 	if bag_panel.visible:
 		_update_bag()
 	if research_panel.visible:
@@ -2566,6 +2609,8 @@ func _update_texts() -> void:
 			("\n[color=#aaaaaa]Låser upp: %s[/color]" % ", ".join(un)) if un.size() > 0 else ""]
 	# Bergslagets beställning (kolgrenen)
 	var so = s.current_side_order()
+	var io = s.current_ice_order()
+	var both: bool = so != null and io != null # två sidokunder samtidigt: då får de korta texter
 	if so != null:
 		var sp := ""
 		if so.kind == "count":
@@ -2580,12 +2625,15 @@ func _update_texts() -> void:
 		var sun := []
 		for u in so.unlocks:
 			sun.append("ritning " + B.recipe_name(u.substr(7)).to_lower() if u.begins_with("recipe:") else B.UNLOCK_NAMES.get(u, u))
-		order_label.text += "\n\n[color=#aaaaaa]BERGSLAGET %d AV %d[/color]\n%s [b]%s[/b]\n%s\n[color=#bbbbbb]%s[/color]\n[color=#aaaaaa]Ger: %s[/color]" % [
-			so.id, B.SIDE_ORDERS.size(), dot(so.item), so.text, sp, so.flavor, ", ".join(sun)]
+		order_label.text += "\n\n[color=#aaaaaa]BERGSLAGET %d AV %d[/color]\n%s [b]%s[/b]\n%s" % [so.id, B.SIDE_ORDERS.size(), dot(so.item), so.text, sp]
+		# rutan får inte växa över biblioteket: med tre kunder får sidokunderna korta texter
+		if not both:
+			order_label.text += "\n[color=#bbbbbb]%s[/color]" % so.flavor
+		if not sun.is_empty():
+			order_label.text += "\n[color=#aaaaaa]Ger: %s[/color]" % ", ".join(sun)
 	elif s.has_unlock("kol"):
 		order_label.text += "\n\n[color=#aaaaaa]BERGSLAGET[/color]\nAlla beställningar klara."
 	# Frostvikens beställning (isen långt norrut)
-	var io = s.current_ice_order()
 	if io != null:
 		var ip := ""
 		if io.kind == "count":
@@ -2593,8 +2641,8 @@ func _update_texts() -> void:
 		else:
 			var irate: float = s.flow_rate(io.item)
 			ip = "Vid lastkajen: [b]%.0f/min[/b] av %d/min\n%s\nHållen tid: %.1f av %d min" % [irate, io.amount, _bar(irate / io.amount), s.ice_hold / 1200.0, io.minutes]
-		order_label.text += "\n\n[color=#aaaaaa]FROSTVIKEN DRIVMEDEL %d AV %d[/color]\n%s [b]%s[/b]\n%s\n[color=#bbbbbb]%s[/color]" % [
-			io.id, B.ICE_ORDERS.size(), dot(io.item), io.text, ip, io.flavor]
+		order_label.text += "\n\n[color=#aaaaaa]FROSTVIKEN DRIVMEDEL %d AV %d[/color]\n%s [b]%s[/b]\n%s" % [io.id, B.ICE_ORDERS.size(), dot(io.item), io.text, ip]
+		order_label.text += "\n[color=#bbbbbb]%s[/color]" % (io.short if both else io.flavor)
 	elif s.has_unlock("frostviken"):
 		order_label.text += "\n\n[color=#aaaaaa]FROSTVIKEN DRIVMEDEL[/color]\nAlla beställningar klara."
 	# granskaren: det musen pekar på
