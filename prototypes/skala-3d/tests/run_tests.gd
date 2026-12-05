@@ -53,6 +53,7 @@ func _init() -> void:
 	_lander_tests()
 	_ice_tests()
 	_trouble_tests()
+	_site_copy_tests()
 	_music_tests()
 	print("%d ok, %d fel" % [passed, failed])
 	quit(1 if failed > 0 else 0)
@@ -1574,6 +1575,72 @@ func _lander_tests() -> void:
 	w.order_idx = B.ORDERS.size() - 1
 	check("sista beställningen mäter månlandare", w.current_order().item == "manlandare" and w.current_order().kind == "flow")
 
+func _site_copy_tests() -> void:
+	print("lärlingen bygger ur biblioteket")
+	var s = Demo.floor_phase()
+	var mid: String = s.library[0].id
+	var t := {"kind": "copy", "module_id": mid, "site": true}
+	var sz: Vector2i = Game.tool_size({"kind": "copy", "module_id": mid}, 0, s)
+	var c = null
+	for y in range(30, 70):
+		for x in range(-40, 20):
+			if c == null and s.world.is_free(x, y, sz.x + 2, sz.y + 6) and Game.ground_error(x, y, sz.x + 2, sz.y + 6) == "":
+				var ore := false
+				for dy in sz.y + 6:
+					for dx in sz.x + 2:
+						ore = ore or s.ore_at(x + dx, y + dy) != null
+				if not ore:
+					c = Vector2i(x, y)
+	check("det finns en fri plats för containern", c != null)
+	if c == null:
+		return
+	s.player = Vector2(c.x + 1.5, c.y + sz.y + 3.5)
+	s.unlocks.erase("robot")
+	check("utan lärling går det inte att lägga en byggplats", str(s.place_site(t, c.x, c.y, 0)).contains("Lärlingen") and s.sites.is_empty())
+	s.unlocks.append("robot")
+	s.player = Vector2(c.x + 90.0, c.y)
+	check("byggplatsen måste vara inom räckhåll", s.place_site(t, c.x, c.y, 0) == "För långt bort – gå närmare.")
+	s.player = Vector2(c.x + 1.5, c.y + sz.y + 3.5)
+	var store0: Dictionary = s.store.duplicate()
+	check("en container ur biblioteket blir en byggplats utan att kosta något", s.place_site(t, c.x, c.y, 0) == null and s.sites.size() == 1
+		and s.sites[0].t == {"kind": "copy", "module_id": mid} and s.sites[0].w == sz.x and s.store == store0 and s.world.at(c.x, c.y) == null, s.sites)
+	var cost0: Dictionary = s.tool_cost({"kind": "copy", "module_id": mid})
+	check("utan lager saknas hela kostnaden", s.site_missing(s.sites[0]) == cost0 and s.sites_missing() == cost0, [s.site_missing(s.sites[0]), cost0])
+	check("två byggplatser får inte ligga på varandra", s.place_site(t, c.x + 1, c.y, 0) == "Rutorna är upptagna." and s.sites.size() == 1)
+	s.store = {"plat": 400, "trad": 300, "motor": 40, "stal": 40}
+	check("lagret och lärlingen ställs ut", s.build("floor", {"kind": "lager"}, c.x, c.y + sz.y + 1, 0) == null and s.buy_robot(c.x + 1, c.y + sz.y + 2) == null, s.unlocks)
+	var lg = s.world.at(c.x, c.y + sz.y + 1)
+	var cost: Dictionary = s.tool_cost({"kind": "copy", "module_id": mid})
+	for it in cost:
+		Grid.inv_add(lg, it, int(cost[it]))
+	var half: Dictionary = s.site_missing(s.sites[0])
+	check("med allt i lagret saknas inget", half.is_empty() and s.sites_missing().is_empty(), half)
+	var first: String = cost.keys()[0]
+	Grid.inv_add(lg, first, -1)
+	check("fattas en enda vara syns just den", s.site_missing(s.sites[0]) == {first: 1}, s.site_missing(s.sites[0]))
+	Grid.inv_add(lg, first, 1)
+	var bag: Dictionary = s.store.duplicate()
+	ticks(s, 900)
+	var built = s.world.at(c.x, c.y)
+	check("lärlingen bygger containern ur lagret", built != null and built.kind == "instance" and built.module_id == mid and s.sites.is_empty() and s.store == bag,
+		[s.sites.size(), s.robots[0].state if not s.robots.is_empty() else "ingen", lg.inv])
+	var pp: Vector2 = s.player
+	check("kommandot för byggplatsen godkänns", Game.valid_cmd(cmd("place_site", [{"kind": "copy", "module_id": mid}, 1, 2, 0], pp))
+		and not Game.valid_cmd(cmd("place_site", [{"kind": "hittepå"}, 1, 2, 0], pp)) and not Game.valid_cmd(cmd("place_site", [{"kind": "copy", "module_id": mid}, 1, 2, 7], pp)))
+	var Main = load("res://scripts/main.gd")
+	check("band läggs aldrig som byggplats, men borrar, kraft, lager och containrar gör det", not ("belt" in Main.SITE_KINDS) and not ("bridge" in Main.SITE_KINDS)
+		and "copy" in Main.SITE_KINDS and "drill" in Main.SITE_KINDS and "power" in Main.SITE_KINDS and "lager" in Main.SITE_KINDS)
+	s.player = Vector2(c.x + sz.x + 3.5, c.y + 1.5)
+	check("också ett lager går att lägga som byggplats", s.place_site({"kind": "lager"}, c.x + sz.x + 1, c.y, 0) == null and s.sites.size() == 1 and s.sites[0].t.kind == "lager", s.sites)
+	var Hud = load("res://scripts/hud.gd")
+	var h = Demo.build("hall")
+	h.templates.append({"id": "t9", "name": "Prov", "w": 1, "h": 1, "parts": []})
+	var halls: Array = Hud.library_entries(h, "hall")
+	var conts: Array = Hud.library_entries(h, "container")
+	check("biblioteksfönstrets flikar delar upp containrar, hallar och mallar", halls.size() >= 1 and conts.size() >= 1 and Hud.library_entries(h, "mall").size() == 1
+		and Hud.library_entries(h, "alla").size() == halls.size() + conts.size() + 1 and halls.all(func(e): return int(e[1].versions[-1].get("level", 1)) >= 2),
+		[halls.size(), conts.size()])
+
 func _trouble_tests() -> void:
 	print("det som står still")
 	var ok = Demo.floor_phase()
@@ -1589,6 +1656,8 @@ func _trouble_tests() -> void:
 	check("borren på tomt fält är med", empty.size() == 1 and empty[0].what == "drill" and Vector2(empty[0].x, empty[0].y) == Vector2(28, 12), ts)
 	check("felen i klartext", Game.trouble_summary(ts).contains("1 container väntar på koppar") and Game.trouble_summary(ts).contains("1 borr på tomt fält"), Game.trouble_summary(ts))
 	check("skylten säger vad som är fel", Game.trouble_text(starve[0]) == "väntar på " + starve[0].item and Game.trouble_text(empty[0]) == "tomt fält")
+	check("skylten är en symbol eller en text", GridView.alert_label("symbol", "ingen el") == "!" and GridView.alert_label("text", "ingen el") == "! ingen el"
+		and GridView.ALERT_MODES == ["symbol", "text", "av"])
 	check("två av samma slag räknas ihop", Game.trouble_summary([{"what": "drill", "kind": "noel", "item": ""}, {"what": "drill", "kind": "noel", "item": ""}]) == "2 borrar utan el")
 	var far := [{"what": "drill", "kind": "empty", "item": "", "x": 10.0, "y": -90.0}]
 	check("riktning och avstånd till närmaste fel", Game.trouble_where(far, Vector2(10, 10)) == "100 rutor norrut" and Game.trouble_where(far, Vector2(110, -90)) == "100 rutor västerut", Game.trouble_where(far, Vector2(10, 10)))

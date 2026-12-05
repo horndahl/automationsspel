@@ -44,6 +44,7 @@ func _ready() -> void:
 	_build_preview()
 	_build_bag()
 	_build_research()
+	_build_library()
 	_build_map()
 	_build_book()
 	_build_net()
@@ -136,6 +137,7 @@ func refresh_top() -> void:
 		b.button_pressed = main.speed == sp and not main.paused
 		top_bar.add_child(b)
 	top_bar.add_child(_button("Recept", func(): show_book(not book_visible()), "K: vad leder till vad"))
+	top_bar.add_child(_button("Bibliotek", func(): show_library(not library_visible()), "B: dina containrar, hallar och mallar"))
 	research_btn = _button(_research_short(), func(): show_research(not research_visible()), "F: forskningsträdet och kön")
 	top_bar.add_child(research_btn)
 	top_bar.add_child(_button("Karta", func(): show_map(not map_visible()), "M"))
@@ -203,6 +205,15 @@ func _build_order() -> void:
 	trouble_btn.add_theme_color_override("font_color", Color("ffb347"))
 	trouble_btn.visible = false
 	ovb.add_child(trouble_btn)
+	# skyltarna i världen: bara en symbol, också text, eller inga alls
+	alert_btn = _button("", func():
+		var gv = main.world_view
+		gv.set_alert_mode(GridView.ALERT_MODES[(GridView.ALERT_MODES.find(gv.alert_mode) + 1) % GridView.ALERT_MODES.size()])
+		_trouble_t = 0.0, "Växla hur det som står still märks ut i världen: symbol, text eller inget")
+	alert_btn.add_theme_font_size_override("font_size", 13)
+	alert_btn.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	alert_btn.visible = false
+	ovb.add_child(alert_btn)
 	p.add_child(ovb)
 	right_col.add_child(p)
 
@@ -241,8 +252,9 @@ func _build_inspector() -> void:
 	inspector_panel.anchor_top = 1.0
 	inspector_panel.anchor_bottom = 1.0
 	inspector_panel.offset_left = 16
-	inspector_panel.offset_top = -16
-	inspector_panel.offset_bottom = -16
+	# ovanför verktygsraden, som kan vara lika bred som fönstret
+	inspector_panel.offset_top = -162
+	inspector_panel.offset_bottom = -162
 	inspector_panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	inspector = _rich(260)
 	inspector_panel.add_child(inspector)
@@ -726,11 +738,113 @@ func _build_research() -> void:
 	research_panel.visible = false
 	root.add_child(research_panel)
 
+# ---------- biblioteksfönstret: containrar, hallar och mallar i ett rutnät ----------
+
+var lib_panel: PanelContainer
+var lib_box: VBoxContainer
+var lib_tab := "alla"
+var lib_key := "-"
+const LIB_TABS := [["alla", "Alla"], ["container", "Containrar"], ["hall", "Hallar"], ["mall", "Mallar"]]
+
+func _build_library() -> void:
+	lib_panel = _panel(Color(0.06, 0.08, 0.1, 0.99))
+	_center(lib_panel, 0.5)
+	lib_box = VBoxContainer.new()
+	lib_box.add_theme_constant_override("separation", 10)
+	lib_panel.add_child(lib_box)
+	lib_panel.visible = false
+	root.add_child(lib_panel)
+
+func show_library(v: bool) -> void:
+	lib_panel.visible = v
+	if v:
+		show_bag(false)
+		show_map(false)
+		research_panel.visible = false
+		book_panel.visible = false
+		lib_key = "-"
+		_update_library()
+
+func library_visible() -> bool:
+	return lib_panel != null and lib_panel.visible
+
+## Det som ska visas under fliken: [["modul", m] eller ["mall", m], ...].
+static func library_entries(s, tab: String) -> Array:
+	var out := []
+	for m in s.library:
+		var hall: bool = int(m.versions[-1].get("level", 1)) >= 2
+		if tab == "alla" or (tab == "hall" and hall) or (tab == "container" and not hall):
+			out.append(["modul", m])
+	if tab == "alla" or tab == "mall":
+		for m in s.templates:
+			out.append(["mall", m])
+	return out
+
+func _update_library() -> void:
+	var s = main.s
+	var vp: Vector2 = root.get_viewport_rect().size if root.is_inside_tree() else Vector2(1600, 900)
+	var key := "%s|%s|%d|%d|%d|%s|%s|%d|%d" % [lib_tab, str(s.library.map(func(m): return [m.id, m.name, m.versions.size()])), s.templates.size(), s.free_copies,
+		s.world.entities.filter(func(e): return e.kind == "instance").size(), main.view, str(main.tool.get("tid", "")) + str(main.tool.get("module_id", "")), s.unlocks.size(), int(vp.x)]
+	if key == lib_key:
+		return
+	lib_key = key
+	for c in lib_box.get_children():
+		c.queue_free()
+	var cols := 3 if vp.x >= 1240.0 else 2
+	var head := HBoxContainer.new()
+	head.add_theme_constant_override("separation", 8)
+	var hl := _h("Bibliotek")
+	head.add_child(hl)
+	for tb in LIB_TABS:
+		var id: String = tb[0]
+		var n: int = library_entries(s, id).size()
+		if id == "mall" and not s.has_unlock("mall"):
+			continue
+		var b := _cta("%s (%d)" % [tb[1], n], func():
+			lib_tab = id
+			_update_library(), "", lib_tab == id)
+		head.add_child(b)
+	var gap := Control.new()
+	gap.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	head.add_child(gap)
+	if s.has_unlock("mall") and main.view == "floor":
+		head.add_child(_cta("Ny mall: markera område", func():
+			show_library(false)
+			main.set_tool({"kind": "mall"}), "Dra över det du vill spara som en mall"))
+	head.add_child(_button("Stäng (B)", func(): show_library(false)))
+	lib_box.add_child(head)
+	var info := _small("Ställ ut: du bygger själv ur ryggsäcken och lager intill. Lärling bygger: du lägger en byggplats, och en ledig lärling hämtar materialet i lagren. Shift+klick gör samma sak med det du håller i handen. En mall stämplas alltid som byggplatser.")
+	info.add_theme_color_override("font_color", Color(0.7, 0.7, 0.7))
+	info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	info.custom_minimum_size = Vector2(cols * 372, 0)
+	lib_box.add_child(info)
+	var entries := library_entries(s, lib_tab)
+	if entries.is_empty():
+		lib_box.add_child(_p("[color=#aaaaaa]Här finns inget ännu. Försegla en bänk för att få en container, och markera ett område i världen för att få en mall.[/color]"))
+		return
+	var scroll := ScrollContainer.new()
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	var rows: int = ceili(entries.size() / float(cols))
+	scroll.custom_minimum_size = Vector2(cols * 372 + 16, minf(rows * 215.0, clampf(vp.y - 250.0, 300.0, 640.0)))
+	var grid := GridContainer.new()
+	grid.columns = cols
+	grid.add_theme_constant_override("h_separation", 8)
+	grid.add_theme_constant_override("v_separation", 0)
+	for en in entries:
+		var card: Control = _library_card(en[1], true) if en[0] == "modul" else _template_card(en[1], true)
+		card.custom_minimum_size = Vector2(364, 0)
+		card.size_flags_vertical = Control.SIZE_FILL
+		grid.add_child(card)
+	scroll.add_child(grid)
+	lib_box.add_child(scroll)
+
 func show_research(v: bool) -> void:
 	research_panel.visible = v
 	if v:
 		show_bag(false)
 		show_map(false)
+		if lib_panel != null:
+			lib_panel.visible = false
 		book_panel.visible = false
 		research_key = ""
 		_update_research()
@@ -1785,7 +1899,7 @@ Kostar: %s" % [p.label, full_cost]
 		tools_box.add_child(b)
 	var dirs := ["norr", "öster", "söder", "väster"]
 	var where := "Arbetsbänken" if main.view == "bench" and s.phase == "bench" else ("Ritbordet" if main.view == "bench" else "Världen")
-	tools_info.text = "%s · riktning: %s · WASD gå · vänster bygg/bryt · högerklick riv · Ctrl+Z ångra rivning · R vrid · Z/X kamera · Q ryggsäck · K recept · F forskning · M karta · G bil · E bänken%s · I insyn · H hjälp" % [
+	tools_info.text = "%s · riktning: %s · WASD gå · vänster bygg/bryt · högerklick riv · Ctrl+Z ångra rivning · R vrid · Z/X kamera · Shift+klick låt lärling bygga · Q ryggsäck · B bibliotek · K recept · F forskning · M karta · G bil · E bänken%s · I insyn · H hjälp" % [
 		where, dirs[main.rot], " · Tab ritbord" if s.phase == "floor" else ""]
 
 # ---------- sammanhangspanel ----------
@@ -1800,7 +1914,7 @@ func refresh_context() -> void:
 	if s.in_car and s.beds.has(s.me):
 		var td = s.truck_depot()
 		key += "|flak%d|%d|%d|%d" % [hash(s.beds[s.me]), hash(s.store), td.id if td != null else -1, hash(td.get("inv", {})) if td != null else 0]
-	key += "|%s|%s|%d|%d|%s|%s" % [lib_open, main.robot_key(), s.templates.size(), s.sites.size(), str(main.tool.get("tid", "")) + str(main.tool.get("module_id", "")), ",".join(main.bench_mates())]
+	key += "|%s|%s|%s|%d|%d|%s|%s" % [str(s.sites_missing()) if not s.sites.is_empty() else "", lib_open, main.robot_key(), s.templates.size(), s.sites.size(), str(main.tool.get("tid", "")) + str(main.tool.get("module_id", "")), ",".join(main.bench_mates())]
 	if sel != null and sel.kind == "sink" and sel.get("role", "") == "depot":
 		key += "|%d|%d" % [hash(sel.get("inv", {})), hash(s.store)]
 	for m in s.library:
@@ -2233,6 +2347,14 @@ func _context_robot() -> void:
 	var id: int = int(rb.id)
 	context_box.add_child(_h("Lärling %d" % id))
 	var ch = s.chore_by_id(rb.chore) if rb.chore != "" else null
+	# lärlingar utan syssla bygger byggplatser: härifrån når man biblioteket
+	if not s.library.is_empty() or not s.templates.is_empty():
+		var rb0 := HBoxContainer.new()
+		rb0.add_child(_cta("Låt bygga ur biblioteket", func(): show_library(true),
+			"Välj en container (Lärling bygger) eller en mall (Stämpla). Det blir byggplatser som lediga lärlingar bygger ur lagren.", ch == null))
+		context_box.add_child(rb0)
+		if ch != null:
+			context_box.add_child(_p("[color=#ffd27a]Den här lärlingen har en syssla och bygger inte. Bara lärlingar utan syssla bygger byggplatser.[/color]"))
 	if ch == null:
 		context_box.add_child(_p("Har ingen syssla. Visa den en: du gör arbetet en gång, sedan upprepar den det."))
 		var r0 := HBoxContainer.new()
@@ -2314,7 +2436,7 @@ func _library_line(label: String, items: Array, empty := "") -> HBoxContainer:
 	return row
 
 ## Ett kort per modul i biblioteket: namn, vad den ger, vad den behöver, vad en kopia kostar, och två knappar.
-func _library_card(m: Dictionary) -> Control:
+func _library_card(m: Dictionary, in_window := false) -> Control:
 	var s = main.s
 	var v: Dictionary = m.versions[-1]
 	var mid: String = m.id
@@ -2344,16 +2466,93 @@ func _library_card(m: Dictionary) -> Control:
 			if v.card.cost[it]:
 				cost.append([it, "%d" % v.card.cost[it]])
 	box.add_child(_library_line("Kostar", cost, "ingenting (fri kopia)"))
-	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", 8)
+	var row := HFlowContainer.new()
+	row.add_theme_constant_override("h_separation", 8)
+	row.add_theme_constant_override("v_separation", 6)
 	var gap := MarginContainer.new()
 	gap.add_theme_constant_override("margin_top", 4)
 	gap.add_child(row)
 	var in_hall: bool = main.view == "bench" and s.bench_level() > lvl
-	row.add_child(_cta("Ställ i hallen" if in_hall else "Ställ ut", func(): main.set_tool({"kind": "copy", "module_id": mid}), "Håll en kopia i handen och klicka där den ska stå", true))
-	row.add_child(_cta("Ändra på ritbordet", func(): open_module(mid), "Öppna originalet. När du förseglar igen uppgraderas alla kopior."))
+	row.add_child(_cta("Ställ i hallen" if in_hall else "Ställ ut", func():
+		if in_window:
+			show_library(false)
+		main.set_tool({"kind": "copy", "module_id": mid}), "Håll en kopia i handen och klicka där den ska stå. Du bygger själv.", true))
+	if main.view == "floor" and s.has_unlock("robot"):
+		row.add_child(_cta("Lärling bygger", func():
+			if in_window:
+				show_library(false)
+			main.set_tool({"kind": "copy", "module_id": mid, "site": true}), "Klicka där den ska stå: det blir en byggplats, och en ledig lärling hämtar materialet i lagren och bygger"))
+	row.add_child(_cta("Ändra" if in_window else "Ändra på ritbordet", func():
+		if in_window:
+			show_library(false)
+		open_module(mid), "Öppna originalet på ritbordet. När du förseglar igen uppgraderas alla kopior."))
 	box.add_child(gap)
 	return wrap
+
+## Ett kort per mall: namn, storlek, kostnad och knappar.
+func _template_card(m: Dictionary, in_window := false) -> Control:
+	var s = main.s
+	var tid: String = m.id
+	var wrap := MarginContainer.new()
+	wrap.add_theme_constant_override("margin_top", 8)
+	var held: bool = main.tool.kind == "stamp" and main.tool.tid == tid
+	var card := _panel(Color(0.56, 0.85, 1.0, 0.16) if held else Color(1, 1, 1, 0.07))
+	wrap.add_child(card)
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 5)
+	card.add_child(box)
+	var top := HBoxContainer.new()
+	var nl := Label.new()
+	nl.text = m.name
+	nl.add_theme_font_size_override("font_size", 17)
+	nl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	nl.clip_text = true
+	top.add_child(nl)
+	top.add_child(_grey("Mall · %d delar · %d × %d" % [m.parts.size(), m.w, m.h]))
+	box.add_child(top)
+	# vad mallen består av, så att man känner igen den
+	var kinds := {}
+	for q in m.parts:
+		var nm: String = _part_name(q.t)
+		kinds[nm] = int(kinds.get(nm, 0)) + 1
+	var bits := []
+	for k in kinds:
+		bits.append("%d %s" % [kinds[k], k])
+	var cl := _small(", ".join(bits))
+	cl.add_theme_color_override("font_color", Color(0.72, 0.72, 0.72))
+	cl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	cl.custom_minimum_size = Vector2(300, 0)
+	box.add_child(cl)
+	var cost := []
+	var tc: Dictionary = s.template_cost(m)
+	for it in tc:
+		if tc[it]:
+			cost.append([it, "%d" % tc[it]])
+	box.add_child(_library_line("Kostar", cost, "ingenting"))
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 8)
+	row.add_child(_cta("Stämpla", func():
+		if in_window:
+			show_library(false)
+		main.set_tool({"kind": "stamp", "tid": tid}), "Håll mallen i handen och klicka där den ska stå. Delarna blir byggplatser som lärlingar bygger.", true))
+	row.add_child(_cta("Ta bort", func(): main.act("delete_template", [tid]), "Mallen försvinner. Det som redan är byggt står kvar."))
+	box.add_child(row)
+	return wrap
+
+## Vad en del i en mall heter, i klartext.
+func _part_name(t: Dictionary) -> String:
+	match t.kind:
+		"belt": return "band"
+		"bridge": return "bandbro"
+		"splitter": return "delare"
+		"sorter": return "sorterare"
+		"drill": return "borr"
+		"lager": return "lager"
+		"power": return str(B.POWER[t.ptype].get("name", t.ptype)).to_lower()
+		"copy":
+			var md = main.s.get_module(t.module_id)
+			return md.name if md != null else "container"
+	return t.kind
 
 ## Ritningsstämpeln: knappen som markerar ett område, mallarna och byggplatserna som väntar.
 func _templates_block() -> void:
@@ -2370,37 +2569,10 @@ func _templates_block() -> void:
 		context_box.add_child(_p("[color=#8fd8ff]Håll vänster musknapp och dra över borrar, band, stolpar, lager och containrar. Släpp för att spara.[/color]"))
 	elif s.templates.is_empty():
 		context_box.add_child(_p("[color=#aaaaaa]En mall är ett stycke av världen som du kan stämpla igen någon annanstans.[/color]"))
+	# mallarna själva ligger i biblioteksfönstret (B). Här visas bara den man håller i handen.
 	for m in s.templates:
-		var tid: String = m.id
-		var wrap := MarginContainer.new()
-		wrap.add_theme_constant_override("margin_top", 8)
-		var held: bool = main.tool.kind == "stamp" and main.tool.tid == tid
-		var card := _panel(Color(0.56, 0.85, 1.0, 0.16) if held else Color(1, 1, 1, 0.07))
-		wrap.add_child(card)
-		var box := VBoxContainer.new()
-		box.add_theme_constant_override("separation", 5)
-		card.add_child(box)
-		var top := HBoxContainer.new()
-		var nl := Label.new()
-		nl.text = m.name
-		nl.add_theme_font_size_override("font_size", 17)
-		nl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		nl.clip_text = true
-		top.add_child(nl)
-		top.add_child(_grey("%d delar · %d × %d" % [m.parts.size(), m.w, m.h]))
-		box.add_child(top)
-		var cost := []
-		var tc: Dictionary = s.template_cost(m)
-		for it in tc:
-			if tc[it]:
-				cost.append([it, "%d" % tc[it]])
-		box.add_child(_library_line("Kostar", cost, "ingenting"))
-		var row := HBoxContainer.new()
-		row.add_theme_constant_override("separation", 8)
-		row.add_child(_cta("Stämpla", func(): main.set_tool({"kind": "stamp", "tid": tid}), "Håll mallen i handen och klicka där den ska stå", true))
-		row.add_child(_cta("Ta bort", func(): main.act("delete_template", [tid]), "Mallen försvinner. Det som redan är byggt står kvar."))
-		box.add_child(row)
-		context_box.add_child(wrap)
+		if main.tool.kind == "stamp" and main.tool.tid == m.id:
+			context_box.add_child(_template_card(m))
 	if not s.sites.is_empty():
 		var free: int = s.robots.filter(func(r): return r.chore == "").size()
 		var srow := HBoxContainer.new()
@@ -2414,6 +2586,11 @@ func _templates_block() -> void:
 		sg.add_theme_constant_override("margin_top", 8)
 		sg.add_child(srow)
 		context_box.add_child(sg)
+		var smiss: Dictionary = s.sites_missing()
+		if not smiss.is_empty():
+			context_box.add_child(_p("[color=#ff9a7a][b]Saknas i lagren:[/b] %s[/color]" % Game.cost_text(smiss)))
+		if s.depots().is_empty():
+			context_box.add_child(_p("[color=#ffd27a]Det finns inget lager. Lärlingar hämtar bara ur lager, inte ur ryggsäcken.[/color]"))
 		if free == 0:
 			context_box.add_child(_p("[color=#ffd27a]Ingen lärling är ledig. Ge en lärling \"ingen syssla\", eller klicka på en byggplats med Välj för att bygga den själv ur ryggsäcken.[/color]"))
 		else:
@@ -2480,12 +2657,14 @@ func _context_floor(sel) -> void:
 		var hl := _h("Bibliotek (%d)" % s.library.size())
 		hl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		head.add_child(hl)
-		head.add_child(_cta("Dölj ▴" if lib_open else "Visa ▾", func():
-			lib_open = not lib_open
-			refresh_context(), "Fäll ihop eller fäll ut biblioteket"))
+		head.add_child(_cta("Öppna (B)", func(): show_library(true), "Alla containrar, hallar och mallar i ett eget fönster", true))
 		context_box.add_child(head)
-		for m in (s.library if lib_open else []):
-			context_box.add_child(_library_card(m))
+		# korten ligger i fönstret. Här visas bara den container man håller i handen.
+		for m in s.library:
+			if main.tool.kind == "copy" and main.tool.get("module_id", "") == m.id:
+				context_box.add_child(_library_card(m))
+				if main.tool.get("site", false):
+					context_box.add_child(_p("[color=#8fd8ff]Klicka där den ska stå. Det blir en byggplats som en ledig lärling bygger ur lagren.[/color]"))
 	if main.tool.kind == "sorter":
 		context_box.add_child(_sorter_row(null))
 	if sel != null:
@@ -2494,7 +2673,9 @@ func _context_floor(sel) -> void:
 # ---------- texter som uppdateras löpande ----------
 
 var trouble_btn: Button
+var alert_btn: Button
 var _trouble_t := 0.0
+const ALERT_NAMES := {"symbol": "Skyltar i världen: symbol", "text": "Skyltar i världen: text", "av": "Skyltar i världen: av"}
 
 ## Raden under beställningarna: vad som står still och var det närmaste felet ligger.
 func _update_trouble(dt: float) -> void:
@@ -2505,8 +2686,12 @@ func _update_trouble(dt: float) -> void:
 	var s = main.s
 	var list: Array = s.troubles() if s.phase == "floor" else []
 	trouble_btn.visible = not list.is_empty()
+	alert_btn.visible = not list.is_empty()
 	if list.is_empty():
 		return
+	var an: String = ALERT_NAMES[main.world_view.alert_mode]
+	if alert_btn.text != an:
+		alert_btn.text = an
 	var where: String = Game.trouble_where(list, s.player)
 	var t: String = "Står still: " + Game.trouble_summary(list) + ("\nNärmast: " + where if where != "" else "")
 	if trouble_btn.text != t:
@@ -2516,6 +2701,8 @@ func update(dt: float) -> void:
 	_fit_context()
 	_update_research_btn(dt)
 	_update_trouble(dt)
+	if library_visible():
+		_update_library()
 	if bag_panel.visible:
 		_update_bag()
 	if research_panel.visible:
@@ -2653,6 +2840,31 @@ func _bar(f: float) -> String:
 	var n := int(clamp(f, 0.0, 1.0) * 24)
 	return "[color=#5cc489]%s[/color][color=#3a3f47]%s[/color]" % ["█".repeat(n), "█".repeat(24 - n)]
 
+## Byggplatsen under musen: vad den är, vad den kostar, vad som fattas i lagren och vem som bygger.
+func _inspect_site(q: Dictionary) -> String:
+	var s = main.s
+	var cost: Dictionary = s._site_cost(q)
+	var miss: Dictionary = s.site_missing(q)
+	var lines := ["[b]Byggplats: %s[/b]" % _part_name(q.t), "Kostar: %s" % (Game.cost_text(cost) if not cost.is_empty() else "ingenting")]
+	if miss.is_empty():
+		lines.append("[color=#8fe0a0]Allt finns i lagren.[/color]")
+	else:
+		lines.append("[color=#ff9a7a][b]Saknas i lagren: %s[/b][/color]" % Game.cost_text(miss))
+	var free: int = s.robots.filter(func(r): return r.chore == "").size()
+	var owner = s.robot_by_id(int(q.by)) if int(q.by) != 0 else null
+	if owner != null:
+		lines.append("Lärling %d är på väg att bygga den." % int(owner.id))
+	elif s.depots().is_empty():
+		lines.append("[color=#ffd27a]Det finns inget lager. Lärlingar hämtar bara ur lager, inte ur ryggsäcken.[/color]")
+	elif free == 0:
+		lines.append("[color=#ffd27a]Ingen lärling är ledig. Bara lärlingar utan syssla bygger.[/color]")
+	elif not miss.is_empty():
+		lines.append("Lärlingen väntar tills lagren har allt.")
+	else:
+		lines.append("En ledig lärling hämtar materialet i närmaste lager och bygger.")
+	lines.append("[color=#aaaaaa]Klick: bygg själv ur ryggsäcken · högerklick: ta bort[/color]")
+	return "\n".join(lines)
+
 func _inspect() -> String:
 	var s = main.s
 	var h = main.hover
@@ -2661,6 +2873,8 @@ func _inspect() -> String:
 	var g = s.grid_of(main.view)
 	var e = g.at(h.x, h.y)
 	if e == null:
+		if main.view == "floor" and s.site_at(h.x, h.y) != null:
+			return _inspect_site(s.site_at(h.x, h.y))
 		if main.view == "floor":
 			var it = s.ore_at(h.x, h.y)
 			if it != null:

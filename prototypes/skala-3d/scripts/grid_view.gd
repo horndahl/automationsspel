@@ -587,6 +587,17 @@ func _ensure_cache() -> void:
 
 var _alerts := {} # id -> skylt över det som står still (bara i världen)
 var _alert_t := 0.0
+## Hur skyltarna visas: "symbol" (bara ett utropstecken), "text" (också vad som är fel) eller "av".
+## Symbolen är förvald: text går in i varandra när mycket står still tätt ihop.
+var alert_mode := "symbol"
+const ALERT_MODES := ["symbol", "text", "av"]
+
+func set_alert_mode(m: String) -> void:
+	alert_mode = m if m in ALERT_MODES else "symbol"
+	_alert_t = 0.0
+
+static func alert_label(mode: String, what: String) -> String:
+	return "!" if mode == "symbol" else "! " + what
 
 static func trouble_color(kind: String) -> Color:
 	return Color("ffb347") if kind == "starve" else Color("ff5a4a")
@@ -604,7 +615,7 @@ func _update_alerts(dt: float) -> void:
 		return
 	_alert_t = 0.5
 	var seen := {}
-	for t in ctx.troubles():
+	for t in (ctx.troubles() if alert_mode != "av" else []):
 		seen[t.id] = true
 		var l: Label3D = _alerts.get(t.id)
 		if l == null:
@@ -618,7 +629,8 @@ func _update_alerts(dt: float) -> void:
 			l.render_priority = 5
 			add_child(l)
 			_alerts[t.id] = l
-		l.text = "! " + ctx.trouble_text(t)
+		l.text = alert_label(alert_mode, ctx.trouble_text(t))
+		l.font_size = 46 if alert_mode == "symbol" else 30
 		var col := trouble_color(t.kind)
 		l.modulate = Color(col.r, col.g, col.b, pulse)
 		l.position = Vector3(t.x, 3.4 if t.what == "instance" else 2.4, t.y)

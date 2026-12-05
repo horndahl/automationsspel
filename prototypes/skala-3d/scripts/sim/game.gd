@@ -1464,6 +1464,7 @@ const CMD_ARGS := {
 	"save_template": [TYPE_INT, TYPE_INT, TYPE_INT, TYPE_INT, TYPE_STRING],
 	"delete_template": [TYPE_STRING],
 	"stamp": [TYPE_STRING, TYPE_INT, TYPE_INT],
+	"place_site": [TYPE_DICTIONARY, TYPE_INT, TYPE_INT, TYPE_INT],
 	"build_site": [TYPE_INT, TYPE_INT],
 	"remove_site": [TYPE_INT, TYPE_INT],
 	"clear_sites": [],
@@ -1520,6 +1521,7 @@ static func valid_cmd(c) -> bool:
 	match c.op:
 		"build": return a[0] in VIEWS and a[4] >= 0 and a[4] <= 3 and _valid_tool(a[1])
 		"remove_at": return a[0] in VIEWS
+		"place_site": return a[3] >= 0 and a[3] <= 3 and _valid_tool(a[0])
 		"set_rot": return a[0] in VIEWS and a[3] >= 0 and a[3] <= 3
 		"queue_craft": return a[1] > 0
 		"start_research", "queue_research", "unqueue_research": return B.research_def(a[0]) != null
@@ -2572,6 +2574,59 @@ func stamp(id: String, x: int, y: int):
 	if placed < m.parts.size():
 		say("%d av %d delar i %s fick plats. Borrar behöver malm under sig, och rutorna måste vara lediga." % [placed, m.parts.size(), m.name])
 	log_event("stamp", {"parts": placed})
+	return null
+
+## Det som fattas för att bygga efter att lagren (och det `carry` redan bär) är räknade. Tomt om allt finns.
+func _short_of(cost: Dictionary, carry: Dictionary) -> Dictionary:
+	var left := _missing(cost, carry)
+	for e in depots():
+		var inv: Dictionary = e.get("inv", {})
+		for it in left.keys():
+			left[it] = int(left[it]) - int(inv.get(it, 0))
+			if int(left[it]) <= 0:
+				left.erase(it)
+	return left
+
+## Vad som fattas i lagren för att en lärling ska kunna bygga byggplatsen. Tomt om allt finns.
+func site_missing(q: Dictionary) -> Dictionary:
+	var r = robot_by_id(int(q.by)) if int(q.by) != 0 else null
+	return _short_of(_site_cost(q), r.carry if r != null else {})
+
+## Vad som fattas i lagren för att bygga alla byggplatser som väntar.
+func sites_missing() -> Dictionary:
+	var total := {}
+	for q in sites:
+		total = Grid.add_cost(total, _site_cost(q))
+	var carry := {}
+	for r in robots:
+		if r.chore == "":
+			carry = Grid.add_cost(carry, r.carry)
+	return _short_of(total, carry)
+
+## Lägger en byggplats för ett verktyg, till exempel en container ur biblioteket: en ledig lärling
+## hämtar materialet i lagren och bygger den. null om det gick, annars ett besked.
+func place_site(t: Dictionary, x: int, y: int, rot: int):
+	if not has_unlock("robot"):
+		return "Forska fram Lärlingen först (F): det är lärlingar som bygger byggplatser."
+	if sites.size() >= B.SITE_MAX:
+		return "Det väntar redan %d byggplatser." % B.SITE_MAX
+	var tl := t.duplicate(true)
+	tl.erase("site")
+	var sz := tool_size(tl, rot, self)
+	if not in_reach(x, y, sz.x, sz.y):
+		return "För långt bort – gå närmare."
+	var taken := {}
+	for q in sites:
+		for dy in int(q.h):
+			for dx in int(q.w):
+				taken[Vector2i(q.x + dx, q.y + dy)] = true
+	var why := _site_block(tl, x, y, rot, taken)
+	if why != "":
+		return {"låst": "Inte upplåst ännu.", "utanför": "Det går inte att bygga där.", "upptaget": "Rutorna är upptagna.",
+			"ingen malm": "Borren måste stå på malm."}.get(why, "Det går inte att bygga där.")
+	sites.append({"id": next_site_id, "t": tl, "x": x, "y": y, "rot": rot, "w": sz.x, "h": sz.y, "by": 0})
+	next_site_id += 1
+	log_event("site", {"kind": tl.kind})
 	return null
 
 ## Jag bygger en byggplats själv, ur ryggsäcken.

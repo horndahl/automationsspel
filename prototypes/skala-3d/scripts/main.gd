@@ -226,6 +226,8 @@ func _ready() -> void:
 		hud.show_research(true)
 	if args.has("map"):
 		hud.show_map(true)
+	if args.has("bibliotek"):
+		hud.show_library(true)
 	if args.has("book"):
 		hud.show_book(true, args.get("book", ""))
 	if args.has("car"):
@@ -3049,7 +3051,8 @@ func _key(ev: InputEventKey) -> void:
 		KEY_TAB:
 			toggle_bench(true)
 		KEY_ESCAPE:
-			if hud.bag_visible() or hud.research_visible() or hud.map_visible() or hud.book_visible() or hud.net_visible():
+			if hud.bag_visible() or hud.research_visible() or hud.map_visible() or hud.book_visible() or hud.net_visible() or hud.library_visible():
+				hud.show_library(false)
 				hud.show_net(false)
 				hud.show_book(false)
 				hud.show_bag(false)
@@ -3075,8 +3078,10 @@ func _key(ev: InputEventKey) -> void:
 				if cr == null:
 					play("enter", -8.0)
 					hud.refresh_all()
-		KEY_Q, KEY_B:
+		KEY_Q:
 			hud.show_bag(not hud.bag_visible())
+		KEY_B:
+			hud.show_library(not hud.library_visible())
 		KEY_F:
 			hud.show_research(not hud.research_visible())
 		KEY_M:
@@ -3138,6 +3143,16 @@ func finish_mark() -> void:
 	mark = null
 	act("save_template", [a.x, a.y, b.x, b.y, ""])
 
+## Det som går att lägga som byggplats med Shift+klick. Band dras, så de byggs alltid direkt.
+const SITE_KINDS := ["copy", "drill", "power", "lager", "splitter", "sorter"]
+
+## Sant om klicket ska lägga en byggplats åt en lärling i stället för att bygga direkt:
+## verktyget kommer från "Lärling bygger", eller Shift hålls nere.
+func as_site(t: Dictionary, shift: bool) -> bool:
+	if view != "floor":
+		return false
+	return t.get("site", false) or (shift and t.kind in SITE_KINDS and s.has_unlock("robot"))
+
 ## Vänsterklick på en ruta i aktiv vy (används också av självtestet).
 func left_press(c: Vector2i) -> void:
 	var t := tool
@@ -3146,6 +3161,12 @@ func left_press(c: Vector2i) -> void:
 		return
 	if view == "floor" and t.kind == "stamp":
 		act("stamp", [t.tid, c.x, c.y])
+		return
+	if as_site(t, Input.is_key_pressed(KEY_SHIFT)):
+		# en byggplats i stället för ett bygge: en lärling bygger den ur lagren
+		var st := t.duplicate(true)
+		st.erase("site")
+		act("place_site", [st, c.x, c.y, rot])
 		return
 	if view == "floor" and t.kind == "select" and teach == null and s.world.at(c.x, c.y) == null and s.site_at(c.x, c.y) != null:
 		act("build_site", [c.x, c.y]) # ett klick på en byggplats bygger den ur ryggsäcken
