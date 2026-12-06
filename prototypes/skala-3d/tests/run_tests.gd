@@ -1641,6 +1641,9 @@ func _site_copy_tests() -> void:
 	check("lärlingsfönstret listar alla, den med problem först", rr.size() == 2 and rr[0].id == 2 and rr[0].bad and not rr[1].bad and rr[1].free, rr)
 	check("raden säger var lärlingen är och vad den bär", rr[0].where == "51 rutor norrut" and rr[1].where == "här intill" and rr[0].carry == "3 plåt", rr)
 	check("en ledig lärling väntar på en byggplats", rr[1].doing == "ledig, väntar på en byggplats" and Hud.robot_row_text(rr[0]).contains("Lärling 2"), rr[1])
+	var wb: PackedByteArray = Main.wear_bytes([{"kind": "belt", "x": B.WORLD_X0, "y": B.WORLD_Y0, "w": 1, "h": 1}, {"kind": "instance", "x": 3, "y": 4, "w": 2, "h": 2}, {"kind": "drill", "x": B.WORLD_X1, "y": 0, "w": 1, "h": 1}])
+	var wi: int = (4 - B.WORLD_Y0) * B.WORLD_W + 3 - B.WORLD_X0
+	check("marken slits där det är byggt: band lite, byggnader mer, inget utanför världen", wb.size() == B.WORLD_W * B.WORLD_H and wb[0] == 150 and wb[wi] == 255 and wb[wi + B.WORLD_W + 1] == 255 and wb[wi + 2] == 114 and wb[wi + 3] == 0 and wb[1] == 67 and wb.count(255) == 4, [wb[0], wb[wi]])
 	check("tipsraden visar bara det som gäller verktyget", Hud.tool_hint("select", true, true).contains("bryta") and not Hud.tool_hint("select", true, true).contains("vrid")
 		and Hud.tool_hint("belt", true, true).contains("lärling") and not Hud.tool_hint("belt", true, false).contains("lärling") and not Hud.tool_hint("belt", false, true).contains("lärling"),
 		Hud.tool_hint("belt", true, true))

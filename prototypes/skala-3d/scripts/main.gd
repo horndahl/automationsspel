@@ -1185,6 +1185,47 @@ func _ground_mask() -> ImageTexture:
 				img.set_pixel(x - B.WORLD_X0, y - B.WORLD_Y0, col)
 	return ImageTexture.create_from_image(img)
 
+## Slitaget i marken: en bild över hela världen där varje byggd ruta är ljus. Markens shader gör den till
+## packad jord med ojämn kant. Byggs om när något byggs eller rivs, högst två gånger i sekunden.
+var wear_tex: ImageTexture
+var wear_key := ""
+var wear_t := 0.0
+var grid_now := 0.14
+const WEAR := {"belt": 150, "bridge": 150, "power": 120}
+
+static func wear_bytes(entities: Array) -> PackedByteArray:
+	var data := PackedByteArray()
+	data.resize(B.WORLD_W * B.WORLD_H)
+	for e in entities:
+		var v: int = WEAR.get(e.kind, 255)
+		var ring: int = v * 45 / 100 # rutorna intill slits också, men mindre
+		for dy in range(-1, int(e.h) + 1):
+			var py: int = int(e.y) + dy - B.WORLD_Y0
+			if py < 0 or py >= B.WORLD_H:
+				continue
+			for dx in range(-1, int(e.w) + 1):
+				var px: int = int(e.x) + dx - B.WORLD_X0
+				if px < 0 or px >= B.WORLD_W:
+					continue
+				var inside: bool = dx >= 0 and dy >= 0 and dx < int(e.w) and dy < int(e.h)
+				var i: int = py * B.WORLD_W + px
+				data[i] = maxi(data[i], v if inside else ring)
+	return data
+
+func _update_wear(dt: float) -> void:
+	# rutnätet syns tydligt bara när det behövs: med ett byggverktyg i handen
+	var want := 0.14 if tool.kind != "select" else 0.035
+	if absf(grid_now - want) > 0.001:
+		grid_now = move_toward(grid_now, want, dt * 0.5)
+		ground_mat.set_shader_parameter("grid_k", grid_now)
+	wear_t -= dt
+	var key := "%d|%d" % [s.world.get_instance_id(), s.world.rev]
+	if key == wear_key or wear_t > 0.0 or wear_tex == null:
+		return
+	wear_key = key
+	wear_t = 0.5
+	wear_tex.update(Image.create_from_data(B.WORLD_W, B.WORLD_H, false, Image.FORMAT_R8, wear_bytes(s.world.entities)))
+
 func _build_ground() -> void:
 	var root := Node3D.new()
 	add_child(root)
@@ -1194,6 +1235,9 @@ func _build_ground() -> void:
 	ground_mat.set_shader_parameter("world_size", Vector2(B.WORLD_W, B.WORLD_H))
 	ground_mat.set_shader_parameter("world_origin", Vector2(B.WORLD_X0, B.WORLD_Y0))
 	ground_mat.set_shader_parameter("snow", Vector3(B.ICE_FIELD.x, B.ICE_FIELD.y, B.SNOW_R))
+	wear_tex = ImageTexture.create_from_image(Image.create(B.WORLD_W, B.WORLD_H, false, Image.FORMAT_R8))
+	ground_mat.set_shader_parameter("wear", wear_tex)
+	wear_key = ""
 	var plane := PlaneMesh.new()
 	plane.size = Vector2(B.WORLD_W + 400, B.WORLD_H + 400)
 	var mi := MeshInstance3D.new()
@@ -3462,6 +3506,7 @@ func _process(dt: float) -> void:
 		insyn[id].view.sync()
 		insyn[id].view.animate(dt, frac)
 	_update_grass()
+	_update_wear(dt)
 	daylight.update(s.tick_n)
 	for nl in night_lights:
 		if is_instance_valid(nl[0]):

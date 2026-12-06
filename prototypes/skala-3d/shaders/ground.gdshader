@@ -4,6 +4,8 @@ uniform sampler2D mask : filter_linear, repeat_disable;
 uniform vec2 world_size = vec2(56.0, 36.0);
 uniform vec2 world_origin = vec2(0.0, 0.0);
 uniform vec3 snow = vec3(0.0, 0.0, 0.0); // isfältets mitt (x, z) och snöns radie
+uniform sampler2D wear : filter_linear, repeat_disable; // r = hur hårt marken är sliten: byggnader och band
+uniform float grid_k = 0.14; // rutnätets styrka: tydligt med ett byggverktyg i handen, annars nästan borta
 varying vec3 wp;
 
 float h(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
@@ -35,6 +37,17 @@ void fragment() {
 	vec3 dirt = mix(vec3(0.27, 0.21, 0.15), vec3(0.38, 0.31, 0.22), n(p * 3.0));
 	vec3 c = mix(grass, dirt, smoothstep(0.1, 0.6, m.g));
 	c = mix(c, dirt * 0.75, smoothstep(0.3, 0.9, m.r));
+	// sliten mark: packad jord och grus under och runt det som är byggt, med ojämn kant ut i gräset
+	vec2 uv = q / world_size;
+	vec2 tx = 0.6 / world_size;
+	float w = texture(wear, uv).r * 0.5 + (texture(wear, uv + vec2(tx.x, 0.0)).r + texture(wear, uv - vec2(tx.x, 0.0)).r
+		+ texture(wear, uv + vec2(0.0, tx.y)).r + texture(wear, uv - vec2(0.0, tx.y)).r) * 0.125;
+	w += (n(p * 2.3 + vec2(11.0, 5.0)) - 0.5) * 0.32 + (n(p * 7.0) - 0.5) * 0.12;
+	float wk = smoothstep(0.2, 0.52, w);
+	vec3 worn = mix(vec3(0.21, 0.17, 0.13), vec3(0.33, 0.28, 0.21), n(p * 4.0) * 0.7 + h(floor(p * 14.0)) * 0.3);
+	c = mix(c, worn, wk * 0.88);
+	// gräset gulnar lite i kanten mot det slitna
+	c = mix(c, c * vec3(1.12, 1.04, 0.78), smoothstep(0.02, 0.2, w) * (1.0 - wk) * 0.6);
 	// snön runt isfältet: ojämn kant, blå skuggor i drivorna och bar is närmast malmen
 	if (snow.z > 0.0) {
 		float sd = distance(p, snow.xy) + (n(p * 0.11 + vec2(4.0, 17.0)) - 0.5) * 12.0;
@@ -48,7 +61,7 @@ void fragment() {
 	bool inside = q.x > 0.0 && q.y > 0.0 && q.x < world_size.x && q.y < world_size.y;
 	vec2 g = abs(fract(p) - 0.5);
 	float grid = smoothstep(0.47, 0.5, max(g.x, g.y));
-	c *= inside ? 1.0 - grid * 0.14 : 0.8;
+	c *= inside ? 1.0 - grid * grid_k : 0.8;
 	ALBEDO = c;
 	ROUGHNESS = 0.95;
 }
