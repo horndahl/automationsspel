@@ -588,7 +588,7 @@ func start_route(id := -1) -> void:
 		err("Sätt dig i lastbilen först (G). Rutten spelas in medan du kör den.")
 		return
 	route_rec = {"carrier": id, "steps": [], "last": s.player}
-	hud.push_message("Kör rutten nu: lasta på vid ett lager och lossa vid ett annat. Tryck Klar när du är färdig.")
+	hud.push_message("Kör rutten nu: lasta på vid ett lager och lossa vid ett annat. Tryck Klar när du är färdig. Slutar du långt från starten kör bäraren samma väg tillbaka.")
 	hud.refresh_context()
 
 func cancel_route() -> void:
@@ -743,8 +743,8 @@ func _update_route_marks() -> void:
 		dot.position = Vector3(a.x, 0.04, a.y)
 		route_root.add_child(dot)
 		# streck till nästa steg; en färdig rutt går runt, en som spelas in är öppen
-		if i == steps.size() - 1 and route_rec != null:
-			continue
+		if i == steps.size() - 1 and (route_rec != null or Game.route_open(steps)):
+			continue # en öppen rutt körs samma väg tillbaka: inget streck rakt hem
 		var b: Vector2 = steps[(i + 1) % steps.size()].p
 		var len := a.distance_to(b)
 		if len < 0.3:

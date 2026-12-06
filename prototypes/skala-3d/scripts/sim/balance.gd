@@ -179,6 +179,7 @@ const CARRIER_SPEED := 7.0 # rutor per sekund; gubben går 6, bilen kör 16
 const CARRIER_ACT_TICKS := 30 # att lasta eller lossa vid ett lager
 const CARRIER_MAX := 6
 const CARRIER_STEPS := 80 # längsta rutten: stopp och vägpunkter
+const CARRIER_LOOP_GAP := 6.0 # slutar rutten längre än så från starten kör bäraren samma väg tillbaka
 const CAR_SPEED := 16.0 # rutor per sekund; gubben går 6
 const CAR_R := 0.7
 const CAR_REVERSE := 7.0 # backfart

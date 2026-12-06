@@ -2046,6 +2046,19 @@ func _carrier_tests() -> void:
 	var back := [{"k": "load", "p": pb, "c": Vector2i(40, 33), "items": []}, {"k": "unload", "p": pa, "c": Vector2i(20, 33), "items": []}]
 	check("bäraren får en ny rutt och lasten följer med", s.exec_cmd(cmd("teach_carrier", [int(c.id), back], pa, 2)) == null and c.route.size() == 2 and c.step == 0 and Game.carrier_load(c) == 40)
 	check("rutten går att läsa i ord", Game.route_text(route) == "lastar motor → lossar allt", Game.route_text(route))
+	# en rutt som slutar långt från starten körs samma väg tillbaka, inte rakt hem
+	var bend := [{"k": "load", "p": Vector2(0, 0)}, {"k": "go", "p": Vector2(10, 0)}, {"k": "unload", "p": Vector2(10, 10)}]
+	var ring := [{"k": "load", "p": Vector2(0, 0)}, {"k": "go", "p": Vector2(10, 0)}, {"k": "unload", "p": Vector2(10, 10)}, {"k": "go", "p": Vector2(0, 4)}]
+	check("en rutt som slutar långt från starten är öppen, en som går runt är det inte", Game.route_open(bend) and not Game.route_open(ring) and not Game.route_open([bend[0]]))
+	var cc := {"route": bend, "step": 2}
+	var seq := []
+	for i in 6:
+		s._carrier_next(cc)
+		seq.append([int(cc.step), cc.get("back", false)])
+	check("öppen rutt: tillbaka genom vägpunkterna och sedan framåt igen", seq == [[1, true], [0, true], [1, false], [2, false], [1, true], [0, true]], seq)
+	var cr := {"route": ring, "step": 3}
+	s._carrier_next(cr)
+	check("en rutt som går runt börjar om från början", int(cr.step) == 0 and not cr.get("back", false), cr)
 	check("kommandona för bäraren godkänns", Game.valid_cmd(cmd("buy_carrier", [route], pa)) and Game.valid_cmd(cmd("teach_carrier", [1, back], pa)) and Game.valid_cmd(cmd("scrap_carrier", [1], pa)))
 	check("en rutt med en okänd vara eller fel slags steg godkänns inte", not Game.valid_cmd(cmd("buy_carrier", [[{"k": "load", "p": pa, "c": Vector2i(1, 1), "items": ["guld"]}]], pa))
 		and not Game.valid_cmd(cmd("buy_carrier", [[{"k": "mine", "p": pa}]], pa)) and not Game.valid_cmd(cmd("buy_carrier", [[{"k": "go", "p": 3}]], pa)))

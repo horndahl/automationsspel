@@ -18,7 +18,7 @@ Spelets regel: **en färdig fabrik blir en maskin.** Det du bygger i arbetsbänk
 | `spela.cmd -- --demo` | startar med en färdig fabrik: två Motorlinjer som ger 24 motorer/min (sparar inte) |
 | `spela.cmd -- --demo=bank` | öppnar arbetsbänken med motorlinjen byggd (sparar inte) |
 | `redigera.cmd` | öppnar projektet i Godot-editorn (F5 kör spelet) |
-| `testa.cmd` | kör testerna av spelreglerna utan fönster (555 stycken) |
+| `testa.cmd` | kör testerna av spelreglerna utan fönster (558 stycken) |
 | `modeller.cmd` | genererar om modellerna i `models/` från `blender/make_models.py` |
 
 Spelet sparas automatiskt var tionde sekund och när fönstret stängs. Filen heter `skala3d.sav` och ligger i Godots användarmapp. **Huvudmenyn** (Esc, eller *Meny* i menyraden) visas när spelet startar och har *Nytt spel*, *Ladda spel*, *Spara spel*, *Inställningar*, *Spela tillsammans*, *Hjälp* och *Avsluta*. Spelet står still medan den är framme. Sparade spel är kopior med namn i mappen `sparade` bredvid `skala3d.sav`. *Nytt spel* och *Ladda spel* lägger först undan spelet som är igång som `Auto <datum>`, så inget skrivs över.
@@ -142,7 +142,7 @@ Lager och ryggsäck är skilda saker, och de stora fälten ligger långt bort. *
 **Bäraren** gör lastbilens arbete åt dig. Du kör rutten en gång själv, och sedan kör bäraren den om och om igen. Den låses upp med forskningsprojektet Bäraren (40 motorer, 30 stål, efter Lastbilen).
 
 1. Sätt dig i lastbilen (G). Överst i panelen finns knappen **Spela in en rutt åt en bärare**.
-2. Kör till ett lager och lasta på, kör till ett annat och lossa. Varje gång du lastar eller lossar blir det ett stopp, och vägen du kör däremellan blir bärarens väg. Kör du tillbaka mot det första lagret innan du trycker Klar följer bäraren den vägen hem också. Annars går den raka vägen tillbaka.
+2. Kör till ett lager och lasta på, kör till ett annat och lossa. Varje gång du lastar eller lossar blir det ett stopp, och vägen du kör däremellan blir bärarens väg. Trycker du Klar långt från det första lagret (mer än 6 rutor) kör bäraren samma väg tillbaka, utan att stanna vid stoppen på hemvägen. Kör du själv tillbaka till det första lagret innan du trycker Klar går rutten runt, och bäraren följer din hemväg.
 3. Tryck **Klar: bygg bärare** (30 plåt, 10 stål, 6 motorer). Bäraren ställs där rutten börjar och sätter igång.
 
 - Bäraren bär 4 buntar om 20 och kör 7 rutor i sekunden. Du går 6 och bilen kör 16.
@@ -352,7 +352,7 @@ blender/models_bil.py    bilen (SKALA_SKIP=bil bygger bara den)
 blender/models_el.py     elstolpe, vindsnurra och kolkraftverk (SKALA_SKIP=el bygger bara dem)
 blender/models_v4.py     de detaljerade maskinerna och föremålen till världen (SKALA_SKIP=v4 bygger bara dem)
 tools/make_sounds.py     syntetiserar ljuden (.wav) med Pythons standardbibliotek
-tests/run_tests.gd       555 tester
+tests/run_tests.gd       558 tester
 ```
 
 Spelets argument skrivs efter `--`:

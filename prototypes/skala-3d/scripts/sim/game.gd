@@ -2323,6 +2323,7 @@ func teach_carrier(id: int, steps: Array):
 	c.step = 0
 	c.prog = 0
 	c.state = "go"
+	c.back = false
 	return null
 
 ## Skrotar bäraren. Lasten hamnar i ryggsäcken och materialet kommer tillbaka.
@@ -2357,6 +2358,27 @@ static func route_text(steps: Array) -> String:
 			parts.append("lossar %s" % _items_text(st.items))
 	return " → ".join(parts)
 
+## En rutt som slutar långt från där den började är öppen: då kör bäraren samma väg tillbaka,
+## i stället för rakt över berg och sjö till starten. En rutt som slutar nära starten går runt.
+static func route_open(route: Array) -> bool:
+	return route.size() >= 2 and route[0].p.distance_to(route[-1].p) > B.CARRIER_LOOP_GAP
+
+## Nästa steg i rutten. På vägen tillbaka går stegen baklänges, och stoppen är bara vägpunkter.
+func _carrier_next(c: Dictionary) -> void:
+	var n: int = c.route.size()
+	var i: int = int(c.step) % n
+	if c.get("back", false):
+		if i > 0:
+			c.step = i - 1
+		else:
+			c["back"] = false
+			c.step = 1 % n
+	elif i + 1 >= n and route_open(c.route):
+		c["back"] = true
+		c.step = maxi(n - 2, 0)
+	else:
+		c.step = (i + 1) % n
+
 func _tick_carriers() -> void:
 	var spd: float = B.CARRIER_SPEED / B.TPS
 	for c in carriers:
@@ -2373,9 +2395,11 @@ func _tick_carriers() -> void:
 			c.prog = 0
 			c.state = "go"
 			continue
-		if st.k == "go":
-			c.step = (int(c.step) + 1) % c.route.size()
+		if st.k == "go" or (c.get("back", false) and int(c.step) % c.route.size() > 0):
+			_carrier_next(c)
 			continue
+		if c.get("back", false):
+			c["back"] = false # hemma vid första stoppet igen
 		var e = _depot_at(st.c.x, st.c.y)
 		if e == null:
 			c.state = "lost" # lagret är rivet: väntar här tills det står ett lager där igen eller rutten visas om
@@ -2411,7 +2435,7 @@ func _tick_carriers() -> void:
 			if not done:
 				c.state = "wait_full"
 		if done:
-			c.step = (int(c.step) + 1) % c.route.size()
+			_carrier_next(c)
 			c.state = "go"
 
 # ---------- ritningsstämpeln: mallar och byggplatser ----------
