@@ -32,6 +32,7 @@ func _ready() -> void:
 	root = Control.new()
 	root.set_anchors_preset(Control.PRESET_FULL_RECT)
 	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.theme = make_theme()
 	add_child(root)
 	_build_top()
 	_build_pack()
@@ -53,11 +54,100 @@ func _ready() -> void:
 	_build_menu()
 	confirm = ConfirmationDialog.new()
 	confirm.cancel_button_text = "Avbryt"
+	confirm.theme = root.theme
 	confirm.confirmed.connect(func():
 		if _confirm_cb.is_valid():
 			_confirm_cb.call())
 	add_child(confirm)
 	refresh_all()
+
+# ---------- utseendet: ett tema för alla knappar, fält och rutor ----------
+
+const ACCENT := Color("e08a2c")
+const DANGER := Color("ff7a6a")
+const DANGER_WORDS := ["Skrota", "Ta bort", "Ta bort alla"]
+
+static func _flat(bg: Color, border := Color(0, 0, 0, 0), mx := 10, my := 5) -> StyleBoxFlat:
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = bg
+	sb.set_corner_radius_all(6)
+	if border.a > 0.0:
+		sb.set_border_width_all(1)
+		sb.border_color = border
+	sb.content_margin_left = mx
+	sb.content_margin_right = mx
+	sb.content_margin_top = my
+	sb.content_margin_bottom = my
+	return sb
+
+## Vanlig knapp: svag ram. Vald (verktyg, fart): orange ram och ton. Huvudknappar görs med _cta.
+static func make_theme() -> Theme:
+	var t := Theme.new()
+	var line := Color(1, 1, 1, 0.16)
+	for type in ["Button", "OptionButton", "MenuButton"]:
+		t.set_stylebox("normal", type, _flat(Color(1, 1, 1, 0.05), line))
+		t.set_stylebox("hover", type, _flat(Color(1, 1, 1, 0.14), Color(1, 1, 1, 0.34)))
+		t.set_stylebox("pressed", type, _flat(Color(ACCENT, 0.3), ACCENT))
+		t.set_stylebox("hover_pressed", type, _flat(Color(ACCENT, 0.4), ACCENT))
+		t.set_stylebox("disabled", type, _flat(Color(1, 1, 1, 0.02), Color(1, 1, 1, 0.07)))
+		t.set_stylebox("focus", type, StyleBoxEmpty.new())
+		t.set_color("font_color", type, Color(0.93, 0.95, 1.0))
+		t.set_color("font_hover_color", type, Color.WHITE)
+		t.set_color("font_pressed_color", type, Color.WHITE)
+		t.set_color("font_hover_pressed_color", type, Color.WHITE)
+		t.set_color("font_focus_color", type, Color(0.93, 0.95, 1.0))
+		t.set_color("font_disabled_color", type, Color(1, 1, 1, 0.38))
+	t.set_stylebox("normal", "LineEdit", _flat(Color(0, 0, 0, 0.35), line, 8, 4))
+	t.set_stylebox("focus", "LineEdit", _flat(Color(0, 0, 0, 0.35), ACCENT, 8, 4))
+	t.set_stylebox("panel", "TooltipPanel", _flat(Color(0.04, 0.05, 0.07, 0.97), Color(1, 1, 1, 0.22), 10, 6))
+	t.set_color("font_color", "TooltipLabel", Color(0.93, 0.95, 1.0))
+	t.set_font_size("font_size", "TooltipLabel", 14)
+	t.set_stylebox("panel", "PopupMenu", _flat(Color(0.07, 0.09, 0.12, 0.98), Color(1, 1, 1, 0.22), 6, 6))
+	t.set_stylebox("hover", "PopupMenu", _flat(Color(ACCENT, 0.3)))
+	t.set_stylebox("background", "ProgressBar", _flat(Color(1, 1, 1, 0.08), Color(0, 0, 0, 0), 0, 0))
+	t.set_stylebox("fill", "ProgressBar", _flat(Color("5cc489"), Color(0, 0, 0, 0), 0, 0))
+	for type in ["VScrollBar", "HScrollBar"]:
+		t.set_stylebox("scroll", type, _flat(Color(1, 1, 1, 0.04), Color(0, 0, 0, 0), 3, 3))
+		t.set_stylebox("grabber", type, _flat(Color(1, 1, 1, 0.25), Color(0, 0, 0, 0), 3, 3))
+		t.set_stylebox("grabber_highlight", type, _flat(Color(1, 1, 1, 0.4), Color(0, 0, 0, 0), 3, 3))
+		t.set_stylebox("grabber_pressed", type, _flat(Color(ACCENT, 0.8), Color(0, 0, 0, 0), 3, 3))
+	return t
+
+## En knapp som tar bort något: röd text och röd ram, så att den inte trycks av misstag.
+func _danger(b: Button) -> void:
+	b.add_theme_stylebox_override("normal", _flat(Color(DANGER, 0.06), Color(DANGER, 0.45)))
+	b.add_theme_stylebox_override("hover", _flat(Color(DANGER, 0.22), DANGER))
+	b.add_theme_stylebox_override("pressed", _flat(Color(DANGER, 0.34), DANGER))
+	for c in ["font_color", "font_hover_color", "font_pressed_color", "font_focus_color"]:
+		b.add_theme_color_override(c, Color("ffb0a6"))
+
+# ---------- varuikoner i löpande text ----------
+
+static var _bb_icons := {} # vara -> sökväg som [img] kan läsa
+var _bb_keep := [] # håller ikonerna vid liv
+var _bb_wait := 3
+
+## Ikonerna ritas av grafikkortet och är klara först efter ett par bilder. Då kopieras de till bilder med
+## en egen sökväg, så att de går att sätta in i löpande text. Tills dess, och utan fönster, visas färgrutor.
+func _make_bb_icons() -> void:
+	if _bb_wait < 0 or DisplayServer.get_name() == "headless":
+		return
+	if _bb_wait == 3:
+		for it in B.ITEMS:
+			item_icon(it)
+	_bb_wait -= 1
+	if _bb_wait >= 0:
+		return
+	for it in B.ITEMS:
+		var img: Image = item_icon(it).get_image()
+		if img == null or img.is_empty():
+			continue
+		img.resize(48, 48, Image.INTERPOLATE_LANCZOS)
+		var tex := ImageTexture.create_from_image(img)
+		var path := "res://_ikon/%s.png" % it
+		tex.take_over_path(path)
+		_bb_keep.append(tex)
+		_bb_icons[it] = path
 
 # ---------- byggstenar ----------
 
@@ -92,6 +182,8 @@ func _button(text: String, cb: Callable, tip := "") -> Button:
 	b.pressed.connect(func():
 		main.play("click", -14.0)
 		cb.call())
+	if text in DANGER_WORDS:
+		_danger(b)
 	return b
 
 func _options(items: Array, current, cb: Callable) -> OptionButton:
@@ -105,7 +197,10 @@ func _options(items: Array, current, cb: Callable) -> OptionButton:
 	o.item_selected.connect(func(i): cb.call(items[i][0]))
 	return o
 
+## Varans märke i löpande text: dess ikon, eller en färgad ruta innan ikonerna är ritade.
 static func dot(it) -> String:
+	if _bb_icons.has(it):
+		return "[img=20x20]%s[/img]" % _bb_icons[it]
 	return "[color=#%s]■[/color]" % B.item_color(it).to_html(false)
 
 static func cost_bb(c: Dictionary) -> String:
@@ -2612,6 +2707,8 @@ func _cta(text: String, cb: Callable, tip := "", primary := false) -> Button:
 	for c in ["font_color", "font_hover_color", "font_pressed_color", "font_focus_color"]:
 		b.add_theme_color_override(c, fc)
 	b.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	if text in DANGER_WORDS:
+		_danger(b)
 	return b
 
 func _grey(text: String, w := 0) -> Label:
@@ -2910,6 +3007,7 @@ func _update_trouble(dt: float) -> void:
 		trouble_btn.text = t
 
 func update(dt: float) -> void:
+	_make_bb_icons()
 	var now0 := Time.get_ticks_msec()
 	for m in messages: # den sista sekunden tonar meddelandet bort
 		var nd = m.get("node")

@@ -1646,6 +1646,10 @@ func _site_copy_tests() -> void:
 	check("marken slits där det är byggt: band lite, byggnader mer, inget utanför världen", wb.size() == B.WORLD_W * B.WORLD_H and wb[0] == 150 and wb[wi] == 255 and wb[wi + B.WORLD_W + 1] == 255 and wb[wi + 2] == 114 and wb[wi + 3] == 0 and wb[1] == 67 and wb.count(255) == 4, [wb[0], wb[wi]])
 	check("lampan: utan el blinkar gult, ny version blixtrar blått, annars statusfärgen", GridView.lamp_color("noel", false, 0.2) == Color("ffe14a") and GridView.lamp_color("noel", false, 0.7) == Color("3a3d44")
 		and GridView.lamp_color("noel", true, 0.2) == Color("8fd8ff") and GridView.lamp_color("work", false, 0.2) == Color("5cff98"), GridView.lamp_color("noel", false, 0.2))
+	var th: Theme = Hud.make_theme()
+	check("temat ger knappar, fält och hjälprutor samma utseende", th.has_stylebox("normal", "Button") and th.has_stylebox("pressed", "Button") and th.has_stylebox("normal", "OptionButton")
+		and th.has_stylebox("panel", "TooltipPanel") and th.has_stylebox("focus", "LineEdit") and (th.get_stylebox("pressed", "Button") as StyleBoxFlat).border_color == Hud.ACCENT)
+	check("utan ritade ikoner är varans märke en färgad ruta", Hud.dot("plat").begins_with("[color=#") and Hud.dot("plat").contains("■"), Hud.dot("plat"))
 	check("tipsraden visar bara det som gäller verktyget", Hud.tool_hint("select", true, true).contains("bryta") and not Hud.tool_hint("select", true, true).contains("vrid")
 		and Hud.tool_hint("belt", true, true).contains("lärling") and not Hud.tool_hint("belt", true, false).contains("lärling") and not Hud.tool_hint("belt", false, true).contains("lärling"),
 		Hud.tool_hint("belt", true, true))
