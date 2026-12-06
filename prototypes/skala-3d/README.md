@@ -18,7 +18,7 @@ Spelets regel: **en färdig fabrik blir en maskin.** Det du bygger i arbetsbänk
 | `spela.cmd -- --demo` | startar med en färdig fabrik: två Motorlinjer som ger 24 motorer/min (sparar inte) |
 | `spela.cmd -- --demo=bank` | öppnar arbetsbänken med motorlinjen byggd (sparar inte) |
 | `redigera.cmd` | öppnar projektet i Godot-editorn (F5 kör spelet) |
-| `testa.cmd` | kör testerna av spelreglerna utan fönster (559 stycken) |
+| `testa.cmd` | kör testerna av spelreglerna utan fönster (560 stycken) |
 | `modeller.cmd` | genererar om modellerna i `models/` från `blender/make_models.py` |
 
 Spelet sparas automatiskt var tionde sekund och när fönstret stängs. Filen heter `skala3d.sav` och ligger i Godots användarmapp. **Huvudmenyn** (Esc, eller *Meny* i menyraden) visas när spelet startar och har *Nytt spel*, *Ladda spel*, *Spara spel*, *Inställningar*, *Spela tillsammans*, *Hjälp* och *Avsluta*. Spelet står still medan den är framme. Sparade spel är kopior med namn i mappen `sparade` bredvid `skala3d.sav`. *Nytt spel* och *Ladda spel* lägger först undan spelet som är igång som `Auto <datum>`, så inget skrivs över.
@@ -217,6 +217,7 @@ Norr om garaget och långt i sydost finns **kol**, de svarta stenarna. Första g
 - **Smältverket** (2×2) gör stål av 2 metall och 1 kol, 15 stål/min.
 - **Maskinerna är verb.** En tom press, ugn eller dragverk ställer om sig efter råvaran som kommer in. Dragverket drar kolfiber av kol, och ugnen bränner grafit av kol. En skylt på maskinen visar vad den gör när det inte är det vanliga.
 - **Biblioteket (B)** är ett eget fönster med alla containrar, hallar och mallar som kort i ett rutnät, med flikar. Högerkolumnen visar bara en knapp dit och det du håller i handen.
+- **Status på håll.** När du zoomar ut (från zoom 1,9) får varje container en list runt taket i statusfärgen: grön arbetar, orange väntar på en vara, röd fullt ut, gul som blinkar ingen el. I närbild är det lampan på taket som visar samma sak.
 - **Sliten mark.** Där du bygger blir marken packad jord, med ojämn kant ut i gräset: stråk längs banden och en plätt runt varje byggnad. Rutnätet syns tydligt bara när du håller ett byggverktyg.
 - **Städad skärm.** Beställningsrutan visar vara, takt och mätare; *Visa uppdragstexten* fäller ut resten. Meddelanden tonar bort av sig själva och finns kvar i loggen (J). Raden under verktygen visar bara det som gäller verktyget du håller; alla tangenter står i hjälpen (H).
 - **Lärlingsfönstret (L)** listar alla lärlingar: syssla, vad de gör just nu, vad de bär och hur långt bort de är. De som har problem står överst. *Visa* flyttar kameran till lärlingen och följer den, och lärlingen blir vald. Gå själv eller tryck Esc så kommer kameran tillbaka.
@@ -353,7 +354,7 @@ blender/models_bil.py    bilen (SKALA_SKIP=bil bygger bara den)
 blender/models_el.py     elstolpe, vindsnurra och kolkraftverk (SKALA_SKIP=el bygger bara dem)
 blender/models_v4.py     de detaljerade maskinerna och föremålen till världen (SKALA_SKIP=v4 bygger bara dem)
 tools/make_sounds.py     syntetiserar ljuden (.wav) med Pythons standardbibliotek
-tests/run_tests.gd       559 tester
+tests/run_tests.gd       560 tester
 ```
 
 Spelets argument skrivs efter `--`:

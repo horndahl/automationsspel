@@ -3500,6 +3500,7 @@ func _process(dt: float) -> void:
 		_set_container_hidden(id, true)
 	var frac: float = clampf(acc * B.TPS, 0.0, 1.0) if not halted() else 0.0
 	world_view.view_rect = _view_rect()
+	world_view.far_view = zoom >= GridView.FAR_ZOOM and view == "floor"
 	world_view.animate(dt, frac)
 	bench_view.animate(dt, frac)
 	for id in insyn:

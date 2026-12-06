@@ -438,6 +438,36 @@ func _update_fx(e: Dictionary) -> void:
 		"instance":
 			f.emitting = e.flow.status == "work"
 
+const RING_OUT := 0.16 # så långt sticker listen ut utanför väggarna
+const FAR_ZOOM := 1.9 # från den zoomen räknas bilden som utzoomad
+var far_view := false # sätts av main: kameran är långt bort
+
+const ROOF_Y := 2.3 # takets höjd i containermodellen
+const RING_W := 0.3 # listens bredd
+var ring_mats := {} # id -> listens material
+
+## En ram av fyra lister runt en yta på w × h rutor, som ett enda nät.
+static func _ring_mesh(w: float, h: float) -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var ow := w + RING_OUT
+	var oh := h + RING_OUT
+	for side in 4:
+		var bm := BoxMesh.new()
+		var along := side < 2
+		bm.size = Vector3(ow, 0.14, RING_W) if along else Vector3(RING_W, 0.14, oh - 2.0 * RING_W)
+		var pos := Vector3(0, 0, (oh - RING_W) / 2.0 * (1.0 if side == 0 else -1.0)) if along else Vector3((ow - RING_W) / 2.0 * (1.0 if side == 2 else -1.0), 0, 0)
+		st.append_from(bm, 0, Transform3D(Basis.IDENTITY, pos))
+	return st.commit()
+
+## Lampans färg för en container. Utan el blinkar den gult: mörkgrått syns inte på håll.
+static func lamp_color(st: String, flash: bool, now: float) -> Color:
+	if flash:
+		return Color("8fd8ff")
+	if st == "noel":
+		return Color("ffe14a") if fmod(now, 1.0) < 0.5 else Color("3a3d44")
+	return _status_color(st)
+
 func _make_container(e: Dictionary) -> Node3D:
 	var root := Node3D.new()
 	var v = ctx.get_version(e.module_id, e.version)
@@ -453,12 +483,24 @@ func _make_container(e: Dictionary) -> Node3D:
 	inner.add_child(body)
 	root.add_child(inner)
 	var lamp: MeshInstance3D = body.find_child("Lamp", true, false)
+	var m := StandardMaterial3D.new()
+	m.emission_enabled = true
+	m.emission_energy_multiplier = 3.0
+	lamp_mats[e.id] = m
 	if lamp:
-		var m := StandardMaterial3D.new()
-		m.emission_enabled = true
-		m.emission_energy_multiplier = 3.0
 		lamp.material_override = m
-		lamp_mats[e.id] = m
+	# på håll är lampan för liten för att synas: då lyser en list runt takkanten i samma färg
+	var ring := MeshInstance3D.new()
+	ring.mesh = _ring_mesh(box.x, box.y)
+	var rmat := StandardMaterial3D.new()
+	rmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED # ren färg: med ljus och glöd blir rött till blekrosa
+	ring_mats[e.id] = rmat
+	ring.material_override = rmat
+	ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	ring.position = Vector3(0, ROOF_Y * body.scale.y - 0.1, 0)
+	ring.name = "Ring"
+	ring.visible = far_view
+	inner.add_child(ring)
 	var mdef = ctx.get_module(e.module_id)
 	var lbl := _label("%s v%d" % [mdef.name if mdef else "?", e.version], Vector3(0, 4.9 if hall else 2.9, 0), 64 if hall else 44)
 	lbl.name = "Label"
@@ -579,6 +621,7 @@ func _ensure_cache() -> void:
 			"instance":
 				p["label"] = n.get_node_or_null("Label")
 				p["inner"] = n.get_node_or_null("Inner")
+				p["ring"] = n.get_node_or_null("Inner/Ring")
 			_:
 				if not smoke.has(e.id) and not fx.has(e.id):
 					continue # band och annat som står stilla
@@ -715,12 +758,17 @@ func animate(dt: float, frac: float) -> void:
 			"instance":
 				var m: StandardMaterial3D = lamp_mats.get(e.id)
 				var st: String = e.flow.status
-				var col := _status_color(st)
-				if e.flash > 0:
-					col = Color("8fd8ff")
+				var col := lamp_color(st, e.flash > 0, now)
+				var ring: Node3D = p.get("ring")
+				if ring and ring.visible != far_view:
+					ring.visible = far_view
 				if m:
 					m.albedo_color = col
 					m.emission = col
+				if far_view:
+					var rmat: StandardMaterial3D = ring_mats.get(e.id)
+					if rmat:
+						rmat.albedo_color = col
 				var lbl: Label3D = p.label
 				if lbl:
 					var mdef = ctx.get_module(e.module_id)
