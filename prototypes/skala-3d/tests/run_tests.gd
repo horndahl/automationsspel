@@ -1654,6 +1654,14 @@ func _site_copy_tests() -> void:
 	var tt: String = Hud.tool_tip("Borr", Hud.tool_about({"kind": "drill"}), "8 plåt, 4 tråd", {"plat": 5})
 	check("verktygets hjälpruta säger vad det gör, kostar och vad som fattas", tt.begins_with("Borr\n") and tt.contains("20 kW") and tt.contains("Kostar: 8 plåt, 4 tråd") and tt.ends_with("Du saknar: 5 plåt")
 		and Hud.tool_tip("Sorterare", "x", "", {}, false).contains("Låst") and Hud.tool_about({"kind": "power", "ptype": "vind"}).contains("40 kW"), tt)
+	var bm0: Mesh = Models.find_mesh(Models.inst("belt")).mesh
+	var bm1: Mesh = Models.one_surface(bm0)
+	var tri0 := 0
+	for si in bm0.get_surface_count():
+		tri0 += bm0.surface_get_arrays(si)[Mesh.ARRAY_INDEX].size()
+	var arr1: Array = bm1.surface_get_arrays(0)
+	check("bandets ram blir en yta med lika många trianglar och färgen i hörnen", bm0.get_surface_count() == 5 and bm1.get_surface_count() == 1 and arr1[Mesh.ARRAY_INDEX].size() == tri0
+		and arr1[Mesh.ARRAY_COLOR].size() == arr1[Mesh.ARRAY_VERTEX].size() and Models.one_surface(bm0) == bm1, [bm0.get_surface_count(), bm1.get_surface_count(), tri0])
 	check("tipsraden visar bara det som gäller verktyget", Hud.tool_hint("select", true, true).contains("bryta") and not Hud.tool_hint("select", true, true).contains("vrid")
 		and Hud.tool_hint("belt", true, true).contains("lärling") and not Hud.tool_hint("belt", true, false).contains("lärling") and not Hud.tool_hint("belt", false, true).contains("lärling"),
 		Hud.tool_hint("belt", true, true))

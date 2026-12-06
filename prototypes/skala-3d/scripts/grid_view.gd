@@ -184,6 +184,7 @@ func _sync_one(e: Dictionary) -> void:
 	if nodes.has(e.id):
 		nodes[e.id].queue_free()
 	var n := _make(e, shape)
+	Models.one(n) # ett ritanrop per del i stället för ett per material: banden är tusentals
 	n.set_meta("key", key)
 	nodes[e.id] = n
 	shapes[e.id] = shape

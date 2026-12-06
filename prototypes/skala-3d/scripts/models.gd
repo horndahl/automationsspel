@@ -93,6 +93,71 @@ static func inst(name: String) -> Node3D:
 		return m
 	return Shapes.build(name)
 
+const ONE_SHADER := preload("res://shaders/one.gdshader")
+static var _one_cache := {} # nätets id -> [det sammanslagna nätet, originalet (hålls vid liv)]
+static var _one_mat: ShaderMaterial
+
+## Ett nät med flera material blir ett nät med en yta: färg, strävhet, glans och eget ljus läggs i hörnen
+## och ritas av one.gdshader. Det ser likadant ut men kostar ett ritanrop i stället för ett per material.
+## Nät med bilder eller genomskinliga material lämnas som de är.
+static func one_surface(mesh: Mesh) -> Mesh:
+	if mesh == null or mesh.get_surface_count() < 2:
+		return mesh
+	var key := mesh.get_instance_id()
+	if _one_cache.has(key):
+		return _one_cache[key][0]
+	_one_cache[key] = [mesh, mesh]
+	var verts := PackedVector3Array()
+	var normals := PackedVector3Array()
+	var colors := PackedColorArray()
+	var uv2 := PackedVector2Array()
+	var idx := PackedInt32Array()
+	for i in mesh.get_surface_count():
+		var mat := mesh.surface_get_material(i) as BaseMaterial3D
+		if mat == null or mat.albedo_texture != null or mat.transparency != BaseMaterial3D.TRANSPARENCY_DISABLED or mat.normal_enabled:
+			return mesh
+		var a: Array = mesh.surface_get_arrays(i)
+		var v: PackedVector3Array = a[Mesh.ARRAY_VERTEX]
+		if a[Mesh.ARRAY_NORMAL] == null:
+			return mesh
+		var base := verts.size()
+		verts.append_array(v)
+		normals.append_array(a[Mesh.ARRAY_NORMAL])
+		var c: Color = mat.albedo_color
+		c.a = clampf(mat.emission_energy_multiplier / 8.0, 0.0, 1.0) if mat.emission_enabled else 0.0
+		var rm := Vector2(mat.roughness, mat.metallic)
+		for k in v.size():
+			colors.append(c)
+			uv2.append(rm)
+		if a[Mesh.ARRAY_INDEX] == null:
+			for k in v.size():
+				idx.append(base + k)
+		else:
+			for k in a[Mesh.ARRAY_INDEX]:
+				idx.append(base + k)
+	var arr := []
+	arr.resize(Mesh.ARRAY_MAX)
+	arr[Mesh.ARRAY_VERTEX] = verts
+	arr[Mesh.ARRAY_NORMAL] = normals
+	arr[Mesh.ARRAY_COLOR] = colors
+	arr[Mesh.ARRAY_TEX_UV2] = uv2
+	arr[Mesh.ARRAY_INDEX] = idx
+	var out := ArrayMesh.new()
+	out.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+	if _one_mat == null:
+		_one_mat = ShaderMaterial.new()
+		_one_mat.shader = ONE_SHADER
+	out.surface_set_material(0, _one_mat)
+	_one_cache[key] = [out, mesh]
+	return out
+
+## Slår ihop ytorna i alla nät i en modell (se one_surface).
+static func one(n: Node) -> void:
+	if n is MeshInstance3D and n.mesh != null and n.mesh.get_surface_count() > 1:
+		n.mesh = one_surface(n.mesh)
+	for c in n.get_children():
+		one(c)
+
 static func find_mesh(n: Node) -> MeshInstance3D:
 	if n is MeshInstance3D:
 		return n
