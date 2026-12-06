@@ -700,6 +700,17 @@ func animate(dt: float, frac: float) -> void:
 	_update_alerts(dt)
 	_ensure_cache()
 	var now := Time.get_ticks_msec() / 1000.0
+	# På håll är en vara ett par bildpunkter och rör sig mindre än en bildpunkt per bild. Då turas maskinerna
+	# och varorna om, varannan bild var: det syns inte, och en stor fabrik kostar hälften så mycket att rita.
+	_lod_k += 1
+	var lod: bool = far_view and is_world
+	if lod and _lod_k % 2 == 1:
+		_lod_dt = dt
+		_update_items(frac, 2)
+		_update_arrows()
+		return
+	if lod:
+		dt += _lod_dt
 	# det som ligger utanför bilden animeras inte: i en stor fabrik syns bara en liten del åt gången
 	var acull := is_world and view_rect.size.x > 0.0
 	var ax0 := view_rect.position.x - 3.0
@@ -780,15 +791,19 @@ func animate(dt: float, frac: float) -> void:
 					ring.visible = far_view
 					for ns in p.near:
 						ns.visible = not far_view
-				if m:
+				var col_new: bool = p.get("col") != col
+				p["col"] = col
+				if m and col_new:
 					m.albedo_color = col
 					m.emission = col
 				if far_view:
 					var rmat: StandardMaterial3D = ring_mats.get(e.id)
-					if rmat:
+					if rmat and (col_new or not p.get("ringed", false)):
 						rmat.albedo_color = col
+				p["ringed"] = far_view
 				var lbl: Label3D = p.label
-				if lbl:
+				# skyltens text sätts ihop några gånger i sekunden, inte i varje bild
+				if lbl and (_lod_k + int(e.id)) % 6 == 0:
 					var mdef = ctx.get_module(e.module_id)
 					var txt := "%s v%d" % [mdef.name if mdef else "?", e.version]
 					if e.pending != null:
@@ -805,7 +820,8 @@ func animate(dt: float, frac: float) -> void:
 				if body:
 					var s := 1.0 + 0.06 * sin(e.flash * 0.5) if e.flash > 0 else 1.0
 					body.scale = Vector3(s, s, s)
-	_update_items(frac)
+	if not lod:
+		_update_items(frac, 0)
 	_update_arrows()
 
 ## Varför det färdiga inte lämnar maskinen, eller "" om allt går som det ska.
@@ -830,19 +846,30 @@ static func _status_color(st: String) -> Color:
 	return Color("8a8f99")
 
 var _counts := {}
+var _slots := {} # vara -> [dess MultiMesh, hur många som får plats, hur många som lagts ut i den här bilden]
+var _lod_k := 0
+var _lod_dt := 0.0
 
-func _update_items(frac: float) -> void:
+func _update_items(frac: float, margin := 0) -> void:
 	var mm := items_mm.multimesh
 	_counts = {}
+	if _slots.size() != item_mms.size():
+		_slots = {}
+		for it in item_mms:
+			_slots[it] = [item_mms[it].multimesh, item_mms[it].multimesh.instance_count, 0]
+	var slots := _slots
+	for sl0 in slots.values():
+		sl0[2] = 0
 	var n := 0
 	var cap := mm.instance_count - 4
 	var bs: float = Grid.belt_step
-	# varor utanför bilden ritas inte: i en stor fabrik syns bara en del av banden åt gången
+	# varor utanför bilden ritas inte: i en stor fabrik syns bara en del av banden åt gången.
+	# `margin` är rutor utanför bilden som tas med när varorna inte läggs ut i varje bild.
 	var cull := view_rect.size.x > 0.0
-	var x0 := floori(view_rect.position.x)
-	var y0 := floori(view_rect.position.y)
-	var x1 := ceili(view_rect.end.x)
-	var y1 := ceili(view_rect.end.y)
+	var x0 := floori(view_rect.position.x) - margin
+	var y0 := floori(view_rect.position.y) - margin
+	var x1 := ceili(view_rect.end.x) + margin
+	var y1 := ceili(view_rect.end.y) + margin
 	for b in _belts:
 		var e: Dictionary = b[0]
 		var item = e.item
@@ -853,11 +880,20 @@ func _update_items(frac: float) -> void:
 		if n >= cap:
 			break
 		var t: float = minf(e.prog + frac, bs) / bs
+		var tr: Transform3D
 		if b[1] == 0:
-			_put(mm, item, Transform3D(b[6], b[4] + b[5] * (t - 0.5)))
+			tr = Transform3D(b[6], b[4] + b[5] * (t - 0.5))
 		else:
 			var a := t * PI / 2
-			_put(mm, item, Transform3D(Basis(Vector3.UP, lerp_angle(b[7], b[8], t)), b[4] + 0.5 * (-b[5] * cos(a) + b[6] * sin(a))))
+			tr = Transform3D(Basis(Vector3.UP, lerp_angle(b[7], b[8], t)), b[4] + 0.5 * (-b[5] * cos(a) + b[6] * sin(a)))
+		var sl = slots.get(item)
+		if sl == null:
+			_put(mm, item, tr)
+		else:
+			var k: int = sl[2]
+			if k < sl[1]:
+				sl[0].set_instance_transform(k, tr)
+				sl[2] = k + 1
 		n += 1
 	for e in _others:
 		if n >= cap:
@@ -878,17 +914,16 @@ func _update_items(frac: float) -> void:
 			_set_item(mm, n, cell_center(e.x, e.y) + Vector3(0, 0.5, 0), e.item, 0.0)
 			n += 1
 	mm.visible_instance_count = _counts.get("_box", 0)
-	for it in item_mms:
-		item_mms[it].multimesh.visible_instance_count = _counts.get(it, 0)
+	for sl1 in slots.values():
+		sl1[0].visible_instance_count = sl1[2]
 
 func _put(mm: MultiMesh, item: String, t: Transform3D) -> void:
-	var im = item_mms.get(item)
-	if im != null:
-		var m2: MultiMesh = im.multimesh
-		var k: int = _counts.get(item, 0)
-		if k < m2.instance_count:
-			m2.set_instance_transform(k, t)
-			_counts[item] = k + 1
+	var sl = _slots.get(item)
+	if sl != null:
+		var k: int = sl[2]
+		if k < sl[1]:
+			sl[0].set_instance_transform(k, t)
+			sl[2] = k + 1
 		return
 	var j: int = _counts.get("_box", 0)
 	mm.set_instance_transform(j, t)
@@ -897,12 +932,12 @@ func _put(mm: MultiMesh, item: String, t: Transform3D) -> void:
 
 func _set_item(mm: MultiMesh, _i: int, pos: Vector3, item: String, ang: float) -> void:
 	var t := Transform3D(Basis(Vector3.UP, ang), pos)
-	if item_mms.has(item):
-		var m2: MultiMesh = item_mms[item].multimesh
-		var k: int = _counts.get(item, 0)
-		if k < m2.instance_count:
-			m2.set_instance_transform(k, t)
-			_counts[item] = k + 1
+	var sl = _slots.get(item)
+	if sl != null:
+		var k: int = sl[2]
+		if k < sl[1]:
+			sl[0].set_instance_transform(k, t)
+			sl[2] = k + 1
 		return
 	var j: int = _counts.get("_box", 0)
 	mm.set_instance_transform(j, Transform3D(Basis(Vector3.UP, ang), pos))
