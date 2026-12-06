@@ -664,8 +664,10 @@ func _update_carriers(dt: float) -> void:
 			l.name = "Tag"
 			l.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 			l.font_size = 26
-			l.pixel_size = 0.0045
-			l.outline_size = 8
+			l.fixed_size = true # lika stor på skärmen oavsett zoom
+			l.pixel_size = 0.00055
+			l.outline_size = 12
+			l.outline_modulate = Color(0.04, 0.05, 0.07)
 			l.no_depth_test = true
 			l.position = Vector3(0, 2.0, 0)
 			nn.add_child(l)
@@ -699,6 +701,7 @@ func _update_carriers(dt: float) -> void:
 		if tag.text != txt:
 			tag.text = txt
 		tag.modulate = Color(1.0, 0.85, 0.3) if id == selected_carrier else Color.WHITE
+		tag.visible = zoom < GridView.FAR_ZOOM or id == selected_carrier # på håll bara den valda
 	for id in carrier_nodes.keys():
 		if not seen.has(id):
 			carrier_nodes[id].n.queue_free()
@@ -806,8 +809,10 @@ func _update_robots(dt: float) -> void:
 			l.name = "Tag"
 			l.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 			l.font_size = 26
-			l.pixel_size = 0.0045
-			l.outline_size = 8
+			l.fixed_size = true # lika stor på skärmen oavsett zoom
+			l.pixel_size = 0.00055
+			l.outline_size = 12
+			l.outline_modulate = Color(0.04, 0.05, 0.07)
 			l.no_depth_test = true
 			l.position = Vector3(0, 2.0, 0)
 			n.add_child(l)
@@ -864,6 +869,7 @@ func _update_robots(dt: float) -> void:
 		if tag.text != txt:
 			tag.text = txt
 		tag.modulate = Color(1.0, 0.85, 0.3) if id == selected_robot else Color.WHITE
+		tag.visible = zoom < GridView.FAR_ZOOM or id == selected_robot # på håll bara den valda
 	for id in robot_nodes.keys():
 		if not seen.has(id):
 			robot_nodes[id].queue_free()
@@ -3544,6 +3550,7 @@ func _process(dt: float) -> void:
 			toggle_insyn(pick)
 	if args.has("shot") and frame_n == int(args.get("frames", "90")):
 		print("PRESTANDA: %d bilder/s, %d ritanrop, %d trianglar" % [Performance.get_monitor(Performance.TIME_FPS), Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME), Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME)])
+		print("FÖNSTER: %s" % hud.open_window())
 		print("BILDTID: längsta %.1f ms, %d av %d bilder över 20 ms" % [slow_max * 1000.0, slow_n, frame_n - 60])
 		print("FART: %.1f steg per bild, budgeten tog slut i %d bilder" % [float(s.tick_n - sim_ticks0) / maxi(1, frame_n - 60), sim_cut])
 		print("SKRIPTTID: snitt %.1f ms per bild (därav simulering %.1f ms), längst %.1f ms" % [proc_sum * 1000.0 / maxi(1, frame_n - 60), sim_sum * 1000.0 / maxi(1, frame_n - 60), proc_max * 1000.0])

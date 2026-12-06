@@ -206,6 +206,12 @@ func _label(text: String, pos: Vector3, size := 40, px := 0.006) -> Label3D:
 	l.pixel_size = px
 	l.font_size = size
 	l.outline_size = 8
+	if is_world:
+		# i världen är skylten lika stor på skärmen hur långt bort kameran än är: annars går den inte att läsa
+		l.fixed_size = true
+		l.pixel_size = maxf(px * SIGN_PX, 0.0125 / size) # de minsta skyltarna får inte bli för små att läsa
+		l.outline_size = 12
+		l.outline_modulate = Color(0.04, 0.05, 0.07)
 	l.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	l.no_depth_test = false
 	return l
@@ -438,6 +444,7 @@ func _update_fx(e: Dictionary) -> void:
 		"instance":
 			f.emitting = e.flow.status == "work"
 
+const SIGN_PX := 0.06 # skyltar i världen: storlek på skärmen i förhållande till förr
 const RING_OUT := 0.16 # så långt sticker listen ut utanför väggarna
 const FAR_ZOOM := 1.9 # från den zoomen räknas bilden som utzoomad
 var far_view := false # sätts av main: kameran är långt bort
@@ -536,7 +543,10 @@ func _make_container(e: Dictionary) -> Node3D:
 			ar.rotation.y = rot_y(d)
 			Models.tint(ar, B.item_color(item))
 			root.add_child(ar)
-			root.add_child(_label("%s %s" % [B.item_name(item), "in" if p.dir == "in" else "ut"], c + out * 1.1 + Vector3(0, 0.9, 0), 32, 0.005))
+			var pl := _label("%s %s" % [B.item_name(item), "in" if p.dir == "in" else "ut"], c + out * 1.1 + Vector3(0, 0.9, 0), 32, 0.005)
+			pl.add_to_group("near_sign") # portskyltarna visas bara på nära håll
+			pl.visible = not far_view
+			root.add_child(pl)
 	return root
 
 # ---------- animering ----------
@@ -622,6 +632,7 @@ func _ensure_cache() -> void:
 				p["label"] = n.get_node_or_null("Label")
 				p["inner"] = n.get_node_or_null("Inner")
 				p["ring"] = n.get_node_or_null("Inner/Ring")
+				p["near"] = n.get_children().filter(func(c): return c.is_in_group("near_sign"))
 			_:
 				if not smoke.has(e.id) and not fx.has(e.id):
 					continue # band och annat som står stilla
@@ -740,7 +751,11 @@ func animate(dt: float, frac: float) -> void:
 				if e.role == "depot":
 					var dl: Label3D = p.get("count")
 					if dl:
-						dl.text = "Lager %d" % Grid.inv_total(e)
+						dl.visible = not (far_view and is_world)
+						if dl.visible:
+							var dt_txt := "Lager %d" % Grid.inv_total(e)
+							if dl.text != dt_txt:
+								dl.text = dt_txt
 			"source":
 				var fill: Node3D = p.fill
 				var cnt: Label3D = p.count
@@ -762,6 +777,8 @@ func animate(dt: float, frac: float) -> void:
 				var ring: Node3D = p.get("ring")
 				if ring and ring.visible != far_view:
 					ring.visible = far_view
+					for ns in p.near:
+						ns.visible = not far_view
 				if m:
 					m.albedo_color = col
 					m.emission = col
@@ -779,7 +796,10 @@ func animate(dt: float, frac: float) -> void:
 						txt += " · får inte plats för ny version"
 					else:
 						txt += " · " + {"work": "arbetar", "starve": "väntar på " + B.item_name(e.flow.reason).to_lower(), "block": "fullt ut", "noel": "ingen el"}.get(st, st)
-					lbl.text = txt
+					if far_view and is_world:
+						txt = mdef.name if mdef else "?" # på håll bara namnet: listen runt taket visar läget
+					if lbl.text != txt:
+						lbl.text = txt
 				var body: Node3D = p.inner
 				if body:
 					var s := 1.0 + 0.06 * sin(e.flash * 0.5) if e.flash > 0 else 1.0

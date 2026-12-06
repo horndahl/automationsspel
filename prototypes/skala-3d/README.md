@@ -217,6 +217,8 @@ Norr om garaget och långt i sydost finns **kol**, de svarta stenarna. Första g
 - **Smältverket** (2×2) gör stål av 2 metall och 1 kol, 15 stål/min.
 - **Maskinerna är verb.** En tom press, ugn eller dragverk ställer om sig efter råvaran som kommer in. Dragverket drar kolfiber av kol, och ugnen bränner grafit av kol. En skylt på maskinen visar vad den gör när det inte är det vanliga.
 - **Biblioteket (B)** är ett eget fönster med alla containrar, hallar och mallar som kort i ett rutnät, med flikar. Högerkolumnen visar bara en knapp dit och det du håller i handen.
+- **Ett fönster åt gången.** Det fönster du öppnar stänger de andra, så inget hamnar ovanpå något annat.
+- **Läsliga skyltar.** Skyltarna i världen är lika stora på skärmen hur långt du än zoomar ut. På håll (från zoom 1,9) visas bara containrarnas namn; portskyltar, lagersiffror och lärlingarnas skyltar kommer tillbaka när du zoomar in. Den lärling eller bärare du har valt behåller sin skylt.
 - **Ett utseende.** Alla knappar, fält och hjälprutor delar ett tema: svag ram på vanliga knappar, orange på det som är valt, röd på det som tar bort något. Varorna visas med sina ikoner i ryggsäcken, beställningarna och rutan för det du pekar på.
 - **Status på håll.** När du zoomar ut (från zoom 1,9) får varje container en list runt taket i statusfärgen: grön arbetar, orange väntar på en vara, röd fullt ut, gul som blinkar ingen el. I närbild är det lampan på taket som visar samma sak.
 - **Sliten mark.** Där du bygger blir marken packad jord, med ojämn kant ut i gräset: stråk längs banden och en plätt runt varje byggnad. Rutnätet syns tydligt bara när du håller ett byggverktyg.

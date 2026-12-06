@@ -806,12 +806,30 @@ func _build_bag() -> void:
 	bag_panel.visible = false
 	root.add_child(bag_panel)
 
+## Ett fönster åt gången: det som öppnas stänger de andra, så att inget hamnar ovanpå något annat.
+func _close_others(keep: Control) -> void:
+	for p in [bag_panel, research_panel, lib_panel, rob_panel, log_panel, map_panel, book_panel, net_panel, help_panel]:
+		if p == null or p == keep or not p.visible:
+			continue
+		p.visible = false
+		if p == net_panel:
+			get_viewport().gui_release_focus() # annars tror spelet att man fortfarande skriver
+		elif p == log_panel:
+			msg_box.visible = true
+
+## Fönstret som är öppet, eller "".
+func open_window() -> String:
+	var names := {"ryggsäck": bag_panel, "forskning": research_panel, "bibliotek": lib_panel, "lärlingar": rob_panel, "logg": log_panel, "karta": map_panel, "recept": book_panel, "nät": net_panel, "hjälp": help_panel}
+	var out := []
+	for k in names:
+		if names[k] != null and names[k].visible:
+			out.append(k)
+	return ",".join(out)
+
 func show_bag(v: bool) -> void:
 	bag_panel.visible = v
 	if v:
-		research_panel.visible = false
-		map_panel.visible = false
-		book_panel.visible = false
+		_close_others(bag_panel)
 		_update_bag()
 	main.play("click", -12.0)
 
@@ -888,11 +906,7 @@ func _build_robots() -> void:
 func show_robots(v: bool) -> void:
 	rob_panel.visible = v
 	if v:
-		lib_panel.visible = false
-		show_bag(false)
-		show_map(false)
-		research_panel.visible = false
-		book_panel.visible = false
+		_close_others(rob_panel)
 		rob_key = "-"
 		rob_t = 0.0
 		_update_robots_window(0.0)
@@ -1023,11 +1037,7 @@ func _build_library() -> void:
 func show_library(v: bool) -> void:
 	lib_panel.visible = v
 	if v:
-		rob_panel.visible = false
-		show_bag(false)
-		show_map(false)
-		research_panel.visible = false
-		book_panel.visible = false
+		_close_others(lib_panel)
 		lib_key = "-"
 		_update_library()
 
@@ -1107,11 +1117,7 @@ func _update_library() -> void:
 func show_research(v: bool) -> void:
 	research_panel.visible = v
 	if v:
-		show_bag(false)
-		show_map(false)
-		if lib_panel != null:
-			lib_panel.visible = false
-		book_panel.visible = false
+		_close_others(research_panel)
 		research_key = ""
 		_update_research()
 
@@ -1473,9 +1479,7 @@ static func _map_color(it: String) -> Color:
 func show_map(v: bool) -> void:
 	map_panel.visible = v
 	if v:
-		show_bag(false)
-		show_research(false)
-		book_panel.visible = false
+		_close_others(map_panel)
 		map_t = 0.0
 		_map_base = null
 
@@ -1717,9 +1721,7 @@ func show_book(v: bool, item := "") -> void:
 	book_panel.visible = v
 	if not v:
 		return
-	bag_panel.visible = false
-	research_panel.visible = false
-	map_panel.visible = false
+	_close_others(book_panel)
 	if item != "" and B.ITEM_INFO.has(item):
 		book_item = item
 	elif book_item == "":
@@ -1897,10 +1899,7 @@ func _build_net() -> void:
 func show_net(v: bool) -> void:
 	net_panel.visible = v
 	if v:
-		show_bag(false)
-		show_research(false)
-		show_map(false)
-		book_panel.visible = false
+		_close_others(net_panel)
 		net_key = "-"
 		_update_net()
 	else:
@@ -1974,6 +1973,8 @@ func _update_net() -> void:
 
 func show_help(v: bool) -> void:
 	help_panel.visible = v
+	if v:
+		_close_others(help_panel)
 
 func help_visible() -> bool:
 	return help_panel.visible
@@ -2142,9 +2143,19 @@ func palette() -> Array:
 func _same_tool(a: Dictionary, b: Dictionary) -> bool:
 	return a.kind == b.kind and a.get("mtype", "") == b.get("mtype", "") and a.get("ptype", "") == b.get("ptype", "") and a.get("module_id", "") == b.get("module_id", "")
 
+var _tool_styles := {}
+
 func refresh_tools() -> void:
 	if tools_box == null:
 		return
+	if _tool_styles.is_empty():
+		_tool_styles = {
+			"normal": _flat(Color(1, 1, 1, 0.05), Color(1, 1, 1, 0.16), 3, 4),
+			"hover": _flat(Color(1, 1, 1, 0.14), Color(1, 1, 1, 0.34), 3, 4),
+			"pressed": _flat(Color(ACCENT, 0.3), ACCENT, 3, 4),
+			"hover_pressed": _flat(Color(ACCENT, 0.4), ACCENT, 3, 4),
+			"disabled": _flat(Color(1, 1, 1, 0.02), Color(1, 1, 1, 0.07), 3, 4),
+		}
 	for c in tools_box.get_children():
 		c.queue_free()
 	var s = main.s
@@ -2172,6 +2183,8 @@ func refresh_tools() -> void:
 		b.button_pressed = _same_tool(main.tool, p.tool)
 		b.add_theme_font_size_override("font_size", 13)
 		b.custom_minimum_size = Vector2(96, 96)
+		for stn in _tool_styles: # smalare marginaler än andra knappar: tretton verktyg ska få plats på bredden
+			b.add_theme_stylebox_override(stn, _tool_styles[stn])
 		b.icon = Models.icons.tool_icon(p.tool)
 		b.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		b.vertical_icon_alignment = VERTICAL_ALIGNMENT_TOP
@@ -3096,12 +3109,7 @@ func show_log(v: bool) -> void:
 	log_panel.visible = v
 	msg_box.visible = not v # samma text står i loggen
 	if v:
-		lib_panel.visible = false
-		rob_panel.visible = false
-		show_bag(false)
-		show_map(false)
-		research_panel.visible = false
-		book_panel.visible = false
+		_close_others(log_panel)
 		_update_log()
 
 func log_visible() -> bool:
