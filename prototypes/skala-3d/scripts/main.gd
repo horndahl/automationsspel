@@ -239,6 +239,8 @@ func _ready() -> void:
 		hud.show_library(true)
 	if args.has("larlingar"):
 		hud.show_robots(true)
+	if args.has("logg"):
+		hud.show_log(true)
 	if args.has("fart"):
 		speed = int(args.fart) # för mätning: --fart=4
 	if args.has("titta"):
@@ -3099,7 +3101,8 @@ func _key(ev: InputEventKey) -> void:
 		KEY_TAB:
 			toggle_bench(true)
 		KEY_ESCAPE:
-			if hud.bag_visible() or hud.research_visible() or hud.map_visible() or hud.book_visible() or hud.net_visible() or hud.library_visible() or hud.robots_visible():
+			if hud.bag_visible() or hud.research_visible() or hud.map_visible() or hud.book_visible() or hud.net_visible() or hud.library_visible() or hud.robots_visible() or hud.log_visible():
+				hud.show_log(false)
 				hud.show_robots(false)
 				hud.show_library(false)
 				hud.show_net(false)
@@ -3138,6 +3141,8 @@ func _key(ev: InputEventKey) -> void:
 				hud.show_robots(not hud.robots_visible())
 		KEY_F:
 			hud.show_research(not hud.research_visible())
+		KEY_J:
+			hud.show_log(not hud.log_visible())
 		KEY_M:
 			hud.show_map(not hud.map_visible())
 		KEY_K:

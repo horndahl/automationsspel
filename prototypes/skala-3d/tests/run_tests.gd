@@ -1641,6 +1641,12 @@ func _site_copy_tests() -> void:
 	check("lärlingsfönstret listar alla, den med problem först", rr.size() == 2 and rr[0].id == 2 and rr[0].bad and not rr[1].bad and rr[1].free, rr)
 	check("raden säger var lärlingen är och vad den bär", rr[0].where == "51 rutor norrut" and rr[1].where == "här intill" and rr[0].carry == "3 plåt", rr)
 	check("en ledig lärling väntar på en byggplats", rr[1].doing == "ledig, väntar på en byggplats" and Hud.robot_row_text(rr[0]).contains("Lärling 2"), rr[1])
+	check("tipsraden visar bara det som gäller verktyget", Hud.tool_hint("select", true, true).contains("bryta") and not Hud.tool_hint("select", true, true).contains("vrid")
+		and Hud.tool_hint("belt", true, true).contains("lärling") and not Hud.tool_hint("belt", true, false).contains("lärling") and not Hud.tool_hint("belt", false, true).contains("lärling"),
+		Hud.tool_hint("belt", true, true))
+	check("ett långt meddelande står kvar längre, men aldrig mer än 20 s", Hud.message_ms("kort") == 6000 and Hud.message_ms("x".repeat(100)) == 10500 and Hud.message_ms("x".repeat(900)) == 20000, Hud.message_ms("x".repeat(100)))
+	var logg_t: String = Hud.log_text_of([{"text": "först", "error": false, "ms": 0}, {"text": "sist", "error": true, "ms": 170000}], 200000)
+	check("loggen visar det senaste överst med ålder", logg_t.find("sist") < logg_t.find("först") and logg_t.contains("nyss") and logg_t.contains("3 min sedan") and Hud.age_text(7300000) == "2 h sedan", logg_t)
 	var h = Demo.build("hall")
 	h.templates.append({"id": "t9", "name": "Prov", "w": 1, "h": 1, "parts": []})
 	var halls: Array = Hud.library_entries(h, "hall")

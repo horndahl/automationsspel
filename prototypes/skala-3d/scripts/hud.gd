@@ -46,6 +46,7 @@ func _ready() -> void:
 	_build_research()
 	_build_library()
 	_build_robots()
+	_build_log()
 	_build_map()
 	_build_book()
 	_build_net()
@@ -146,7 +147,8 @@ func refresh_top() -> void:
 	top_bar.add_child(research_btn)
 	top_bar.add_child(_button("Karta", func(): show_map(not map_visible()), "M"))
 	top_bar.add_child(_button("Bil", func(): main.car_button(), "Bygg en bil, eller kliv i och ur den (G)"))
-	top_bar.add_child(_button("Hjälp", func(): show_help(not help_visible()), "H"))
+	top_bar.add_child(_button("Logg", func(): show_log(not log_visible()), "J: meddelandena som har tonat bort"))
+	top_bar.add_child(_button("Hjälp", func(): show_help(not help_visible()), "H: alla tangenter"))
 
 func _build_pack() -> void:
 	var p := _panel()
@@ -182,6 +184,15 @@ func _build_pack() -> void:
 	root.add_child(p)
 
 var right_col: VBoxContainer
+var order_open := false # uppdragstexterna utfällda
+var order_btn: Button
+var _order_init := false
+
+## Takten mot en beställning. Kort: en rad och mätaren. Långt: som förut.
+func _rate_text(rate: float, amount: int, hold: float, minutes: int, full: bool) -> String:
+	if full:
+		return "Vid lastkajen: [b]%.0f/min[/b] av %d/min\n%s\nHållen tid: %.1f av %d min" % [rate, amount, _bar(rate / amount), hold / 1200.0, minutes]
+	return "[b]%.0f[/b] av %d/min · hållen %.1f av %d min\n%s" % [rate, amount, hold / 1200.0, minutes, _bar(rate / amount)]
 
 func _build_order() -> void:
 	right_col = VBoxContainer.new()
@@ -200,6 +211,13 @@ func _build_order() -> void:
 	ovb.add_theme_constant_override("separation", 6)
 	order_label = _rich(356)
 	ovb.add_child(order_label)
+	# rutan visar bara vara, takt och mätare. Uppdragstexten fälls ut med ett klick.
+	order_btn = _button("", func():
+		order_open = not order_open
+		_update_texts(), "Visa eller dölj uppdragstexterna")
+	order_btn.add_theme_font_size_override("font_size", 13)
+	order_btn.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	ovb.add_child(order_btn)
 	# det som står still, i klartext. Ett klick öppnar kartan, där felen är utmärkta.
 	trouble_btn = _button("", func(): show_map(true), "Visa på kartan (M): det som står still är utmärkt i rött och orange")
 	trouble_btn.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -328,6 +346,8 @@ func _build_help() -> void:
 		+ "I bilen: [b]W[/b] gas · [b]A / D[/b] ratt · [b]S[/b] broms och back\n" \
 		+ "El: ställ en vindsnurra, en vedpanna eller ett kolkraftverk och dra elstolpar till borrar och containrar. Utan el står de still.\n" \
 		+ "[b]Tab[/b] ritbordet (efter första förseglingen) · [b]I[/b] insyn i en container · [b]mellanslag[/b] paus\n" \
+		+ "[b]B[/b] bibliotek · [b]L[/b] lärlingar · [b]K[/b] recept · [b]J[/b] tidigare meddelanden\n" \
+		+ "[b]Ctrl+Z[/b] ställer tillbaka det du rev senast · [b]Shift+klick[/b] låter en lärling bygga\n" \
 		+ "Ryggsäcken rymmer %d av varje vara. Resten hör hemma i lager (forskas fram), och byggen betalas också ur lager inom räckhåll.
 " % B.BAG_CAP 		+ "[b]Esc[/b] huvudmenyn: nytt spel, ladda, spara, inställningar, spela tillsammans\n\n" \
 		+ "Gula pilar visar åt vilket håll banden och maskinerna går när du har ett byggverktyg valt.\n\n" \
@@ -1863,22 +1883,45 @@ func show_help(v: bool) -> void:
 func help_visible() -> bool:
 	return help_panel.visible
 
+## Hur länge ett meddelande står kvar: längre text, längre tid.
+static func message_ms(t: String) -> int:
+	return clampi(5000 + 55 * t.length(), 6000, 20000)
+
+static func age_text(ms: int) -> String:
+	if ms < 60000:
+		return "nyss"
+	if ms < 3600000:
+		return "%d min sedan" % (ms / 60000)
+	return "%d h sedan" % (ms / 3600000)
+
+func _log_add(t: String, error: bool) -> void:
+	if not msg_log.is_empty() and msg_log[-1].text == t:
+		msg_log[-1].ms = Time.get_ticks_msec()
+		return
+	msg_log.append({"text": t, "error": error, "ms": Time.get_ticks_msec()})
+	while msg_log.size() > 80:
+		msg_log.pop_front()
+
 func push_message(t: String) -> void:
 	if t == "":
 		return
-	for o in B.ORDERS:
-		if o.flavor == t:
-			return # beställningens text står redan i panelen
+	if order_open:
+		for o in B.ORDERS:
+			if o.flavor == t:
+				_log_add(t, false)
+				return # beställningens text står redan utfälld i panelen
 	for m in messages:
 		if m.text == t:
 			return
-	messages.append({"text": t, "until": Time.get_ticks_msec() + 10000, "error": false})
+	_log_add(t, false)
+	messages.append({"text": t, "until": Time.get_ticks_msec() + message_ms(t), "error": false})
 	while messages.size() > 2:
 		messages.pop_front()
 	_render_messages()
 
 func push_error(t: String) -> void:
 	messages = messages.filter(func(m): return not (m.error and m.text == t))
+	_log_add(t, true)
 	messages.append({"text": t, "until": Time.get_ticks_msec() + 3500, "error": true})
 	while messages.size() > 3:
 		messages.pop_front()
@@ -2050,8 +2093,23 @@ Kostar: %s" % [p.label, full_cost]
 		tools_box.add_child(b)
 	var dirs := ["norr", "öster", "söder", "väster"]
 	var where := "Arbetsbänken" if main.view == "bench" and s.phase == "bench" else ("Ritbordet" if main.view == "bench" else "Världen")
-	tools_info.text = "%s · riktning: %s · WASD gå · vänster bygg/bryt · högerklick riv · Ctrl+Z ångra rivning · R vrid · Z/X kamera · Shift+klick låt lärling bygga · Q ryggsäck · B bibliotek · L lärlingar · K recept · F forskning · M karta · G bil · E bänken%s · I insyn · H hjälp" % [
-		where, dirs[main.rot], " · Tab ritbord" if s.phase == "floor" else ""]
+	var kind: String = main.tool.kind
+	tools_info.text = "%s · %s%s · H: alla tangenter" % [
+		where, "riktning: %s · " % dirs[main.rot] if kind != "select" and kind != "robot" else "",
+		tool_hint(kind, main.view == "floor", s.has_unlock("robot"))]
+
+## Tipsraden under verktygen: bara det som gäller verktyget du håller. Resten står i hjälpen (H).
+static func tool_hint(kind: String, in_world: bool, robots: bool) -> String:
+	if kind == "select":
+		if in_world:
+			return "Vänster: välj, eller håll på malm och träd för att bryta · Högerklick: riv · Ctrl+Z: ångra rivning"
+		return "Vänster: välj · Högerklick: riv · Ctrl+Z: ångra rivning"
+	if kind == "robot":
+		return "Vänster: ställ ut lärlingen · Esc: lägg undan"
+	var t := "Vänster: bygg · R: vrid · Högerklick: riv · Esc: lägg undan"
+	if in_world and robots:
+		t += " · Shift+klick: låt en lärling bygga"
+	return t
 
 # ---------- sammanhangspanel ----------
 
@@ -2852,6 +2910,11 @@ func _update_trouble(dt: float) -> void:
 		trouble_btn.text = t
 
 func update(dt: float) -> void:
+	var now0 := Time.get_ticks_msec()
+	for m in messages: # den sista sekunden tonar meddelandet bort
+		var nd = m.get("node")
+		if nd != null and is_instance_valid(nd):
+			nd.modulate.a = clampf((m.until - now0) / 1200.0, 0.0, 1.0)
 	_fit_context()
 	_update_research_btn(dt)
 	_update_trouble(dt)
@@ -2878,6 +2941,8 @@ func update(dt: float) -> void:
 		return
 	t_acc = 0.0
 	_update_texts()
+	if log_visible():
+		_update_log()
 	refresh_context()
 	var now := Time.get_ticks_msec()
 	var n := messages.size()
@@ -2894,7 +2959,70 @@ func _render_messages() -> void:
 		l.text = ("[color=#ffd27a]%s[/color]" if m.error else "%s") % m.text
 		l.add_theme_font_size_override("normal_font_size", 15)
 		p.add_child(l)
+		p.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		msg_box.add_child(p)
+		m.node = p
+
+# ---------- loggen: meddelandena som har tonat bort ----------
+
+var msg_log := [] # {"text", "error", "ms"}: bara den här sessionen, sparas inte
+var log_panel: PanelContainer
+var log_text: RichTextLabel
+var _log_shown := ""
+
+func _build_log() -> void:
+	log_panel = _panel(Color(0.06, 0.08, 0.1, 0.99))
+	_center(log_panel, 0.5)
+	var vb := VBoxContainer.new()
+	vb.add_theme_constant_override("separation", 8)
+	var head := HBoxContainer.new()
+	var title := Label.new()
+	title.text = "Meddelanden"
+	title.add_theme_font_size_override("font_size", 20)
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	head.add_child(title)
+	head.add_child(_button("Stäng (J)", func(): show_log(false)))
+	vb.add_child(head)
+	var sc := ScrollContainer.new()
+	sc.custom_minimum_size = Vector2(740, 420)
+	sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	log_text = _rich(700)
+	log_text.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	sc.add_child(log_text)
+	vb.add_child(sc)
+	log_panel.add_child(vb)
+	log_panel.visible = false
+	root.add_child(log_panel)
+
+func show_log(v: bool) -> void:
+	log_panel.visible = v
+	msg_box.visible = not v # samma text står i loggen
+	if v:
+		lib_panel.visible = false
+		rob_panel.visible = false
+		show_bag(false)
+		show_map(false)
+		research_panel.visible = false
+		book_panel.visible = false
+		_update_log()
+
+func log_visible() -> bool:
+	return log_panel != null and log_panel.visible
+
+static func log_text_of(entries: Array, now_ms: int) -> String:
+	if entries.is_empty():
+		return "[color=#aaaaaa]Inga meddelanden än.[/color]"
+	var rows := []
+	for i in range(entries.size() - 1, -1, -1):
+		var m: Dictionary = entries[i]
+		rows.append("[color=#8a929c]%s[/color]\n%s" % [age_text(now_ms - int(m.ms)), ("[color=#ffb08a]%s[/color]" % m.text) if m.error else str(m.text)])
+	return "\n\n".join(rows)
+
+func _update_log() -> void:
+	var t := log_text_of(msg_log, Time.get_ticks_msec())
+	if t != _log_shown:
+		_log_shown = t
+		log_text.text = t
 
 func _update_texts() -> void:
 	var s = main.s
@@ -2932,6 +3060,15 @@ func _update_texts() -> void:
 	# beställningen. Är något valt behövs platsen under till dess ruta: då visas bara det korta.
 	var tight: bool = main.selected_robot >= 0 or main.selected_carrier >= 0
 	var o = s.current_order()
+	if not _order_init:
+		_order_init = true
+		order_open = o != null and int(o.id) == 1 # en ny spelare ser uppdraget utan att leta
+	var full: bool = order_open and not tight
+	if order_btn != null:
+		order_btn.visible = not tight
+		var ob := "Dölj uppdragstexten ▴" if order_open else "Visa uppdragstexten ▾"
+		if order_btn.text != ob:
+			order_btn.text = ob
 	if o == null:
 		var r: Dictionary = s.records
 		order_label.text = "[b]Alla beställningar klara![/b]\nSondmoduler: %.0f/min\nRekord: bäst %.1f/min · minsta yta %s · lägsta kostnad %s" % [
@@ -2943,15 +3080,15 @@ func _update_texts() -> void:
 			prog += "\n" + _bar(float(s.order_count) / o.amount)
 		else:
 			var rate: float = s.flow_rate(o.item)
-			prog = "Vid lastkajen: [b]%.0f/min[/b] av %d/min\n%s\nHållen tid: %.1f av %d min" % [rate, o.amount, _bar(rate / o.amount), s.flow_hold / 1200.0, o.minutes]
+			prog = _rate_text(rate, o.amount, s.flow_hold, o.minutes, full)
 			if s.phase != "floor":
 				prog += "\n[color=#aaaaaa]Räknas när golvet är öppet.[/color]"
 		var un := []
 		for u in o.unlocks:
 			un.append("recept " + B.recipe_name(u.substr(7)).to_lower() if u.begins_with("recipe:") else B.UNLOCK_NAMES.get(u, u))
 		order_label.text = "[color=#aaaaaa]BESTÄLLNING %d AV %d · NORRSKEN RYMDTEKNIK[/color]\n%s [b]%s[/b]\n%s%s%s" % [
-			o.id, B.ORDERS.size(), dot(o.item), o.text, prog, "" if tight else "\n[color=#bbbbbb]%s[/color]" % o.flavor,
-			("\n[color=#aaaaaa]Låser upp: %s[/color]" % ", ".join(un)) if un.size() > 0 else ""]
+			o.id, B.ORDERS.size(), dot(o.item), o.text, prog, "\n[color=#bbbbbb]%s[/color]" % o.flavor if full else "",
+			("\n[color=#aaaaaa]Låser upp: %s[/color]" % ", ".join(un)) if un.size() > 0 and full else ""]
 	# Bergslagets beställning (kolgrenen)
 	var so = s.current_side_order()
 	var io = s.current_ice_order()
@@ -2960,11 +3097,11 @@ func _update_texts() -> void:
 		var sp := ""
 		if so.kind == "count":
 			sp = "%d / %d\n%s" % [s.side_count, so.amount, _bar(float(s.side_count) / so.amount)]
-			if s.phase == "floor":
+			if s.phase == "floor" and full:
 				sp += "\n[color=#aaaaaa]Räknas vid lastkajen.[/color]"
 		else:
 			var srate: float = s.flow_rate(so.item)
-			sp = "Vid lastkajen: [b]%.0f/min[/b] av %d/min\n%s\nHållen tid: %.1f av %d min" % [srate, so.amount, _bar(srate / so.amount), s.side_hold / 1200.0, so.minutes]
+			sp = _rate_text(srate, so.amount, s.side_hold, so.minutes, full)
 			if s.phase != "floor":
 				sp += "\n[color=#aaaaaa]Räknas när golvet är öppet.[/color]"
 		var sun := []
@@ -2972,24 +3109,25 @@ func _update_texts() -> void:
 			sun.append("ritning " + B.recipe_name(u.substr(7)).to_lower() if u.begins_with("recipe:") else B.UNLOCK_NAMES.get(u, u))
 		order_label.text += "\n\n[color=#aaaaaa]BERGSLAGET %d AV %d[/color]\n%s [b]%s[/b]\n%s" % [so.id, B.SIDE_ORDERS.size(), dot(so.item), so.text, sp]
 		# rutan får inte växa över biblioteket: med tre kunder får sidokunderna korta texter
-		if not both:
+		if full and not both:
 			order_label.text += "\n[color=#bbbbbb]%s[/color]" % so.flavor
-		if not sun.is_empty():
+		if not sun.is_empty() and full:
 			order_label.text += "\n[color=#aaaaaa]Ger: %s[/color]" % ", ".join(sun)
 	elif s.has_unlock("kol"):
-		order_label.text += "\n\n[color=#aaaaaa]BERGSLAGET[/color]\nAlla beställningar klara."
+		order_label.text += "\n\n[color=#aaaaaa]BERGSLAGET · alla beställningar klara[/color]"
 	# Frostvikens beställning (isen långt norrut)
 	if io != null:
 		var ip := ""
 		if io.kind == "count":
-			ip = "%d / %d\n%s\n[color=#aaaaaa]Räknas vid lastkajen.[/color]" % [s.ice_count, io.amount, _bar(float(s.ice_count) / io.amount)]
+			ip = "%d / %d\n%s%s" % [s.ice_count, io.amount, _bar(float(s.ice_count) / io.amount), "\n[color=#aaaaaa]Räknas vid lastkajen.[/color]" if full else ""]
 		else:
 			var irate: float = s.flow_rate(io.item)
-			ip = "Vid lastkajen: [b]%.0f/min[/b] av %d/min\n%s\nHållen tid: %.1f av %d min" % [irate, io.amount, _bar(irate / io.amount), s.ice_hold / 1200.0, io.minutes]
+			ip = _rate_text(irate, io.amount, s.ice_hold, io.minutes, full)
 		order_label.text += "\n\n[color=#aaaaaa]FROSTVIKEN DRIVMEDEL %d AV %d[/color]\n%s [b]%s[/b]\n%s" % [io.id, B.ICE_ORDERS.size(), dot(io.item), io.text, ip]
-		order_label.text += "\n[color=#bbbbbb]%s[/color]" % (io.short if both else io.flavor)
+		if full:
+			order_label.text += "\n[color=#bbbbbb]%s[/color]" % (io.short if both else io.flavor)
 	elif s.has_unlock("frostviken"):
-		order_label.text += "\n\n[color=#aaaaaa]FROSTVIKEN DRIVMEDEL[/color]\nAlla beställningar klara."
+		order_label.text += "\n\n[color=#aaaaaa]FROSTVIKEN DRIVMEDEL · alla beställningar klara[/color]"
 	# granskaren: det musen pekar på
 	inspector.text = _inspect()
 	inspector_panel.visible = inspector.text != ""
