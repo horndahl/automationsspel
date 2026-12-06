@@ -2144,6 +2144,78 @@ func _same_tool(a: Dictionary, b: Dictionary) -> bool:
 	return a.kind == b.kind and a.get("mtype", "") == b.get("mtype", "") and a.get("ptype", "") == b.get("ptype", "") and a.get("module_id", "") == b.get("module_id", "")
 
 var _tool_styles := {}
+var _tool_rows := [] # verktygen som kostar något: {"button", "cost", "labels", "tool", "label"}
+var _tool_have_t := 0.0
+
+## Vad verktyget gör, i en mening. Samma ord som i rutan för det man pekar på.
+static func tool_about(t: Dictionary) -> String:
+	match t.kind:
+		"select": return "Välj det som står i världen. Håll på malm eller träd för att bryta och hugga."
+		"belt": return "Flyttar varor i pilens riktning, 120 varor/min."
+		"bridge": return "Två band korsar utan att blandas."
+		"splitter": return "Fördelar rakt fram, vänster och höger i tur och ordning."
+		"sorter": return "Den valda varan går åt vänster, allt annat rakt fram."
+		"drill": return "Bryter malmen den står på och lägger den på bandet framför. Drar %d kW." % B.POWER_DRILL_KW
+		"lager": return "Rymmer %d buntar. Band och lärlingar lämnar varor här, och byggen betalas ur lager inom räckhåll." % B.LAGER_SLOTS
+		"robot": return "En lärling som bryter malm, fyller på kraftverk eller bygger byggplatser åt dig."
+		"copy": return "En kopia av containern i biblioteket. Drar %d kW per maskin i den." % B.POWER_MACHINE_KW
+		"inport": return "Här kommer en vara in i lådan."
+		"outport": return "Här lämnar en vara lådan."
+		"machine": return "En maskin på bänken. Välj den och se vad den gör av varje råvara."
+		"power":
+			var d: Dictionary = B.POWER[t.ptype]
+			match t.ptype:
+				"pole": return "Försörjer borrar och containrar inom %d rutor. Hänger ihop med stolpar och kraftverk inom %d rutor." % [B.POWER_REACH, B.POWER_WIRE]
+				"vind", "sol": return "Ger %d kW. Går alltid och behöver inget bränsle." % d.kw
+				"vedpanna": return "Ger %d kW. Eldas med ved, för hand eller på band." % d.kw
+				"kolkraft": return "Ger %d kW. Eldas med kol, eller ved om kolet är slut." % d.kw
+	return ""
+
+## Hjälprutan för ett verktyg: namn, vad det gör, vad det kostar och vad som fattas.
+static func tool_tip(label: String, about: String, cost: String, missing: Dictionary, unlocked := true) -> String:
+	var lines := [label]
+	if about != "":
+		lines.append(about)
+	if not unlocked:
+		lines.append("Låst: forskas fram (F).")
+	elif cost != "":
+		lines.append("Kostar: %s" % cost)
+	if not missing.is_empty():
+		lines.append("Du saknar: %s" % B.cost_label(missing))
+	return "\n".join(lines)
+
+## Vad som fattas för att betala kostnaden, givet vad som finns: {vara: antal}.
+static func missing_of(cost: Dictionary, have: Dictionary) -> Dictionary:
+	var out := {}
+	for it in cost:
+		var lack: int = int(cost[it]) - int(have.get(it, 0))
+		if lack > 0:
+			out[it] = lack
+	return out
+
+## Priset blir rött för det som fattas, och hjälprutan säger vad. Räknas om tre gånger i sekunden.
+func _update_tool_costs(dt: float) -> void:
+	_tool_have_t -= dt
+	if _tool_have_t > 0.0 or _tool_rows.is_empty():
+		return
+	_tool_have_t = 0.3
+	var s = main.s
+	var have := {}
+	for r in _tool_rows:
+		if not is_instance_valid(r.button):
+			continue
+		for it in r.cost:
+			if not have.has(it):
+				have[it] = s.have(it)
+		var miss := missing_of(r.cost, have)
+		for it in r.labels:
+			var col := Color("ff8576") if miss.has(it) else Color(1, 1, 1, 0.9)
+			var l: Label = r.labels[it]
+			if l.get_theme_color("font_color") != col:
+				l.add_theme_color_override("font_color", col)
+		var tip := tool_tip(r.label, tool_about(r.tool), B.cost_label(r.cost), miss)
+		if r.button.tooltip_text != tip:
+			r.button.tooltip_text = tip
 
 func refresh_tools() -> void:
 	if tools_box == null:
@@ -2158,31 +2230,60 @@ func refresh_tools() -> void:
 		}
 	for c in tools_box.get_children():
 		c.queue_free()
+	_tool_rows = []
+	_tool_have_t = 0.0
 	var s = main.s
 	var pal := palette()
 	for i in pal.size():
 		var p: Dictionary = pal[i]
 		var unlocked: bool = s.tool_unlocked(p.tool)
 		var cost := ""
+		var cdict := {}
 		if unlocked:
 			var c: Dictionary = s.tool_cost(p.tool)
 			if p.tool.kind == "copy" and (s.free_copies > 0 or main.view == "bench"):
 				cost = "gratis" if main.view != "bench" else ""
 			elif not c.is_empty():
 				cost = B.cost_label(c)
+				for it in c:
+					if int(c[it]) > 0:
+						cdict[it] = int(c[it])
 		var full_cost := cost
-		var cparts := cost.split(", ")
-		if cparts.size() > 2:
-			cost = "%s, %s +%d" % [cparts[0], cparts[1], cparts.size() - 2] # resten står i knappens hjälptext
 		var b := Button.new()
 		b.focus_mode = Control.FOCUS_NONE
 		var key := "" if i >= 10 else str((i + 1) % 10)
-		b.text = "%s  %s\n%s" % [key, p.label, cost if unlocked else "låst"]
+		# priset står som ikoner i en egen rad längst ner i knappen; texten lämnar plats åt den
+		b.text = "%s  %s\n%s" % [key, p.label, " " if not cdict.is_empty() else (cost if unlocked else "låst")]
 		b.disabled = not unlocked
 		b.toggle_mode = true
 		b.button_pressed = _same_tool(main.tool, p.tool)
 		b.add_theme_font_size_override("font_size", 13)
-		b.custom_minimum_size = Vector2(96, 96)
+		b.custom_minimum_size = Vector2(maxf(96.0, 12.0 + 33.0 * cdict.size()), 96)
+		if not cdict.is_empty():
+			var row := HBoxContainer.new()
+			row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			row.alignment = BoxContainer.ALIGNMENT_CENTER
+			row.add_theme_constant_override("separation", 1)
+			row.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
+			row.offset_top = -23
+			row.offset_bottom = -5
+			var labels := {}
+			for it in cdict:
+				var ic := TextureRect.new()
+				ic.texture = item_icon(it)
+				ic.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+				ic.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+				ic.custom_minimum_size = Vector2(16, 16)
+				ic.mouse_filter = Control.MOUSE_FILTER_IGNORE
+				row.add_child(ic)
+				var cl := Label.new()
+				cl.text = "%d " % cdict[it]
+				cl.add_theme_font_size_override("font_size", 12)
+				cl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+				row.add_child(cl)
+				labels[it] = cl
+			b.add_child(row)
+			_tool_rows.append({"button": b, "cost": cdict, "labels": labels, "tool": p.tool, "label": p.label})
 		for stn in _tool_styles: # smalare marginaler än andra knappar: tretton verktyg ska få plats på bredden
 			b.add_theme_stylebox_override(stn, _tool_styles[stn])
 		b.icon = Models.icons.tool_icon(p.tool)
@@ -2192,8 +2293,7 @@ func refresh_tools() -> void:
 		b.add_theme_constant_override("icon_max_width", 54)
 		if not unlocked:
 			b.modulate = Color(1, 1, 1, 0.55)
-		b.tooltip_text = p.label if full_cost == "" else "%s
-Kostar: %s" % [p.label, full_cost]
+		b.tooltip_text = tool_tip(p.label, tool_about(p.tool), full_cost if unlocked else "", {}, unlocked)
 		var t: Dictionary = p.tool
 		b.pressed.connect(func():
 			main.play("click", -14.0)
@@ -3021,6 +3121,7 @@ func _update_trouble(dt: float) -> void:
 
 func update(dt: float) -> void:
 	_make_bb_icons()
+	_update_tool_costs(dt)
 	var now0 := Time.get_ticks_msec()
 	for m in messages: # den sista sekunden tonar meddelandet bort
 		var nd = m.get("node")

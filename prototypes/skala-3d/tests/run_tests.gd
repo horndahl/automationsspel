@@ -1650,6 +1650,10 @@ func _site_copy_tests() -> void:
 	check("temat ger knappar, fält och hjälprutor samma utseende", th.has_stylebox("normal", "Button") and th.has_stylebox("pressed", "Button") and th.has_stylebox("normal", "OptionButton")
 		and th.has_stylebox("panel", "TooltipPanel") and th.has_stylebox("focus", "LineEdit") and (th.get_stylebox("pressed", "Button") as StyleBoxFlat).border_color == Hud.ACCENT)
 	check("utan ritade ikoner är varans märke en färgad ruta", Hud.dot("plat").begins_with("[color=#") and Hud.dot("plat").contains("■"), Hud.dot("plat"))
+	check("det som fattas till ett bygge räknas per vara", Hud.missing_of({"plat": 8, "trad": 4}, {"plat": 3, "trad": 9}) == {"plat": 5} and Hud.missing_of({"plat": 1}, {"plat": 1}).is_empty() and Hud.missing_of({"motor": 2}, {}) == {"motor": 2})
+	var tt: String = Hud.tool_tip("Borr", Hud.tool_about({"kind": "drill"}), "8 plåt, 4 tråd", {"plat": 5})
+	check("verktygets hjälpruta säger vad det gör, kostar och vad som fattas", tt.begins_with("Borr\n") and tt.contains("20 kW") and tt.contains("Kostar: 8 plåt, 4 tråd") and tt.ends_with("Du saknar: 5 plåt")
+		and Hud.tool_tip("Sorterare", "x", "", {}, false).contains("Låst") and Hud.tool_about({"kind": "power", "ptype": "vind"}).contains("40 kW"), tt)
 	check("tipsraden visar bara det som gäller verktyget", Hud.tool_hint("select", true, true).contains("bryta") and not Hud.tool_hint("select", true, true).contains("vrid")
 		and Hud.tool_hint("belt", true, true).contains("lärling") and not Hud.tool_hint("belt", true, false).contains("lärling") and not Hud.tool_hint("belt", false, true).contains("lärling"),
 		Hud.tool_hint("belt", true, true))
