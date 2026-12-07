@@ -313,6 +313,20 @@ func _make(e: Dictionary, shape: int) -> Node3D:
 			n = Models.inst("drill")
 			n.rotation.y = rot_y(e.rot)
 			n.add_child(drill_spout(e.rot))
+			if is_world:
+				# på håll syns inte om borren går: då lyser en list runt foten, som runt containerns tak
+				var dring := MeshInstance3D.new()
+				dring.mesh = _ring_mesh(e.w - 0.3, e.h - 0.3, 0.17)
+				dring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+				# listen sitter runt borrens överkant: vid marken skyms den av borren själv
+				var top := 1.2
+				var body := Models.find_mesh(n)
+				if body != null:
+					top = (body.transform * body.get_aabb()).end.y
+				dring.position = Vector3(0, top - 0.05, 0)
+				dring.name = "Ring"
+				dring.visible = false
+				n.add_child(dring)
 		"power":
 			n = Models.inst("power_" + e.ptype)
 		"workbench":
@@ -454,8 +468,28 @@ const ROOF_Y := 2.3 # takets höjd i containermodellen
 const RING_W := 0.3 # listens bredd
 var ring_mats := {} # id -> listens material
 
+var _drill_mats := {} # läge -> material som alla borrar i det läget delar
+
+## Borrens läge, med samma ord som containerns: arbetar, väntar (fältet är tomt), fullt ut eller ingen el.
+static func drill_status(e: Dictionary) -> String:
+	if e.get("pw", 1.0) <= 0.0:
+		return "noel"
+	if e.get("empty", false):
+		return "starve"
+	if int(e.out) >= 2:
+		return "block"
+	return "work"
+
+func _drill_mat(st: String) -> StandardMaterial3D:
+	if not _drill_mats.has(st):
+		var m := StandardMaterial3D.new()
+		m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		m.albedo_color = lamp_color(st, false, 0.0)
+		_drill_mats[st] = m
+	return _drill_mats[st]
+
 ## En ram av fyra lister runt en yta på w × h rutor, som ett enda nät.
-static func _ring_mesh(w: float, h: float) -> ArrayMesh:
+static func _ring_mesh(w: float, h: float, rw := RING_W) -> ArrayMesh:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var ow := w + RING_OUT
@@ -463,8 +497,8 @@ static func _ring_mesh(w: float, h: float) -> ArrayMesh:
 	for side in 4:
 		var bm := BoxMesh.new()
 		var along := side < 2
-		bm.size = Vector3(ow, 0.14, RING_W) if along else Vector3(RING_W, 0.14, oh - 2.0 * RING_W)
-		var pos := Vector3(0, 0, (oh - RING_W) / 2.0 * (1.0 if side == 0 else -1.0)) if along else Vector3((ow - RING_W) / 2.0 * (1.0 if side == 2 else -1.0), 0, 0)
+		bm.size = Vector3(ow, 0.14, rw) if along else Vector3(rw, 0.14, oh - 2.0 * rw)
+		var pos := Vector3(0, 0, (oh - rw) / 2.0 * (1.0 if side == 0 else -1.0)) if along else Vector3((ow - rw) / 2.0 * (1.0 if side == 2 else -1.0), 0, 0)
 		st.append_from(bm, 0, Transform3D(Basis.IDENTITY, pos))
 	return st.commit()
 
@@ -613,6 +647,7 @@ func _ensure_cache() -> void:
 		match e.kind:
 			"drill":
 				p["head"] = n.find_child("Head", true, false)
+				p["ring"] = n.get_node_or_null("Ring")
 			"power":
 				if e.ptype == "vind":
 					p["rotor"] = n.find_child("Rotor", true, false)
@@ -702,6 +737,8 @@ func animate(dt: float, frac: float) -> void:
 	var now := Time.get_ticks_msec() / 1000.0
 	# På håll är en vara ett par bildpunkter och rör sig mindre än en bildpunkt per bild. Då turas maskinerna
 	# och varorna om, varannan bild var: det syns inte, och en stor fabrik kostar hälften så mycket att rita.
+	if _drill_mats.has("noel"):
+		_drill_mats["noel"].albedo_color = lamp_color("noel", false, now) # blinkar, som containerns list
 	_lod_k += 1
 	var lod: bool = far_view and is_world
 	if lod and _lod_k % 2 == 1:
@@ -729,6 +766,15 @@ func animate(dt: float, frac: float) -> void:
 				if head:
 					head.rotation.y += dt * 6.0 * e.util
 					head.position.y = 0.05 * sin(now * 11.0) * e.util
+				var dring: MeshInstance3D = p.get("ring")
+				if dring:
+					if dring.visible != far_view:
+						dring.visible = far_view
+					if far_view:
+						var dst := drill_status(e)
+						if p.get("st") != dst:
+							p["st"] = dst
+							dring.material_override = _drill_mat(dst)
 			"power":
 				if e.ptype == "vind":
 					var rotor: Node3D = p.get("rotor")

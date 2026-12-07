@@ -174,6 +174,96 @@ func _rich(min_w := 300) -> RichTextLabel:
 	r.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	return r
 
+static var _ui_icons := {}
+
+## En liten vit ikon till menyraden, ritad med streck, rutor och prickar på ett rutnät om 24 × 24.
+## Den ritas tre gånger så stor och krymps, så att kanterna blir mjuka.
+static func ui_icon(name: String) -> ImageTexture:
+	if _ui_icons.has(name):
+		return _ui_icons[name]
+	var k := 3.0
+	var img := Image.create(72, 72, false, Image.FORMAT_RGBA8)
+	img.fill(Color(1, 1, 1, 0))
+	var dot := func(c: Vector2, r: float, col := Color.WHITE):
+		var cx := c.x * k
+		var cy := c.y * k
+		var rr := r * k
+		for y in range(maxi(0, int(cy - rr)), mini(72, int(cy + rr) + 1)):
+			for x in range(maxi(0, int(cx - rr)), mini(72, int(cx + rr) + 1)):
+				if Vector2(x + 0.5 - cx, y + 0.5 - cy).length() <= rr:
+					img.set_pixel(x, y, col)
+	var box := func(x0: float, y0: float, x1: float, y1: float, col := Color.WHITE):
+		img.fill_rect(Rect2i(int(x0 * k), int(y0 * k), int((x1 - x0) * k), int((y1 - y0) * k)), col)
+	var line := func(pts: Array, w: float):
+		for i in pts.size() - 1:
+			var a: Vector2 = pts[i]
+			var b: Vector2 = pts[i + 1]
+			var n := int(a.distance_to(b) * k) + 1
+			for j in n + 1:
+				dot.call(a.lerp(b, float(j) / n), w * 0.5)
+	var ring := func(c: Vector2, r: float, w: float):
+		for j in 120:
+			dot.call(c + Vector2.from_angle(j * TAU / 120.0) * r, w * 0.5)
+	var clear := Color(1, 1, 1, 0)
+	match name:
+		"meny":
+			for y in [6.0, 11.0, 16.0]:
+				box.call(4, y, 20, y + 2.4)
+		"recept":
+			box.call(2, 9, 8, 15)
+			box.call(16, 9, 22, 15)
+			line.call([Vector2(9.6, 12), Vector2(14.2, 12)], 1.6)
+			line.call([Vector2(12.2, 9.8), Vector2(14.4, 12), Vector2(12.2, 14.2)], 1.6)
+		"bibliotek":
+			for c in [Vector2(4, 4), Vector2(13, 4), Vector2(4, 13), Vector2(13, 13)]:
+				box.call(c.x, c.y, c.x + 7, c.y + 7)
+		"larlingar":
+			box.call(5, 8, 19, 19)
+			box.call(8, 11, 10.6, 13.6, clear)
+			box.call(13.4, 11, 16, 13.6, clear)
+			line.call([Vector2(12, 8), Vector2(12, 4.5)], 1.6)
+			dot.call(Vector2(12, 4), 1.7)
+		"forskning":
+			line.call([Vector2(8.5, 4), Vector2(15.5, 4)], 1.8)
+			line.call([Vector2(10, 4), Vector2(10, 10), Vector2(5, 19.5), Vector2(19, 19.5), Vector2(14, 10), Vector2(14, 4)], 1.8)
+			line.call([Vector2(7.6, 16), Vector2(16.4, 16)], 2.6)
+		"karta":
+			ring.call(Vector2(12, 9.5), 5.0, 2.2)
+			line.call([Vector2(7.6, 12.2), Vector2(12, 21), Vector2(16.4, 12.2)], 2.0)
+		"bil":
+			box.call(2, 8, 14, 16)
+			box.call(15, 11, 21.5, 16)
+			line.call([Vector2(15.8, 11), Vector2(18.5, 8.6)], 1.6)
+			dot.call(Vector2(6.5, 18), 2.6)
+			dot.call(Vector2(17.5, 18), 2.6)
+		"logg":
+			for y in [7.0, 12.0, 17.0]:
+				dot.call(Vector2(5, y), 1.4)
+				box.call(8, y - 1.1, 20, y + 1.1)
+		"hjalp":
+			ring.call(Vector2(12, 12), 8.6, 2.0)
+			line.call([Vector2(9.4, 9.6), Vector2(10.1, 7.7), Vector2(12, 6.9), Vector2(13.9, 7.7), Vector2(14.5, 9.5), Vector2(13.6, 11.2), Vector2(12, 12.4), Vector2(12, 14)], 1.8)
+			dot.call(Vector2(12, 16.9), 1.25)
+	img.resize(36, 36, Image.INTERPOLATE_LANCZOS)
+	var tex := ImageTexture.create_from_image(img)
+	_ui_icons[name] = tex
+	return tex
+
+## En knapp i menyraden: ikon och text, med smalare marginaler så att raden får plats bredvid uppdragsrutan.
+func _top(text: String, icon: String, cb: Callable, tip := "") -> Button:
+	var b := _button(text, cb, tip)
+	b.icon = ui_icon(icon)
+	b.add_theme_constant_override("icon_max_width", 17)
+	b.add_theme_constant_override("h_separation", 5)
+	for stn in ["normal", "hover", "pressed", "hover_pressed", "disabled"]:
+		var sb = b.get_theme_stylebox(stn)
+		if sb is StyleBoxFlat:
+			var s2: StyleBoxFlat = sb.duplicate()
+			s2.content_margin_left = 7
+			s2.content_margin_right = 8
+			b.add_theme_stylebox_override(stn, s2)
+	return b
+
 func _button(text: String, cb: Callable, tip := "") -> Button:
 	var b := Button.new()
 	b.text = text
@@ -225,7 +315,7 @@ func refresh_top() -> void:
 	title.text = "Skala 3D  "
 	title.add_theme_font_size_override("font_size", 18)
 	top_bar.add_child(title)
-	top_bar.add_child(_button("Meny", func(): show_menu(true), "Esc: nytt spel, ladda, spara, inställningar, spela tillsammans"))
+	top_bar.add_child(_top("Meny", "meny", func(): show_menu(true), "Esc: nytt spel, ladda, spara, inställningar, spela tillsammans"))
 	var pb := _button("▶" if main.paused else "❚❚", func(): main.toggle_pause(), "Paus (mellanslag)")
 	top_bar.add_child(pb)
 	for sp in [1, 2, 4]:
@@ -233,17 +323,17 @@ func refresh_top() -> void:
 		b.toggle_mode = true
 		b.button_pressed = main.speed == sp and not main.paused
 		top_bar.add_child(b)
-	top_bar.add_child(_button("Recept", func(): show_book(not book_visible()), "K: vad leder till vad"))
-	top_bar.add_child(_button("Bibliotek", func(): show_library(not library_visible()), "B: dina containrar, hallar och mallar"))
-	robots_btn = _button("Lärlingar", func(): show_robots(not robots_visible()), "L: vad varje lärling gör och var den är")
+	top_bar.add_child(_top("Recept", "recept", func(): show_book(not book_visible()), "K: vad leder till vad"))
+	top_bar.add_child(_top("Bibliotek", "bibliotek", func(): show_library(not library_visible()), "B: dina containrar, hallar och mallar"))
+	robots_btn = _top("Lärlingar", "larlingar", func(): show_robots(not robots_visible()), "L: vad varje lärling gör och var den är")
 	robots_btn.visible = false
 	top_bar.add_child(robots_btn)
-	research_btn = _button(_research_short(), func(): show_research(not research_visible()), "F: forskningsträdet och kön")
+	research_btn = _top(_research_short(), "forskning", func(): show_research(not research_visible()), "F: forskningsträdet och kön")
 	top_bar.add_child(research_btn)
-	top_bar.add_child(_button("Karta", func(): show_map(not map_visible()), "M"))
-	top_bar.add_child(_button("Bil", func(): main.car_button(), "Bygg en bil, eller kliv i och ur den (G)"))
-	top_bar.add_child(_button("Logg", func(): show_log(not log_visible()), "J: meddelandena som har tonat bort"))
-	top_bar.add_child(_button("Hjälp", func(): show_help(not help_visible()), "H: alla tangenter"))
+	top_bar.add_child(_top("Karta", "karta", func(): show_map(not map_visible()), "M: hela världen, med det som står still"))
+	top_bar.add_child(_top("Bil", "bil", func(): main.car_button(), "Bygg en bil, eller kliv i och ur den (G)"))
+	top_bar.add_child(_top("Logg", "logg", func(): show_log(not log_visible()), "J: meddelandena som har tonat bort"))
+	top_bar.add_child(_top("Hjälp", "hjalp", func(): show_help(not help_visible()), "H: alla tangenter"))
 
 func _build_pack() -> void:
 	var p := _panel()
@@ -2161,7 +2251,7 @@ static func tool_about(t: Dictionary) -> String:
 		"copy": return "En kopia av containern i biblioteket. Drar %d kW per maskin i den." % B.POWER_MACHINE_KW
 		"inport": return "Här kommer en vara in i lådan."
 		"outport": return "Här lämnar en vara lådan."
-		"machine": return "En maskin på bänken. Välj den och se vad den gör av varje råvara."
+		"machine": return machine_about(str(t.get("mtype", "")))
 		"power":
 			var d: Dictionary = B.POWER[t.ptype]
 			match t.ptype:
@@ -2170,6 +2260,42 @@ static func tool_about(t: Dictionary) -> String:
 				"vedpanna": return "Ger %d kW. Eldas med ved, för hand eller på band." % d.kw
 				"kolkraft": return "Ger %d kW. Eldas med kol, eller ved om kolet är slut." % d.kw
 	return ""
+
+static func _and(parts: Array) -> String:
+	if parts.size() < 2:
+		return "".join(parts)
+	return ", ".join(parts.slice(0, parts.size() - 1)) + " och " + parts[-1]
+
+## Vad en maskin på bänken gör, uträknat ur dess recept: "Gör plåt av metall och folie av koppar."
+static func machine_about(mtype: String) -> String:
+	var m = B.MACHINES.get(mtype)
+	if m == null:
+		return "En maskin på bänken."
+	var out := []
+	if m.has("by_input"):
+		var ps := []
+		for src in m.by_input:
+			var r = B.RECIPES.get(m.by_input[src])
+			ps.append("%s av %s" % [B.item_name(r.output if r != null else m.by_input[src]).to_lower(), B.item_name(src).to_lower()])
+		out.append("Gör %s. Den ställer om sig efter vad som kommer in." % _and(ps))
+	elif m.has("recipes"):
+		var names := []
+		for rid in m.recipes:
+			var nm: String = B.item_name(B.RECIPES[rid].output).to_lower()
+			if not names.has(nm):
+				names.append(nm)
+		out.append("Sätter ihop det recept du väljer: %s." % _and(names))
+	elif B.RECIPES.has(m.get("fixed", "")):
+		var r2: Dictionary = B.RECIPES[m.fixed]
+		var ins := []
+		for it in r2.inputs:
+			ins.append(B.item_name(it).to_lower())
+		out.append("Gör %s av %s." % [B.item_name(r2.output).to_lower(), _and(ins)])
+	if int(m.w) * int(m.h) > 1:
+		out.append("Tar %d × %d rutor." % [m.w, m.h])
+	if m.get("hall_only", false):
+		out.append("Går bara att ställa i en hall.")
+	return " ".join(out)
 
 ## Hjälprutan för ett verktyg: namn, vad det gör, vad det kostar och vad som fattas.
 static func tool_tip(label: String, about: String, cost: String, missing: Dictionary, unlocked := true) -> String:

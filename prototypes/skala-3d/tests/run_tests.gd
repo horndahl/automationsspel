@@ -1718,6 +1718,18 @@ func _site_copy_tests() -> void:
 	check("en vara på väg räknas inte upp i varje steg, men belt_prog och sparningen vet var den är", qg.belt_prog(qbelt) == 3 and q_stale == 0 and qg.to_data().entities[0].prog == 3 and qbelt.prog == 3, [qg.belt_prog(qbelt), q_stale, qbelt.prog])
 	gticks(qg, Grid.belt_step - 3)
 	check("och den kommer fram i samma steg som förr", qbelt.item == null and qg.at(1, 0).item == "plat", [qbelt.item, qbelt.prog])
+	var ic: ImageTexture = Hud.ui_icon("karta")
+	var ic_px := 0
+	for iy in ic.get_height():
+		for ix in ic.get_width():
+			if ic.get_image().get_pixel(ix, iy).a > 0.5:
+				ic_px += 1
+	check("menyradens ikoner ritas en gång och har något i sig", ic.get_width() == 36 and ic_px > 80 and ic_px < 900 and Hud.ui_icon("karta") == ic and Hud.ui_icon("hjalp") != ic, ic_px)
+	var ma_press: String = Hud.machine_about("press")
+	var ma_mont: String = Hud.machine_about("montering")
+	check("varje maskin har en egen hjälptext ur sina recept", ma_press.begins_with("Gör plåt av metall och folie av koppar.") and Hud.machine_about("smaltverk").contains("Gör stål av") and Hud.machine_about("smaltverk").contains("2 × 2")
+		and ma_mont.contains("motor") and ma_mont.count("motor,") + ma_mont.count("motor ") <= 1 and Hud.machine_about("slutmontering").contains("hall") and Hud.tool_about({"kind": "machine", "mtype": "ugn"}).contains("wafer av kisel"), [ma_press, ma_mont])
+	check("borrens läge: arbetar, tomt fält, fullt ut, ingen el", GridView.drill_status({"out": 0}) == "work" and GridView.drill_status({"out": 2}) == "block" and GridView.drill_status({"out": 2, "empty": true}) == "starve" and GridView.drill_status({"out": 0, "pw": 0.0, "empty": true}) == "noel")
 	check("tipsraden visar bara det som gäller verktyget", Hud.tool_hint("select", true, true).contains("bryta") and not Hud.tool_hint("select", true, true).contains("vrid")
 		and Hud.tool_hint("belt", true, true).contains("lärling") and not Hud.tool_hint("belt", true, false).contains("lärling") and not Hud.tool_hint("belt", false, true).contains("lärling"),
 		Hud.tool_hint("belt", true, true))

@@ -18,7 +18,7 @@ Spelets regel: **en färdig fabrik blir en maskin.** Det du bygger i arbetsbänk
 | `spela.cmd -- --demo` | startar med en färdig fabrik: två Motorlinjer som ger 24 motorer/min (sparar inte) |
 | `spela.cmd -- --demo=bank` | öppnar arbetsbänken med motorlinjen byggd (sparar inte) |
 | `redigera.cmd` | öppnar projektet i Godot-editorn (F5 kör spelet) |
-| `testa.cmd` | kör testerna av spelreglerna utan fönster (569 stycken) |
+| `testa.cmd` | kör testerna av spelreglerna utan fönster (572 stycken) |
 | `modeller.cmd` | genererar om modellerna i `models/` från `blender/make_models.py` |
 
 Spelet sparas automatiskt var tionde sekund och när fönstret stängs. Filen heter `skala3d.sav` och ligger i Godots användarmapp. **Huvudmenyn** (Esc, eller *Meny* i menyraden) visas när spelet startar och har *Nytt spel*, *Ladda spel*, *Spara spel*, *Inställningar*, *Spela tillsammans*, *Hjälp* och *Avsluta*. Spelet står still medan den är framme. Sparade spel är kopior med namn i mappen `sparade` bredvid `skala3d.sav`. *Nytt spel* och *Ladda spel* lägger först undan spelet som är igång som `Auto <datum>`, så inget skrivs över.
@@ -219,6 +219,7 @@ Norr om garaget och långt i sydost finns **kol**, de svarta stenarna. Första g
 - **Biblioteket (B)** är ett eget fönster med alla containrar, hallar och mallar som kort i ett rutnät, med flikar. Högerkolumnen visar bara en knapp dit och det du håller i handen.
 - **Verktygsraden** visar priset som varuikoner med antal. Det du inte har råd med är rött, räknat på ryggsäcken och lager inom räckhåll. Håll pekaren över ett verktyg så står det vad det gör, vad det kostar och vad som fattas.
 - **Strand.** Runt sjöarna ligger en remsa sand, blöt närmast vattnet, och skummet slår in i en smal rand. Strandlinjen är ojämn och följer inte rutorna (`strand.png`).
+- **Menyraden** har en ikon framför varje knapp. **Borrarna** får på håll en list runt överkanten i lägets färg, som containrarna: grön arbetar, röd fullt ut, orange tomt fält, blinkande gul ingen el (`menyrad_ikoner.png`). Varje maskin i verktygsraden har en egen hjälptext som räknas fram ur dess recept.
 - **Ett fönster åt gången.** Det fönster du öppnar stänger de andra, så inget hamnar ovanpå något annat.
 - **Läsliga skyltar.** Skyltarna i världen är lika stora på skärmen hur långt du än zoomar ut. På håll (från zoom 1,9) visas bara containrarnas namn; portskyltar, lagersiffror och lärlingarnas skyltar kommer tillbaka när du zoomar in. Den lärling eller bärare du har valt behåller sin skylt.
 - **Ett utseende.** Alla knappar, fält och hjälprutor delar ett tema: svag ram på vanliga knappar, orange på det som är valt, röd på det som tar bort något. Varorna visas med sina ikoner i ryggsäcken, beställningarna och rutan för det du pekar på.
@@ -359,7 +360,7 @@ blender/models_bil.py    bilen (SKALA_SKIP=bil bygger bara den)
 blender/models_el.py     elstolpe, vindsnurra och kolkraftverk (SKALA_SKIP=el bygger bara dem)
 blender/models_v4.py     de detaljerade maskinerna och föremålen till världen (SKALA_SKIP=v4 bygger bara dem)
 tools/make_sounds.py     syntetiserar ljuden (.wav) med Pythons standardbibliotek
-tests/run_tests.gd       569 tester
+tests/run_tests.gd       572 tester
 ```
 
 Spelets argument skrivs efter `--`:
