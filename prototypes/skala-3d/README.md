@@ -218,6 +218,7 @@ Norr om garaget och långt i sydost finns **kol**, de svarta stenarna. Första g
 - **Maskinerna är verb.** En tom press, ugn eller dragverk ställer om sig efter råvaran som kommer in. Dragverket drar kolfiber av kol, och ugnen bränner grafit av kol. En skylt på maskinen visar vad den gör när det inte är det vanliga.
 - **Biblioteket (B)** är ett eget fönster med alla containrar, hallar och mallar som kort i ett rutnät, med flikar. Högerkolumnen visar bara en knapp dit och det du håller i handen.
 - **Verktygsraden** visar priset som varuikoner med antal. Det du inte har råd med är rött, räknat på ryggsäcken och lager inom räckhåll. Håll pekaren över ett verktyg så står det vad det gör, vad det kostar och vad som fattas.
+- **Strand.** Runt sjöarna ligger en remsa sand, blöt närmast vattnet, och skummet slår in i en smal rand. Strandlinjen är ojämn och följer inte rutorna (`strand.png`).
 - **Ett fönster åt gången.** Det fönster du öppnar stänger de andra, så inget hamnar ovanpå något annat.
 - **Läsliga skyltar.** Skyltarna i världen är lika stora på skärmen hur långt du än zoomar ut. På håll (från zoom 1,9) visas bara containrarnas namn; portskyltar, lagersiffror och lärlingarnas skyltar kommer tillbaka när du zoomar in. Den lärling eller bärare du har valt behåller sin skylt.
 - **Ett utseende.** Alla knappar, fält och hjälprutor delar ett tema: svag ram på vanliga knappar, orange på det som är valt, röd på det som tar bort något. Varorna visas med sina ikoner i ryggsäcken, beställningarna och rutan för det du pekar på.

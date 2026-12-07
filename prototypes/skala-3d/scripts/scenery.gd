@@ -195,6 +195,8 @@ func _corner_row(job: Dictionary, y: int) -> void:
 	job.hill = hill
 	job.lake = lake
 
+const SHORE_FIELD := -0.07 # så långt under noll i vattenfältet som nätet går: plats för strandremsan
+
 ## Berget eller vattnet i biten som ett nät. Bara rutor där fältet når över noll i något hörn får yta.
 ## Berget klipps längs linjen där fältet är noll, så att foten följer bergets form och inte rutorna,
 ## och hörnen får mjuka normaler ur höjderna runt om.
@@ -202,9 +204,11 @@ func _land(job: Dictionary, is_hill: bool) -> void:
 	var area: Rect2i = job.area
 	var f: PackedFloat32Array = job.hill if is_hill else job.lake
 	var w: int = area.size.x + 1
+	# vattnets nät går en bit upp på land: där ritar det stranden (se water.gdshader)
+	var edge: float = 0.0 if is_hill else SHORE_FIELD
 	var any := false
 	for v in f:
-		if v > 0.0:
+		if v > edge:
 			any = true
 			break
 	if not any:
@@ -231,7 +235,7 @@ func _land(job: Dictionary, is_hill: bool) -> void:
 			var f10: float = f[k + 1]
 			var f01: float = f[k + w]
 			var f11: float = f[k + w + 1]
-			if f00 <= 0.0 and f10 <= 0.0 and f01 <= 0.0 and f11 <= 0.0:
+			if f00 <= edge and f10 <= edge and f01 <= edge and f11 <= edge:
 				continue
 			var x: float = area.position.x + i
 			var y: float = area.position.y + j
