@@ -21,7 +21,7 @@ var main
 var active := false
 var is_host := false
 var joined := false # jag har världen och kan spela
-var my_name := "Spelare"
+var my_name := B.t("Player")
 var last_addr := ""
 var host_name := ""
 var peers := {} # värden: peer-id -> namn, för gäster som har fått världen
@@ -56,10 +56,10 @@ func _ready() -> void:
 	multiplayer.connected_to_server.connect(_on_connected)
 	multiplayer.connection_failed.connect(func():
 		if active:
-			main.net_ended("Det gick inte att ansluta till %s. Kontrollera adressen och att värden har startat." % last_addr))
+			main.net_ended(B.t("Could not connect to %s. Check the address and that the host has started.") % last_addr))
 	multiplayer.server_disconnected.connect(func():
 		if active:
-			main.net_ended("Värden avslutade, eller så bröts anslutningen."))
+			main.net_ended(B.t("The host quit, or the connection was lost.")))
 	var cf := ConfigFile.new()
 	if cf.load(CFG) == OK:
 		my_name = clean_name(str(cf.get_value("nat", "namn", my_name)), my_name)
@@ -71,7 +71,7 @@ func save_cfg() -> void:
 	cf.set_value("nat", "adress", last_addr)
 	cf.save(CFG)
 
-static func clean_name(nm: String, fallback := "Gäst") -> String:
+static func clean_name(nm: String, fallback := "Guest") -> String:
 	nm = nm.strip_edges().replace("\n", " ").left(16)
 	return nm if nm != "" else fallback
 
@@ -107,13 +107,13 @@ func players() -> Array:
 ## Startar som värd. "" om det gick, annars ett felmeddelande.
 func start_host(lan: bool) -> String:
 	if active:
-		return "Du är redan med i ett nätspel."
+		return B.t("You are already in a network game.")
 	var peer := ENetMultiplayerPeer.new()
 	if not lan:
 		peer.set_bind_ip("127.0.0.1") # bara den här datorn
 	var e := peer.create_server(PORT, MAX_GUESTS)
 	if e != OK:
-		return "Kunde inte starta som värd på port %d. Är ett annat spel redan värd på datorn?" % PORT
+		return B.t("Could not start as host on port %d. Is another game already hosting on this computer?") % PORT
 	multiplayer.multiplayer_peer = peer
 	active = true
 	is_host = true
@@ -128,20 +128,20 @@ func start_host(lan: bool) -> String:
 ## Ansluter till en värd. "" om försöket kom igång, annars ett felmeddelande.
 func start_join(addr: String) -> String:
 	if active:
-		return "Du är redan med i ett nätspel."
+		return B.t("You are already in a network game.")
 	addr = addr.strip_edges()
 	if addr == "":
-		return "Skriv värdens adress först."
+		return B.t("Type the host's address first.")
 	var peer := ENetMultiplayerPeer.new()
 	var e := peer.create_client(addr, PORT)
 	if e != OK:
-		return "Adressen %s går inte att använda." % addr
+		return B.t("The address %s can't be used.") % addr
 	multiplayer.multiplayer_peer = peer
 	last_addr = addr
 	active = true
 	is_host = false
 	joined = false
-	note = "Ansluter till %s …" % addr
+	note = B.t("Connecting to %s …") % addr
 	main.s.net_mode = true
 	rev += 1
 	return ""
@@ -173,7 +173,7 @@ func _hello(nm: String, ver: int) -> void:
 		return
 	var id := multiplayer.get_remote_sender_id()
 	if ver != version():
-		_refuse.rpc_id(id, "Ni har olika versioner av spelet. Hämta samma version båda två och försök igen.")
+		_refuse.rpc_id(id, B.t("You have different versions of the game. Get the same version, both of you, and try again."))
 		return
 	nm = clean_name(nm)
 	var taken := [my_name] + peers.values()
@@ -185,7 +185,7 @@ func _hello(nm: String, ver: int) -> void:
 	peers[id] = nm
 	rev += 1
 	_send_world(id)
-	main.hud.push_message("%s är med i spelet." % nm)
+	main.hud.push_message(B.t("%s has joined the game.") % nm)
 
 ## Hela världen, binärt och packat. Stegen efter det kommer i ordning på samma kanal.
 func _send_world(id: int) -> void:
@@ -194,7 +194,7 @@ func _send_world(id: int) -> void:
 
 func _on_peer_gone(id: int) -> void:
 	if is_host and peers.has(id):
-		main.hud.push_message("%s har lämnat spelet." % peers[id])
+		main.hud.push_message(B.t("%s has left the game.") % peers[id])
 		peers.erase(id)
 		rev += 1
 	_drop_remote(id)
@@ -279,7 +279,7 @@ func _refuse(why: String) -> void:
 func _world(data: PackedByteArray, size: int, nm: String, host: String) -> void:
 	var g = Game.from_bytes(data.decompress(size, FileAccess.COMPRESSION_ZSTD)) if size > 0 and size < 64000000 else null
 	if g == null:
-		main.net_ended("Värdens värld gick inte att läsa. Ni har troligen olika versioner av spelet.")
+		main.net_ended(B.t("The host's world could not be read. You probably have different versions of the game."))
 		return
 	var first := not joined
 	if first:
@@ -313,7 +313,7 @@ func _world(data: PackedByteArray, size: int, nm: String, host: String) -> void:
 	rev += 1
 	main.adopt(g, not first)
 	if first:
-		main.hud.push_message("Du är med i %s värld." % (host + "s" if not host.ends_with("s") else host))
+		main.hud.push_message(B.t("You have joined %s's world.") % host)
 
 @rpc("authority", "call_remote", "reliable")
 func _step(tick: int, cmds: Array, sum: int) -> void:
@@ -372,7 +372,7 @@ func _bad(why: String) -> void:
 ## Skickar ett kommando från den här spelaren. null om det gick iväg, annars ett felmeddelande.
 func send(c: Dictionary):
 	if not joined:
-		return "Inte ansluten än."
+		return B.t("Not connected yet.")
 	c.pos = main.s.player
 	c.car = main.s.in_car
 	if is_host:
@@ -455,7 +455,7 @@ func update(dt: float) -> void:
 			if part:
 				part.rotation.x = lerp(part.rotation.x, float(pr[1]), minf(1.0, dt * 14.0))
 		var l: Label3D = r.label
-		l.text = r.name + (" · ritar" if r.bench else "")
+		l.text = r.name + (B.t(" · drawing") if r.bench else "")
 		l.position = n.position + Vector3(0, 2.6 if r.in_car else 2.3, 0)
 		if r.car == null:
 			if r.car_node != null:
@@ -482,14 +482,14 @@ func status() -> String:
 	if not active:
 		return ""
 	if is_host:
-		return "Tillsammans · du är värd · %s" % ("väntar på gäster" if peers.is_empty() else "%d med" % peers.size())
+		return B.t("Together · you are the host · %s") % (B.t("waiting for guests") if peers.is_empty() else B.t("%d joined") % peers.size())
 	if not joined:
 		return note
-	var t := "Tillsammans · hos %s" % host_name
+	var t := B.t("Together · at %s") % host_name
 	if Time.get_ticks_msec() - last_step_ms > 1500:
-		t += " · värden har pausat"
+		t += B.t(" · the host has paused")
 	if sums_bad > 0:
-		t += " · hämtat världen om %d gånger" % sums_bad
+		t += B.t(" · fetched the world again %d times") % sums_bad
 	return t
 
 func stats() -> String:

@@ -275,7 +275,7 @@ func _make(e: Dictionary, shape: int) -> Node3D:
 			warn.visible = false
 			n.add_child(warn)
 			if e.recipe == null:
-				n.add_child(_label("välj recept", Vector3(0, 1.9, 0), 40))
+				n.add_child(_label(B.t("choose recipe"), Vector3(0, 1.9, 0), 40))
 			elif big or e.recipe != B.MACHINES[e.mtype].fixed:
 				if Models.icons != null:
 					var board := Sprite3D.new()
@@ -302,11 +302,11 @@ func _make(e: Dictionary, shape: int) -> Node3D:
 		"sink":
 			if is_world and e.role != "depot":
 				n = Models.inst("dock")
-				n.add_child(_label("Lastkaj · Norrsken Rymdteknik", Vector3(0.2, 3.1, 0), 44))
+				n.add_child(_label(B.t("Loading dock · Norrsken Rymdteknik"), Vector3(0.2, 3.1, 0), 44))
 			else:
 				n = Models.inst("store")
 				n.rotation.y = rot_y(e.rot) if e.role == "depot" else 0.0
-				var sl := _label("Lager" if e.role == "depot" else ("Förråd" if e.role == "store" else "Prov"), Vector3(0, 1.0, 0), 36)
+				var sl := _label(B.t("Storage") if e.role == "depot" else (B.t("Stores") if e.role == "store" else B.t("Test")), Vector3(0, 1.0, 0), 36)
 				sl.name = "Count"
 				n.add_child(sl)
 		"drill":
@@ -331,7 +331,7 @@ func _make(e: Dictionary, shape: int) -> Node3D:
 			n = Models.inst("power_" + e.ptype)
 		"workbench":
 			n = Models.inst("workbench")
-			n.add_child(_label("Arbetsbänken (E)", Vector3(0, 2.4, 0), 40))
+			n.add_child(_label(B.t("Workbench (E)"), Vector3(0, 2.4, 0), 40))
 		"instance":
 			n = _make_container(e)
 		_:
@@ -434,7 +434,8 @@ func _add_fx(e: Dictionary, n: Node3D) -> void:
 			var p := _particles(Color(0.92, 0.95, 1.0, 0.45), 8, 2.5, Vector2(0.4, 0.8), 0.3, 4.0, 15)
 			var v = ctx.get_version(e.module_id, e.version)
 			var box: Vector2i = Grid.box_size(v.frame) if v != null else Vector2i(5, 4)
-			p.position = Vector3(box.x * 0.24, 2.5, box.y * 0.12)
+			var hall: bool = v != null and int(v.get("level", 1)) >= 2
+			p.position = Vector3(box.x * 0.24, 4.75 if hall else 2.55, box.y * 0.125)
 			n.get_node("Inner").add_child(p)
 			fx[e.id] = p
 
@@ -465,6 +466,7 @@ const FAR_ZOOM := 1.9 # från den zoomen räknas bilden som utzoomad
 var far_view := false # sätts av main: kameran är långt bort
 
 const ROOF_Y := 2.3 # takets höjd i containermodellen
+const HALL_ROOF_Y := 3.92 # takkransens höjd i hallmodellen (nedanför sågtandstaket)
 const RING_W := 0.3 # listens bredd
 var ring_mats := {} # id -> listens material
 
@@ -514,11 +516,11 @@ func _make_container(e: Dictionary) -> Node3D:
 	var root := Node3D.new()
 	var v = ctx.get_version(e.module_id, e.version)
 	var box: Vector2i = Grid.box_size(v.frame) if v != null else Vector2i(5, 4)
-	var body := Models.inst("container")
-	body.name = "Body"
 	var hall: bool = v != null and int(v.get("level", 1)) >= 2
-	# en hall är en byggnad: högre än en container, och skylten sitter över taket
-	body.scale = Vector3(box.x / 5.0, 1.9 if hall else 1.0, box.y / 4.0)
+	var body := Models.inst("hall" if hall else "container")
+	body.name = "Body"
+	# hallen har en egen 10×8-modell; containern har 5×4 som grundmått
+	body.scale = Vector3(box.x / 10.0, 1.0, box.y / 8.0) if hall else Vector3(box.x / 5.0, 1.0, box.y / 4.0)
 	var inner := Node3D.new()
 	inner.name = "Inner"
 	inner.rotation.y = rot_y(e.rot)
@@ -539,12 +541,12 @@ func _make_container(e: Dictionary) -> Node3D:
 	ring_mats[e.id] = rmat
 	ring.material_override = rmat
 	ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	ring.position = Vector3(0, ROOF_Y * body.scale.y - 0.1, 0)
+	ring.position = Vector3(0, (HALL_ROOF_Y if hall else ROOF_Y) - 0.1, 0)
 	ring.name = "Ring"
 	ring.visible = far_view
 	inner.add_child(ring)
 	var mdef = ctx.get_module(e.module_id)
-	var lbl := _label("%s v%d" % [mdef.name if mdef else "?", e.version], Vector3(0, 4.9 if hall else 2.9, 0), 64 if hall else 44)
+	var lbl := _label("%s v%d" % [B.tname(mdef.name) if mdef else "?", e.version], Vector3(0, 4.65 if hall else 2.9, 0), 64 if hall else 44)
 	lbl.name = "Label"
 	root.add_child(lbl)
 	# portmarkeringar i världskoordinater relativt containerns mitt
@@ -578,7 +580,7 @@ func _make_container(e: Dictionary) -> Node3D:
 			ar.rotation.y = rot_y(d)
 			Models.tint(ar, B.item_color(item))
 			root.add_child(ar)
-			var pl := _label("%s %s" % [B.item_name(item), "in" if p.dir == "in" else "ut"], c + out * 1.1 + Vector3(0, 0.9, 0), 32, 0.005)
+			var pl := _label("%s %s" % [B.item_name(item), B.t("in") if p.dir == "in" else B.t("out")], c + out * 1.1 + Vector3(0, 0.9, 0), 32, 0.005)
 			pl.add_to_group("near_sign") # portskyltarna visas bara på nära håll
 			pl.visible = not far_view
 			root.add_child(pl)
@@ -811,7 +813,7 @@ func animate(dt: float, frac: float) -> void:
 					if dl:
 						dl.visible = not (far_view and is_world)
 						if dl.visible:
-							var dt_txt := "Lager %d" % Grid.inv_total(e)
+							var dt_txt := B.t("Storage %d") % Grid.inv_total(e)
 							if dl.text != dt_txt:
 								dl.text = dt_txt
 			"source":
@@ -851,15 +853,15 @@ func animate(dt: float, frac: float) -> void:
 				# skyltens text sätts ihop några gånger i sekunden, inte i varje bild
 				if lbl and (_lod_k + int(e.id)) % 6 == 0:
 					var mdef = ctx.get_module(e.module_id)
-					var txt := "%s v%d" % [mdef.name if mdef else "?", e.version]
+					var txt := "%s v%d" % [B.tname(mdef.name) if mdef else "?", e.version]
 					if e.pending != null:
-						txt += " → v%d (%s)" % [e.pending, e.flow.reason if e.flow.reason == "väntar på material" else "uppgraderas"]
+						txt += " → v%d (%s)" % [e.pending, B.t("waiting for material") if e.flow.reason == "väntar på material" else B.t("upgrading")]
 					elif e.stale:
-						txt += " · får inte plats för ny version"
+						txt += B.t(" · no room for the new version")
 					else:
-						txt += " · " + {"work": "arbetar", "starve": "väntar på " + B.item_name(e.flow.reason).to_lower(), "block": "fullt ut", "noel": "ingen el"}.get(st, st)
+						txt += " · " + {"work": B.t("working"), "starve": B.t("waiting for ") + B.item_name(e.flow.reason).to_lower(), "block": B.t("output full"), "noel": B.t("no power")}.get(st, st)
 					if far_view and is_world:
-						txt = mdef.name if mdef else "?" # på håll bara namnet: listen runt taket visar läget
+						txt = B.tname(mdef.name) if mdef else "?" # på håll bara namnet: listen runt taket visar läget
 					if lbl.text != txt:
 						lbl.text = txt
 				var body: Node3D = p.inner
@@ -878,9 +880,9 @@ func stuck_text(e: Dictionary) -> String:
 	var oc := Grid.machine_output_cell(e)
 	if grid.at(oc.x, oc.y) != null:
 		return ""
-	var txt := "Inget band vid gröna pilen"
+	var txt := B.t("No belt at the green arrow")
 	if ctx != null and ctx.phase == "bench":
-		txt += "\nKlicka för att ta de %d färdiga" % int(e.out)
+		txt += B.t("\nClick to take the %d finished") % int(e.out)
 	return txt
 
 static func _status_color(st: String) -> Color:

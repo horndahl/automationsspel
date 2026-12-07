@@ -21,6 +21,7 @@ const Robot = preload("res://scripts/robot.gd")
 const Carrier = preload("res://scripts/carrier.gd")
 
 const SAVE_PATH := "user://skala3d.sav"
+const LANG_CFG := "user://skala3d_sprak.cfg" # valt språk; skrivs bara när spelaren byter i inställningarna
 const BACKUP_PATH := "user://skala3d.fore-natspel.sav" # kopia av sparningen från precis innan du blev värd
 const BENCH_ORIGIN := Vector3(28, 0, B.WORLD_Y0 - 900) # bänkens insida ritas långt norr om världen, bortom bergen (som når 180 rutor utanför kanten)
 const DX := [0, 1, 0, -1]
@@ -155,6 +156,11 @@ func _ready() -> void:
 	for a in OS.get_cmdline_user_args():
 		var kv: PackedStringArray = a.trim_prefix("--").split("=", true, 1)
 		args[kv[0]] = kv[1] if kv.size() > 1 else "1"
+	var lcf := ConfigFile.new()
+	if lcf.load(LANG_CFG) == OK:
+		B.set_lang(str(lcf.get_value("sprak", "sprak", "en")))
+	if args.has("lang"):
+		B.set_lang(args.lang) # för skärmbilder och prov: --lang=sv eller --lang=en, sparas inte
 	saving = not (args.has("demo") or args.has("selftest") or args.has("shot") or args.has("load") or args.has("host") or args.has("join"))
 	if args.has("save"):
 		save_path = args.save
@@ -342,9 +348,27 @@ func _save_join() -> void:
 func _exit_tree() -> void:
 	_save_join()
 
+## Byter språk direkt: rutorna byggs om och skyltarna i världen ritas om. Spelet självt rörs inte.
+func set_language(l: String, store := true) -> void:
+	if l == B.lang:
+		return
+	B.set_lang(l)
+	if store:
+		var cf := ConfigFile.new()
+		cf.set_value("sprak", "sprak", B.lang)
+		cf.save(LANG_CFG)
+	remove_child(hud)
+	hud.queue_free()
+	hud = Hud.new()
+	hud.main = self
+	add_child(hud)
+	adopt(s, true)
+	hud.refresh_all()
+	hud.show_menu(true, "installningar")
+
 func new_game() -> void:
 	if net.active:
-		err("Lämna nätspelet först (Tillsammans, P).")
+		err(B.t("Leave the network game first (Play together, P)."))
 		return
 	keep_current()
 	adopt(Game.new_game())
@@ -386,11 +410,11 @@ func list_saves() -> Array:
 func save_as(raw: String):
 	var nm := save_name(raw)
 	if nm == "":
-		return "Ge sparningen ett namn."
+		return B.t("Give the save a name.")
 	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(saves_dir()))
 	var f := FileAccess.open(saves_dir().path_join(nm + ".sav"), FileAccess.WRITE)
 	if f == null:
-		return "Det gick inte att spara."
+		return B.t("Could not save.")
 	f.store_string(s.to_text())
 	return null
 
@@ -402,11 +426,11 @@ func keep_current() -> void:
 
 func load_save(path: String):
 	if net.active:
-		return "Lämna nätspelet först (Tillsammans, P)."
+		return B.t("Leave the network game first (Play together, P).")
 	var f := FileAccess.open(path, FileAccess.READ)
 	var g = Game.from_text(f.get_as_text()) if f != null else null
 	if g == null:
-		return "Sparningen gick inte att läsa."
+		return B.t("The save could not be read.")
 	keep_current()
 	adopt(g)
 	paused = false
@@ -473,7 +497,7 @@ func host_game(lan := true) -> void:
 	err(m)
 	if m == "":
 		_save_net_cfg()
-		hud.push_message("Du är värd. Den som ska vara med ansluter till din adress (Tillsammans, P).")
+		hud.push_message(B.t("You are the host. Whoever is joining connects to your address (Play together, P)."))
 	hud.refresh_all()
 
 ## Går med i någon annans spel. Mitt eget spel sparas först och rörs inte medan jag är gäst.
@@ -510,7 +534,7 @@ func leave_net() -> void:
 			adopt(g)
 			saving = true # först nu, när det är mitt eget spel igen
 		else:
-			hud.push_error("Ditt eget spel gick inte att läsa in. Ingenting sparas förrän du startar om spelet.")
+			hud.push_error(B.t("Your own game could not be loaded. Nothing is saved until you restart the game."))
 	own_saving = false
 	hud.refresh_all()
 
@@ -585,10 +609,10 @@ func _teach_feed(x: int, y: int) -> void:
 ## `id` är bäraren som ska få rutten, eller -1 för en ny.
 func start_route(id := -1) -> void:
 	if not (s.in_car and s.beds.has(s.me)):
-		err("Sätt dig i lastbilen först (G). Rutten spelas in medan du kör den.")
+		err(B.t("Get in the truck first (G). The route is recorded while you drive it."))
 		return
 	route_rec = {"carrier": id, "steps": [], "last": s.player}
-	hud.push_message("Kör rutten nu: lasta på vid ett lager och lossa vid ett annat. Tryck Klar när du är färdig. Slutar du långt från starten kör bäraren samma väg tillbaka.")
+	hud.push_message(B.t("Drive the route now: load at one storage and unload at another. Press Done when you are finished. If you end far from the start, the carrier drives the same way back."))
 	hud.refresh_context()
 
 func cancel_route() -> void:
@@ -648,8 +672,8 @@ func carrier_key() -> String:
 		k += "|%s|%d|%d" % [cb.state, Game.carrier_load(cb), hash(cb.route)]
 	return k
 
-const CARRIER_STATE := {"go": "kör", "load": "lastar", "unload": "lossar", "wait_load": "väntar på varor", "wait_full": "väntar, lagret är fullt",
-	"lost": "hittar inte lagret", "idle": "har ingen rutt"}
+const CARRIER_STATE := {"go": "driving", "load": "loading", "unload": "unloading", "wait_load": "waiting for items", "wait_full": "waiting, the storage is full",
+	"lost": "can't find the storage", "idle": "has no route"}
 
 func _update_carriers(dt: float) -> void:
 	_route_sample()
@@ -695,9 +719,9 @@ func _update_carriers(dt: float) -> void:
 		var mood := "sad" if c.state == "lost" else ("happy" if busy or Game.carrier_load(c) > 0 else "idle")
 		Carrier.animate(n, Time.get_ticks_msec() / 1000.0 + id * 0.7, dt, {"speed": speed, "busy": busy, "mood": mood})
 		var tag: Label3D = n.get_node("Tag")
-		var txt := "Bärare %d · %s" % [id, CARRIER_STATE.get(c.state, "")]
+		var txt := B.t("Carrier %d · %s") % [id, B.t(CARRIER_STATE.get(c.state, ""))]
 		if Game.carrier_load(c) > 0:
-			txt += " · bär %d" % Game.carrier_load(c)
+			txt += B.t(" · carrying %d") % Game.carrier_load(c)
 		if tag.text != txt:
 			tag.text = txt
 		tag.modulate = Color(1.0, 0.85, 0.3) if id == selected_carrier else Color.WHITE
@@ -768,7 +792,7 @@ func bench_mates() -> Array:
 	if net != null and net.active:
 		for id in net.remote:
 			if net.remote[id].get("bench", false):
-				out.append(str(net.remote[id].get("name", "En spelare")))
+				out.append(str(net.remote[id].get("name", B.t("A player"))))
 	out.sort()
 	return out
 
@@ -792,8 +816,8 @@ func robot_key() -> String:
 	return "%d|%s|%d|%d" % [selected_robot, str(teach.steps) if teach != null else "-", s.robots.size(), hash(s.chores)] \
 		+ "|" + ",".join(s.robots.map(func(r): return r.chore)) + "|" + carrier_key()
 
-const ROBOT_STATE := {"idle": "väntar på en syssla", "walk": "går", "mine": "bryter", "coal": "fyller på", "empty": "hittar ingen malm", "feed": "lastar av", "wait": "väntar, det är fullt", "dump": "bär till lagret", "nolager": "har fullt och hittar inget lager",
-	"fetch": "hämtar material", "tobuild": "bär till bygget", "build": "bygger", "nomat": "hittar inget lager med materialet"}
+const ROBOT_STATE := {"idle": "waiting for a chore", "walk": "walking", "mine": "mining", "coal": "refuelling", "empty": "can't find any ore", "feed": "dropping off", "wait": "waiting, it is full", "dump": "carrying to the storage", "nolager": "is full and can't find a storage",
+	"fetch": "fetching material", "tobuild": "carrying to the build", "build": "building", "nomat": "can't find a storage with the material"}
 
 func _update_robots(dt: float) -> void:
 	var seen := {}
@@ -859,13 +883,13 @@ func _update_robots(dt: float) -> void:
 			"carry": best != "", "mood": mood, "item": B.item_color(best) if best != "" else Color.WHITE})
 		var ch2 = s.chore_by_id(r.chore) if r.chore != "" else null
 		var tag: Label3D = n.get_node("Tag")
-		var txt := "Lärling %d · %s" % [id, ROBOT_STATE.get(r.state, "")]
+		var txt := B.t("Apprentice %d · %s") % [id, B.t(ROBOT_STATE.get(r.state, ""))]
 		if Game.carried(r) > 0:
-			txt += " · bär %d" % Game.carried(r)
+			txt += B.t(" · carrying %d") % Game.carried(r)
 		if teach != null and int(teach.robot) == id:
-			txt = "Lärling %d · tittar på" % id
+			txt = B.t("Apprentice %d · watching") % id
 		elif ch2 != null and r.state != "idle":
-			txt = "%s · %s" % [ch2.name, ROBOT_STATE.get(r.state, "")]
+			txt = "%s · %s" % [B.tname(ch2.name), B.t(ROBOT_STATE.get(r.state, ""))]
 		if tag.text != txt:
 			tag.text = txt
 		tag.modulate = Color(1.0, 0.85, 0.3) if id == selected_robot else Color.WHITE
@@ -915,7 +939,7 @@ func _restore_cmd(v: String, e):
 ## bygget betalar det igen, så det går jämnt ut.
 func undo_remove() -> void:
 	if undo.is_empty():
-		err("Det finns inget rivet att ställa tillbaka.")
+		err(B.t("There is nothing demolished to put back."))
 		return
 	var g: int = undo[-1].g
 	var n := 0
@@ -923,7 +947,7 @@ func undo_remove() -> void:
 		var c: Dictionary = undo.pop_back().cmd
 		act(c.op, c.a)
 		n += 1
-	hud.push_message("Ställde tillbaka det du rev (%d)." % n)
+	hud.push_message(B.t("Put back what you demolished (%d).") % n)
 	play("click", -10.0)
 
 func do_rot(v: String, x: int, y: int, r: int) -> void:
@@ -949,7 +973,7 @@ func _done(c: Dictionary, r) -> void:
 					undo.pop_front()
 				if not undo_hint:
 					undo_hint = true
-					hud.push_message("Rivet. Ctrl+Z ställer tillbaka det du rev senast.")
+					hud.push_message(B.t("Demolished. Ctrl+Z puts back what you last demolished."))
 			undo_pending.erase(uk)
 	match c.op:
 		"build", "remove_at", "set_rot", "mine", "chop", "load_hatch", "take_output", "queue_craft", "set_sorter_filter":
@@ -988,7 +1012,7 @@ func _done(c: Dictionary, r) -> void:
 			if own:
 				err(msg)
 				if msg == null and c.a[0] == "update":
-					hud.push_message("Vågen sprider den nya versionen till alla kopior. Varje kopia betalar mellanskillnaden ur ryggsäcken.")
+					hud.push_message(B.t("The wave spreads the new version to all copies. Each copy pays the difference from the backpack."))
 			if msg == null and c.a[0] == "update":
 				_clear_insyn()
 			hud.refresh_all()
@@ -1019,7 +1043,7 @@ func _done(c: Dictionary, r) -> void:
 				err(msg)
 				if msg == null:
 					play("build", -6.0)
-					hud.push_message("Bilen har fått ett flak med %d platser. Sätt dig i den (G) och kör fram till ett lager för att lasta." % B.TRUCK_SLOTS)
+					hud.push_message(B.t("The car has got a flatbed with %d slots. Get in (G) and drive up to a storage to load.") % B.TRUCK_SLOTS)
 			hud.refresh_all()
 		"truck_load", "truck_unload", "truck_take", "truck_put":
 			if own:
@@ -1037,9 +1061,9 @@ func _done(c: Dictionary, r) -> void:
 					play("build", -6.0)
 					if c.op == "buy_carrier":
 						selected_carrier = s.next_carrier_id - 1
-						hud.push_message("Bäraren är byggd och kör rutten själv. Klicka på den för att se vad den gör, ge den en ny rutt eller skrota den.")
+						hud.push_message(B.t("The carrier is built and drives the route by itself. Click it to see what it is doing, give it a new route or scrap it."))
 					else:
-						hud.push_message("Bäraren har fått den nya rutten.")
+						hud.push_message(B.t("The carrier has got the new route."))
 			hud.refresh_all()
 		"scrap_carrier":
 			if own:
@@ -1052,7 +1076,7 @@ func _done(c: Dictionary, r) -> void:
 					var nt: Dictionary = s.templates[-1]
 					tool = {"kind": "stamp", "tid": nt.id}
 					play("click", -8.0)
-					hud.push_message("%s är sparad med %d delar. Klicka där du vill ha den. Lediga lärlingar bygger den med varor ur lagren." % [nt.name, nt.parts.size()])
+					hud.push_message(B.t("%s is saved with %d parts. Click where you want it. Idle apprentices build it with items from the storages.") % [B.tname(nt.name), nt.parts.size()])
 			hud.refresh_all()
 		"stamp":
 			if own:
@@ -1070,7 +1094,7 @@ func _done(c: Dictionary, r) -> void:
 				selected_id = -1
 				set_tool({"kind": "select"})
 				if msg == null and c.op == "new_hall":
-					hud.push_message("En tom hall. Ställ containrar ur verktygsraden i ramen och dra band mellan dem och portarna i kanten.")
+					hud.push_message(B.t("An empty hall. Place containers from the toolbar in the frame and run belts between them and the ports at the edge."))
 			hud.refresh_all()
 		_:
 			if own:
@@ -1079,14 +1103,14 @@ func _done(c: Dictionary, r) -> void:
 
 func toggle_pause() -> void:
 	if net.active and not net.is_host:
-		err("Bara värden kan pausa och ändra farten.")
+		err(B.t("Only the host can pause and change the speed."))
 		return
 	paused = not paused
 	hud.refresh_top()
 
 func set_speed(sp: int) -> void:
 	if net.active and not net.is_host:
-		err("Bara värden kan pausa och ändra farten.")
+		err(B.t("Only the host can pause and change the speed."))
 		return
 	speed = sp
 	paused = false
@@ -1775,8 +1799,8 @@ func _rebuild_bench_table() -> void:
 			bench_table.add_child(c)
 			i += 2
 	var lbl := Label3D.new()
-	var what := "ny hall" if s.bench_level() >= 2 else "nytt utkast"
-	lbl.text = "Arbetsbänken" if s.phase == "bench" else ("Ritbordet – " + (s.bench.name if s.bench.editing != null else what))
+	var what := B.t("new hall") if s.bench_level() >= 2 else B.t("new draft")
+	lbl.text = B.t("Workbench") if s.phase == "bench" else (B.t("Drawing board – ") + (B.tname(s.bench.name) if s.bench.editing != null else what))
 	lbl.font_size = 64
 	lbl.pixel_size = 0.01
 	lbl.outline_size = 10
@@ -1839,7 +1863,7 @@ func _rebuild_wb_markers() -> void:
 		Models.tint(ar, B.item_color(p.item))
 		wb_markers.add_child(ar)
 		var l := Label3D.new()
-		l.text = "%s in" % B.item_name(p.item)
+		l.text = B.t("%s in") % B.item_name(p.item)
 		l.font_size = 36
 		l.pixel_size = 0.005
 		l.outline_size = 8
@@ -2072,7 +2096,7 @@ func _update_car(dt: float) -> void:
 		car_facing = s.car.dir
 		car_last = Vector3(s.car.x, 0, s.car.y)
 		car_hint = Label3D.new()
-		car_hint.text = "G: kliv i"
+		car_hint.text = B.t("G: get in")
 		car_hint.font_size = 40
 		car_hint.pixel_size = 0.006
 		car_hint.outline_size = 10
@@ -2466,7 +2490,7 @@ func _handle_events() -> void:
 				audio.play_at("chop", fell_at, -3.0)
 				audio.play_at("treefall", fell_at, -2.0)
 				if ev.get("from") == s.player:
-					hud.push_message("+%d ved" % int(ev.n))
+					hud.push_message(B.t("+%d wood") % int(ev.n))
 			"tree_grew":
 				scenery.tree_changed(ev.cell)
 			"crafted":
@@ -2602,7 +2626,7 @@ func _rebuild_ghost_ports(sz: Vector2i) -> void:
 		ghost_ports.add_child(ar)
 		var l := Label3D.new()
 		var nm: String = B.item_name(mk.item) + " " if mk.item != "" else ""
-		l.text = nm + ("IN" if is_in else "UT")
+		l.text = nm + (B.t("IN") if is_in else B.t("OUT"))
 		l.font_size = 48
 		l.fixed_size = true # lika stor på skärmen oavsett zoom
 		l.pixel_size = 0.0004
@@ -2633,7 +2657,7 @@ func _ghost_model(t: Dictionary) -> String:
 		"belt", "bridge", "splitter", "sorter", "drill": return t.kind
 		"power": return "power_" + t.ptype
 		"machine": return t.mtype
-		"copy": return "container"
+		"copy": return "hall" if s != null and s.module_level(t.get("module_id", "")) >= 2 else "container"
 		"inport": return "hatch"
 		"outport", "lager": return "store"
 		"matare": return "matare"
@@ -2647,8 +2671,10 @@ func _part_ghost(pt: Dictionary, prot: int) -> Node3D:
 	if pt.kind == "copy":
 		var m = s.get_module(pt.module_id)
 		if m != null:
-			var b := Grid.box_size(m.versions[-1].frame)
-			n.scale = Vector3(b.x / 5.0, 1, b.y / 4.0)
+			var v: Dictionary = m.versions[-1]
+			var b := Grid.box_size(v.frame)
+			var hall: bool = int(v.get("level", 1)) >= 2
+			n.scale = Vector3(b.x / 10.0, 1, b.y / 8.0) if hall else Vector3(b.x / 5.0, 1, b.y / 4.0)
 	return n
 
 ## Ritningsstämpeln: området som dras ut, mallen i handen och byggplatserna som väntar.
@@ -2743,8 +2769,10 @@ func _update_ghost() -> void:
 	if tool.kind == "copy":
 		var m = s.get_module(tool.module_id)
 		if m != null:
-			var b := Grid.box_size(m.versions[-1].frame)
-			ghost.scale = Vector3(b.x / 5.0, 1, b.y / 4.0)
+			var v: Dictionary = m.versions[-1]
+			var b := Grid.box_size(v.frame)
+			var hall: bool = int(v.get("level", 1)) >= 2
+			ghost.scale = Vector3(b.x / 10.0, 1, b.y / 8.0) if hall else Vector3(b.x / 5.0, 1, b.y / 4.0)
 	else:
 		ghost.scale = Vector3.ONE
 	Models.set_override(ghost, ghost_ok if _would_build(hover) else ghost_bad)
@@ -3041,7 +3069,7 @@ func _car_input() -> Vector2:
 
 func _enter_bench(force := false) -> void:
 	if not force and s.phase == "bench" and not s.near_workbench():
-		err("Gå fram till arbetsbänken i garaget först.")
+		err(B.t("Walk up to the workbench in the garage first."))
 		return
 	view = "bench"
 	selected_id = -1
@@ -3066,15 +3094,15 @@ func toggle_bench(from_tab := false) -> void:
 		if s.phase == "floor":
 			_enter_bench(true)
 		else:
-			err("Ritbordet öppnas efter den första förseglingen. Gå till bänken och tryck E.")
+			err(B.t("The drawing board opens after the first sealing. Go to the bench and press E."))
 	elif s.near_workbench() or s.phase == "floor":
 		_enter_bench(true)
 	else:
-		err("Gå fram till arbetsbänken i garaget först.")
+		err(B.t("Walk up to the workbench in the garage first."))
 
 func set_tool(t: Dictionary) -> void:
 	if not s.tool_unlocked(t):
-		err("Inte upplåst ännu.")
+		err(B.t("Not unlocked yet."))
 		return
 	tool = t
 	if t.kind != "select":
@@ -3088,7 +3116,7 @@ func car_button() -> void:
 		if car_pending:
 			return
 		if not s.has_unlock("bil"):
-			err("Forska fram Bilen först (F).")
+			err(B.t("Research the Car first (F)."))
 			return
 		if s.car_spot() == null:
 			err(Game.NO_CAR_SPOT)
@@ -3285,7 +3313,7 @@ func left_press(c: Vector2i) -> void:
 		var he = s.grid_of(view).at(c.x, c.y)
 		if he != null and he.kind == "source" and he.role == "hatch":
 			if s.store.get(he.item, 0) < 1:
-				err("Ryggsäcken har ingen %s. Bryt malm i världen först." % B.item_name(he.item).to_lower())
+				err(B.t("The backpack has no %s. Mine ore in the world first.") % B.item_name(he.item).to_lower())
 			act("load_hatch", [c.x, c.y])
 			selected_id = he.id
 			hud.refresh_context()
@@ -3333,7 +3361,7 @@ func left_press(c: Vector2i) -> void:
 			else:
 				if e != null and e.kind == "source" and e.role == "hatch":
 					if s.store.get(e.item, 0) < 1:
-						err("Ryggsäcken har ingen %s. Bryt malm i världen först." % B.item_name(e.item).to_lower())
+						err(B.t("The backpack has no %s. Mine ore in the world first.") % B.item_name(e.item).to_lower())
 					act("load_hatch", [c.x, c.y])
 				elif e != null and e.kind == "machine" and s.phase == "bench" and int(e.out) > 0:
 					act("take_output", [c.x, c.y]) # ett klick plockar det färdiga ur maskinen
@@ -3407,7 +3435,7 @@ func _sealed(r: Dictionary) -> void:
 		return
 	var rem: Array = r.get("removed", [])
 	if rem.size() > 0:
-		hud.push_message("%d port(ar) utan flöde togs bort från lådan." % rem.size())
+		hud.push_message(B.t("%d port(s) without flow were removed from the box.") % rem.size())
 	if view == "bench" and s.free_copies > 0:
 		_leave_bench() # första förseglingen: ut i världen med containern
 	tool = {"kind": "copy", "module_id": r.module_id}
@@ -3869,6 +3897,14 @@ func _selftest(f: int) -> void:
 				_st("ladda ger spelet tillbaka", load_save(saves_dir().path_join("Prov ett.sav")) == null and s.library.size() == n_lib)
 				delete_save(saves_dir().path_join("Prov ett.sav"))
 				_st("ta bort en sparning", not list_saves().any(func(q): return q.name == "Prov ett"))
+			# språkbytet prövas utan att valet sparas
+			var lang0: String = B.lang
+			var seal0: String = B.t("Seal the bench")
+			set_language("sv" if lang0 == "en" else "en", false)
+			var swapped: bool = hud != null and hud.menu_visible() and B.lang != lang0 and B.t("Seal the bench") != seal0
+			set_language(lang0, false)
+			hud.show_menu(false)
+			_st("språket byts direkt och rutorna byggs om", swapped and B.lang == lang0 and B.t("Seal the bench") == seal0)
 		400:
 			for l in selftest_log:
 				print("SJÄLVTEST ", l)

@@ -95,7 +95,7 @@ static func new_game() -> Game:
 	g.add(Grid.make_machine("dragverk", 2, 3, 1))
 	s.sync_bench_ports()
 	s.build_world()
-	s.say(B.ORDERS[0].flavor)
+	s.say(B.t(B.ORDERS[0].flavor))
 	return s
 
 func say(text: String) -> void:
@@ -137,7 +137,7 @@ func bag_room(item: String) -> int:
 	return maxi(0, B.BAG_CAP - int(store.get(item, 0)))
 
 func bag_full_text(item: String) -> String:
-	return "Ryggsäcken är full av %s (%d). Lägg i ett lager eller använd det." % [B.item_name(item).to_lower(), B.BAG_CAP]
+	return B.t("The backpack is full of %s (%d). Put it in a storage or use it.") % [B.item_name(item).to_lower(), B.BAG_CAP]
 
 ## Förrådet på arbetsbänken tar inte emot mer när ryggsäcken är full: då stannar bandet.
 func bag_blocks(item: String) -> bool:
@@ -317,14 +317,14 @@ static func terrain_at(x: int, y: int) -> String:
 ## "" om marken under ytan är fri, annars varför det inte går att bygga där.
 static func ground_error(x: int, y: int, w := 1, h := 1) -> String:
 	if not B.in_world(x, y, w, h):
-		return "Utanför världen."
+		return B.t("Outside the world.")
 	for dy in h:
 		for dx in w:
 			var t := terrain_at(x + dx, y + dy)
 			if t == "berg":
-				return "Det går inte att bygga på berget."
+				return B.t("You can't build on the mountain.")
 			if t == "vatten":
-				return "Det går inte att bygga i vattnet."
+				return B.t("You can't build in the water.")
 	return ""
 
 static func gen_ore() -> Dictionary:
@@ -378,7 +378,7 @@ func drill_take(e: Dictionary) -> bool:
 				return true
 	e["empty"] = true
 	events.append({"kind": "drill_empty", "id": e.id})
-	say("En borr på %s har tömt sitt fält. Flytta den till ny malm." % B.item_name(e.item).to_lower())
+	say(B.t("A drill on %s has emptied its field. Move it to new ore.") % B.item_name(e.item).to_lower())
 	return false
 
 # ---------- forskning ----------
@@ -426,19 +426,19 @@ func research_block(id: String) -> String:
 	if r == null or research_state(id) != "locked":
 		return ""
 	if r.has("needs") and not research_is_done(r.needs):
-		return "Forska fram %s först." % B.research_def(r.needs).name
-	return r.get("when_text", "Inte upplåst ännu.")
+		return B.t("Research %s first.") % B.t(B.research_def(r.needs).name)
+	return B.t(r.get("when_text", "Not unlocked yet."))
 
 func start_research(id: String) -> String:
 	if not research_open():
-		return "Forskningen öppnar när du har förseglat din första container."
+		return B.t("Research opens when you have sealed your first container.")
 	var st := research_state(id)
 	if st == "done":
 		return ""
 	if st == "locked":
 		return research_block(id)
 	if st == "queued" and not _research_ready(id):
-		return "Forska fram %s först." % B.research_def(B.research_def(id).needs).name
+		return B.t("Research %s first.") % B.t(B.research_def(B.research_def(id).needs).name)
 	if research_active != id:
 		research_queue.erase(id)
 		if research_active != "":
@@ -464,16 +464,16 @@ func _research_ready(id: String) -> bool:
 ## måste vara klart, pågå eller stå tidigare i kön.
 func queue_research(id: String) -> String:
 	if not research_open():
-		return "Forskningen öppnar när du har förseglat din första container."
+		return B.t("Research opens when you have sealed your first container.")
 	var r = B.research_def(id)
 	if r == null:
-		return "Det projektet finns inte."
+		return B.t("That project doesn't exist.")
 	if research_is_done(id) or research_active == id or id in research_queue:
 		return ""
 	if r.has("when") and not has_unlock(r.when):
-		return r.get("when_text", "Inte upplåst ännu.")
+		return B.t(r.get("when_text", "Not unlocked yet."))
 	if r.has("needs") and not research_is_done(r.needs) and research_active != r.needs and not (r.needs in research_queue):
-		return "Forska fram %s först, eller ställ det i kön." % B.research_def(r.needs).name
+		return B.t("Research %s first, or put it in the queue.") % B.t(B.research_def(r.needs).name)
 	if research_active == "" and _research_ready(id):
 		return start_research(id)
 	research_queue.append(id)
@@ -584,7 +584,7 @@ func _tick_research() -> void:
 			free_copies += int(r.fx.free_copies)
 		log_event("research_done", {"id": r.id})
 		events.append({"kind": "research_done", "id": r.id})
-		say("Forskningen är klar: %s. %s" % [r.name, r.text])
+		say(B.t("Research done: %s. %s") % [B.t(r.name), B.t(r.text)])
 		_research_next()
 
 func max_frame() -> Vector2i:
@@ -668,16 +668,16 @@ static func cost_text(c: Dictionary) -> String:
 ## Bygger bilen av varor ur ryggsäcken och ställer den bredvid gubben. null om det gick.
 func build_car():
 	if car != null:
-		return "Du har redan en bil."
+		return B.t("You already have a car.")
 	var spot = car_spot()
 	if spot == null:
-		return NO_CAR_SPOT
+		return B.t(NO_CAR_SPOT)
 	var r = buy_car()
 	if r == null:
 		place_car(spot)
 	return r
 
-const NO_CAR_SPOT := "Det finns ingen plats för bilen här. Gå ut på öppen mark."
+const NO_CAR_SPOT := "There is no room for the car here. Go out onto open ground."
 
 ## En ledig plats för bilen bredvid gubben, eller null.
 func car_spot():
@@ -690,9 +690,9 @@ func car_spot():
 ## bilen själv ställs ut hos den som köpte den (place_car).
 func buy_car():
 	if not has_unlock("bil"):
-		return "Forska fram Bilen först (F)."
+		return B.t("Research the Car first (F).")
 	if not can_pay(B.CAR_COST):
-		return "Bilen kostar %s. Det finns inte i ryggsäcken." % cost_text(B.CAR_COST)
+		return B.t("The car costs %s. That is not in the backpack.") % cost_text(B.CAR_COST)
 	pay(B.CAR_COST)
 	log_event("car_built")
 	return null
@@ -737,10 +737,10 @@ func near_car() -> bool:
 ## Kliver i eller ur bilen. null om det gick.
 func toggle_car():
 	if car == null:
-		return "Du har ingen bil. Bygg en i ryggsäcken (Q)."
+		return B.t("You have no car. Build one in the backpack (Q).")
 	if not in_car:
 		if not near_car():
-			return "Gå fram till bilen först."
+			return B.t("Walk up to the car first.")
 		in_car = true
 		mining = null
 		player = Vector2(car.x, car.y)
@@ -756,7 +756,7 @@ func toggle_car():
 			player = player + o
 			events.append({"kind": "car_exit"})
 			return null
-	return "Det finns ingen plats att kliva ur här."
+	return B.t("There is no room to get out here.")
 
 func in_reach(x: int, y: int, w := 1, h := 1) -> bool:
 	return Vector2(x + w / 2.0, y + h / 2.0).distance_to(player) <= reach()
@@ -777,14 +777,14 @@ func set_mining(cell) -> String:
 		return ""
 	if in_car:
 		mining = null
-		return "Kliv ur bilen för att bryta (G)."
+		return B.t("Get out of the car to mine (G).")
 	var is_tree: bool = ore_at(cell.x, cell.y) == null and tree_at(cell.x, cell.y) != ""
 	if (ore_at(cell.x, cell.y) == null and not is_tree) or world.at(cell.x, cell.y) != null:
 		mining = null
 		return ""
 	if not in_reach(cell.x, cell.y):
 		mining = null
-		return "För långt bort – gå närmare."
+		return B.t("Too far away – go closer.")
 	var got: String = "ved" if is_tree else str(ore_at(cell.x, cell.y))
 	if bag_room(got) < 1:
 		mining = null
@@ -949,7 +949,7 @@ func queue_craft(recipe: String, n := 5) -> String:
 	if not HAND_RECIPES.has(recipe):
 		return ""
 	if not hand_unlocked(recipe):
-		return "Inte upplåst ännu."
+		return B.t("Not unlocked yet.")
 	var r: Dictionary = B.RECIPES[recipe]
 	var have := 999999
 	var short := ""
@@ -960,7 +960,7 @@ func queue_craft(recipe: String, n := 5) -> String:
 			short = it
 	have -= int(craft.get(recipe, 0))
 	if have < 1:
-		return "Ryggsäcken har för lite %s.%s" % [B.item_name(short).to_lower(), " Bryt malm först." if short in B.RAW else ""]
+		return B.t("The backpack has too little %s.%s") % [B.item_name(short).to_lower(), B.t(" Mine ore first.") if short in B.RAW else ""]
 	craft[recipe] = int(craft.get(recipe, 0)) + mini(n, have)
 	return ""
 
@@ -1077,14 +1077,14 @@ func _complete_order() -> void:
 	flow_hold = 0
 	var nxt = current_order()
 	if "floor" in o.unlocks:
-		say("Bänken räcker inte längre. Gå in i den (E) och tryck Försegla – det du byggt blir en container du kan ställa ut i världen.")
-		say("Från och med nu behöver borrar och containrar el. Ställ en vindsnurra intill dem, eller dra elstolpar dit.")
-		say("Forskningen öppnar när du har förseglat (F). Där låser du upp nya byggnader, farkoster och uppgraderingar.")
+		say(B.t("The bench is no longer enough. Go into it (E) and press Seal – what you have built becomes a container you can place in the world."))
+		say(B.t("From now on drills and containers need power. Place a wind turbine next to them, or run power poles there."))
+		say(B.t("Research opens when you have sealed (F). There you unlock new buildings, vehicles and upgrades."))
 	elif nxt != null:
-		say("Klart: %s. %s" % [o.text, nxt.flavor])
+		say(B.t("Done: %s. %s") % [B.t(o.text), B.t(nxt.flavor)])
 	if nxt == null:
 		log_event("goal_reached")
-		say("Norrsken Rymdteknik har fått sina sondmoduler. Spela vidare om du vill – rekorden räknas.")
+		say(B.t("Norrsken Rymdteknik has got its probe modules. Play on if you like – the records count."))
 
 ## Bergslagets beställning just nu, eller null om kolet inte är hittat eller stegen är klar.
 func current_side_order():
@@ -1104,20 +1104,20 @@ func _complete_side_order() -> void:
 	side_hold = 0
 	var nxt = current_side_order()
 	if nxt != null:
-		say("Bergslaget: klart, %s. %s" % [o.text.to_lower(), nxt.flavor])
+		say(B.t("Bergslaget: done, %s. %s") % [B.t(o.text).to_lower(), B.t(nxt.flavor)])
 	else:
-		say("Bergslaget är nöjda. I forskningen (F) finns fler ritningar under Smältverket.")
+		say(B.t("Bergslaget is pleased. In research (F) there are more blueprints under the Smelter."))
 
 func _tick_side_orders() -> void:
 	# upptäckt: första kolet i ryggsäcken öppnar kolgrenen
 	if not has_unlock("kol") and int(store.get("kol", 0)) > 0:
 		unlocks.append("kol")
 		log_event("discover", {"item": "kol"})
-		say("Du har hittat kol. Nu går Smältverket att forska fram (F): det gör stål av 2 metall + 1 kol. Dragverket drar kolfiber och ugnen bränner grafit. Bergslaget vill köpa stål.")
+		say(B.t("You have found coal. Now the Smelter can be researched (F): it makes steel from 2 metal + 1 coal. The wire drawer draws carbon fibre and the furnace burns graphite. Bergslaget wants to buy steel."))
 	if not has_unlock("kristall") and int(store.get("kristall", 0)) > 0:
 		unlocks.append("kristall")
 		log_event("discover", {"item": "kristall"})
-		say("Du har hittat kristall. Den går inte att borra, men en lärling kan bryta den åt dig. Nu går Slipverket att forska fram (F): det slipar linser av kristall.")
+		say(B.t("You have found crystal. It can't be drilled, but an apprentice can mine it for you. Now the Grinder can be researched (F): it grinds lenses from crystal."))
 	var o = current_side_order()
 	if o == null:
 		return
@@ -1173,10 +1173,10 @@ const TROUBLE_UTIL := 0.4
 
 static func trouble_text(t: Dictionary) -> String:
 	match t.kind:
-		"starve": return "väntar på %s" % B.item_name(t.item).to_lower()
-		"noel": return "ingen el"
-		"empty": return "tomt fält"
-		"lost": return "hittar inte lagret"
+		"starve": return B.t("waiting for %s") % B.item_name(t.item).to_lower()
+		"noel": return B.t("no power")
+		"empty": return B.t("empty field")
+		"lost": return B.t("can't find the storage")
 	return ""
 
 ## Felen i klartext, grupperade: "2 containrar väntar på koppar · 1 borr på tomt fält".
@@ -1193,8 +1193,8 @@ static func trouble_summary(list: Array) -> String:
 	for o in order:
 		var t: Dictionary = o[1]
 		var n: int = groups[o[0]]
-		var noun: String = {"instance": ["container", "containrar"], "drill": ["borr", "borrar"], "carrier": ["bärare", "bärare"]}[t.what][0 if n == 1 else 1]
-		var txt: String = {"starve": "väntar på %s" % B.item_name(t.item).to_lower(), "noel": "utan el", "empty": "på tomt fält", "lost": "hittar inte lagret"}[t.kind]
+		var noun: String = {"instance": [B.t("container"), B.t("containers")], "drill": [B.t("drill"), B.t("drills")], "carrier": [B.t("carrier"), B.t("carriers")]}[t.what][0 if n == 1 else 1]
+		var txt: String = {"starve": B.t("waiting for %s") % B.item_name(t.item).to_lower(), "noel": B.t("without power"), "empty": B.t("on an empty field"), "lost": B.t("can't find the storage")}[t.kind]
 		parts.append("%d %s %s" % [n, noun, txt])
 	return " · ".join(parts)
 
@@ -1210,8 +1210,8 @@ static func trouble_where(list: Array, from: Vector2) -> String:
 	if best == null or bd < 12.0:
 		return ""
 	var a := Vector2(best.x - from.x, best.y - from.y).angle() # 0 = öster, medurs på kartan (y växer söderut)
-	var dirs := ["österut", "åt sydost", "söderut", "åt sydväst", "västerut", "åt nordväst", "norrut", "åt nordost"]
-	return "%d rutor %s" % [int(bd), dirs[posmod(roundi(a / (PI / 4.0)), 8)]]
+	var dirs := [B.t("to the east"), B.t("to the south-east"), B.t("to the south"), B.t("to the south-west"), B.t("to the west"), B.t("to the north-west"), B.t("to the north"), B.t("to the north-east")]
+	return B.t("%d tiles %s") % [int(bd), dirs[posmod(roundi(a / (PI / 4.0)), 8)]]
 
 ## Frostvikens beställning just nu, eller null om bilen inte finns eller stegen är klar.
 func current_ice_order():
@@ -1228,16 +1228,16 @@ func _complete_ice_order() -> void:
 	ice_hold = 0
 	var nxt = current_ice_order()
 	if nxt != null:
-		say("Frostviken: klart, %s. %s" % [o.text.to_lower(), nxt.flavor])
+		say(B.t("Frostviken: done, %s. %s") % [B.t(o.text).to_lower(), B.t(nxt.flavor)])
 	else:
-		say("Frostviken har en islinje som går av sig själv. Den kommer till nytta när isen ska förädlas.")
+		say(B.t("Frostviken has an ice line that runs by itself. It will come in handy when the ice is to be refined."))
 
 func _tick_ice_orders() -> void:
 	if not has_unlock("frostviken"):
 		if has_unlock("bil"):
 			unlocks.append("frostviken")
 			log_event("discover", {"item": "is"})
-			say("En ny kund, Frostviken Drivmedel, vill köpa is. %s" % B.ICE_ORDERS[0].flavor)
+			say(B.t("A new customer, Frostviken Drivmedel, wants to buy ice. %s") % B.t(B.ICE_ORDERS[0].flavor))
 		return
 	var o = current_ice_order()
 	if o == null:
@@ -1718,9 +1718,9 @@ func power_summary() -> Dictionary:
 func load_coal(x: int, y: int, n := 10):
 	var e = world.at(x, y)
 	if e == null or e.kind != "power" or not (e.ptype in B.BURNERS):
-		return "Det är inget kraftverk."
+		return B.t("That is not a power plant.")
 	if not in_reach(e.x, e.y, e.w, e.h):
-		return "För långt bort – gå närmare."
+		return B.t("Too far away – go closer.")
 	var only_wood: bool = e.ptype == "vedpanna"
 	var have_coal: int = 0 if only_wood else int(store.get("kol", 0))
 	var have_wood: int = int(store.get("ved", 0))
@@ -1735,24 +1735,24 @@ func load_coal(x: int, y: int, n := 10):
 		e["wood"] = int(e.get("wood", 0)) + w
 		return null
 	if only_wood and have_wood < 1:
-		return "Ryggsäcken har ingen ved. Hugg ett träd: håll vänster musknapp på det."
+		return B.t("The backpack has no wood. Chop a tree: hold the left mouse button on it.")
 	if have_coal < 1 and have_wood < 1:
-		return "Ryggsäcken har varken kol eller ved."
-	return "Pannan är full." if only_wood else "Kraftverket är fullt."
+		return B.t("The backpack has neither coal nor wood.")
+	return B.t("The boiler is full.") if only_wood else B.t("The power plant is full.")
 
 ## Lägger kristall (eller det mataren tar) ur ryggsäcken i mataren på rutan. null om det gick.
 func load_feeder(x: int, y: int):
 	var e = world.at(x, y)
 	if e == null or e.kind != "source" or e.role != "feeder":
-		return "Det är ingen matare."
+		return B.t("That is not a feeder.")
 	if not in_reach(e.x, e.y, e.w, e.h):
-		return "För långt bort – gå närmare."
+		return B.t("Too far away – go closer.")
 	var have := int(store.get(e.item, 0))
 	var k := mini(have, int(e.cap) - int(e.stock))
 	if have < 1:
-		return "Ryggsäcken har ingen %s." % B.item_name(e.item).to_lower()
+		return B.t("The backpack has no %s.") % B.item_name(e.item).to_lower()
 	if k < 1:
-		return "Mataren är full."
+		return B.t("The feeder is full.")
 	store[e.item] = have - k
 	e.stock += k
 	return null
@@ -1781,9 +1781,9 @@ func _depot_at(x: int, y: int):
 func lager_take(x: int, y: int, item: String, n := 0):
 	var e = _depot_at(x, y)
 	if e == null:
-		return "Det är inget lager."
+		return B.t("That is not a storage.")
 	if not in_reach(e.x, e.y, e.w, e.h):
-		return "För långt bort – gå närmare."
+		return B.t("Too far away – go closer.")
 	var inv: Dictionary = e.get("inv", {})
 	var moved := 0
 	var full := false
@@ -1800,8 +1800,8 @@ func lager_take(x: int, y: int, item: String, n := 0):
 			moved += k
 	if moved == 0:
 		if full:
-			return "Ryggsäcken är full (%d av varje vara)." % B.BAG_CAP
-		return "Lagret är tomt." if item == "" else "Lagret har ingen %s." % B.item_name(item).to_lower()
+			return B.t("The backpack is full (%d of each item).") % B.BAG_CAP
+		return B.t("The storage is empty.") if item == "" else B.t("The storage has no %s.") % B.item_name(item).to_lower()
 	log_event("lager_take", {"n": moved})
 	return null
 
@@ -1809,9 +1809,9 @@ func lager_take(x: int, y: int, item: String, n := 0):
 func lager_put(x: int, y: int, item: String, n := 0):
 	var e = _depot_at(x, y)
 	if e == null:
-		return "Det är inget lager."
+		return B.t("That is not a storage.")
 	if not in_reach(e.x, e.y, e.w, e.h):
-		return "För långt bort – gå närmare."
+		return B.t("Too far away – go closer.")
 	var moved := 0
 	var had := false
 	for it in store.keys():
@@ -1825,9 +1825,9 @@ func lager_put(x: int, y: int, item: String, n := 0):
 				store[it] = int(store[it]) - k
 				moved += k
 	if not had:
-		return "Ryggsäcken har inget att lägga i."
+		return B.t("The backpack has nothing to put in.")
 	if moved == 0:
-		return "Lagret är fullt."
+		return B.t("The storage is full.")
 	log_event("lager_put", {"n": moved})
 	return null
 
@@ -1864,15 +1864,15 @@ func chore_users(id: String) -> int:
 
 func buy_robot(x: int, y: int):
 	if not has_unlock("robot"):
-		return "Forska fram Lärling först (F)."
+		return B.t("Research Apprentice first (F).")
 	if ground_error(x, y) != "":
 		return ground_error(x, y)
 	if not in_reach(x, y):
-		return "För långt bort – gå närmare."
+		return B.t("Too far away – go closer.")
 	if robots.size() >= B.ROBOT_MAX:
-		return "Du kan ha högst %d lärlingar." % B.ROBOT_MAX
+		return B.t("You can have at most %d apprentices.") % B.ROBOT_MAX
 	if not can_pay(B.ROBOT_COST):
-		return "Ryggsäcken räcker inte (%s)." % B.cost_label(B.ROBOT_COST)
+		return B.t("The backpack doesn't have enough (%s).") % B.cost_label(B.ROBOT_COST)
 	pay(B.ROBOT_COST)
 	robots.append({"id": next_robot_id, "x": x + 0.5, "y": y + 0.5, "chore": "", "step": 0, "prog": 0, "n": 0, "tc": null, "state": "idle", "carry": {}})
 	next_robot_id += 1
@@ -1883,7 +1883,7 @@ func buy_robot(x: int, y: int):
 func scrap_robot(id: int):
 	var r = robot_by_id(id)
 	if r == null:
-		return "Lärlingen finns inte."
+		return B.t("The apprentice doesn't exist.")
 	_robot_drop(r)
 	robots.erase(r)
 	refund(B.ROBOT_COST)
@@ -1922,7 +1922,7 @@ func _prune_chores() -> void:
 func teach_robot(id: int, steps: Array):
 	var r = robot_by_id(id)
 	if r == null:
-		return "Lärlingen finns inte."
+		return B.t("The apprentice doesn't exist.")
 	var clean := []
 	for st in steps:
 		if st.k == "mine":
@@ -1934,10 +1934,10 @@ func teach_robot(id: int, steps: Array):
 		else:
 			clean.append({"k": "coal", "c": st.c, "p": st.p})
 	if clean.is_empty():
-		return "Du visade ingenting. Bryt malm, klicka på ett lager eller fyll på ett kolkraftverk medan lärlingen tittar."
+		return B.t("You showed nothing. Mine ore, click a storage or refuel a coal plant while the apprentice watches.")
 	var ch = chore_by_id(r.chore) if r.chore != "" else null
 	if ch == null:
-		ch = {"id": "s%d" % next_chore_id, "name": "Syssla %d" % next_chore_id, "steps": []}
+		ch = {"id": "s%d" % next_chore_id, "name": "Chore %d" % next_chore_id, "steps": []}
 		next_chore_id += 1
 		chores.append(ch)
 		r.chore = ch.id
@@ -1952,9 +1952,9 @@ func teach_robot(id: int, steps: Array):
 func assign_chore(id: int, chore: String):
 	var r = robot_by_id(id)
 	if r == null:
-		return "Lärlingen finns inte."
+		return B.t("The apprentice doesn't exist.")
 	if chore != "" and chore_by_id(chore) == null:
-		return "Sysslan finns inte."
+		return B.t("The chore doesn't exist.")
 	r.chore = chore
 	_reset_robot(r)
 	_prune_chores()
@@ -1964,11 +1964,11 @@ func steps_text(steps: Array) -> String:
 	var parts := []
 	for st in steps:
 		if st.k == "mine":
-			parts.append("bryter %d %s" % [st.n, B.item_name(st.get("it", ore.get(st.c, null))).to_lower()])
+			parts.append(B.t("mines %d %s") % [st.n, B.item_name(st.get("it", ore.get(st.c, null))).to_lower()])
 		elif st.k == "feed":
-			parts.append("lastar av i lagret" if _depot_at(st.c.x, st.c.y) != null else "bär till mataren")
+			parts.append(B.t("unloads into the storage") if _depot_at(st.c.x, st.c.y) != null else B.t("carries to the feeder"))
 		else:
-			parts.append("fyller på kraftverket")
+			parts.append(B.t("refuels the power plant"))
 	return " → ".join(parts)
 
 func _robot_next(r: Dictionary, ch: Dictionary) -> void:
@@ -2135,11 +2135,11 @@ func bed(who := -1):
 ## Betalar flaket ur ryggsäcken. Bilen blir en lastbil.
 func buy_truck():
 	if not has_unlock("lastbil"):
-		return "Forska fram Lastbilen först (F)."
+		return B.t("Research the Truck first (F).")
 	if has_truck():
-		return "Bilen har redan ett flak."
+		return B.t("The car already has a flatbed.")
 	if not can_pay(B.TRUCK_COST):
-		return "Flaket kostar %s. Det finns inte i ryggsäcken." % cost_text(B.TRUCK_COST)
+		return B.t("The flatbed costs %s. That is not in the backpack.") % cost_text(B.TRUCK_COST)
 	pay(B.TRUCK_COST)
 	beds[cmd_from] = {"inv": {}}
 	log_event("truck_built")
@@ -2184,14 +2184,14 @@ func truck_depot():
 
 func _truck_check(x: int, y: int):
 	if not has_truck():
-		return "Bilen har inget flak."
+		return B.t("The car has no flatbed.")
 	if not in_car:
-		return "Sätt dig i lastbilen först (G)."
+		return B.t("Get in the truck first (G).")
 	var e = _depot_at(x, y)
 	if e == null:
-		return "Det är inget lager."
+		return B.t("That is not a storage.")
 	if player.distance_to(Vector2(e.x + 0.5, e.y + 0.5)) > B.TRUCK_REACH:
-		return "Kör närmare lagret."
+		return B.t("Drive closer to the storage.")
 	return e
 
 ## Lastar ur lagret på flaket, så mycket som får plats.
@@ -2202,9 +2202,9 @@ func truck_load(x: int, y: int, item: String, n := 0):
 	if not e.has("inv"):
 		e["inv"] = {}
 	if Grid.inv_total(e) == 0:
-		return "Lagret är tomt."
+		return B.t("The storage is empty.")
 	if _move(e.inv, bed().inv, item, n, B.TRUCK_SLOTS, true) == 0:
-		return "Flaket är fullt." if item == "" or int(e.inv.get(item, 0)) > 0 else "Lagret har ingen %s." % B.item_name(item).to_lower()
+		return B.t("The flatbed is full.") if item == "" or int(e.inv.get(item, 0)) > 0 else B.t("The storage has no %s.") % B.item_name(item).to_lower()
 	log_event("truck_load")
 	return null
 
@@ -2217,38 +2217,38 @@ func truck_unload(x: int, y: int, item: String, n := 0):
 		e["inv"] = {}
 	var b: Dictionary = bed()
 	if Grid.inv_total(b) == 0:
-		return "Flaket är tomt."
+		return B.t("The flatbed is empty.")
 	if _move(b.inv, e.inv, item, n, B.LAGER_SLOTS, true) == 0:
-		return "Lagret är fullt."
+		return B.t("The storage is full.")
 	log_event("truck_unload")
 	return null
 
 ## Från flaket till ryggsäcken, från förarplatsen.
 func truck_take(item: String, n := 0):
 	if not has_truck():
-		return "Bilen har inget flak."
+		return B.t("The car has no flatbed.")
 	if not in_car:
-		return "Sätt dig i lastbilen först (G)."
+		return B.t("Get in the truck first (G).")
 	if bed().inv.is_empty():
-		return "Flaket är tomt."
+		return B.t("The flatbed is empty.")
 	if _move(bed().inv, store, item, n, 0, true, B.BAG_CAP) == 0:
-		return "Ryggsäcken är full (%d av varje vara)." % B.BAG_CAP
+		return B.t("The backpack is full (%d of each item).") % B.BAG_CAP
 	return null
 
 ## Från ryggsäcken till flaket.
 func truck_put(item: String, n := 0):
 	if not has_truck():
-		return "Bilen har inget flak."
+		return B.t("The car has no flatbed.")
 	if not in_car:
-		return "Sätt dig i lastbilen först (G)."
+		return B.t("Get in the truck first (G).")
 	var had := false
 	for it in store:
 		if (item == "" or it == item) and int(store[it]) > 0:
 			had = true
 	if not had:
-		return "Ryggsäcken har inget att lägga på flaket."
+		return B.t("The backpack has nothing to put on the flatbed.")
 	if _move(store, bed().inv, item, n, B.TRUCK_SLOTS, false) == 0:
-		return "Flaket är fullt."
+		return B.t("The flatbed is full.")
 	return null
 
 # ---------- bäraren ----------
@@ -2284,25 +2284,25 @@ func _route_error(clean: Array) -> String:
 		load = load or st.k == "load"
 		unload = unload or st.k == "unload"
 	if not load and not unload:
-		return "Rutten har inga stopp. Lasta på vid ett lager och lossa vid ett annat medan du spelar in."
+		return B.t("The route has no stops. Load at one storage and unload at another while you record.")
 	if not load:
-		return "Rutten lastar aldrig på något. Lasta på vid ett lager medan du spelar in."
+		return B.t("The route never loads anything. Load at a storage while you record.")
 	if not unload:
-		return "Rutten lossar aldrig. Lossa vid ett lager medan du spelar in."
+		return B.t("The route never unloads. Unload at a storage while you record.")
 	return ""
 
 ## Bygger en bärare som kör rutten. Den börjar där rutten börjar.
 func buy_carrier(steps: Array):
 	if not has_unlock("barare"):
-		return "Forska fram Bäraren först (F)."
+		return B.t("Research the Carrier first (F).")
 	if carriers.size() >= B.CARRIER_MAX:
-		return "Du kan ha högst %d bärare." % B.CARRIER_MAX
+		return B.t("You can have at most %d carriers.") % B.CARRIER_MAX
 	var clean := _clean_route(steps)
 	var bad := _route_error(clean)
 	if bad != "":
 		return bad
 	if not can_pay(B.CARRIER_COST):
-		return "Bäraren kostar %s. Det finns inte i ryggsäcken." % cost_text(B.CARRIER_COST)
+		return B.t("The carrier costs %s. That is not in the backpack.") % cost_text(B.CARRIER_COST)
 	pay(B.CARRIER_COST)
 	carriers.append({"id": next_carrier_id, "x": clean[0].p.x, "y": clean[0].p.y, "route": clean, "step": 0, "prog": 0, "state": "go", "carry": {}})
 	next_carrier_id += 1
@@ -2314,7 +2314,7 @@ func buy_carrier(steps: Array):
 func teach_carrier(id: int, steps: Array):
 	var c = carrier_by_id(id)
 	if c == null:
-		return "Bäraren finns inte."
+		return B.t("The carrier doesn't exist.")
 	var clean := _clean_route(steps)
 	var bad := _route_error(clean)
 	if bad != "":
@@ -2330,7 +2330,7 @@ func teach_carrier(id: int, steps: Array):
 func scrap_carrier(id: int):
 	var c = carrier_by_id(id)
 	if c == null:
-		return "Bäraren finns inte."
+		return B.t("The carrier doesn't exist.")
 	for it in c.carry:
 		store[it] = int(store.get(it, 0)) + int(c.carry[it])
 	carriers.erase(c)
@@ -2345,7 +2345,7 @@ static func carrier_load(c: Dictionary) -> int:
 
 static func _items_text(items: Array) -> String:
 	if items.is_empty():
-		return "allt"
+		return B.t("everything")
 	return ", ".join(items.map(func(it): return B.item_name(it).to_lower()))
 
 ## Rutten i ord, bara stoppen.
@@ -2353,9 +2353,9 @@ static func route_text(steps: Array) -> String:
 	var parts := []
 	for st in steps:
 		if st.k == "load":
-			parts.append("lastar %s" % _items_text(st.items))
+			parts.append(B.t("loads %s") % _items_text(st.items))
 		elif st.k == "unload":
-			parts.append("lossar %s" % _items_text(st.items))
+			parts.append(B.t("unloads %s") % _items_text(st.items))
 	return " → ".join(parts)
 
 ## En rutt som slutar långt från där den började är öppen: då kör bäraren samma väg tillbaka,
@@ -2467,15 +2467,15 @@ func template_cost(m: Dictionary) -> Dictionary:
 ## Sparar det som står helt inom området som en mall. null om det gick, annars ett besked.
 func save_template(x0: int, y0: int, x1: int, y1: int, name: String):
 	if not has_unlock("mall"):
-		return "Forska fram Ritningsstämpeln först (F)."
+		return B.t("Research the Blueprint stamp first (F).")
 	var ax := mini(x0, x1)
 	var ay := mini(y0, y1)
 	var bx := maxi(x0, x1)
 	var by := maxi(y0, y1)
 	if bx - ax >= B.TEMPLATE_SIDE or by - ay >= B.TEMPLATE_SIDE:
-		return "Området är för stort. Största sidan är %d rutor." % B.TEMPLATE_SIDE
+		return B.t("The area is too big. The longest side is %d tiles.") % B.TEMPLATE_SIDE
 	if templates.size() >= B.TEMPLATE_MAX:
-		return "Du har redan %d mallar. Ta bort en först." % B.TEMPLATE_MAX
+		return B.t("You already have %d templates. Remove one first.") % B.TEMPLATE_MAX
 	var found := []
 	for e in world.entities:
 		if e.x < ax or e.y < ay or e.x + e.w - 1 > bx or e.y + e.h - 1 > by:
@@ -2484,7 +2484,7 @@ func save_template(x0: int, y0: int, x1: int, y1: int, name: String):
 		if tl != null:
 			found.append([e, tl])
 	if found.is_empty():
-		return "Det finns inget att spara här. Dra över borrar, band, stolpar, lager eller containrar."
+		return B.t("There is nothing to save here. Drag over drills, belts, poles, storages or containers.")
 	var mx := 999999
 	var my := 999999
 	var w := 0
@@ -2500,7 +2500,7 @@ func save_template(x0: int, y0: int, x1: int, y1: int, name: String):
 		h = maxi(h, int(e.y) - my + int(e.h))
 	var id := "t%d" % next_template_id
 	var nm := name.strip_edges()
-	templates.append({"id": id, "name": nm if nm != "" else "Mall %d" % next_template_id, "w": w, "h": h, "parts": parts})
+	templates.append({"id": id, "name": nm if nm != "" else "Template %d" % next_template_id, "w": w, "h": h, "parts": parts})
 	next_template_id += 1
 	log_event("template_saved", {"parts": parts.size()})
 	return null
@@ -2508,7 +2508,7 @@ func save_template(x0: int, y0: int, x1: int, y1: int, name: String):
 func delete_template(id: String):
 	var m = template_by_id(id)
 	if m == null:
-		return "Mallen finns inte."
+		return B.t("The template doesn't exist.")
 	templates.erase(m)
 	return null
 
@@ -2567,12 +2567,12 @@ func stamp_fit(id: String, x: int, y: int) -> int:
 ## Stämplar mallen med hörnet på (x, y): varje del som får plats blir en byggplats.
 func stamp(id: String, x: int, y: int):
 	if not has_unlock("mall"):
-		return "Forska fram Ritningsstämpeln först (F)."
+		return B.t("Research the Blueprint stamp first (F).")
 	var m = template_by_id(id)
 	if m == null:
-		return "Mallen finns inte."
+		return B.t("The template doesn't exist.")
 	if not in_reach(x, y, int(m.w), int(m.h)):
-		return "För långt bort – gå närmare."
+		return B.t("Too far away – go closer.")
 	var taken := {}
 	for q in sites:
 		for dy in int(q.h):
@@ -2594,9 +2594,9 @@ func stamp(id: String, x: int, y: int):
 				taken[Vector2i(px + dx, py + dy)] = true
 		placed += 1
 	if placed == 0:
-		return "Inget i mallen får plats här."
+		return B.t("Nothing in the template fits here.")
 	if placed < m.parts.size():
-		say("%d av %d delar i %s fick plats. Borrar behöver malm under sig, och rutorna måste vara lediga." % [placed, m.parts.size(), m.name])
+		say(B.t("%d of %d parts in %s fitted. Drills need ore under them, and the tiles must be free.") % [placed, m.parts.size(), m.name])
 	log_event("stamp", {"parts": placed})
 	return null
 
@@ -2631,14 +2631,14 @@ func sites_missing() -> Dictionary:
 ## hämtar materialet i lagren och bygger den. null om det gick, annars ett besked.
 func place_site(t: Dictionary, x: int, y: int, rot: int):
 	if not has_unlock("robot"):
-		return "Forska fram Lärlingen först (F): det är lärlingar som bygger byggplatser."
+		return B.t("Research the Apprentice first (F): it is apprentices that build build sites.")
 	if sites.size() >= B.SITE_MAX:
-		return "Det väntar redan %d byggplatser." % B.SITE_MAX
+		return B.t("There are already %d build sites waiting.") % B.SITE_MAX
 	var tl := t.duplicate(true)
 	tl.erase("site")
 	var sz := tool_size(tl, rot, self)
 	if not in_reach(x, y, sz.x, sz.y):
-		return "För långt bort – gå närmare."
+		return B.t("Too far away – go closer.")
 	var taken := {}
 	for q in sites:
 		for dy in int(q.h):
@@ -2646,8 +2646,8 @@ func place_site(t: Dictionary, x: int, y: int, rot: int):
 				taken[Vector2i(q.x + dx, q.y + dy)] = true
 	var why := _site_block(tl, x, y, rot, taken)
 	if why != "":
-		return {"låst": "Inte upplåst ännu.", "utanför": "Det går inte att bygga där.", "upptaget": "Rutorna är upptagna.",
-			"ingen malm": "Borren måste stå på malm."}.get(why, "Det går inte att bygga där.")
+		return {"låst": B.t("Not unlocked yet."), "utanför": B.t("You can't build there."), "upptaget": B.t("The tiles are occupied."),
+			"ingen malm": B.t("The drill must stand on ore.")}.get(why, B.t("You can't build there."))
 	sites.append({"id": next_site_id, "t": tl, "x": x, "y": y, "rot": rot, "w": sz.x, "h": sz.y, "by": 0})
 	next_site_id += 1
 	log_event("site", {"kind": tl.kind})
@@ -2657,7 +2657,7 @@ func place_site(t: Dictionary, x: int, y: int, rot: int):
 func build_site(x: int, y: int):
 	var q = site_at(x, y)
 	if q == null:
-		return "Det finns ingen byggplats här."
+		return B.t("There is no build site here.")
 	return build("floor", q.t, int(q.x), int(q.y), int(q.rot))
 
 func remove_site(x: int, y: int):
@@ -2929,18 +2929,18 @@ func tool_cost(t: Dictionary) -> Dictionary:
 ## null om bygget lyckas, annars ett felmeddelande.
 func build(view: String, t: Dictionary, x: int, y: int, rot: int, check_reach := true):
 	if not tool_unlocked(t):
-		return "Inte upplåst ännu."
+		return B.t("Not unlocked yet.")
 	if view == "floor" and in_car:
-		return "Kliv ur bilen för att bygga (G)."
+		return B.t("Get out of the car to build (G).")
 	if t.kind == "copy":
 		return place_copy(t.module_id, x, y, rot, check_reach, view)
 	if t.kind == "machine":
 		var in_hall: bool = view == "bench" and bench_level() >= 2
 		var hall_only: bool = B.MACHINES[t.mtype].get("hall_only", false)
 		if in_hall and not hall_only:
-			return "I en hall ställer du containrar, band och slutmonteringen. De andra maskinerna sitter i containrarna."
+			return B.t("In a hall you place containers, belts and the final assembly. The other machines sit in the containers.")
 		if hall_only and not in_hall:
-			return "%s står bara i en hall. Gör Ny hall på ritbordet (Tab)." % B.MACHINES[t.mtype].name
+			return B.t("%s only stands in a hall. Make a New hall on the drawing board (Tab).") % B.t(B.MACHINES[t.mtype].name)
 	var grid := grid_of(view)
 	var e: Dictionary
 	match t.kind:
@@ -2950,7 +2950,7 @@ func build(view: String, t: Dictionary, x: int, y: int, rot: int, check_reach :=
 		"sorter": e = Grid.make_sorter(x, y, rot, t.get("filter", "metall"))
 		"drill":
 			if view != "floor":
-				return "Borren ställs i världen, på malm."
+				return B.t("The drill is placed in the world, on ore.")
 			var counts := {}
 			var brittle := false
 			for dy in 2:
@@ -2961,7 +2961,7 @@ func build(view: String, t: Dictionary, x: int, y: int, rot: int, check_reach :=
 					elif it != null:
 						brittle = true
 			if counts.is_empty():
-				return "Kristall spricker under borren. Bryt den för hand eller låt en lärling göra det." if brittle else "Borren måste stå på malm."
+				return B.t("Crystal cracks under the drill. Mine it by hand or let an apprentice do it.") if brittle else B.t("The drill must stand on ore.")
 			var best = null
 			for it in counts:
 				if best == null or counts[it] > counts[best]:
@@ -2969,20 +2969,20 @@ func build(view: String, t: Dictionary, x: int, y: int, rot: int, check_reach :=
 			e = Grid.make_drill(x, y, rot, best)
 		"power":
 			if view != "floor":
-				return "Elstolpar och kraftverk ställs i världen."
+				return B.t("Power poles and power plants are placed in the world.")
 			e = Grid.make_power(t.ptype, x, y)
 		"lager":
 			if view != "floor":
-				return "Lagret ställs i världen."
+				return B.t("The storage is placed in the world.")
 			e = Grid.make_sink(x, y, rot, "depot")
 			e["inv"] = {}
 		"matare":
 			if view != "floor":
-				return "Mataren ställs i världen."
+				return B.t("The feeder is placed in the world.")
 			e = Grid.make_source(x, y, rot, "kristall", "feeder", 0, B.FEEDER_CAP, 0)
 		"machine":
 			if view == "floor":
-				return "Maskiner byggs inne i arbetsbänken (E). I världen finns borrar, band och containrar."
+				return B.t("Machines are built inside the workbench (E). In the world there are drills, belts and containers.")
 			var d: Dictionary = B.MACHINES[t.mtype]
 			var recipe = t.get("recipe", null)
 			if d.fixed != "":
@@ -2991,24 +2991,24 @@ func build(view: String, t: Dictionary, x: int, y: int, rot: int, check_reach :=
 				recipe = null
 			e = Grid.make_machine(t.mtype, x, y, rot, recipe)
 		_:
-			return "Okänt verktyg."
+			return B.t("Unknown tool.")
 	if not in_bounds(view, e.x, e.y, e.w, e.h):
-		return "Utanför ramen." if view == "bench" else ground_error(e.x, e.y, e.w, e.h)
+		return B.t("Outside the frame.") if view == "bench" else ground_error(e.x, e.y, e.w, e.h)
 	# bandbron läggs ovanpå ett befintligt band: bandet ersätts och varan följer med
 	var under = grid.at(x, y) if t.kind == "bridge" else null
 	if under != null and under.kind != "belt":
-		return "Bandbron läggs på ett band eller en tom ruta."
+		return B.t("The belt bridge is laid on a belt or an empty tile.")
 	if under == null and not grid.is_free(e.x, e.y, e.w, e.h):
-		return "Upptaget."
+		return B.t("Occupied.")
 	if view == "floor":
 		if check_reach and not in_reach(e.x, e.y, e.w, e.h):
-			return "För långt bort – gå närmare."
+			return B.t("Too far away – go closer.")
 		if SOLID.has(e.kind) and covers_player(e.x, e.y, e.w, e.h):
-			return "Gubben står i vägen."
+			return B.t("Your character is in the way.")
 	var cost := Grid.entity_cost(e)
 	if _pays_on(view):
 		if not can_pay(cost):
-			return "Ryggsäcken räcker inte (%s)." % B.cost_label(cost)
+			return B.t("The backpack doesn't have enough (%s).") % B.cost_label(cost)
 		pay(cost)
 	if under != null:
 		if _pays_on(view):
@@ -3035,9 +3035,9 @@ func remove_at(view: String, x: int, y: int, check_reach := true):
 	if e == null:
 		return null
 	if view == "floor" and check_reach and not in_reach(e.x, e.y, e.w, e.h):
-		return "För långt bort – gå närmare."
+		return B.t("Too far away – go closer.")
 	if e.kind == "workbench":
-		return "Arbetsbänken står kvar."
+		return B.t("The workbench stays.")
 	if e.kind == "sink" and e.role == "depot":
 		store = Grid.add_cost(store, e.get("inv", {})) # det som låg i lagret hamnar i ryggsäcken
 	if e.kind == "source" and e.role == "feeder":
@@ -3049,7 +3049,7 @@ func remove_at(view: String, x: int, y: int, check_reach := true):
 	if e.kind == "source" or (e.kind == "sink" and e.role != "depot"):
 		if view == "bench" and e.get("port_id", "") != "" and phase == "floor":
 			return remove_port(e.port_id)
-		return "Den går inte att riva."
+		return B.t("It can't be demolished.")
 	if e.kind == "instance":
 		var v = get_version(e.module_id, e.version)
 		if view == "floor": # på ritbordet kostar containrarna ingenting, så de ger inget tillbaka
@@ -3090,10 +3090,10 @@ func port_at_cell(x: int, y: int):
 
 func place_port(x: int, y: int, dir: String, item):
 	if phase != "floor":
-		return "Portar kan flyttas först när golvet är öppet."
+		return B.t("Ports can only be moved once the floor is open.")
 	var a = port_at_cell(x, y)
 	if a == null:
-		return "Portar placeras på ramens kant, utanför rutnätet."
+		return B.t("Ports are placed on the edge of the frame, outside the grid.")
 	bench.ports = bench.ports.filter(func(p): return not (p.edge == a.edge and p.offset == a.offset))
 	bench.ports.append({"edge": a.edge, "offset": a.offset, "dir": dir, "item": item if dir == "in" else null})
 	sync_bench_ports()
@@ -3108,14 +3108,14 @@ func remove_port(id: String):
 
 func set_frame(w: int, h: int):
 	if phase != "floor":
-		return "Ramen kan ändras först när golvet är öppet."
+		return B.t("The frame can only be changed once the floor is open.")
 	w = clampi(w, 2, max_frame().x)
 	h = clampi(h, 2, max_frame().y)
 	for e in bench.grid.entities:
 		if e.kind == "source" or e.kind == "sink":
 			continue
 		if e.x + e.w > w or e.y + e.h > h:
-			return "Något står utanför den nya ramen. Flytta det först."
+			return B.t("Something stands outside the new frame. Move it first.")
 	bench.frame = Vector2i(w, h)
 	var fr: Vector2i = bench.frame
 	bench.ports = bench.ports.filter(func(p): return p.offset < Grid.edge_length(p.edge, fr))
@@ -3145,19 +3145,19 @@ func clashing_ports() -> Array:
 static func port_label(p: Dictionary) -> String:
 	var it = p.get("item")
 	if it != null and B.ITEM_INFO.has(it):
-		return "%s (%s)" % [B.ITEM_INFO[it].name, "inport" if p.dir == "in" else "utport"]
-	return "En inport" if p.dir == "in" else "En utport"
+		return "%s (%s)" % [B.t(B.ITEM_INFO[it].name), B.t("in port") if p.dir == "in" else B.t("out port")]
+	return B.t("An in port") if p.dir == "in" else B.t("An out port")
 
 func _prepare_version() -> Dictionary:
 	var b := bench
 	var clash := clashing_ports()
 	if clash.size() > 0:
 		var names: Array = clash.slice(0, 2).map(func(p): return port_label(p))
-		return {"error": "%s och %s hamnar på samma ruta på lådan: två rutor i kanten blir en. Flytta den ena ett steg, så att det blir en tom ruta mellan dem. De blinkar rött." % [names[0], names[1]]}
+		return {"error": B.t("%s and %s end up on the same tile of the box: two tiles at the edge become one. Move one of them a step, so that there is an empty tile between them. They blink red.") % [names[0], names[1]]}
 	sync_locks()
 	var m := Grid.measure(b.frame, b.grid.entities, b.ports, self)
 	if m.card.outputs.is_empty():
-		return {"error": "Modulen producerar ingenting i provkörningen. Den behöver en utport som får varor."}
+		return {"error": B.t("The module produces nothing in the test run. It needs an out port that gets items.")}
 	var unused: Array = m.unused
 	var ports: Array = b.ports.filter(func(p): return not (Grid.port_id(p) in unused)).duplicate(true)
 	return {"v": {"frame": b.frame, "entities": Grid.clean_copy(b.grid.entities), "ports": ports, "card": m.card, "level": bench_level()}, "removed": unused}
@@ -3168,7 +3168,7 @@ static func _same_port(a: Dictionary, b: Dictionary) -> bool:
 ## Försegla bänken. Returnerar {error} eller {module_id} eller {preview} (omförsegling av en befintlig modul).
 func seal(name := "") -> Dictionary:
 	if phase == "bench" and not has_unlock("floor"):
-		return {"error": "Leverera 20 motorer först."}
+		return {"error": B.t("Deliver 20 motors first.")}
 	var p := _prepare_version()
 	if p.has("error"):
 		return p
@@ -3215,10 +3215,10 @@ func seal(name := "") -> Dictionary:
 	if first:
 		phase = "floor"
 		free_copies = 1
-		say("Det du byggt var hela tiden en maskin. Ställ ut containern i världen och mata den med band från borrarna. Bänken är nu ditt ritbord (Tab).")
+		say(B.t("What you built was a machine all along. Place the container in the world and feed it with belts from the drills. The bench is now your drawing board (Tab)."))
 		var o = current_order()
 		if o != null:
-			say(o.flavor)
+			say(B.t(o.flavor))
 		_clear_bench()
 		b.frame = Vector2i(B.BENCH_W, B.BENCH_H)
 		b.ports = B.DEFAULT_PORTS.duplicate(true)
@@ -3232,14 +3232,14 @@ func seal(name := "") -> Dictionary:
 	return {"module_id": id, "removed": p.removed}
 
 static func default_name(v: Dictionary) -> String:
-	var names := {"plat": "Plåtlinje", "trad": "Trådlinje", "wafer": "Waferlinje", "motor": "Motorlinje", "ram": "Ramlinje", "lins": "Linslinje",
-		"kretskort": "Kretskortslinje", "sensor": "Sensorlinje", "servo": "Servolinje", "sondmodul": "Sondlinje"}
+	var names := {"plat": "Plate line", "trad": "Wire line", "wafer": "Wafer line", "motor": "Motor line", "ram": "Frame line", "lins": "Lens line",
+		"kretskort": "Circuit board line", "sensor": "Sensor line", "servo": "Servo line", "sondmodul": "Probe line"}
 	var hall: bool = int(v.get("level", 1)) >= 2
 	if v.card.outputs.size() > 0:
 		if hall:
 			return B.item_name(v.card.outputs[0].item) + "hall"
-		return names.get(v.card.outputs[0].item, "Modul")
-	return "Hall" if hall else "Modul"
+		return names.get(v.card.outputs[0].item, "Module")
+	return "Hall" if hall else "Module"
 
 func apply_reseal(pv: Dictionary, choice: String) -> String:
 	var d = get_module(pv.module_id)
@@ -3294,11 +3294,11 @@ func _propagate(mid: String) -> void:
 			e.erase("id")
 			g.add(e)
 		if not _bump_instances(g, hv.frame, mid):
-			say("%s får inte plats i %s längre. Öppna hallen på ritbordet och gör plats." % [src.name, h.name])
+			say(B.t("%s no longer fits in %s. Open the hall on the drawing board and make room.") % [src.name, h.name])
 			continue
 		var m := Grid.measure(hv.frame, g.entities, hv.ports, self)
 		if m.card.outputs.is_empty():
-			say("%s ger ingenting med nya %s. Öppna hallen på ritbordet och dra om banden." % [h.name, src.name])
+			say(B.t("%s gives nothing with the new %s. Open the hall on the drawing board and re-lay the belts.") % [h.name, src.name])
 			continue
 		h.versions.append({"frame": hv.frame, "entities": Grid.clean_copy(g.entities), "ports": hv.ports.duplicate(true),
 			"card": m.card, "level": hv.get("level", 2)})
@@ -3307,7 +3307,7 @@ func _propagate(mid: String) -> void:
 			if e.kind == "instance" and e.module_id == h.id:
 				e.pending = n; e.stale = false
 		log_event("reseal", {"module": h.id, "choice": "wave", "version": n, "from": mid})
-		say("%s följer med: v%d innehåller nya %s." % [h.name, n, src.name])
+		say(B.t("%s follows: v%d contains the new %s.") % [h.name, n, src.name])
 		_propagate(h.id)
 	# det som står på ritbordet just nu följer också med, om det får plats
 	_bump_instances(bench.grid, bench.frame, mid)
@@ -3316,10 +3316,10 @@ func _propagate(mid: String) -> void:
 ## null om det gick, annars ett felmeddelande.
 func reseal(choice: String):
 	if bench.editing == null:
-		return "Det finns ingen modul att försegla om."
+		return B.t("There is no module to seal again.")
 	var r := seal()
 	if not r.has("preview"):
-		return r.get("error", "Det gick inte att försegla om.")
+		return r.get("error", B.t("Could not seal again."))
 	apply_reseal(r.preview, choice)
 	return null
 
@@ -3337,35 +3337,35 @@ func retry_upgrade(inst_id: int) -> void:
 func place_copy(module_id: String, x: int, y: int, rot: int, check_reach := true, view := "floor"):
 	var d = get_module(module_id)
 	if d == null:
-		return "Okänd modul."
+		return B.t("Unknown module.")
 	var n: int = d.versions.size()
 	var v: Dictionary = d.versions[n - 1]
 	var e := Grid.make_instance(module_id, n, x, y, rot, v.frame)
 	if view == "bench":
 		# på ritbordet: en container ställs i en hall, och den kostar ingenting förrän hallen ställs ut
 		if bench_level() < 2:
-			return "Containrar ställs i världen, eller i en hall på ritbordet."
+			return B.t("Containers are placed in the world, or in a hall on the drawing board.")
 		if int(v.get("level", 1)) >= bench_level():
-			return "En hall kan inte stå i en hall."
+			return B.t("A hall can't stand in a hall.")
 		if not in_bounds("bench", e.x, e.y, e.w, e.h):
-			return "Utanför ramen."
+			return B.t("Outside the frame.")
 		if not bench.grid.is_free(e.x, e.y, e.w, e.h):
-			return "Upptaget."
+			return B.t("Occupied.")
 		bench.grid.add(e)
 		log_event("copy_placed", {"module": module_id, "version": n, "view": "bench"})
 		return null
 	if not in_bounds("floor", e.x, e.y, e.w, e.h):
 		return ground_error(e.x, e.y, e.w, e.h)
 	if not world.is_free(e.x, e.y, e.w, e.h):
-		return "Upptaget."
+		return B.t("Occupied.")
 	if check_reach and not in_reach(e.x, e.y, e.w, e.h):
-		return "För långt bort – gå närmare."
+		return B.t("Too far away – go closer.")
 	if covers_player(e.x, e.y, e.w, e.h):
-		return "Gubben står i vägen."
+		return B.t("Your character is in the way.")
 	var free := free_copies > 0
 	if not free:
 		if not can_pay(v.card.cost):
-			return "Ryggsäcken räcker inte (%s)." % B.cost_label(v.card.cost)
+			return B.t("The backpack doesn't have enough (%s).") % B.cost_label(v.card.cost)
 		pay(v.card.cost)
 	else:
 		free_copies -= 1
@@ -3395,9 +3395,9 @@ func new_design() -> void:
 ## Ett tomt utkast för en hall: större ram, och containrar i stället för maskiner.
 func new_hall():
 	if phase != "floor" or not has_unlock("hall"):
-		return "Forska fram Hallen först (F)."
+		return B.t("Research the Hall first (F).")
 	if library.is_empty():
-		return "Försegla en container först. Hallen byggs av containrar."
+		return B.t("Seal a container first. The hall is built from containers.")
 	_clear_bench()
 	bench.frame = B.HALL_START
 	bench.ports = B.HALL_PORTS.duplicate(true)

@@ -392,7 +392,7 @@ static func build(name: String):
 			for u in ["mall", "robot", "lager"]:
 				if not s.has_unlock(u):
 					s.unlocks.append(u)
-			s.save_template(29, 9, 34, 10, "Borr med band")
+			s.save_template(29, 9, 34, 10, B.t("Drill with belt"))
 			var sp = stamp_spot(s, "t1", Vector2i(30, 30))
 			if sp != null:
 				s.store = {"plat": 200, "trad": 200, "motor": 20}
@@ -417,7 +417,7 @@ static func build(name: String):
 			var s = floor_phase()
 			s.store = {"plat": 400, "trad": 300, "stal": 100, "motor": 60, "kretskort": 40}
 			landare_draft(s)
-			var lid: String = s.seal("Landarhall").module_id
+			var lid: String = s.seal(B.t("Lander hall")).module_id
 			s.store = s.get_module(lid).versions[-1].card.cost.duplicate()
 			s.store["plat"] = int(s.store.get("plat", 0)) + 200
 			var lp := Vector2i(42, 29)

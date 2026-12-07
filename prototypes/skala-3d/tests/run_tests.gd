@@ -58,6 +58,7 @@ func gticks(g, n: int) -> void:
 		g.tick(null)
 
 func _init() -> void:
+	B.set_lang("sv") # testerna jämför med svensk text: så prövas hela översättningen
 	print("Skala 3D – tester")
 	_sim_tests()
 	_game_tests()
@@ -80,6 +81,7 @@ func _init() -> void:
 	_trouble_tests()
 	_site_copy_tests()
 	_music_tests()
+	_lang_tests()
 	print("%d ok, %d fel" % [passed, failed])
 	quit(1 if failed > 0 else 0)
 
@@ -2164,3 +2166,86 @@ func _carrier_tests() -> void:
 		s.store = Grid.add_cost(s.store, B.CARRIER_COST)
 		s.buy_carrier(route)
 	check("det finns ett tak för antalet bärare", s.carriers.size() == B.CARRIER_MAX and s.buy_carrier(route).begins_with("Du kan ha högst"))
+
+## Språk: koden står på engelska, och varje text som visas ska finnas i den svenska tabellen.
+func _lang_specs(s: String) -> Array:
+	var re := RegEx.create_from_string("%[-+0-9.]*[sdf%]")
+	return re.search_all(s).map(func(m): return m.get_string())
+
+func _lang_tests() -> void:
+	print("språk")
+	var sv = B.LANGS.sv
+	var wanted := {} # text -> var den står
+	var re := RegEx.create_from_string("\\bt\\(\"((?:[^\"\\\\]|\\\\.)*)\"\\)")
+	for dir in ["res://scripts", "res://scripts/sim"]:
+		for f in DirAccess.get_files_at(dir):
+			if not f.ends_with(".gd") or f.begins_with("lang_"):
+				continue
+			var src := FileAccess.open(dir.path_join(f), FileAccess.READ).get_as_text()
+			for m in re.search_all(src):
+				wanted[m.get_string(1).c_unescape()] = f
+	var code_n := wanted.size()
+	for it in B.ITEM_INFO:
+		wanted[B.ITEM_INFO[it].name] = "ITEM_INFO"
+	for k in B.MACHINES:
+		wanted[B.MACHINES[k].name] = "MACHINES"
+	for k in B.POWER:
+		wanted[B.POWER[k].name] = "POWER"
+	for k in B.RECIPES:
+		if B.RECIPES[k].has("name"):
+			wanted[B.RECIPES[k].name] = "RECIPES"
+	for k in B.UNLOCK_NAMES:
+		wanted[B.UNLOCK_NAMES[k]] = "UNLOCK_NAMES"
+	for r in B.RESEARCH:
+		for key in ["name", "text", "when_text"]:
+			if r.has(key):
+				wanted[r[key]] = "RESEARCH"
+	for list in [B.ORDERS, B.SIDE_ORDERS, B.ICE_ORDERS]:
+		for o in list:
+			for key in ["text", "flavor", "short"]:
+				if o.has(key):
+					wanted[o[key]] = "ORDERS"
+	for k in B.NAME_KEYS:
+		wanted[k] = "NAME_KEYS"
+	var main_s = load("res://scripts/main.gd")
+	var HudS = load("res://scripts/hud.gd")
+	for d in [main_s.CARRIER_STATE, main_s.ROBOT_STATE, HudS.ALERT_NAMES, HudS.BUS_NAMES]:
+		for k in d:
+			wanted[d[k]] = "lägen"
+	for w in HudS.DANGER_WORDS:
+		wanted[w] = "DANGER_WORDS"
+	for tb in HudS.LIB_TABS:
+		wanted[tb[1]] = "LIB_TABS"
+	wanted[Game.NO_CAR_SPOT] = "NO_CAR_SPOT"
+	var missing := []
+	var bad_spec := []
+	for en in wanted:
+		if not sv.T.has(en):
+			if not sv.SAME.has(en):
+				missing.append([wanted[en], en])
+		elif _lang_specs(en) != _lang_specs(sv.T[en]):
+			bad_spec.append(en)
+	check("koden har text att översätta, och allt går genom B.t", code_n > 700, code_n)
+	check("svenskan har varje text som koden och speltalen visar", missing.is_empty(), missing.slice(0, 8))
+	check("platshållarna är desamma och i samma ordning på båda språken", bad_spec.is_empty(), bad_spec.slice(0, 5))
+	B.set_lang("en")
+	var en_ok: bool = B.t("Seal the bench") == "Seal the bench" and B.item_name("plat") == "Plate" and B.cost_label({"plat": 2}) == "2 plate" and B.cost_label({}) == "free"
+	var en_names: bool = B.tname("Plåtlinje") == "Plate line" and B.tname("Syssla 3") == "Chore 3" and B.tname("Mall 12") == "Template 12" and B.tname("Min fabrik 2") == "Min fabrik 2"
+	B.set_lang("sv")
+	check("engelska är språket i koden, svenska slås upp", en_ok and B.t("Seal the bench") == "Försegla bänken" and B.item_name("plat") == "Plåt" and B.cost_label({}) == "gratis" and B.t("finns inte i tabellen") == "finns inte i tabellen")
+	check("standardnamn lagras på engelska och visas på valt språk, också ur äldre sparningar", en_names and B.tname("Plate line") == "Plåtlinje" and B.tname("Chore 3") == "Syssla 3" and B.tname("Template 12") == "Mall 12" and B.tname("Min fabrik 2") == "Min fabrik 2" and B.tname("Plåtlinje") == "Plåtlinje")
+	B.set_lang("xx")
+	check("ett okänt språk blir engelska", B.lang == "en" and B.t("Seal the bench") == "Seal the bench")
+	B.set_lang("sv")
+	check("spelläget innehåller ingen översatt text: ett nytt spel är likadant på båda språken", _lang_state("sv") == _lang_state("en"))
+	B.set_lang("sv")
+
+## Ett litet spel som får standardnamn och meddelanden, som text.
+func _lang_state(l: String) -> String:
+	B.set_lang(l)
+	var g = Game.new_game()
+	g.unlocks.append_array(["robot", "mall", "drill"])
+	g.save_template(0, 0, 4, 4, "")
+	for i in 40:
+		g.tick()
+	return str(g.checksum()) + "|" + str(g.templates.map(func(q): return q.name))

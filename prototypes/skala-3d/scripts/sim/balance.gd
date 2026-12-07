@@ -1,6 +1,44 @@
 extends RefCounted
 ## Alla speltal på ett ställe. Samma värden som webbversionen (src/sim/balance.ts).
 
+## Språk. Koden står på engelska, och `t()` slår upp texten i det valda språkets tabell.
+## Text som saknas i tabellen visas på engelska. Spelläget och sparfilerna innehåller ingen översatt text.
+const LANGS := {"sv": preload("res://scripts/sim/lang_sv.gd")}
+const LANG_NAMES := {"en": "English", "sv": "Svenska"}
+static var lang := "en"
+static var _tab := {}
+static var _back := {}
+
+static func set_lang(l: String) -> void:
+	lang = l if LANGS.has(l) else "en"
+	_tab = LANGS[lang].T if LANGS.has(lang) else {}
+	_back = {}
+
+static func t(s: String) -> String:
+	return _tab.get(s, s)
+
+## Namn som spelet har hittat på (Plate line, Chore 3, Template 2) lagras på engelska och översätts här.
+## Namn som spelaren har skrivit finns inte i tabellen och visas som de är.
+## Äldre sparningar har svenska standardnamn: på engelska översätts de tillbaka.
+const NAME_KEYS := ["Plate line", "Wire line", "Wafer line", "Motor line", "Frame line", "Lens line", "Circuit board line",
+	"Sensor line", "Servo line", "Probe line", "Module", "Hall", "Chore %d", "Template %d"]
+
+static func tname(s: String) -> String:
+	var tab: Dictionary = _tab
+	if lang == "en":
+		if _back.is_empty():
+			for k in NAME_KEYS:
+				_back[LANGS.sv.T.get(k, k)] = k
+		tab = _back
+	if tab.has(s):
+		return tab[s] if NAME_KEYS.has(s) or lang == "en" else s
+	var i := s.rfind(" ")
+	if i > 0 and s.substr(i + 1).is_valid_int():
+		var k := s.substr(0, i) + " %d"
+		if tab.has(k) and (NAME_KEYS.has(k) or lang == "en"):
+			return tab[k] % int(s.substr(i + 1))
+	return s
+
 const TPS := 20
 const TICKS_PER_MIN := TPS * 60
 const BELT_STEP := 10 # ticks per ruta -> 120/min
@@ -13,31 +51,31 @@ const RAW := ["metall", "koppar", "kisel", "kol", "kristall", "is"]
 const HAND_ONLY := ["kristall"]
 
 const ITEM_INFO := {
-	"metall": {"name": "Metall", "color": Color("8a8f99")},
-	"koppar": {"name": "Koppar", "color": Color("c8743a")},
-	"kisel": {"name": "Kisel", "color": Color("6d7fb0")},
-	"plat": {"name": "Plåt", "color": Color("c9d1dc")},
-	"trad": {"name": "Tråd", "color": Color("f0a050")},
+	"metall": {"name": "Metal", "color": Color("8a8f99")},
+	"koppar": {"name": "Copper", "color": Color("c8743a")},
+	"kisel": {"name": "Silicon", "color": Color("6d7fb0")},
+	"plat": {"name": "Plate", "color": Color("c9d1dc")},
+	"trad": {"name": "Wire", "color": Color("f0a050")},
 	"wafer": {"name": "Wafer", "color": Color("8fb3ff")},
 	"motor": {"name": "Motor", "color": Color("5cc489")},
-	"ram": {"name": "Ram", "color": Color("b0b8c4")},
-	"kretskort": {"name": "Kretskort", "color": Color("3fae5a")},
+	"ram": {"name": "Frame", "color": Color("b0b8c4")},
+	"kretskort": {"name": "Circuit board", "color": Color("3fae5a")},
 	"sensor": {"name": "Sensor", "color": Color("d65fd0")},
 	"servo": {"name": "Servo", "color": Color("e0c640")},
-	"sondmodul": {"name": "Sondmodul", "color": Color("ff6a6a")},
-	"kol": {"name": "Kol", "color": Color("6e7480")},
-	"folie": {"name": "Folie", "color": Color("e8a070")},
-	"grafit": {"name": "Grafit", "color": Color("a0a6b0")},
-	"kolfiber": {"name": "Kolfiber", "color": Color("5b8296")},
-	"stal": {"name": "Stål", "color": Color("6f9bd0")},
-	"tryckkarl": {"name": "Tryckkärl", "color": Color("d8b04a")},
-	"kristall": {"name": "Kristall", "color": Color("b47cff")},
-	"lins": {"name": "Lins", "color": Color("9fe8ff")},
+	"sondmodul": {"name": "Probe module", "color": Color("ff6a6a")},
+	"kol": {"name": "Coal", "color": Color("6e7480")},
+	"folie": {"name": "Foil", "color": Color("e8a070")},
+	"grafit": {"name": "Graphite", "color": Color("a0a6b0")},
+	"kolfiber": {"name": "Carbon fibre", "color": Color("5b8296")},
+	"stal": {"name": "Steel", "color": Color("6f9bd0")},
+	"tryckkarl": {"name": "Pressure vessel", "color": Color("d8b04a")},
+	"kristall": {"name": "Crystal", "color": Color("b47cff")},
+	"lins": {"name": "Lens", "color": Color("9fe8ff")},
 	"laser": {"name": "Laser", "color": Color("ff4f7a")},
 	"navigator": {"name": "Navigator", "color": Color("ffd24a")},
-	"ved": {"name": "Ved", "color": Color("b9824a")},
-	"manlandare": {"name": "Månlandare", "color": Color("e8e2d0")},
-	"is": {"name": "Is", "color": Color("bfe6f5")},
+	"ved": {"name": "Wood", "color": Color("b9824a")},
+	"manlandare": {"name": "Moon lander", "color": Color("e8e2d0")},
+	"is": {"name": "Ice", "color": Color("bfe6f5")},
 }
 
 const RECIPES := {
@@ -63,24 +101,24 @@ const RECIPES := {
 	# slutmonteringen står bara i en hall: det är här de två kundernas grenar möts
 	"manlandare": {"inputs": {"sondmodul": 2, "navigator": 1, "ram": 4}, "output": "manlandare", "count": 1, "seconds": 30},
 	# ritningar (alternativa recept)
-	"trad_folie": {"inputs": {"folie": 1}, "output": "trad", "count": 3, "seconds": 2, "name": "Tråd av folie"},
-	"motor_stal": {"inputs": {"stal": 1, "trad": 2}, "output": "motor", "count": 1, "seconds": 5, "name": "Motor (stål)"},
+	"trad_folie": {"inputs": {"folie": 1}, "output": "trad", "count": 3, "seconds": 2, "name": "Wire from foil"},
+	"motor_stal": {"inputs": {"stal": 1, "trad": 2}, "output": "motor", "count": 1, "seconds": 5, "name": "Motor (steel)"},
 }
 
 const MACHINES := {
 	# Formarna är verb: `by_input` säger vad maskinen gör av varje råvara. `fixed` är utgångsläget.
 	"press": {"name": "Press", "w": 1, "h": 1, "fixed": "plat", "cost": {"plat": 5},
 		"by_input": {"metall": "plat", "koppar": "folie"}},
-	"dragverk": {"name": "Dragverk", "w": 1, "h": 1, "fixed": "trad", "cost": {"plat": 4, "trad": 2},
+	"dragverk": {"name": "Wire drawer", "w": 1, "h": 1, "fixed": "trad", "cost": {"plat": 4, "trad": 2},
 		"by_input": {"koppar": "trad", "kol": "kolfiber", "folie": "trad_folie"}},
-	"ugn": {"name": "Ugn", "w": 1, "h": 2, "fixed": "wafer", "cost": {"plat": 6, "trad": 4},
+	"ugn": {"name": "Furnace", "w": 1, "h": 2, "fixed": "wafer", "cost": {"plat": 6, "trad": 4},
 		"by_input": {"kisel": "wafer", "kol": "grafit"}},
-	"smaltverk": {"name": "Smältverk", "w": 2, "h": 2, "fixed": "stal", "cost": {"plat": 10, "trad": 4}},
-	"slipverk": {"name": "Slipverk", "w": 1, "h": 2, "fixed": "lins", "cost": {"plat": 10, "stal": 6, "kretskort": 4}},
+	"smaltverk": {"name": "Smelter", "w": 2, "h": 2, "fixed": "stal", "cost": {"plat": 10, "trad": 4}},
+	"slipverk": {"name": "Grinder", "w": 1, "h": 2, "fixed": "lins", "cost": {"plat": 10, "stal": 6, "kretskort": 4}},
 	# hallens egen maskin: den går bara att ställa i en hall, bredvid containrarna
-	"slutmontering": {"name": "Slutmontering", "w": 4, "h": 4, "fixed": "manlandare", "hall_only": true,
+	"slutmontering": {"name": "Final assembly", "w": 4, "h": 4, "fixed": "manlandare", "hall_only": true,
 		"cost": {"plat": 60, "stal": 40, "motor": 20, "kretskort": 10}},
-	"montering": {"name": "Montering", "w": 2, "h": 2, "fixed": "",
+	"montering": {"name": "Assembler", "w": 2, "h": 2, "fixed": "",
 		"recipes": ["motor", "motor_stal", "ram", "kretskort", "tryckkarl", "sensor", "servo", "sondmodul", "laser", "navigator"], "cost": {"plat": 6, "trad": 6}},
 }
 
@@ -114,12 +152,12 @@ const HAND_NEEDS := {"wafer": "ugn", "folie": "recipe:folie", "grafit": "kol", "
 # El är ett krav från den första förseglingen: utan el står borrar och containrar i världen still.
 # Räcker elen inte går de saktare, i samma andel som elen räcker. Maskinerna på arbetsbänken drar ingen el.
 const POWER := {
-	"pole": {"name": "Elstolpe", "w": 1, "h": 1, "kw": 0, "cost": {"trad": 4}},
-	"vind": {"name": "Vindsnurra", "w": 2, "h": 2, "kw": 40, "cost": {"plat": 2, "motor": 4, "trad": 10}},
+	"pole": {"name": "Power pole", "w": 1, "h": 1, "kw": 0, "cost": {"trad": 4}},
+	"vind": {"name": "Wind turbine", "w": 2, "h": 2, "kw": 40, "cost": {"plat": 2, "motor": 4, "trad": 10}},
 	# vedpannan finns från det att golvet öppnas: billig el som måste matas med ved för hand
-	"vedpanna": {"name": "Vedpanna", "w": 2, "h": 2, "kw": 80, "cost": {"plat": 12, "trad": 6}, "wood_ticks": 200, "wood_cap": 30},
-	"kolkraft": {"name": "Kolkraftverk", "w": 2, "h": 2, "kw": 240, "cost": {"plat": 20, "stal": 10, "motor": 4, "trad": 20}},
-	"sol": {"name": "Solpanel", "w": 2, "h": 2, "kw": 100, "cost": {"plat": 10, "lins": 8, "kretskort": 4, "trad": 10}},
+	"vedpanna": {"name": "Wood boiler", "w": 2, "h": 2, "kw": 80, "cost": {"plat": 12, "trad": 6}, "wood_ticks": 200, "wood_cap": 30},
+	"kolkraft": {"name": "Coal plant", "w": 2, "h": 2, "kw": 240, "cost": {"plat": 20, "stal": 10, "motor": 4, "trad": 20}},
+	"sol": {"name": "Solar panel", "w": 2, "h": 2, "kw": 100, "cost": {"plat": 10, "lins": 8, "kretskort": 4, "trad": 10}},
 }
 ## Kraftverk som eldas. De tänds bara när vinden och solen inte räcker.
 const BURNERS := ["kolkraft", "vedpanna"]
@@ -321,27 +359,27 @@ const DEFAULT_PORTS := [
 ]
 
 const ORDERS := [
-	{"id": 1, "text": "Tillverka 10 plåt", "kind": "count", "item": "plat", "amount": 10,
+	{"id": 1, "text": "Make 10 plate", "kind": "count", "item": "plat", "amount": 10,
 		"unlocks": ["drill"], "reward": {"plat": 10},
-		"flavor": "Gå till metallfältet (WASD) och håll vänster musknapp på malmen. Gå sedan till arbetsbänken i garaget, tryck E och klicka på metalluckan."},
-	{"id": 2, "text": "Tillverka 30 tråd", "kind": "count", "item": "trad", "amount": 30,
+		"flavor": "Go to the metal field (WASD) and hold the left mouse button on the ore. Then go to the workbench in the garage, press E and click the metal hatch."},
+	{"id": 2, "text": "Make 30 wire", "kind": "count", "item": "trad", "amount": 30,
 		"unlocks": ["montering", "recipe:motor", "splitter"], "reward": {"plat": 10},
-		"flavor": "Borren är upplåst: ställ den på malm och dra band till bänkens luckor (på bänkens vänstra sida i garaget). Koppla dragverket inne i bänken."},
-	{"id": 3, "text": "Leverera 20 motorer", "kind": "count", "item": "motor", "amount": 20,
+		"flavor": "The drill is unlocked: place it on ore and run belts to the bench's hatches (on the left side of the bench in the garage). Hook up the wire drawer inside the bench."},
+	{"id": 3, "text": "Deliver 20 motors", "kind": "count", "item": "motor", "amount": 20,
 		"unlocks": ["floor"], "reward": {"plat": 80, "trad": 40},
-		"flavor": "Monteringen är upplåst. En motor = 1 plåt + 3 tråd. Led både plåt och tråd in i monteringen, och lägg ett band från den gröna pilen till Förråd. Där räknas motorerna."},
-	{"id": 4, "text": "Motorer 45/min i 2 min", "kind": "flow", "item": "motor", "amount": 45, "minutes": 2,
+		"flavor": "The assembler is unlocked. One motor = 1 plate + 3 wire. Lead both plate and wire into the assembler, and lay a belt from the green arrow to Stores. That is where the motors are counted."},
+	{"id": 4, "text": "Motors 45/min for 2 min", "kind": "flow", "item": "motor", "amount": 45, "minutes": 2,
 		"unlocks": [], "reward": {"plat": 120, "trad": 80},
-		"flavor": "En montering ger 12 motorer/min. Bygg inte bara fler containrar – öppna originalet på ritbordet (Tab) och ge det fler monteringar och dragverk. När du förseglar igen uppgraderas alla kopior. Forskningen (F) är öppen: där låser du upp bandbron, bilen och nya byggnader. Det som går till lastkajen är sålt, så forska fram Lagret och led en del av motorerna dit med en delare. Dem hämtar du när du ska forska."},
-	{"id": 5, "text": "Kretskort 10/min i 2 min", "kind": "flow", "item": "kretskort", "amount": 10, "minutes": 2,
+		"flavor": "One assembler gives 12 motors/min. Don't just build more containers – open the original on the drawing board (Tab) and give it more assemblers and wire drawers. When you seal again, all copies are upgraded. Research (F) is open: there you unlock the belt bridge, the car and new buildings. What goes to the loading dock is sold, so research the Storage and lead some of the motors there with a splitter. You fetch those when you are going to research."},
+	{"id": 5, "text": "Circuit boards 10/min for 2 min", "kind": "flow", "item": "kretskort", "amount": 10, "minutes": 2,
 		"unlocks": [], "reward": {"plat": 150, "trad": 100, "kretskort": 10},
-		"flavor": "Forska fram Ugnen (F). Den gör wafer av kisel. Kretskort = 1 wafer + 2 tråd."},
-	{"id": 6, "text": "Sondmodul 6/min i 3 min", "kind": "flow", "item": "sondmodul", "amount": 6, "minutes": 3,
+		"flavor": "Research the Furnace (F). It makes wafer from silicon. Circuit board = 1 wafer + 2 wire."},
+	{"id": 6, "text": "Probe module 6/min for 3 min", "kind": "flow", "item": "sondmodul", "amount": 6, "minutes": 3,
 		"unlocks": [], "reward": {},
-		"flavor": "Sondmodulen ska till månlandaren. Den kräver ram, två servon och en sensor. Forska fram Sensor, Servo och Sondmodul (F)."},
-	{"id": 7, "text": "Månlandare 1/min i 3 min", "kind": "flow", "item": "manlandare", "amount": 1, "minutes": 3,
+		"flavor": "The probe module is going to the moon lander. It needs a frame, two servos and a sensor. Research Sensor, Servo and Probe module (F)."},
+	{"id": 7, "text": "Moon lander 1/min for 3 min", "kind": "flow", "item": "manlandare", "amount": 1, "minutes": 3,
 		"unlocks": [], "reward": {},
-		"flavor": "Nu ska allt bli en farkost. Månlandare = 2 sondmoduler + 1 navigator + 4 ramar, och den sätts ihop i Slutmonteringen, som bara står i en hall. Forska fram Hallen och Slutmonteringen (F), gör Ny hall på ritbordet (Tab), ställ dina containrar och slutmonteringen där och dra band emellan. Navigatorn kommer från Bergslagets gren."},
+		"flavor": "Now it all becomes a spacecraft. Moon lander = 2 probe modules + 1 navigator + 4 frames, and it is put together in the Final assembly, which only stands in a hall. Research the Hall and the Final assembly (F), make a New hall on the drawing board (Tab), place your containers and the final assembly there and run belts between them. The navigator comes from Bergslaget's branch."},
 ]
 
 ## Forskningsträdet. Roten är förseglingen (beställning 3). Varje projekt betalas med varor ur ryggsäcken
@@ -349,85 +387,85 @@ const ORDERS := [
 ## som projektet låser upp. `fx` är uppgraderingar: nyckel -> värde. `when` är en upplåsning som måste
 ## finnas innan projektet går att starta (kolet måste vara hittat).
 const RESEARCH := [
-	{"id": "band1", "name": "Snabbband I", "icon": "tool:belt", "cost": {"motor": 40},
-		"text": "Banden går 150/min i stället för 120.", "fx": {"belt_step": 8}},
-	{"id": "band2", "name": "Snabbband II", "icon": "tool:belt", "cost": {"motor": 80, "stal": 40}, "needs": "band1",
-		"text": "Banden går 240/min.", "fx": {"belt_step": 5}},
-	{"id": "bro", "name": "Bandbro", "icon": "tool:bridge", "cost": {"plat": 40},
-		"text": "Ny byggnad: bandbron. Band kan korsa varandra.", "fx": {}, "unlocks": ["bridge"]},
-	{"id": "lager", "name": "Lager", "icon": "tool:lager", "cost": {"plat": 30, "trad": 20}, "needs": "bro",
-		"text": "Ny byggnad: lagret. Det har 20 platser med en bunt om 20 av samma vara på varje. Band och lärlingar lämnar varor där, och du tar ur och lägger i för hand. Leder ett band bort från lagrets framsida lämnar det ut varorna på bandet.", "fx": {}, "unlocks": ["lager"]},
-	{"id": "sorterare", "name": "Sorterare", "icon": "tool:sorter", "cost": {"kretskort": 20}, "needs": "lager",
-		"text": "Ny byggnad: sorteraren. En vara går åt vänster, allt annat rakt fram.", "fx": {}, "unlocks": ["sorter"]},
-	{"id": "borr1", "name": "Borr II", "icon": "tool:drill", "cost": {"motor": 30},
-		"text": "Borrarna ger 45/min i stället för 30.", "fx": {"drill_rate": 45}},
-	{"id": "borr2", "name": "Borr III", "icon": "tool:drill", "cost": {"motor": 60, "stal": 40}, "needs": "borr1",
-		"text": "Borrarna ger 60/min.", "fx": {"drill_rate": 60}},
-	{"id": "sparsam", "name": "Sparsam borrning", "icon": "item:metall", "cost": {"stal": 60}, "needs": "borr2",
-		"text": "Var tredje malm kostar ingenting av fältet. Fälten räcker hälften så länge till.", "fx": {"spare": 3}},
-	{"id": "verktyg", "name": "Handverktyg", "icon": "tool:select", "cost": {"plat": 40, "trad": 20}, "needs": "borr1",
-		"text": "Du bryter och förädlar för hand dubbelt så fort.", "fx": {"hand": 2}},
-	{"id": "stovlar", "name": "Stövlar och kikare", "icon": "tool:select", "cost": {"plat": 60, "trad": 40}, "needs": "verktyg",
-		"text": "Du går en tredjedel fortare och når hälften så långt till.", "fx": {"speed": 8.0, "reach": 15.0}},
-	{"id": "ugn", "name": "Ugn", "icon": "machine:ugn", "cost": {"motor": 20},
-		"text": "Ny byggnad: ugnen, som gör wafer av kisel. Monteringen kan bygga kretskort och ramar.", "fx": {},
+	{"id": "band1", "name": "Fast belts I", "icon": "tool:belt", "cost": {"motor": 40},
+		"text": "The belts run 150/min instead of 120.", "fx": {"belt_step": 8}},
+	{"id": "band2", "name": "Fast belts II", "icon": "tool:belt", "cost": {"motor": 80, "stal": 40}, "needs": "band1",
+		"text": "The belts run 240/min.", "fx": {"belt_step": 5}},
+	{"id": "bro", "name": "Belt bridge", "icon": "tool:bridge", "cost": {"plat": 40},
+		"text": "New building: the belt bridge. Belts can cross each other.", "fx": {}, "unlocks": ["bridge"]},
+	{"id": "lager", "name": "Storage", "icon": "tool:lager", "cost": {"plat": 30, "trad": 20}, "needs": "bro",
+		"text": "New building: the storage. It has 20 slots with a stack of 20 of the same item in each. Belts and apprentices leave items there, and you take out and put in by hand. If a belt leads away from the front of the storage, it hands the items out onto the belt.", "fx": {}, "unlocks": ["lager"]},
+	{"id": "sorterare", "name": "Sorter", "icon": "tool:sorter", "cost": {"kretskort": 20}, "needs": "lager",
+		"text": "New building: the sorter. One item goes left, everything else straight ahead.", "fx": {}, "unlocks": ["sorter"]},
+	{"id": "borr1", "name": "Drill II", "icon": "tool:drill", "cost": {"motor": 30},
+		"text": "The drills give 45/min instead of 30.", "fx": {"drill_rate": 45}},
+	{"id": "borr2", "name": "Drill III", "icon": "tool:drill", "cost": {"motor": 60, "stal": 40}, "needs": "borr1",
+		"text": "The drills give 60/min.", "fx": {"drill_rate": 60}},
+	{"id": "sparsam", "name": "Thrifty drilling", "icon": "item:metall", "cost": {"stal": 60}, "needs": "borr2",
+		"text": "Every third ore costs the field nothing. The fields last half as long again.", "fx": {"spare": 3}},
+	{"id": "verktyg", "name": "Hand tools", "icon": "tool:select", "cost": {"plat": 40, "trad": 20}, "needs": "borr1",
+		"text": "You mine and craft by hand twice as fast.", "fx": {"hand": 2}},
+	{"id": "stovlar", "name": "Boots and scope", "icon": "tool:select", "cost": {"plat": 60, "trad": 40}, "needs": "verktyg",
+		"text": "You walk a third faster and reach half as far again.", "fx": {"speed": 8.0, "reach": 15.0}},
+	{"id": "ugn", "name": "Furnace", "icon": "machine:ugn", "cost": {"motor": 20},
+		"text": "New building: the furnace, which makes wafer from silicon. The assembler can build circuit boards and frames.", "fx": {},
 		"unlocks": ["ugn", "recipe:kretskort", "recipe:ram"]},
 	{"id": "sensor", "name": "Sensor", "icon": "item:sensor", "cost": {"kretskort": 20}, "needs": "ugn",
-		"text": "Nytt recept i monteringen: sensor = 1 kretskort + 1 wafer.", "fx": {}, "unlocks": ["recipe:sensor"]},
+		"text": "New recipe in the assembler: sensor = 1 circuit board + 1 wafer.", "fx": {}, "unlocks": ["recipe:sensor"]},
 	{"id": "servo", "name": "Servo", "icon": "item:servo", "cost": {"motor": 20, "kretskort": 20}, "needs": "sensor",
-		"text": "Nytt recept i monteringen: servo = 1 motor + 1 kretskort.", "fx": {}, "unlocks": ["recipe:servo"]},
-	{"id": "sond", "name": "Sondmodul", "icon": "item:sondmodul", "cost": {"servo": 10, "sensor": 10}, "needs": "servo",
-		"text": "Nytt recept i monteringen: sondmodul = 1 ram + 2 servon + 1 sensor.", "fx": {}, "unlocks": ["recipe:sondmodul"]},
-	{"id": "smaltverk", "name": "Smältverk", "icon": "machine:smaltverk", "cost": {"motor": 30}, "when": "kol",
-		"when_text": "Hitta kol först: bryt det för hand eller ställ en borr på det.",
-		"text": "Ny byggnad: smältverket, som gör stål av 2 metall och 1 kol.", "fx": {}, "unlocks": ["smaltverk"]},
-	{"id": "kolkraft", "name": "Kolkraftverk", "icon": "power:kolkraft", "cost": {"stal": 20, "motor": 10}, "needs": "smaltverk",
-		"text": "Ny byggnad: kolkraftverket. Det eldas med kol och ger 240 kW, sex gånger så mycket som en vindsnurra.", "fx": {},
+		"text": "New recipe in the assembler: servo = 1 motor + 1 circuit board.", "fx": {}, "unlocks": ["recipe:servo"]},
+	{"id": "sond", "name": "Probe module", "icon": "item:sondmodul", "cost": {"servo": 10, "sensor": 10}, "needs": "servo",
+		"text": "New recipe in the assembler: probe module = 1 frame + 2 servos + 1 sensor.", "fx": {}, "unlocks": ["recipe:sondmodul"]},
+	{"id": "smaltverk", "name": "Smelter", "icon": "machine:smaltverk", "cost": {"motor": 30}, "when": "kol",
+		"when_text": "Find coal first: mine it by hand or place a drill on it.",
+		"text": "New building: the smelter, which makes steel from 2 metal and 1 coal.", "fx": {}, "unlocks": ["smaltverk"]},
+	{"id": "kolkraft", "name": "Coal plant", "icon": "power:kolkraft", "cost": {"stal": 20, "motor": 10}, "needs": "smaltverk",
+		"text": "New building: the coal plant. It is fired with coal and gives 240 kW, six times as much as a wind turbine.", "fx": {},
 		"unlocks": ["kolkraft"]},
-	{"id": "tryck", "name": "Tryckkärl", "icon": "item:tryckkarl", "cost": {"stal": 20}, "needs": "smaltverk",
-		"text": "Nytt recept i monteringen: tryckkärl = 2 stål + 1 kolfiber.", "fx": {}, "unlocks": ["recipe:tryckkarl"]},
-	{"id": "motorstal", "name": "Motor av stål", "icon": "item:motor", "cost": {"stal": 30}, "needs": "tryck",
-		"text": "Nytt recept i monteringen: motor = 1 stål + 2 tråd.", "fx": {}, "unlocks": ["recipe:motor_stal"]},
-	{"id": "folie", "name": "Tråd av folie", "icon": "item:folie", "cost": {"tryckkarl": 10}, "needs": "motorstal",
-		"text": "Pressen gör folie av koppar, och dragverket drar 3 tråd av varje folie.", "fx": {},
+	{"id": "tryck", "name": "Pressure vessel", "icon": "item:tryckkarl", "cost": {"stal": 20}, "needs": "smaltverk",
+		"text": "New recipe in the assembler: pressure vessel = 2 steel + 1 carbon fibre.", "fx": {}, "unlocks": ["recipe:tryckkarl"]},
+	{"id": "motorstal", "name": "Motor from steel", "icon": "item:motor", "cost": {"stal": 30}, "needs": "tryck",
+		"text": "New recipe in the assembler: motor = 1 steel + 2 wire.", "fx": {}, "unlocks": ["recipe:motor_stal"]},
+	{"id": "folie", "name": "Wire from foil", "icon": "item:folie", "cost": {"tryckkarl": 10}, "needs": "motorstal",
+		"text": "The press makes foil from copper, and the wire drawer draws 3 wire from each foil.", "fx": {},
 		"unlocks": ["recipe:folie", "recipe:trad_folie"]},
-	{"id": "bil", "name": "Bilen", "icon": "model:car", "cost": {"plat": 30, "trad": 20},
-		"text": "Ny farkost: en bil att bygga och köra. Den går nästan tre gånger så fort som du.", "fx": {}, "unlocks": ["bil"]},
-	{"id": "bil2", "name": "Starkare motor", "icon": "model:car", "cost": {"motor": 30, "stal": 10}, "needs": "bil",
-		"text": "Bilen går 22 rutor i sekunden i stället för 16.", "fx": {"car_speed": 22.0}},
-	{"id": "lastbil", "name": "Lastbilen", "icon": "model:car", "cost": {"motor": 30, "stal": 20}, "needs": "bil2",
-		"text": "Bygg ett flak på bilen. Det rymmer 8 buntar om 20. Kör fram till ett lager och lasta på eller av utan att kliva ur.", "fx": {}, "unlocks": ["lastbil"]},
-	{"id": "barare", "name": "Bäraren", "icon": "tool:robot", "cost": {"motor": 40, "stal": 30}, "needs": "lastbil",
-		"text": "Ny hjälpare: bäraren. Kör en rutt mellan lager en gång i lastbilen, så kör bäraren den om och om igen med 4 buntar om 20.", "fx": {}, "unlocks": ["barare"]},
-	{"id": "robot", "name": "Lärling", "icon": "tool:robot", "cost": {"plat": 40, "motor": 10},
-		"text": "Ny hjälpare: lärlingen. Visa den en syssla för hand, så upprepar den den tills du säger något annat.", "fx": {},
+	{"id": "bil", "name": "The Car", "icon": "model:car", "cost": {"plat": 30, "trad": 20},
+		"text": "New vehicle: a car to build and drive. It is almost three times as fast as you.", "fx": {}, "unlocks": ["bil"]},
+	{"id": "bil2", "name": "Stronger motor", "icon": "model:car", "cost": {"motor": 30, "stal": 10}, "needs": "bil",
+		"text": "The car does 22 tiles a second instead of 16.", "fx": {"car_speed": 22.0}},
+	{"id": "lastbil", "name": "The Truck", "icon": "model:car", "cost": {"motor": 30, "stal": 20}, "needs": "bil2",
+		"text": "Build a flatbed on the car. It holds 8 stacks of 20. Drive up to a storage and load or unload without getting out.", "fx": {}, "unlocks": ["lastbil"]},
+	{"id": "barare", "name": "The Carrier", "icon": "tool:robot", "cost": {"motor": 40, "stal": 30}, "needs": "lastbil",
+		"text": "New helper: the carrier. Drive a route between storages once in the truck, and the carrier drives it again and again with 4 stacks of 20.", "fx": {}, "unlocks": ["barare"]},
+	{"id": "robot", "name": "Apprentice", "icon": "tool:robot", "cost": {"plat": 40, "motor": 10},
+		"text": "New helper: the apprentice. Show it a chore by hand, and it repeats it until you say otherwise.", "fx": {},
 		"unlocks": ["robot"]},
-	{"id": "robot2", "name": "Snabbare lärlingar", "icon": "tool:robot", "cost": {"motor": 30, "kretskort": 10}, "needs": "robot",
-		"text": "Lärlingarna går och arbetar dubbelt så fort.", "fx": {"robot_speed": 2}},
-	{"id": "slipverk", "name": "Slipverk", "icon": "machine:slipverk", "cost": {"kretskort": 20, "stal": 20}, "when": "kristall",
-		"when_text": "Hitta kristall först. Den går inte att borra: bryt den för hand.",
-		"text": "Ny byggnad: slipverket, som slipar en lins av 2 kristall. Lärlingar bär kristallen till ett lager, och ett band från lagrets framsida tar den vidare.", "fx": {},
+	{"id": "robot2", "name": "Fast apprentices", "icon": "tool:robot", "cost": {"motor": 30, "kretskort": 10}, "needs": "robot",
+		"text": "The apprentices walk and work twice as fast.", "fx": {"robot_speed": 2}},
+	{"id": "slipverk", "name": "Grinder", "icon": "machine:slipverk", "cost": {"kretskort": 20, "stal": 20}, "when": "kristall",
+		"when_text": "Find crystal first. It can't be drilled: mine it by hand.",
+		"text": "New building: the grinder, which grinds a lens from 2 crystal. Apprentices carry the crystal to a storage, and a belt from the front of the storage takes it on.", "fx": {},
 		"unlocks": ["slipverk"]},
-	{"id": "sele", "name": "Bärsele", "icon": "tool:robot", "cost": {"lins": 10, "motor": 20}, "needs": "robot2",
-		"text": "Lärlingarna bär 20 i taget i stället för 10.", "fx": {"robot_carry": 20}},
-	{"id": "sol", "name": "Solpanel", "icon": "power:sol", "cost": {"lins": 20}, "needs": "slipverk",
-		"text": "Ny byggnad: solpanelen. Den ger 100 kW utan bränsle.", "fx": {}, "unlocks": ["sol"]},
+	{"id": "sele", "name": "Carrying harness", "icon": "tool:robot", "cost": {"lins": 10, "motor": 20}, "needs": "robot2",
+		"text": "The apprentices carry 20 at a time instead of 10.", "fx": {"robot_carry": 20}},
+	{"id": "sol", "name": "Solar panel", "icon": "power:sol", "cost": {"lins": 20}, "needs": "slipverk",
+		"text": "New building: the solar panel. It gives 100 kW without fuel.", "fx": {}, "unlocks": ["sol"]},
 	{"id": "laser", "name": "Laser", "icon": "item:laser", "cost": {"lins": 20, "kretskort": 10}, "needs": "sol",
-		"text": "Nytt recept i monteringen: laser = 1 lins + 1 kretskort + 1 stål.", "fx": {}, "unlocks": ["recipe:laser"]},
+		"text": "New recipe in the assembler: laser = 1 lens + 1 circuit board + 1 steel.", "fx": {}, "unlocks": ["recipe:laser"]},
 	{"id": "navigator", "name": "Navigator", "icon": "item:navigator", "cost": {"laser": 10, "sensor": 10}, "needs": "laser",
-		"text": "Nytt recept i monteringen: navigator = 1 laser + 1 sensor + 1 tryckkärl.", "fx": {}, "unlocks": ["recipe:navigator"]},
-	{"id": "ram1", "name": "Större ram I", "icon": "tool:copy", "cost": {"motor": 50, "plat": 100},
-		"text": "Ritbordets ram kan bli 12 × 9 i stället för 10 × 8.", "fx": {"frame_w": 12, "frame_h": 9}},
-	{"id": "ram2", "name": "Större ram II", "icon": "tool:copy", "cost": {"motor": 100, "stal": 60}, "needs": "ram1",
-		"text": "Ritbordets ram kan bli 14 × 10.", "fx": {"frame_w": 14, "frame_h": 10}},
-	{"id": "mall", "name": "Ritningsstämpeln", "icon": "tool:belt", "cost": {"motor": 40, "kretskort": 20}, "needs": "robot",
-		"text": "Markera ett område i världen och spara det som en mall. Stämpla mallen där du vill ha den igen. Lediga lärlingar bygger den med varor ur lagren.", "fx": {}, "unlocks": ["mall"]},
-	{"id": "hall", "name": "Hallen", "icon": "tool:copy", "cost": {"motor": 60, "kretskort": 30}, "needs": "ram2",
-		"text": "Ny nivå: hallen. På ritbordet ställer du containrar i en ram på upp till 30 × 24 och förseglar dem till en enda byggnad. Ändrar du en container följer hallarna med.", "fx": {}, "unlocks": ["hall"]},
-	{"id": "slutmontering", "name": "Slutmontering", "icon": "item:manlandare", "cost": {"sondmodul": 40, "navigator": 20}, "needs": "hall",
-		"text": "Hallens egen maskin. Den sätter ihop en månlandare av 2 sondmoduler, 1 navigator och 4 ramar, och går bara att ställa i en hall bredvid containrarna som matar den.", "fx": {}, "unlocks": ["slutmontering"]},
-	{"id": "frikopior", "name": "Två fria kopior", "icon": "tool:copy", "cost": {"motor": 60}, "needs": "ram1",
-		"text": "Du får ställa ut två containrar utan att betala.", "fx": {"free_copies": 2}},
+		"text": "New recipe in the assembler: navigator = 1 laser + 1 sensor + 1 pressure vessel.", "fx": {}, "unlocks": ["recipe:navigator"]},
+	{"id": "ram1", "name": "Bigger frame I", "icon": "tool:copy", "cost": {"motor": 50, "plat": 100},
+		"text": "The drawing board's frame can be 12 × 9 instead of 10 × 8.", "fx": {"frame_w": 12, "frame_h": 9}},
+	{"id": "ram2", "name": "Bigger frame II", "icon": "tool:copy", "cost": {"motor": 100, "stal": 60}, "needs": "ram1",
+		"text": "The drawing board's frame can be 14 × 10.", "fx": {"frame_w": 14, "frame_h": 10}},
+	{"id": "mall", "name": "Blueprint stamp", "icon": "tool:belt", "cost": {"motor": 40, "kretskort": 20}, "needs": "robot",
+		"text": "Mark an area in the world and save it as a template. Stamp the template where you want it again. Idle apprentices build it with items from the storages.", "fx": {}, "unlocks": ["mall"]},
+	{"id": "hall", "name": "The Hall", "icon": "tool:copy", "cost": {"motor": 60, "kretskort": 30}, "needs": "ram2",
+		"text": "New level: the hall. On the drawing board you place containers in a frame of up to 30 × 24 and seal them into a single building. If you change a container, the halls follow.", "fx": {}, "unlocks": ["hall"]},
+	{"id": "slutmontering", "name": "Final assembly", "icon": "item:manlandare", "cost": {"sondmodul": 40, "navigator": 20}, "needs": "hall",
+		"text": "The hall's own machine. It puts together a moon lander from 2 probe modules, 1 navigator and 4 frames, and can only be placed in a hall next to the containers that feed it.", "fx": {}, "unlocks": ["slutmontering"]},
+	{"id": "frikopior", "name": "Two free copies", "icon": "tool:copy", "cost": {"motor": 60}, "needs": "ram1",
+		"text": "You may place two containers without paying.", "fx": {"free_copies": 2}},
 ]
 
 static func research_def(id: String):
@@ -441,45 +479,45 @@ const GATED_VERBS := ["folie", "trad_folie"]
 
 ## Bergslagets beställningar. De öppnas när spelaren har hittat kol och löper bredvid Norrskens.
 const SIDE_ORDERS := [
-	{"id": 1, "text": "Leverera 20 stål", "kind": "count", "item": "stal", "amount": 20,
+	{"id": 1, "text": "Deliver 20 steel", "kind": "count", "item": "stal", "amount": 20,
 		"unlocks": [], "reward": {"plat": 60, "trad": 30},
-		"flavor": "Forska fram Smältverket (F). Det gör stål av 2 metall och 1 kol. Ställ en borr på kolet och bygg en stållinje."},
-	{"id": 2, "text": "Tryckkärl 6/min i 2 min", "kind": "flow", "item": "tryckkarl", "amount": 6, "minutes": 2,
+		"flavor": "Research the Smelter (F). It makes steel from 2 metal and 1 coal. Place a drill on the coal and build a steel line."},
+	{"id": 2, "text": "Pressure vessels 6/min for 2 min", "kind": "flow", "item": "tryckkarl", "amount": 6, "minutes": 2,
 		"unlocks": [], "reward": {"plat": 100, "trad": 60},
-		"flavor": "Forska fram Tryckkärl (F). Tryckkärl = 2 stål + 1 kolfiber. Dragverket drar kolfiber av kol."},
-	{"id": 3, "text": "Leverera 20 linser", "kind": "count", "item": "lins", "amount": 20,
+		"flavor": "Research Pressure vessel (F). Pressure vessel = 2 steel + 1 carbon fibre. The wire drawer draws carbon fibre from coal."},
+	{"id": 3, "text": "Deliver 20 lenses", "kind": "count", "item": "lins", "amount": 20,
 		"unlocks": [], "reward": {"plat": 100, "stal": 40},
-		"flavor": "Bergslaget vill ha optik till sina gruvor. Kristall går inte att borra. Bryt den för hand, forska fram Slipverket (F) och låt lärlingar bära kristallen till ett lager med ett band ut."},
-	{"id": 4, "text": "Navigator 4/min i 2 min", "kind": "flow", "item": "navigator", "amount": 4, "minutes": 2,
+		"flavor": "Bergslaget wants optics for its mines. Crystal can't be drilled. Mine it by hand, research the Grinder (F) and let apprentices carry the crystal to a storage with a belt out."},
+	{"id": 4, "text": "Navigators 4/min for 2 min", "kind": "flow", "item": "navigator", "amount": 4, "minutes": 2,
 		"unlocks": [], "reward": {"plat": 200, "stal": 80},
-		"flavor": "Forska fram Laser och Navigator (F). Navigator = 1 laser + 1 sensor + 1 tryckkärl."},
+		"flavor": "Research Laser and Navigator (F). Navigator = 1 laser + 1 sensor + 1 pressure vessel."},
 ]
 
 ## Frostvikens beställningar. De öppnas när bilen finns: isen ligger för långt bort för att gå till.
 const ICE_ORDERS := [
-	{"id": 1, "text": "Leverera 200 is", "kind": "count", "item": "is", "amount": 200,
-		"unlocks": [], "reward": {"stal": 60, "motor": 20}, "short": "Isfältet ligger rakt norrut på kartan (M).",
-		"flavor": "Is finns bara på ett ställe: långt norrut, bakom berg och sjö (kartan, M: det ljusblå fältet rakt upp från garaget). Kör dit, bryt eller borra, och frakta hem isen. Den räknas vid lastkajen: lossa i ett lager där och dra ett band till kajen."},
-	{"id": 2, "text": "Is 30/min i 3 min", "kind": "flow", "item": "is", "amount": 30, "minutes": 3,
-		"unlocks": [], "reward": {"stal": 120, "motor": 40}, "short": "Borrar med egen el vid isfältet, och band eller bärare hem.",
-		"flavor": "Nu ska isen komma av sig själv. Borrarna där uppe behöver egen el: en stolpe når inte så långt. Sedan ett band hela vägen, eller bärare på en rutt runt berg och vatten."},
+	{"id": 1, "text": "Deliver 200 ice", "kind": "count", "item": "is", "amount": 200,
+		"unlocks": [], "reward": {"stal": 60, "motor": 20}, "short": "The ice field lies straight north on the map (M).",
+		"flavor": "Ice is found in only one place: far to the north, behind mountain and lake (the map, M: the light blue field straight up from the garage). Drive there, mine or drill, and haul the ice home. It is counted at the loading dock: unload into a storage there and run a belt to the dock."},
+	{"id": 2, "text": "Ice 30/min for 3 min", "kind": "flow", "item": "is", "amount": 30, "minutes": 3,
+		"unlocks": [], "reward": {"stal": 120, "motor": 40}, "short": "Drills with their own power at the ice field, and belts or carriers home.",
+		"flavor": "Now the ice should come by itself. The drills up there need their own power: a pole doesn't reach that far. Then a belt all the way, or carriers on a route around mountain and water."},
 ]
 
 static func recipe_name(rid) -> String:
 	if rid == null or not RECIPES.has(rid):
 		return "–"
-	return RECIPES[rid].get("name", item_name(RECIPES[rid].output))
+	return t(RECIPES[rid].get("name", "")) if RECIPES[rid].has("name") else item_name(RECIPES[rid].output)
 
 const UNLOCK_NAMES := {
-	"smaltverk": "Smältverk", "kol": "Kol",
-	"belt": "Rullband", "drill": "Borr", "montering": "Montering", "splitter": "Delare", "floor": "Försegling",
-	"ugn": "Ugn", "sorter": "Sorterare", "bridge": "Bandbro", "el": "Elförsörjning",
-	"bil": "Bilen", "lager": "Lager", "kolkraft": "Kolkraftverk", "robot": "Lärling",
-	"kristall": "Kristall", "slipverk": "Slipverk", "matare": "Matare", "sol": "Solpanel", "hall": "Hallen", "mall": "Ritningsstämpeln", "lastbil": "Lastbilen", "barare": "Bäraren", "slutmontering": "Slutmontering", "frostviken": "Frostviken",
+	"smaltverk": "Smelter", "kol": "Coal",
+	"belt": "Belt", "drill": "Drill", "montering": "Assembler", "splitter": "Splitter", "floor": "Sealing",
+	"ugn": "Furnace", "sorter": "Sorter", "bridge": "Belt bridge", "el": "Power supply",
+	"bil": "The Car", "lager": "Storage", "kolkraft": "Coal plant", "robot": "Apprentice",
+	"kristall": "Crystal", "slipverk": "Grinder", "matare": "Feeder", "sol": "Solar panel", "hall": "The Hall", "mall": "Blueprint stamp", "lastbil": "The Truck", "barare": "The Carrier", "slutmontering": "Final assembly", "frostviken": "Frostviken",
 }
 
 static func item_name(it) -> String:
-	return ITEM_INFO[it].name if it != null and ITEM_INFO.has(it) else "–"
+	return t(ITEM_INFO[it].name) if it != null and ITEM_INFO.has(it) else "–"
 
 static func item_color(it) -> Color:
 	return ITEM_INFO[it].color if it != null and ITEM_INFO.has(it) else Color.WHITE
@@ -489,4 +527,4 @@ static func cost_label(c: Dictionary) -> String:
 	for it in c:
 		if c[it]:
 			parts.append("%d %s" % [c[it], item_name(it).to_lower()])
-	return ", ".join(parts) if parts.size() > 0 else "gratis"
+	return ", ".join(parts) if parts.size() > 0 else t("free")
