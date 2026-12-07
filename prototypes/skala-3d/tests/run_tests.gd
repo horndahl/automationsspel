@@ -28,6 +28,31 @@ func ticks(s, n: int) -> void:
 	for i in n:
 		s.tick()
 
+## En liten fabrik med köer: en delare med ett stängt håll, en bandbro, en sorterare och två band som går ihop.
+func queue_grid() -> Grid:
+	var g := Grid.new()
+	g.add(Grid.make_source(0, 0, 1, "metall", "test", 0, 0, 0))
+	for x in range(1, 5):
+		g.add(Grid.make_belt(x, 0, 1))
+	g.add(Grid.make_splitter(5, 0, 1))
+	g.add(Grid.make_belt(6, 0, 1))
+	g.add(Grid.make_belt(7, 0, 1))
+	g.add(Grid.make_sink(8, 0, 1, "test"))
+	g.add(Grid.make_belt(5, -1, 0))
+	g.add(Grid.make_belt(5, -2, 0)) # slutar i tomma luften: här blir det kö
+	g.add(Grid.make_belt(5, 1, 2))
+	g.add(Grid.make_bridge(5, 2))
+	g.add(Grid.make_belt(5, 3, 2))
+	g.add(Grid.make_sorter(5, 4, 2, "koppar"))
+	g.add(Grid.make_belt(5, 5, 2)) # kö här också
+	g.add(Grid.make_source(2, 2, 1, "koppar", "hatch", 40, 5, 0))
+	g.add(Grid.make_belt(3, 2, 1))
+	g.add(Grid.make_belt(4, 2, 1))
+	g.add(Grid.make_belt(6, 2, 1))
+	g.add(Grid.make_belt(7, 2, 0))
+	g.add(Grid.make_belt(7, 1, 0))
+	return g
+
 func gticks(g, n: int) -> void:
 	for i in n:
 		g.tick(null)
@@ -1662,6 +1687,37 @@ func _site_copy_tests() -> void:
 	var arr1: Array = bm1.surface_get_arrays(0)
 	check("bandets ram blir en yta med lika många trianglar och färgen i hörnen", bm0.get_surface_count() == 5 and bm1.get_surface_count() == 1 and arr1[Mesh.ARRAY_INDEX].size() == tri0
 		and arr1[Mesh.ARRAY_COLOR].size() == arr1[Mesh.ARRAY_VERTEX].size() and Models.one_surface(bm0) == bm1, [bm0.get_surface_count(), bm1.get_surface_count(), tri0])
+	# Köer som vilar: resultatet ska vara detsamma steg för steg som när allt räknas om och väcks i varje steg
+	var qa := queue_grid()
+	var qb := queue_grid()
+	var q_diff := -1
+	var q_slept := 0
+	for qi in 500:
+		if qi == 300:
+			# kön i norr släpps: ett lager byggs där bandet slutade
+			qa.add(Grid.make_sink(5, -3, 0, "test"))
+			qb.add(Grid.make_sink(5, -3, 0, "test"))
+		qa.tick(null)
+		qb.rev += 1
+		qb.tick(null)
+		if qi == 250:
+			for qs in qa._t_sleep:
+				if qs != 0:
+					q_slept += 1
+		if q_diff < 0 and var_to_bytes(qa.to_data()) != var_to_bytes(qb.to_data()):
+			q_diff = qi
+	var q_sink = qa.at(8, 0)
+	check("band, delare och sorterare i kö vilar, och fabriken går ändå exakt som förr", q_diff == -1 and q_slept >= 8 and int(q_sink.counts.get("metall", 0)) > 20 and int(q_sink.counts.get("koppar", 0)) > 5 and int(qa.at(5, -3).counts.get("metall", 0)) > 5, [q_diff, q_slept, q_sink.counts])
+	var qg := Grid.new()
+	var qbelt: Dictionary = qg.add(Grid.make_belt(0, 0, 1))
+	qg.add(Grid.make_belt(1, 0, 1))
+	qg.tick(null)
+	check("en vara lämnas på bandet", qg.offer(null, 0, 0, "plat", 1))
+	gticks(qg, 3)
+	var q_stale: int = qbelt.prog
+	check("en vara på väg räknas inte upp i varje steg, men belt_prog och sparningen vet var den är", qg.belt_prog(qbelt) == 3 and q_stale == 0 and qg.to_data().entities[0].prog == 3 and qbelt.prog == 3, [qg.belt_prog(qbelt), q_stale, qbelt.prog])
+	gticks(qg, Grid.belt_step - 3)
+	check("och den kommer fram i samma steg som förr", qbelt.item == null and qg.at(1, 0).item == "plat", [qbelt.item, qbelt.prog])
 	check("tipsraden visar bara det som gäller verktyget", Hud.tool_hint("select", true, true).contains("bryta") and not Hud.tool_hint("select", true, true).contains("vrid")
 		and Hud.tool_hint("belt", true, true).contains("lärling") and not Hud.tool_hint("belt", true, false).contains("lärling") and not Hud.tool_hint("belt", false, true).contains("lärling"),
 		Hud.tool_hint("belt", true, true))

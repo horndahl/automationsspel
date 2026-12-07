@@ -29,6 +29,85 @@ var _t_ports := {} # containerns id -> [version, x, y, rot, portar]
 ## står och väntar kostar nästan ingenting.
 var _t_sleep := PackedByteArray()
 var _t_back: Array = [] # för varje entitet: index på banden som matar in i den (eller null)
+## En vara på väg längs ett band räknas inte upp i varje steg. Bandet vilar (läge 2) och väcks det steg då
+## varan är framme. Ett tomt band vilar (läge 1) tills någon lämnar en vara på det. Resultatet är detsamma
+## steg för steg, men `prog` på ett band med en vara på väg är inaktuell mellan gångerna: den som läser den
+## går genom belt_prog(), och to_data() skriver tillbaka alla innan något sparas eller jämförs.
+var _t_at := {} # entitetens id -> index i tickordningen
+var _t_fwdi := PackedInt32Array() # för varje band: index på bandet framför, eller -1
+var _t_due := PackedInt32Array() # för varje band med en vara på väg: steget då den är framme, annars -1
+var _t_wheel: Array = [] # steg % storlek -> index på banden som är framme då
+var _t_now := 0 # numret på steget som pågår, eller mellan stegen på nästa steg
+var _t_bs := 0 # bandens steg per ruta när dagens väntetider räknades ut
+var _t_in := false # ett steg pågår
+## Det som står i kö försöker inte lämna sin vara i varje steg. Ett band, en delare eller en sorterare vars
+## mottagare är full vilar (läge 3), och en borr eller en bandbro låter bli att försöka (_t_blk), tills
+## mottagaren har lämnat ifrån sig något. Bara mottagare vars plats ändras i tick() räknas: band, bandbro,
+## delare, sorterare och container. Lager, kraftverk och arbetsbänk ändras utifrån, så dit försöker man som förr.
+var _t_wait: Array = [] # för varje entitet: index på dem som väntar på att den ska få plats (eller null)
+var _t_blk := PackedByteArray() # för varje entitet: vilka av dess utgångar som väntar (en bit per utgång)
+const WAITABLE := {"belt": true, "bridge": true, "splitter": true, "sorter": true, "instance": true}
+
+## `i` väntar på att det som står på rutan (x, y) ska få plats. Svarar om det går att vänta på:
+## en tom ruta får aldrig plats (förrän något byggs, och då räknas allt om), så den går också att vänta på.
+func _wait_on(i: int, x: int, y: int) -> bool:
+	var t = at(x, y)
+	if t == null:
+		return true
+	if not WAITABLE.has(t.kind):
+		return false
+	var j: int = _t_at.get(t.id, -1)
+	if j < 0:
+		return false
+	var ws = _t_wait[j]
+	if ws == null:
+		_t_wait[j] = PackedInt32Array([i])
+	elif not ws.has(i):
+		ws.append(i)
+	return true
+
+## Entiteten `j` har fått plats: de som väntade på den försöker igen.
+func _wake(j: int) -> void:
+	var ws = _t_wait[j]
+	if ws == null or ws.is_empty():
+		return
+	for k in ws:
+		if _t_sleep[k] == 3:
+			_t_sleep[k] = 0
+		_t_blk[k] = 0
+	ws.clear()
+var _t_cur := -1 # entiteten som steget står på
+
+## Skriver tillbaka `prog` för varorna som är på väg. Går att anropa hur ofta som helst mellan stegen.
+func sync_prog() -> void:
+	if _t_in:
+		return
+	for bucket in _t_wheel:
+		for j in bucket:
+			var d: int = _t_due[j]
+			if d >= 0:
+				_t_ents[j].prog = _t_bs - (d - _t_now + 1)
+
+## Hur många steg varan på bandet har rört sig, också när bandet vilar.
+func belt_prog(e: Dictionary) -> int:
+	if _t_bs > 0:
+		var j: int = _t_at.get(e.id, -1)
+		if j >= 0 and j < _t_due.size() and is_same(_t_ents[j], e):
+			var d: int = _t_due[j]
+			if d >= 0:
+				return _t_bs - (d - _t_now + 1)
+	return e.prog
+
+## Ett band har fått en vara: det vilar tills varan är framme. `passed` säger att bandets tur i det här
+## steget redan har varit, så att varan börjar röra sig först i nästa steg.
+func _belt_wait(j: int, passed: bool) -> void:
+	var due: int = _t_now + _t_bs - (0 if passed else 1)
+	if due <= _t_now:
+		_t_sleep[j] = 0
+		return
+	_t_due[j] = due
+	_t_wheel[due % _t_wheel.size()].append(j)
+	_t_sleep[j] = 2
 
 static func opposite(d: int) -> int: return (d + 2) % 4
 static func left(d: int) -> int: return (d + 3) % 4
@@ -131,6 +210,7 @@ func find_id(id: int):
 	return null
 
 func to_data() -> Dictionary:
+	sync_prog()
 	return {"entities": entities, "next_id": next_id}
 
 static func from_data(d: Dictionary) -> Grid:
@@ -388,6 +468,10 @@ func offer(ctx, x: int, y: int, item: String, dir: int) -> bool:
 			if e.item != null or dir == opposite(e.rot):
 				return false
 			e.item = item; e.prog = 0
+			if _t_rev == rev and _t_bs > 0:
+				var wi: int = _t_at.get(e.id, -1)
+				if wi >= 0:
+					_belt_wait(wi, _t_in and wi < _t_cur)
 			return true
 		"bridge":
 			var k := dir % 2
@@ -456,6 +540,7 @@ func offer(ctx, x: int, y: int, item: String, dir: int) -> bool:
 # ---------- tick ----------
 
 func _tick_cache() -> void:
+	sync_prog() # de gamla väntetiderna skrivs tillbaka innan de räknas om
 	var idx := index()
 	_t_ents = entities.duplicate()
 	_t_fwd = []
@@ -472,13 +557,39 @@ func _tick_cache() -> void:
 	var at_i := {}
 	for i in _t_ents.size():
 		at_i[_t_ents[i].id] = i
+	_t_at = at_i
+	_t_fwdi = PackedInt32Array()
+	_t_fwdi.resize(_t_ents.size())
+	_t_fwdi.fill(-1)
 	for i in _t_ents.size():
 		var t = _t_fwd[i]
 		if t != null and t.kind == "belt":
 			var j: int = at_i[t.id]
+			_t_fwdi[i] = j
 			if _t_back[j] == null:
 				_t_back[j] = PackedInt32Array()
 			_t_back[j].append(i)
+	_t_wait = []
+	_t_wait.resize(_t_ents.size())
+	_t_blk = PackedByteArray()
+	_t_blk.resize(_t_ents.size())
+	# varor som redan är på väg: räkna ut när var och en är framme
+	_t_bs = belt_step
+	_t_due = PackedInt32Array()
+	_t_due.resize(_t_ents.size())
+	_t_due.fill(-1)
+	_t_wheel = []
+	for k in _t_bs + 1:
+		_t_wheel.append(PackedInt32Array())
+	for i in _t_ents.size():
+		var e: Dictionary = _t_ents[i]
+		if e.kind != "belt" or e.item == null:
+			continue
+		var due: int = _t_now + _t_bs - int(e.prog) - 1
+		if due > _t_now:
+			_t_due[i] = due
+			_t_wheel[due % _t_wheel.size()].append(i)
+			_t_sleep[i] = 2
 	_t_rev = rev
 
 ## Containerns portar i världen. De räknas om bara när containern eller dess version har ändrats.
@@ -491,20 +602,33 @@ func _ports_of(inst: Dictionary, ctx, v) -> Array:
 	return ports
 
 func tick(ctx) -> void:
-	if _t_rev != rev:
+	if _t_rev != rev or _t_bs != belt_step:
 		_tick_cache()
 	var ents := _t_ents
 	var fwd := _t_fwd
 	var back := _t_back
+	var fwdi := _t_fwdi
 	var bs: int = belt_step
+	# varorna som är framme i det här steget: deras band vaknar och gör sitt sista steg i sin vanliga tur
+	var arrived: PackedInt32Array = _t_wheel[_t_now % _t_wheel.size()]
+	if not arrived.is_empty():
+		for j in arrived:
+			if _t_due[j] == _t_now:
+				_t_due[j] = -1
+				ents[j].prog = bs - 1
+				_t_sleep[j] = 0
+		arrived.clear()
+	_t_in = true
 	for i in ents.size():
 		if _t_sleep[i] != 0:
 			continue
+		_t_cur = i
 		var e: Dictionary = ents[i]
 		match e.kind:
 			"belt":
 				var bi = e.item
 				if bi == null:
+					_t_sleep[i] = 1 # tomt band: vilar tills det får en vara
 					continue
 				var bp: int = e.prog
 				if bp < bs:
@@ -520,19 +644,29 @@ func tick(ctx) -> void:
 					# Ett fullt band framför är det allra vanligaste i en fabrik som står och väntar: det avgörs först.
 					if t.item == null and int(e.rot) != (int(t.rot) + 2) % 4:
 						t.item = bi; t.prog = 0
+						var tj: int = fwdi[i]
+						_belt_wait(tj, tj < i)
 						e.item = null; e.prog = 0
+						_t_sleep[i] = 1
 						var bk = back[i]
 						if bk != null:
 							for k in bk:
-								_t_sleep[k] = 0
+								if _t_sleep[k] == 1:
+									_t_sleep[k] = 0
+						_wake(i)
 					else:
 						_t_sleep[i] = 1 # vilar tills bandet framför har lämnat sin vara
 				elif offer(ctx, e.x + DX[e.rot], e.y + DY[e.rot], bi, e.rot):
 					e.item = null; e.prog = 0
+					_t_sleep[i] = 1
 					var bk2 = back[i]
 					if bk2 != null:
 						for k in bk2:
-							_t_sleep[k] = 0
+							if _t_sleep[k] == 1:
+								_t_sleep[k] = 0
+					_wake(i)
+				elif WAITABLE.has(t.kind) and _wait_on(i, e.x + DX[e.rot], e.y + DY[e.rot]):
+					_t_sleep[i] = 3 # mottagaren är full: vilar tills den har lämnat något
 			"bridge":
 				for k in 2:
 					var l = e.lanes[k]
@@ -540,8 +674,12 @@ func tick(ctx) -> void:
 						continue
 					if l.prog < belt_step:
 						l.prog += 1
-					if l.prog >= belt_step and offer(ctx, e.x + DX[l.dir], e.y + DY[l.dir], l.item, l.dir):
-						e.lanes[k] = null
+					if l.prog >= belt_step and _t_blk[i] & (1 << k) == 0:
+						if offer(ctx, e.x + DX[l.dir], e.y + DY[l.dir], l.item, l.dir):
+							e.lanes[k] = null
+							_wake(i)
+						elif _wait_on(i, e.x + DX[l.dir], e.y + DY[l.dir]):
+							_t_blk[i] |= 1 << k
 			"splitter":
 				if e.item == null:
 					continue
@@ -551,13 +689,25 @@ func tick(ctx) -> void:
 					if offer(ctx, e.x + DX[d], e.y + DY[d], e.item, d):
 						e.item = null
 						e.ptr = (e.ptr + k + 1) % 3
+						_wake(i)
 						break
+				if e.item != null:
+					# alla tre hållen är fulla: vilar tills något av dem får plats (om alla går att vänta på)
+					var can_wait := true
+					for d in dirs:
+						if not _wait_on(i, e.x + DX[d], e.y + DY[d]):
+							can_wait = false
+					if can_wait:
+						_t_sleep[i] = 3
 			"sorter":
 				if e.item == null:
 					continue
 				var d: int = left(e.rot) if e.item == e.filter else e.rot
 				if offer(ctx, e.x + DX[d], e.y + DY[d], e.item, d):
 					e.item = null
+					_wake(i)
+				elif _wait_on(i, e.x + DX[d], e.y + DY[d]):
+					_t_sleep[i] = 3
 			"machine":
 				_tick_machine(ctx, e)
 			"source":
@@ -600,13 +750,18 @@ func tick(ctx) -> void:
 							e.out += 1
 						else:
 							working = false
-				if e.out > 0:
+				if e.out > 0 and _t_blk[i] == 0:
 					var c := machine_output_cell(e)
 					if offer(ctx, c.x, c.y, e.item, e.rot):
 						e.out -= 1
+					elif _wait_on(i, c.x, c.y):
+						_t_blk[i] = 1 # bandet framför är fullt: borren försöker igen när det har lämnat sin vara
 				e.util += ((1.0 if working else 0.0) - e.util) * UTIL_A
 			"instance":
 				_tick_instance(ctx, e)
+	_t_in = false
+	_t_cur = -1
+	_t_now += 1
 
 func _tick_machine(ctx, m: Dictionary) -> void:
 	if m.recipe == null:
@@ -671,6 +826,8 @@ func _tick_instance(ctx, inst: Dictionary) -> void:
 		if ok:
 			for inp in card.inputs:
 				f.inbuf[inp.port] = f.inbuf.get(inp.port, 0.0) - inp.rate / B.TICKS_PER_MIN
+			if _t_in:
+				_wake(_t_cur) # containern har dragit av sitt förråd: banden som väntade vid portarna försöker igen
 			for o in card.outputs:
 				var k: String = o.port + "|" + o.item
 				f.outacc[k] = f.outacc.get(k, 0.0) + o.rate / B.TICKS_PER_MIN

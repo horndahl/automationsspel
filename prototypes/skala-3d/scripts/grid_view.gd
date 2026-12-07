@@ -879,7 +879,7 @@ func _update_items(frac: float, margin := 0) -> void:
 			continue
 		if n >= cap:
 			break
-		var t: float = minf(e.prog + frac, bs) / bs
+		var t: float = minf(grid.belt_prog(e) + frac, bs) / bs
 		var tr: Transform3D
 		if b[1] == 0:
 			tr = Transform3D(b[6], b[4] + b[5] * (t - 0.5))

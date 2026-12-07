@@ -3014,7 +3014,7 @@ func build(view: String, t: Dictionary, x: int, y: int, rot: int, check_reach :=
 		if _pays_on(view):
 			refund(Grid.entity_cost(under))
 		if under.item != null:
-			e.lanes[int(under.rot) % 2] = {"item": under.item, "dir": under.rot, "prog": under.prog}
+			e.lanes[int(under.rot) % 2] = {"item": under.item, "dir": under.rot, "prog": grid.belt_prog(under)}
 		grid.remove(under.id)
 	grid.add(e)
 	if view == "floor":
