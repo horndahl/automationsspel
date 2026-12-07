@@ -24,7 +24,11 @@ func tool_icon(t: Dictionary) -> Texture2D:
 		"sorter": return model_icon("tool_sorter", "sorter", 30.0)
 		"drill": return model_icon("tool_drill", "drill", 35.0)
 		"power": return model_icon("tool_power_" + t.ptype, "power_" + t.ptype, 35.0)
-		"copy": return model_icon("tool_copy", "container", 35.0)
+		"copy":
+			var hall: bool = int(t.get("level", 1)) >= 2
+			if not hall and t.has("module_id") and get_parent() != null and get_parent().get("s") != null:
+				hall = get_parent().s.module_level(t.module_id) >= 2
+			return model_icon("tool_hall" if hall else "tool_copy", "hall" if hall else "container", 35.0)
 		"inport": return model_icon("tool_inport", "hatch", 200.0)
 		"outport": return model_icon("tool_outport", "store", 200.0)
 		"lager": return model_icon("tool_lager", "store", 200.0)

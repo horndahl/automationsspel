@@ -11,6 +11,7 @@ const SCENES := {
 	"belt_curve_l": preload("res://models/belt_curve_l.glb"),
 	"bridge": preload("res://models/bridge.glb"),
 	"container": preload("res://models/container.glb"),
+	"hall": preload("res://models/hall.glb"),
 	"workbench": preload("res://models/workbench.glb"),
 	"dock": preload("res://models/dock.glb"),
 	"ore_metall": preload("res://models/ore_metall.glb"),

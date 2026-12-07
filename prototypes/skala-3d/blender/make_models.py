@@ -541,3 +541,4 @@ exec(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "models_kol.p
 exec(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "models_v4.py"), encoding="utf-8").read())
 exec(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "models_bil.py"), encoding="utf-8").read())
 exec(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "models_el.py"), encoding="utf-8").read())
+exec(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "models_v5.py"), encoding="utf-8").read())
