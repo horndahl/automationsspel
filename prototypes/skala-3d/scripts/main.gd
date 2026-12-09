@@ -56,6 +56,11 @@ var selected_id := -1
 var drag = null # {"kind": "build"|"remove", "last": Vector2i}
 var selected_robot := -1 # lärlingen som är vald i världen
 var watch_robot := -1 # lärlingen som kameran följer i stället för gubben (från lärlingsfönstret)
+var remote_cam = null # Vector2 när kameran tittar på en utpost via fältrelä (gubben står kvar)
+var relay_rings_root: Node3D = null
+var relay_rings_key := ""
+var ghost_relay_ring: MeshInstance3D = null
+var _remote_hint_ms := 0
 var teach = null # {"robot": id, "steps": []} medan jag visar en syssla
 var robot_nodes := {} # id -> Node3D
 var selected_carrier := -1 # bäraren som är vald i världen
@@ -241,6 +246,7 @@ func _ready() -> void:
 		hud.show_research(true)
 	if args.has("map"):
 		hud.show_map(true)
+		hud.map_item = args.get("vara", "") # för skärmbilder: varan som märks ut bland lagren
 	if args.has("bibliotek"):
 		hud.show_library(true)
 	if args.has("larlingar"):
@@ -251,6 +257,13 @@ func _ready() -> void:
 		speed = int(args.fart) # för mätning: --fart=4
 	if args.has("titta"):
 		watch(int(args.titta))
+	if args.has("fjar"):
+		var rs: Array = s.relays()
+		if str(args.fjar).contains(","):
+			var fp: PackedStringArray = str(args.fjar).split(",")
+			enter_remote(Vector2(float(fp[0]), float(fp[1])))
+		elif not rs.is_empty():
+			enter_remote(Vector2(rs[0].x + 1.0, rs[0].y + 1.0))
 	if args.has("book"):
 		hud.show_book(true, args.get("book", ""))
 	if args.has("car"):
@@ -267,6 +280,8 @@ func _ready() -> void:
 			tool = {"kind": "stamp", "tid": s.templates[0].id}
 		elif args.ghost == "drill":
 			tool = {"kind": "drill"}
+		elif args.ghost == "rela":
+			tool = {"kind": "rela"}
 		elif B.POWER.has(args.ghost):
 			tool = {"kind": "power", "ptype": args.ghost}
 		else:
@@ -468,6 +483,8 @@ func adopt(g, keep := false) -> void:
 	drag = null
 	selected_robot = -1
 	watch_robot = -1
+	remote_cam = null
+	relay_rings_key = ""
 	selected_carrier = -1
 	route_rec = null
 	teach = null
@@ -800,6 +817,7 @@ func bench_mates() -> Array:
 func watch(id: int) -> void:
 	if s.robot_by_id(id) == null or view != "floor":
 		return
+	remote_cam = null
 	watch_robot = id
 	selected_robot = id
 	selected_id = -1
@@ -811,12 +829,34 @@ func watch(id: int) -> void:
 func stop_watch() -> void:
 	watch_robot = -1
 
+func is_remote() -> bool:
+	return remote_cam != null
+
+## Flyttar kameran till en plats (t.ex. från kartan till ett fältrelä); gubben står kvar.
+func enter_remote(pos: Vector2) -> void:
+	if view != "floor":
+		_leave_bench()
+	watch_robot = -1
+	remote_cam = Vector2(clampf(pos.x, B.WORLD_X0 + 2.0, B.WORLD_X1 - 2.0), clampf(pos.y, B.WORLD_Y0 + 2.0, B.WORLD_Y1 - 2.0))
+	focus = Vector3(remote_cam.x, 0.0, remote_cam.y)
+	hud.show_map(false)
+	hud.refresh_all()
+
+func stop_remote() -> void:
+	if remote_cam == null:
+		return
+	remote_cam = null
+	var pp := _player_pos()
+	if focus.distance_to(pp) > 35.0:
+		focus = pp
+	hud.refresh_all()
+
 ## Ändras när något som rör lärlingarna i panelen ändras.
 func robot_key() -> String:
 	return "%d|%s|%d|%d" % [selected_robot, str(teach.steps) if teach != null else "-", s.robots.size(), hash(s.chores)] \
 		+ "|" + ",".join(s.robots.map(func(r): return r.chore)) + "|" + carrier_key()
 
-const ROBOT_STATE := {"idle": "waiting for a chore", "walk": "walking", "mine": "mining", "coal": "refuelling", "empty": "can't find any ore", "feed": "dropping off", "wait": "waiting, it is full", "dump": "carrying to the storage", "nolager": "is full and can't find a storage",
+const ROBOT_STATE := {"idle": "waiting for a chore", "walk": "walking", "mine": "mining", "coal": "refuelling", "empty": "can't find any ore", "feed": "dropping off", "wait": "waiting, it is full", "dump": "carrying to the storage", "haul": "carrying between storages", "nolager": "is full and can't find a storage",
 	"fetch": "fetching material", "tobuild": "carrying to the build", "build": "building", "nomat": "can't find a storage with the material"}
 
 func _update_robots(dt: float) -> void:
@@ -925,7 +965,7 @@ func _restore_cmd(v: String, e):
 		return null
 	var t = null
 	match e.kind:
-		"belt", "bridge", "splitter", "drill": t = {"kind": e.kind}
+		"belt", "bridge", "splitter", "drill", "rela": t = {"kind": e.kind}
 		"sorter": t = {"kind": "sorter", "filter": e.filter}
 		"power": t = {"kind": "power", "ptype": e.ptype}
 		"machine": t = {"kind": "machine", "mtype": e.mtype, "recipe": e.recipe}
@@ -933,6 +973,8 @@ func _restore_cmd(v: String, e):
 		"sink": t = {"kind": "lager"}
 	if t == null:
 		return null
+	if v == "floor" and not s.in_reach(int(e.x), int(e.y), int(e.w), int(e.h)):
+		return {"op": "place_site", "a": [t, int(e.x), int(e.y), int(e.rot)]}
 	return {"op": "build", "a": [v, t, int(e.x), int(e.y), int(e.rot)]}
 
 ## Ctrl+Z: ställ tillbaka det som revs i den senaste gesten. Rivningen gav materialet tillbaka och
@@ -988,6 +1030,11 @@ func _done(c: Dictionary, r) -> void:
 					play("click", -10.0)
 					if teach != null:
 						_teach_coal(c.a[0], c.a[1])
+		"lager_want":
+			if own:
+				err(msg)
+			hud.context_key = ""
+			hud.refresh_context()
 		"lager_take", "lager_put":
 			if own:
 				err(msg)
@@ -1084,6 +1131,24 @@ func _done(c: Dictionary, r) -> void:
 				if msg == null:
 					play("click", -8.0)
 			hud.refresh_all()
+		"place_site":
+			if own:
+				err(msg)
+				if msg != null and drag != null and drag.kind == "site_belt":
+					drag = null
+				elif msg == null:
+					play("click", -10.0)
+					var sx: int = int(c.a[1])
+					var sy: int = int(c.a[2])
+					if not s.in_reach(sx, sy):
+						var rel = s.relay_covering(sx, sy)
+						var now_ms := Time.get_ticks_msec()
+						if rel != null and s.relay_stats(rel).idle == 0 and now_ms - _remote_hint_ms > 15000:
+							_remote_hint_ms = now_ms
+							hud.push_message(B.t("Build site placed. No idle apprentice is at this outpost yet."))
+			hud.refresh_all()
+		"set_site_rot":
+			pass
 		"delete_template":
 			if tool.kind == "stamp" and s.template_by_id(tool.tid) == null:
 				tool = {"kind": "select"}
@@ -2654,7 +2719,7 @@ func _view_origin() -> Vector3:
 
 func _ghost_model(t: Dictionary) -> String:
 	match t.kind:
-		"belt", "bridge", "splitter", "sorter", "drill": return t.kind
+		"belt", "bridge", "splitter", "sorter", "drill", "rela": return t.kind
 		"power": return "power_" + t.ptype
 		"machine": return t.mtype
 		"copy": return "hall" if s != null and s.module_level(t.get("module_id", "")) >= 2 else "container"
@@ -2727,9 +2792,9 @@ func _update_mall() -> void:
 		if stamp_ghost.visible:
 			stamp_ghost.position = Vector3(hover.x, 0, hover.y)
 			var fit: int = s.stamp_fit(tm.id, hover.x, hover.y)
-			Models.set_override(stamp_ghost, ghost_ok if fit == tm.parts.size() and s.in_reach(hover.x, hover.y, int(tm.w), int(tm.h)) else (ghost_bad if fit == 0 else site_mat))
+			Models.set_override(stamp_ghost, ghost_ok if fit == tm.parts.size() and s.can_reach_site(hover.x, hover.y, int(tm.w), int(tm.h)) else (ghost_bad if fit == 0 else site_mat))
 	# byggplatserna
-	var skey := "%d:%d:%d" % [s.get_instance_id(), s.next_site_id, s.sites.size()]
+	var skey := "%d:%d:%d:%d" % [s.get_instance_id(), s.next_site_id, s.sites.size(), s.site_rev]
 	if skey != site_key:
 		site_key = skey
 		for c in site_root.get_children():
@@ -2754,6 +2819,8 @@ func _update_ghost() -> void:
 		ghost_ports.visible = false
 		if ghost_reach:
 			ghost_reach.visible = false
+		if ghost_relay_ring:
+			ghost_relay_ring.visible = false
 		return
 	var key := model + str(tool.get("module_id", ""))
 	if ghost_key != key:
@@ -2775,9 +2842,13 @@ func _update_ghost() -> void:
 			ghost.scale = Vector3(b.x / 10.0, 1, b.y / 8.0) if hall else Vector3(b.x / 5.0, 1, b.y / 4.0)
 	else:
 		ghost.scale = Vector3.ONE
-	Models.set_override(ghost, ghost_ok if _would_build(hover) else ghost_bad)
+	var remote_site: bool = view == "floor" and not s.in_reach(hover.x, hover.y, sz.x, sz.y) and s.in_relay(hover.x, hover.y, sz.x, sz.y)
+	if remote_site:
+		Models.set_override(ghost, site_mat if _would_place_site(hover) else ghost_bad)
+	else:
+		Models.set_override(ghost, ghost_ok if _would_build(hover) else ghost_bad)
 	# riktningspil: åt vilket håll varorna går eller kommer ut
-	ghost_arrow.visible = not (tool.kind in ["bridge", "copy", "machine", "drill", "power"])
+	ghost_arrow.visible = not (tool.kind in ["bridge", "copy", "machine", "drill", "power", "rela"])
 	# el: visa ytan som stolpen eller kraftverket försörjer
 	if ghost_reach == null:
 		ghost_reach = MeshInstance3D.new()
@@ -2795,6 +2866,13 @@ func _update_ghost() -> void:
 	if ghost_reach.visible:
 		ghost_reach.position = o + Vector3(hover.x + sz.x / 2.0, 0.06, hover.y + sz.y / 2.0)
 		ghost_reach.scale = Vector3(sz.x + 2 * B.POWER_REACH, 1, sz.y + 2 * B.POWER_REACH)
+	# fältrelä: visa hela 40-rutors täckningsringen på marken innan man ställer ut det
+	if ghost_relay_ring == null:
+		ghost_relay_ring = _make_circle_ring(B.RELAY_RADIUS, Color(0.24, 0.88, 1.0, 0.45), 0.36)
+		add_child(ghost_relay_ring)
+	ghost_relay_ring.visible = view == "floor" and tool.kind == "rela" and drag == null
+	if ghost_relay_ring.visible:
+		ghost_relay_ring.position = o + Vector3(hover.x + sz.x / 2.0, 0.09, hover.y + sz.y / 2.0)
 	_rebuild_ghost_ports(sz)
 	ghost_ports.visible = drag == null
 	ghost_ports.position = o + Vector3(hover.x, 0, hover.y)
@@ -2840,6 +2918,72 @@ func _would_build(c: Vector2i) -> bool:
 	var pays: bool = view == "floor" or s.phase == "bench"
 	return not pays or s.can_pay(s.tool_cost(t))
 
+func _would_place_site(c: Vector2i) -> bool:
+	if view != "floor" or not s.has_unlock("robot"):
+		return false
+	var tl := tool.duplicate(true)
+	tl.erase("site")
+	var sz := Game.tool_size(tl, rot, s)
+	if not s.can_reach_site(c.x, c.y, sz.x, sz.y):
+		return false
+	var taken := {}
+	for q in s.sites:
+		for dy in int(q.h):
+			for dx in int(q.w):
+				taken[Vector2i(q.x + dx, q.y + dy)] = true
+	return s._site_block(tl, c.x, c.y, rot, taken) == ""
+
+static func _make_circle_ring(radius: float, col: Color, thick := 0.34, segs := 96) -> MeshInstance3D:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var r0 := maxf(0.1, radius - thick * 0.5)
+	var r1 := radius + thick * 0.5
+	for i in segs:
+		var a0 := TAU * float(i) / float(segs)
+		var a1 := TAU * float(i + 1) / float(segs)
+		var p00 := Vector3(cos(a0) * r0, 0.0, sin(a0) * r0)
+		var p01 := Vector3(cos(a0) * r1, 0.0, sin(a0) * r1)
+		var p10 := Vector3(cos(a1) * r0, 0.0, sin(a1) * r0)
+		var p11 := Vector3(cos(a1) * r1, 0.0, sin(a1) * r1)
+		for v in [p00, p01, p11, p00, p11, p10]:
+			st.add_vertex(v)
+	var mi := MeshInstance3D.new()
+	mi.mesh = st.commit()
+	var m := StandardMaterial3D.new()
+	m.albedo_color = col
+	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	m.cull_mode = BaseMaterial3D.CULL_DISABLED
+	mi.material_override = m
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	return mi
+
+## Ritar fältreläernas 40-rutors täckningsringar i 3D i fjärrvy, med reläverktyg eller valt relä.
+func _update_relay_rings() -> void:
+	if relay_rings_root == null:
+		relay_rings_root = Node3D.new()
+		add_child(relay_rings_root)
+	var sel = s.world.find_id(selected_id) if selected_id >= 0 and view == "floor" else null
+	var show: bool = view == "floor" and (is_remote() or tool.kind == "rela" or (sel != null and sel.kind == "rela"))
+	relay_rings_root.visible = show
+	if not show:
+		return
+	var rlist: Array = s.relays()
+	var parts := ["%d" % s.get_instance_id()]
+	for e in rlist:
+		parts.append("%d:%d:%d:%d" % [e.id, e.x, e.y, 1 if s.relay_online(e) else 0])
+	var k := "|".join(parts)
+	if k == relay_rings_key:
+		return
+	relay_rings_key = k
+	for c in relay_rings_root.get_children():
+		c.queue_free()
+	for e in rlist:
+		var on: bool = s.relay_online(e)
+		var ring := _make_circle_ring(B.RELAY_RADIUS, Color(0.24, 0.88, 1.0, 0.52) if on else Color(1.0, 0.42, 0.26, 0.45), 0.36)
+		ring.position = Vector3(e.x + e.w / 2.0, 0.08, e.y + e.h / 2.0)
+		relay_rings_root.add_child(ring)
+
 # ---------- elledningar ----------
 
 ## Var ledningen fäster på en stolpe, ett kraftverk, en borr eller en container.
@@ -2854,6 +2998,8 @@ func _wire_point(e: Dictionary) -> Vector3:
 			"sol": return c + Vector3(0.5, 0.45, 0.5)
 	if e.kind == "drill":
 		return c + Vector3(0, 1.5, 0)
+	if e.kind == "rela":
+		return c + Vector3(0.56, 1.05, -0.42)
 	return c + Vector3(0, 2.3, 0)
 
 ## Ledningarna ritas om när näten har ändrats: svarta mellan stolpar och kraftverk, kopparfärgade ner till
@@ -2978,12 +3124,15 @@ func _update_camera(dt: float) -> void:
 		target = BENCH_ORIGIN + Vector3(fr.x / 2.0, 0, fr.y / 2.0)
 		z = zoom * 0.85 * maxf(1.0, maxf(fr.x / 13.0, fr.y / 10.0)) # hallens ram är större: backa så att allt syns
 	else:
-		target = _player_pos()
-		var wr = s.robot_by_id(watch_robot) if watch_robot >= 0 else null
-		if wr != null:
-			target = Vector3(wr.x, 0, wr.y)
+		if remote_cam != null:
+			target = Vector3(remote_cam.x, 0, remote_cam.y)
 		else:
-			watch_robot = -1
+			target = _player_pos()
+			var wr = s.robot_by_id(watch_robot) if watch_robot >= 0 else null
+			if wr != null:
+				target = Vector3(wr.x, 0, wr.y)
+			else:
+				watch_robot = -1
 	focus = focus.lerp(target, min(1.0, dt * 6.0))
 	car_zoom = lerp(car_zoom, 1.3 if (s.in_car and view == "floor") else 1.0, min(1.0, dt * 2.5)) # längre sikt i bilen
 	var off := Vector3(0, 15.0, 11.5).rotated(Vector3.UP, yaw) * z * car_zoom
@@ -3074,7 +3223,7 @@ func _enter_bench(force := false) -> void:
 	view = "bench"
 	selected_id = -1
 	s.set_mining(null)
-	if tool.kind in ["drill", "power", "mall", "stamp"] or (tool.kind == "copy" and s.bench_level() < 2):
+	if tool.kind in ["drill", "power", "mall", "stamp", "rela"] or (tool.kind == "copy" and s.bench_level() < 2):
 		tool = {"kind": "select"}
 	play("enter", -8.0)
 	hud.refresh_all()
@@ -3192,6 +3341,8 @@ func _key(ev: InputEventKey) -> void:
 				stop_watch()
 			elif tool.kind != "select":
 				set_tool({"kind": "select"})
+			elif is_remote():
+				stop_remote()
 			elif view == "bench":
 				_leave_bench()
 			else:
@@ -3281,7 +3432,7 @@ func finish_mark() -> void:
 	act("save_template", [a.x, a.y, b.x, b.y, ""])
 
 ## Det som går att lägga som byggplats med Shift+klick. Band dras, så de byggs alltid direkt.
-const SITE_KINDS := ["copy", "drill", "power", "lager", "splitter", "sorter"]
+const SITE_KINDS := ["copy", "drill", "power", "lager", "splitter", "sorter", "rela"]
 
 ## Sant om klicket ska lägga en byggplats åt en lärling i stället för att bygga direkt:
 ## verktyget kommer från "Lärling bygger", eller Shift hålls nere.
@@ -3289,6 +3440,18 @@ func as_site(t: Dictionary, shift: bool) -> bool:
 	if view != "floor":
 		return false
 	return t.get("site", false) or (shift and t.kind in SITE_KINDS and s.has_unlock("robot"))
+
+## Sant om verktyget används på distans (utanför gubbens egen räckvidd i fjärrvy eller inom ett relä):
+## då läggs alltid en byggplats som lärlingar på platsen bygger ur lokala lager.
+func _remote_site_tool(t: Dictionary, c: Vector2i) -> bool:
+	if view != "floor":
+		return false
+	if not (t.kind in ["belt", "bridge", "splitter", "sorter", "drill", "power", "lager", "matare", "copy", "rela"]):
+		return false
+	var sz := Game.tool_size(t, rot, s)
+	if s.in_reach(c.x, c.y, sz.x, sz.y):
+		return false
+	return is_remote() or s.in_relay(c.x, c.y, sz.x, sz.y) or s.relay_dark_covering(c.x, c.y, sz.x, sz.y) != null
 
 ## Vänsterklick på en ruta i aktiv vy (används också av självtestet).
 func left_press(c: Vector2i) -> void:
@@ -3304,6 +3467,22 @@ func left_press(c: Vector2i) -> void:
 		var st := t.duplicate(true)
 		st.erase("site")
 		act("place_site", [st, c.x, c.y, rot])
+		return
+	if _remote_site_tool(t, c):
+		if t.kind == "belt":
+			var sq = s.site_at(c.x, c.y)
+			var exb = s.world.at(c.x, c.y)
+			if sq != null and sq.t.kind == "belt":
+				act("set_site_rot", [c.x, c.y, rot])
+			elif exb != null and exb.kind == "belt":
+				do_rot(view, c.x, c.y, rot)
+			elif exb == null or exb.kind != "bridge":
+				act("place_site", [{"kind": "belt"}, c.x, c.y, rot])
+			drag = {"kind": "site_belt", "last": c}
+		else:
+			var rst := t.duplicate(true)
+			rst.erase("site")
+			act("place_site", [rst, c.x, c.y, rot])
 		return
 	if view == "floor" and t.kind == "select" and teach == null and s.world.at(c.x, c.y) == null and s.site_at(c.x, c.y) != null:
 		act("build_site", [c.x, c.y]) # ett klick på en byggplats bygger den ur ryggsäcken
@@ -3394,11 +3573,38 @@ func drag_to(cell: Vector2i) -> void:
 		else:
 			nxt.y += signi(cell.y - nxt.y)
 		if drag.kind == "remove":
-			do_remove(view, nxt.x, nxt.y)
+			if view == "floor" and s.world.at(nxt.x, nxt.y) == null and s.site_at(nxt.x, nxt.y) != null:
+				act("remove_site", [nxt.x, nxt.y])
+			else:
+				do_remove(view, nxt.x, nxt.y)
 			drag.last = nxt
 			continue
 		var d := nxt - last
 		var dir := 1 if d.x > 0 else (3 if d.x < 0 else (2 if d.y > 0 else 0))
+		if drag.kind == "site_belt":
+			if s.site_at(last.x, last.y) != null:
+				act("set_site_rot", [last.x, last.y, dir])
+			else:
+				do_rot(view, last.x, last.y, dir)
+			var exs = s.world.at(nxt.x, nxt.y)
+			var sqs = s.site_at(nxt.x, nxt.y)
+			var mid_s: bool = exs != null and exs.kind == "belt" and int(exs.rot) % 2 != dir % 2 \
+				and s.world.at(exs.x - DX[exs.rot], exs.y - DY[exs.rot]) != null
+			if mid_s and sqs == null and s.tool_unlocked({"kind": "bridge"}):
+				act("place_site", [{"kind": "bridge"}, nxt.x, nxt.y, dir])
+				if drag == null:
+					return
+			elif sqs != null and sqs.t.kind == "belt":
+				act("set_site_rot", [nxt.x, nxt.y, dir])
+			elif exs != null and exs.kind == "belt":
+				do_rot(view, nxt.x, nxt.y, dir)
+			elif exs == null and sqs == null:
+				act("place_site", [{"kind": "belt"}, nxt.x, nxt.y, dir])
+				if drag == null:
+					return
+			rot = dir
+			drag.last = nxt
+			continue
 		do_rot(view, last.x, last.y, dir)
 		var g = s.grid_of(view)
 		var ex = g.at(nxt.x, nxt.y)
@@ -3467,8 +3673,13 @@ func _process(dt: float) -> void:
 	if args.has("selftest"):
 		_selftest(frame_n)
 	var dir := _move_dir() if view == "floor" and preview == null and not _typing() and not hud.menu_visible() else Vector2.ZERO
-	if dir != Vector2.ZERO:
+	if dir != Vector2.ZERO and not is_remote():
 		watch_robot = -1 # går du själv kommer kameran tillbaka till dig
+	if is_remote() and view == "floor" and dir != Vector2.ZERO:
+		# i fjärrvy panorerar WASD kameran över utposten medan gubben står kvar
+		var pan := dir.normalized() * 24.0 * zoom * dt
+		remote_cam = Vector2(clampf(remote_cam.x + pan.x, B.WORLD_X0 + 2.0, B.WORLD_X1 - 2.0), clampf(remote_cam.y + pan.y, B.WORLD_Y0 + 2.0, B.WORLD_Y1 - 2.0))
+		dir = Vector2.ZERO
 	if args.has("glid"):
 		# för mätning: gubben glider så här många rutor i sekunden, t.ex. --glid=-16,0 (bilens fart västerut)
 		var gv: PackedStringArray = str(args.glid).split(",")
@@ -3476,7 +3687,7 @@ func _process(dt: float) -> void:
 	if not halted():
 		s.play_ms += dt * 1000.0
 		if s.in_car:
-			var ci := _car_input() if view == "floor" and preview == null and not hud.menu_visible() else Vector2.ZERO
+			var ci := _car_input() if view == "floor" and preview == null and not hud.menu_visible() and not is_remote() else Vector2.ZERO
 			s.drive_car(ci.y, ci.x, dt)
 		else:
 			s.move_player(dir, dt)
@@ -3557,6 +3768,7 @@ func _process(dt: float) -> void:
 	_update_carriers(dt)
 	_update_ghost()
 	_update_mall()
+	_update_relay_rings()
 	_update_camera(dt)
 	hud.update(dt)
 	net.update(dt)
@@ -3905,6 +4117,24 @@ func _selftest(f: int) -> void:
 			set_language(lang0, false)
 			hud.show_menu(false)
 			_st("språket byts direkt och rutorna byggs om", swapped and B.lang == lang0 and B.t("Seal the bench") == seal0)
+			# fältreläet: bygg relä + el långt bort, hoppa dit i fjärrvy, lägg byggplats på distans, tillbaka med Esc
+			s.unlocks.append("rela")
+			s.store = Grid.add_cost(s.store, {"plat": 40, "stal": 20, "kretskort": 20, "trad": 40, "motor": 10})
+			var rcx: int = int(B.ICE_FIELD.x) + 4
+			var rcy: int = int(B.ICE_FIELD.y) + 9
+			s.build("floor", {"kind": "rela"}, rcx, rcy, 0, false)
+			s.build("floor", {"kind": "power", "ptype": "vind"}, rcx + 3, rcy, 0, false)
+			s.tick()
+			enter_remote(Vector2(rcx + 1.0, rcy + 1.0))
+			_update_relay_rings()
+			hud.update(0.016)
+			_st("fjärrvyn hoppar till fältreläet och ritar täckningsringen", is_remote() and relay_rings_root != null and relay_rings_root.visible and relay_rings_root.get_child_count() >= 1 and hud.watch_btn.visible)
+			set_tool({"kind": "belt"})
+			left_press(Vector2i(rcx - 2, rcy))
+			_st("klick i fjärrvy lägger byggplats långt från gubben", s.site_at(rcx - 2, rcy) != null)
+			_key(esc)
+			_key(esc)
+			_st("Esc i fjärrvy lägger undan verktyget och tar kameran hem", not is_remote() and tool.kind == "select")
 		400:
 			for l in selftest_log:
 				print("SJÄLVTEST ", l)

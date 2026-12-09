@@ -64,6 +64,7 @@ const SCENES := {
 	"power_pole": preload("res://models/power_pole.glb"),
 	"power_vind": preload("res://models/power_vind.glb"),
 	"power_kolkraft": preload("res://models/power_kolkraft.glb"),
+	"rela": preload("res://models/rela.glb"),
 	"pickaxe": preload("res://models/pickaxe.glb"),
 	"cutter": preload("res://models/cutter.glb"),
 	"truck": preload("res://models/truck.glb"),

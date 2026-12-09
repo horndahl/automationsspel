@@ -170,7 +170,12 @@ def power_vind5():
             tip.location = (0, hub_y + 0.02, hub_z)
             parts.append(tip)
     r = join(parts, 'Rotor')
+    bpy.ops.object.select_all(action='DESELECT')
+    r.select_set(True)
     bpy.context.view_layer.objects.active = r
+    # Nollställ objektets lokala rotation (SpinnerBase var vriden 90° runt X), så att
+    # Rotorns lokala Z-axel i Godot (Blenders Y-axel) pekar längs navet.
+    bpy.ops.object.transform_apply(location=False, rotation=True, scale=True)
     bpy.context.scene.cursor.location = (0, hub_y, hub_z)
     bpy.ops.object.origin_set(type='ORIGIN_CURSOR')
     bpy.context.scene.cursor.location = (0, 0, 0)
@@ -424,7 +429,106 @@ def hall5():
     export('hall')
 
 
-if not os.environ.get('SKALA_SKIP') or os.environ.get('SKALA_SKIP') == 'v5':
-    for _f in (power_vind5, store5, container5, hall5):
+# ---------- fältrelä 2x2 (radiomast med roterande parabol "Dish" och statuslampa "Lamp") ----------
+def rela5():
+    clear()
+    mast_steel = cmat('rela_steel', '444e5a', 0.48, 0.68)
+    paint = cmat('rela_paint', 'cfd8e2', 0.46, 0.16)
+    accent = cmat('rela_cyan', '32b8d8', 0.36, 0.22)
+    orange = cmat('rela_orange', 'dc6626', 0.48, 0.14)
+    conc_dark = cmat('rela_conc_dark', '64686d', 0.92, 0.0)
+    root = empty('Rela', (0, 0, 0))
+
+    b = [
+        # Tung åttkantig betongplatta + stålsockel
+        cyl('Pad', 0.96, 0.16, (0, 0, 0.08), M['concrete'], 8, bevel=0.02),
+        cyl('PadTop', 0.76, 0.12, (0, 0, 0.21), conc_dark, 8, bevel=0.015),
+        box('SteelBase', (1.16, 1.16, 0.08), (0, 0, 0.30), M['iron'], 0.015),
+        # Central stålpelare / kabelstam
+        cyl('Core', 0.13, 3.55, (0, 0, 2.08), mast_steel, 12, r2=0.10),
+        # Apparatskåp vid foten (mot -Y / kameran) med statusskärm och ventilgaller
+        box('Cab', (0.76, 0.56, 0.84), (0, -0.34, 0.74), mast_steel, 0.03),
+        box('CabRoof', (0.82, 0.62, 0.06), (0, -0.34, 1.18), M['iron'], 0.012),
+        box('CabStripe', (0.78, 0.58, 0.06), (0, -0.34, 0.46), M['yellow'], 0.0),
+        box('CabScr', (0.36, 0.02, 0.22), (-0.12, -0.63, 0.88), M['screen'], 0.0),
+        *[box('CabVent', (0.24, 0.03, 0.035), (0.18, -0.63, 0.64 + i * 0.08), M['iron'], 0.0) for i in range(4)],
+        # Kopplingsbox + isolatorer på +X/+Y (här fäster elledningen)
+        box('Junc', (0.30, 0.28, 0.48), (0.56, 0.42, 0.62), M['iron'], 0.02),
+        cyl('Ins1', 0.042, 0.22, (0.52, 0.42, 0.96), paint, 8),
+        cyl('Ins2', 0.042, 0.22, (0.62, 0.42, 0.96), paint, 8),
+        pipe('JuncCable', (0.44, 0.42, 0.50), (0.10, 0.10, 0.50), 0.032, M['rubber'], 6),
+        # Övre serviceplattform vid z = 3.50
+        box('Deck', (0.96, 0.96, 0.10), (0, 0, 3.50), M['iron'], 0.02),
+        box('DeckTrim', (1.00, 1.00, 0.05), (0, 0, 3.50), accent, 0.0),
+        # Topp-krage för den roterande parabolen + öppen spira för statuslampan
+        cyl('TurretBase', 0.22, 0.16, (0, 0, 3.63), M['iron'], 14, bevel=0.015),
+        cyl('Spire', 0.055, 0.82, (0, 0, 4.30), mast_steel, 10, r2=0.038),
+        cyl('BeaconRing', 0.14, 0.06, (0, 0, 4.72), M['iron'], 12),
+        *[cyl('BeaconBar', 0.015, 0.16, (math.cos(a) * 0.13, math.sin(a) * 0.13, 4.82), M['chrome'], 6)
+          for a in (math.pi / 4, 3 * math.pi / 4, 5 * math.pi / 4, 7 * math.pi / 4)],
+    ]
+    # Fyra lutande fackverksben + horisontella ringar + kryssstag
+    for sx in (-1, 1):
+        for sy in (-1, 1):
+            b.append(pipe('Leg', (sx * 0.50, sy * 0.50, 0.30), (sx * 0.26, sy * 0.26, 3.50), 0.048, mast_steel, 8))
+            b.append(box('Foot', (0.18, 0.18, 0.08), (sx * 0.50, sy * 0.50, 0.34), M['iron'], 0.01))
+            b.append(cyl('RailPost', 0.022, 0.36, (sx * 0.44, sy * 0.44, 3.72), M['chrome'], 6))
+    for z, r_off in ((1.35, 0.42), (2.40, 0.34)):
+        b.append(box('RingX1', (r_off * 2, 0.05, 0.05), (0, -r_off, z), mast_steel, 0.0))
+        b.append(box('RingX2', (r_off * 2, 0.05, 0.05), (0, r_off, z), mast_steel, 0.0))
+        b.append(box('RingY1', (0.05, r_off * 2, 0.05), (-r_off, 0, z), mast_steel, 0.0))
+        b.append(box('RingY2', (0.05, r_off * 2, 0.05), (r_off, 0, z), mast_steel, 0.0))
+    # Kryssstag mellan nivåerna (sidorna)
+    for sy in (-1, 1):
+        b.append(pipe('BraceA', (-0.42, sy * 0.42, 1.35), (0.34, sy * 0.34, 2.40), 0.024, M['iron'], 6))
+        b.append(pipe('BraceB', (0.42, sy * 0.42, 1.35), (-0.34, sy * 0.34, 2.40), 0.024, M['iron'], 6))
+    for sx in (-1, 1):
+        b.append(pipe('BraceC', (sx * 0.42, -0.42, 1.35), (sx * 0.34, 0.34, 2.40), 0.024, M['iron'], 6))
+        b.append(pipe('BraceD', (sx * 0.42, 0.42, 1.35), (sx * 0.34, -0.34, 2.40), 0.024, M['iron'], 6))
+    # Skyddsräcke runt plattformen
+    for sgn in (-1, 1):
+        b.append(box('RailX', (0.90, 0.03, 0.03), (0, sgn * 0.44, 3.88), M['chrome'], 0.0))
+        b.append(box('RailY', (0.03, 0.90, 0.03), (sgn * 0.44, 0, 3.88), M['chrome'], 0.0))
+
+    body = join(b, 'Body')
+    attach(body, root)
+
+    # Roterande parabolantenn ("Dish") kring Z i Blender -> Y (UP) i Godot, fäst vid z = 3.88
+    dz = 3.88
+    tilt = math.radians(66.0) # lutar lätt uppåt mot himlen/horisonten
+    d_parts = [
+        box('TurretHead', (0.28, 0.34, 0.24), (0, 0, dz), M['iron'], 0.03),
+        box('CounterW', (0.22, 0.26, 0.18), (0, -0.28, dz), orange, 0.025),
+        pipe('DishArm', (0, 0.14, dz), (0, 0.42, dz + 0.12), 0.045, mast_steel, 8),
+        # Parabolskål (två koniska ringar för skålad profil)
+        cyl('DishBack', 0.46, 0.08, (0, 0.46, dz + 0.14), mast_steel, 20, (tilt, 0, 0), r2=0.14),
+        cyl('DishFace', 0.56, 0.10, (0, 0.52, dz + 0.17), paint, 20, (tilt, 0, 0), r2=0.40),
+        cyl('DishRim', 0.58, 0.04, (0, 0.56, dz + 0.19), accent, 20, (tilt, 0, 0), r2=0.56),
+        # Mottagarhorn framför skålen
+        pipe('FeedMast', (0, 0.50, dz + 0.16), (0, 0.88, dz + 0.33), 0.028, M['chrome'], 8),
+        cyl('FeedHead', 0.075, 0.10, (0, 0.90, dz + 0.34), orange, 12, (tilt, 0, 0), r2=0.045),
+    ]
+    dish = join(d_parts, 'Dish')
+    bpy.ops.object.select_all(action='DESELECT')
+    dish.select_set(True)
+    bpy.context.view_layer.objects.active = dish
+    bpy.ops.object.transform_apply(location=False, rotation=True, scale=True)
+    bpy.context.scene.cursor.location = (0, 0, dz)
+    bpy.ops.object.origin_set(type='ORIGIN_CURSOR')
+    bpy.context.scene.cursor.location = (0, 0, 0)
+    attach(dish, root)
+
+    # Toppmonterad statuslampa i öppen bur – spelet byter material_override på "Lamp"
+    lamp = join([cyl('Lamp', 0.115, 0.22, (0, 0, 4.86), M['screen'], 16, bevel=0.045)], 'Lamp')
+    attach(lamp, root)
+    export('rela')
+
+
+_skip = os.environ.get('SKALA_SKIP')
+if not _skip or _skip == 'v5':
+    for _f in (power_vind5, store5, container5, hall5, rela5):
         _f()
     print('KLART V5')
+elif _skip == 'rela':
+    rela5()
+    print('KLART RELA')

@@ -6,7 +6,7 @@ const Grid = preload("res://scripts/sim/grid.gd")
 const Game = preload("res://scripts/sim/game.gd")
 
 const SAVE_VERSION := 3
-const SOLID := {"drill": true, "instance": true, "workbench": true, "sink": true, "power": true}
+const SOLID := {"drill": true, "instance": true, "workbench": true, "sink": true, "power": true, "rela": true}
 const ACTIONS := {"build": 1, "remove": 1, "load": 1, "seal": 1, "reseal": 1, "copy_placed": 1, "copy_removed": 1,
 	"port": 1, "frame": 1, "recipe": 1, "open_module": 1, "new_design": 1, "insyn": 1}
 
@@ -54,6 +54,7 @@ var templates := [] # mallar: {id, name, w, h, parts: [{t, x, y, rot}]}. x och y
 var next_template_id := 1
 var sites := [] # byggplatser från en stämpling: {id, t, x, y, rot, w, h, by}. by = lärlingen som har tagit den, 0 = ingen.
 var next_site_id := 1
+var site_rev := 0 # räknas upp när byggplatser ändras (även vid vridning), sparas inte
 var next_chore_id := 1
 var tree := 1 # forskningsträdets version; sparningar utan fältet är från före trädet
 var research_done := []
@@ -761,6 +762,123 @@ func toggle_car():
 func in_reach(x: int, y: int, w := 1, h := 1) -> bool:
 	return Vector2(x + w / 2.0, y + h / 2.0).distance_to(player) <= reach()
 
+# ---------- fältreläer (fjärrstyrning plats för plats) ----------
+
+func relays() -> Array:
+	return world.entities.filter(func(e): return e.kind == "rela")
+
+func relay_online(e: Dictionary) -> bool:
+	if not power_required():
+		return true
+	return int(e.get("net", -1)) >= 0 and float(e.get("pw", 0.0)) > 0.0
+
+## Närmaste strömsatta fältrelä som täcker (x, y, w, h), eller null.
+func relay_covering(x: int, y: int, w := 1, h := 1):
+	var p := Vector2(x + w / 2.0, y + h / 2.0)
+	var best = null
+	var bd := 1e18
+	for e in world.entities:
+		if e.kind != "rela" or not relay_online(e):
+			continue
+		var d := p.distance_to(Vector2(e.x + e.w / 2.0, e.y + e.h / 2.0))
+		if d <= B.RELAY_RADIUS and d < bd:
+			bd = d
+			best = e
+	return best
+
+## Närmaste strömlösa fältrelä som täcker (x, y, w, h), eller null (för tydligt felbesked).
+func relay_dark_covering(x: int, y: int, w := 1, h := 1):
+	var p := Vector2(x + w / 2.0, y + h / 2.0)
+	var best = null
+	var bd := 1e18
+	for e in world.entities:
+		if e.kind != "rela" or relay_online(e):
+			continue
+		var d := p.distance_to(Vector2(e.x + e.w / 2.0, e.y + e.h / 2.0))
+		if d <= B.RELAY_RADIUS and d < bd:
+			bd = d
+			best = e
+	return best
+
+func in_relay(x: int, y: int, w := 1, h := 1) -> bool:
+	return relay_covering(x, y, w, h) != null
+
+func can_reach_site(x: int, y: int, w := 1, h := 1) -> bool:
+	return in_reach(x, y, w, h) or in_relay(x, y, w, h)
+
+## Tom sträng om rutan nås (för hand eller via fältrelä); annars tydligt besked om varför.
+func reach_error(x: int, y: int, w := 1, h := 1, allow_relay := true) -> String:
+	if in_reach(x, y, w, h):
+		return ""
+	if allow_relay:
+		if in_relay(x, y, w, h):
+			return ""
+		if relay_dark_covering(x, y, w, h) != null:
+			return B.t("The field relay has no power – connect power to build remotely.")
+		if has_unlock("rela"):
+			return B.t("Too far away – outside field relay coverage.")
+	return B.t("Too far away – go closer.")
+
+## Antal lager och lärlingar inom ett fältreläs radie (för panelen och kartan).
+func relay_stats(e: Dictionary) -> Dictionary:
+	var cen := Vector2(e.x + e.w / 2.0, e.y + e.h / 2.0)
+	var dep_n := 0
+	var rob_n := 0
+	var idle_n := 0
+	for d in depots():
+		if cen.distance_to(Vector2(d.x + 0.5, d.y + 0.5)) <= B.RELAY_RADIUS:
+			dep_n += 1
+	for r in robots:
+		if cen.distance_to(Vector2(r.x, r.y)) <= B.RELAY_RADIUS:
+			rob_n += 1
+			if r.chore == "":
+				idle_n += 1
+	return {"depots": dep_n, "robots": rob_n, "idle": idle_n}
+
+## Lägger återbetalda varor vid fjärr-rivning i lagren inom reläets radie (rör aldrig ryggsäcken).
+## Returnerar true om allt fick plats och lades in, annars false (inget ändrat).
+func _deposit_to_relay(items: Dictionary, rel: Dictionary, from: Vector2, skip_id := -1) -> bool:
+	var need := {}
+	for it in B.ITEMS:
+		var n: int = int(items.get(it, 0))
+		if n > 0:
+			need[it] = n
+	if need.is_empty():
+		return true
+	var rcen := Vector2(rel.x + rel.w / 2.0, rel.y + rel.h / 2.0)
+	var local := []
+	for d in depots():
+		if int(d.id) == skip_id:
+			continue
+		var dc := Vector2(d.x + 0.5, d.y + 0.5)
+		if rcen.distance_to(dc) <= B.RELAY_RADIUS:
+			local.append(d)
+	if local.is_empty():
+		return false
+	local.sort_custom(func(a, b):
+		var da := from.distance_squared_to(Vector2(a.x + 0.5, a.y + 0.5))
+		var db := from.distance_squared_to(Vector2(b.x + 0.5, b.y + 0.5))
+		return int(a.id) < int(b.id) if absf(da - db) < 0.001 else da < db)
+	# provlägg i kopior först så att inget blir halvklart om det inte får plats
+	var sim := []
+	for d in local:
+		sim.append({"inv": d.get("inv", {}).duplicate()})
+	for it in need:
+		var left: int = int(need[it])
+		for sd in sim:
+			var room: int = Grid.inv_room(sd, it)
+			var put: int = mini(left, room)
+			if put > 0:
+				Grid.inv_add(sd, it, put)
+				left -= put
+			if left <= 0:
+				break
+		if left > 0:
+			return false
+	for i in local.size():
+		local[i]["inv"] = sim[i].inv
+	return true
+
 func covers_player(x: int, y: int, w: int, h: int) -> bool:
 	var r := B.PLAYER_R
 	return player.x + r > x and player.x - r < x + w and player.y + r > y and player.y - r < y + h
@@ -1161,6 +1279,9 @@ func troubles() -> Array:
 				kind = "empty"
 			elif need_el and e.get("pw", 1.0) <= 0.0:
 				kind = "noel"
+		elif e.kind == "rela":
+			if need_el and e.get("pw", 1.0) <= 0.0:
+				kind = "noel"
 		if kind != "":
 			out.append({"id": e.id, "what": e.kind, "kind": kind, "item": item, "x": e.x + e.w / 2.0, "y": e.y + e.h / 2.0})
 	for c in carriers:
@@ -1193,7 +1314,7 @@ static func trouble_summary(list: Array) -> String:
 	for o in order:
 		var t: Dictionary = o[1]
 		var n: int = groups[o[0]]
-		var noun: String = {"instance": [B.t("container"), B.t("containers")], "drill": [B.t("drill"), B.t("drills")], "carrier": [B.t("carrier"), B.t("carriers")]}[t.what][0 if n == 1 else 1]
+		var noun: String = {"instance": [B.t("container"), B.t("containers")], "drill": [B.t("drill"), B.t("drills")], "carrier": [B.t("carrier"), B.t("carriers")], "rela": [B.t("field relay"), B.t("field relays")]}[t.what][0 if n == 1 else 1]
 		var txt: String = {"starve": B.t("waiting for %s") % B.item_name(t.item).to_lower(), "noel": B.t("without power"), "empty": B.t("on an empty field"), "lost": B.t("can't find the storage")}[t.kind]
 		parts.append("%d %s %s" % [n, noun, txt])
 	return " · ".join(parts)
@@ -1444,6 +1565,7 @@ const CMD_ARGS := {
 	"load_feeder": [TYPE_INT, TYPE_INT],
 	"lager_take": [TYPE_INT, TYPE_INT, TYPE_STRING, TYPE_INT],
 	"lager_put": [TYPE_INT, TYPE_INT, TYPE_STRING, TYPE_INT],
+	"lager_want": [TYPE_INT, TYPE_INT, TYPE_STRING, TYPE_INT],
 	"set_recipe": [TYPE_INT, TYPE_STRING],
 	"set_sorter_filter": [TYPE_STRING, TYPE_INT, TYPE_STRING],
 	"place_port": [TYPE_INT, TYPE_INT, TYPE_STRING, TYPE_NIL],
@@ -1465,6 +1587,7 @@ const CMD_ARGS := {
 	"delete_template": [TYPE_STRING],
 	"stamp": [TYPE_STRING, TYPE_INT, TYPE_INT],
 	"place_site": [TYPE_DICTIONARY, TYPE_INT, TYPE_INT, TYPE_INT],
+	"set_site_rot": [TYPE_INT, TYPE_INT, TYPE_INT],
 	"build_site": [TYPE_INT, TYPE_INT],
 	"remove_site": [TYPE_INT, TYPE_INT],
 	"clear_sites": [],
@@ -1522,6 +1645,7 @@ static func valid_cmd(c) -> bool:
 		"build": return a[0] in VIEWS and a[4] >= 0 and a[4] <= 3 and _valid_tool(a[1])
 		"remove_at": return a[0] in VIEWS
 		"place_site": return a[3] >= 0 and a[3] <= 3 and _valid_tool(a[0])
+		"set_site_rot": return a[2] >= 0 and a[2] <= 3
 		"set_rot": return a[0] in VIEWS and a[3] >= 0 and a[3] <= 3
 		"queue_craft": return a[1] > 0
 		"start_research", "queue_research", "unqueue_research": return B.research_def(a[0]) != null
@@ -1533,6 +1657,7 @@ static func valid_cmd(c) -> bool:
 		"buy_carrier": return _valid_route(a[0])
 		"teach_carrier": return _valid_route(a[1])
 		"lager_take", "lager_put", "truck_load", "truck_unload": return (a[2] == "" or a[2] in B.ITEMS) and a[3] >= 0
+		"lager_want": return a[2] in B.ITEMS and a[3] >= -1 and a[3] <= B.LAGER_CAP
 		"truck_take", "truck_put": return (a[0] == "" or a[0] in B.ITEMS) and a[1] >= 0
 	return true
 
@@ -1565,7 +1690,7 @@ static func _valid_route(steps: Array) -> bool:
 
 static func _valid_tool(t: Dictionary) -> bool:
 	match t.get("kind", ""):
-		"belt", "bridge", "splitter", "drill", "lager", "matare":
+		"belt", "bridge", "splitter", "drill", "lager", "matare", "rela":
 			return true
 		"sorter":
 			return t.get("filter", "metall") in B.ITEMS
@@ -1607,6 +1732,8 @@ func checksum() -> int:
 func power_demand_of(e: Dictionary) -> float:
 	if e.kind == "drill":
 		return B.POWER_DRILL_KW
+	if e.kind == "rela":
+		return B.RELAY_KW
 	if e.kind == "instance":
 		var v = get_version(e.module_id, e.version)
 		var n: int = Grid.machine_count(v.entities, self) if v != null else 0
@@ -1629,7 +1756,7 @@ func _rebuild_power() -> void:
 		if e.kind == "power":
 			e.net = -1
 			nodes.append(e)
-		elif e.kind == "drill" or e.kind == "instance":
+		elif e.kind == "drill" or e.kind == "instance" or e.kind == "rela":
 			e.pw = pw0
 			e.net = -1
 			cons.append(e)
@@ -1704,7 +1831,7 @@ func power_summary() -> Dictionary:
 	var out := {"supply": 0.0, "demand": 0.0, "nodes": 0, "cons": 0, "dark": 0, "dark_kw": 0.0}
 	if power_required():
 		for e in world.entities:
-			if (e.kind == "drill" or e.kind == "instance") and e.get("net", -1) < 0:
+			if (e.kind == "drill" or e.kind == "instance" or e.kind == "rela") and e.get("net", -1) < 0:
 				out.dark += 1
 				out.dark_kw += power_demand_of(e)
 	for net in power_nets:
@@ -1831,6 +1958,137 @@ func lager_put(x: int, y: int, item: String, n := 0):
 	log_event("lager_put", {"n": moved})
 	return null
 
+# ---------- ihopkopplade lager ----------
+# Ett lager kan önska sig ett antal av en vara. Lediga lärlingar bär dit det som fattas från andra lager
+# inom räckvidd. Ett lager utan önskemål för varan lämnar ifrån sig allt; ett lager med önskemål bara det
+# som ligger över. Byggplatser går före.
+
+## Sätter hur mycket av en vara lagret vill ha. `n` under noll tar bort önskemålet. null om det gick.
+func lager_want(x: int, y: int, item: String, n: int):
+	var e = _depot_at(x, y)
+	if e == null:
+		return B.t("That is not a storage.")
+	if not e.has("want"):
+		e["want"] = {}
+	if n < 0:
+		e.want.erase(item)
+	else:
+		e.want[item] = mini(n, B.LAGER_CAP)
+	log_event("lager_want", {"item": item, "n": n})
+	return null
+
+## Summan av varje vara över alla lager.
+func stock_totals() -> Dictionary:
+	var out := {}
+	for e in depots():
+		var inv: Dictionary = e.get("inv", {})
+		for it in inv:
+			out[it] = int(out.get(it, 0)) + int(inv[it])
+	return out
+
+## Lagren som har varan.
+func depots_with(item: String) -> Array:
+	return depots().filter(func(e): return int(e.get("inv", {}).get(item, 0)) > 0)
+
+## Så mycket av varan lagret kan lämna ifrån sig, utöver det som lärlingar redan är på väg att hämta.
+func haul_spare(e: Dictionary, item: String) -> int:
+	var out: int = int(e.get("inv", {}).get(item, 0)) - maxi(int(e.get("want", {}).get(item, 0)), 0)
+	var at := Vector2i(e.x, e.y)
+	for r in robots:
+		var h = r.get("haul")
+		if h != null and not h.got and h.from == at and h.it == item:
+			out -= int(h.n)
+	return out
+
+## Så mycket av varan lagret saknar, utöver det som redan är på väg dit. Aldrig mer än det får plats.
+func haul_short(e: Dictionary, item: String) -> int:
+	var w: int = int(e.get("want", {}).get(item, 0))
+	if w <= 0:
+		return 0
+	var out: int = w - int(e.get("inv", {}).get(item, 0))
+	var at := Vector2i(e.x, e.y)
+	for r in robots:
+		var h = r.get("haul")
+		if h != null and h.to == at and h.it == item:
+			out -= int(h.n)
+	return mini(out, Grid.inv_room(e, item))
+
+## Den flytt som ger kortast väg för lärlingen, eller null om inget lager saknar något som ett annat har över.
+func _find_haul(r: Dictionary):
+	var here := Vector2(r.x, r.y)
+	var best = null
+	var bd := 1e18
+	var cap := robot_carry_max()
+	for d in depots():
+		var want: Dictionary = d.get("want", {})
+		if want.is_empty():
+			continue
+		var dp := Vector2(d.x + 0.5, d.y + 0.5)
+		for it in want:
+			var short := haul_short(d, it)
+			if short <= 0:
+				continue
+			for src in depots():
+				if is_same(src, d):
+					continue
+				var sp := Vector2(src.x + 0.5, src.y + 0.5)
+				var leg := sp.distance_to(dp)
+				var walk := here.distance_to(sp)
+				if leg > B.HAUL_RANGE or walk > B.HAUL_RANGE or walk + leg >= bd:
+					continue
+				var spare := haul_spare(src, it)
+				if spare <= 0:
+					continue
+				bd = walk + leg
+				best = {"from": Vector2i(src.x, src.y), "to": Vector2i(d.x, d.y), "it": it, "n": mini(mini(short, spare), cap), "got": false}
+	return best
+
+## En ledig lärling utan bygge flyttar varor mellan lager. Sant om den har något att göra.
+func _tick_hauler(r: Dictionary, spd: float, quick: int) -> bool:
+	var h = r.get("haul")
+	if h == null:
+		if carried(r) > 0 or (tick_n + int(r.id)) % 10 != 0:
+			return false
+		h = _find_haul(r)
+		if h == null:
+			return false
+		r["haul"] = h
+		r.prog = 0
+	var src = _depot_at(h.from.x, h.from.y)
+	var dst = _depot_at(h.to.x, h.to.y)
+	if dst == null or (not h.got and src == null):
+		r["haul"] = null # lagret är rivet: det lärlingen bär lämnas i närmaste lager
+		return false
+	var e: Dictionary = dst if h.got else src
+	var cen := Vector2(e.x + 0.5, e.y + 0.5)
+	var off := Vector2(r.x, r.y) - cen
+	r.state = "haul" if h.got else "fetch"
+	if off.length() > 0.95:
+		_robot_walk(r, cen + off.normalized() * 0.9, spd)
+		return true
+	r.prog = int(r.prog) + 1
+	if int(r.prog) < B.ROBOT_ACT_TICKS / quick:
+		return true
+	r.prog = 0
+	if not h.got:
+		var take: int = mini(mini(int(h.n), int(src.get("inv", {}).get(h.it, 0))), robot_carry_max())
+		if take <= 0:
+			r["haul"] = null # någon annan hann ta det
+			return false
+		Grid.inv_add(src, h.it, -take)
+		r.carry[h.it] = int(r.carry.get(h.it, 0)) + take
+		h.n = take
+		h.got = true
+		return true
+	var k: int = mini(int(r.carry.get(h.it, 0)), Grid.inv_room(dst, h.it))
+	if k > 0:
+		Grid.inv_add(dst, h.it, k)
+		r.carry[h.it] = int(r.carry[h.it]) - k
+		if int(r.carry[h.it]) <= 0:
+			r.carry.erase(h.it)
+	r["haul"] = null
+	return true
+
 ## Närmaste lager som har plats för `item`, eller null.
 func _nearest_depot(from: Vector2, item := ""):
 	var best = null
@@ -1914,6 +2172,7 @@ func _reset_robot(r: Dictionary) -> void:
 	r.n = 0
 	r.tc = null
 	r["dump"] = null
+	r["haul"] = null
 
 func _prune_chores() -> void:
 	chores = chores.filter(func(c): return chore_users(c.id) > 0)
@@ -2443,7 +2702,7 @@ func _tick_carriers() -> void:
 ## Verktyget som bygger entiteten igen, eller null om den inte hör hemma i en mall.
 static func tool_of(e: Dictionary):
 	match e.kind:
-		"belt", "bridge", "splitter", "drill": return {"kind": e.kind}
+		"belt", "bridge", "splitter", "drill", "rela": return {"kind": e.kind}
 		"sorter": return {"kind": "sorter", "filter": e.filter}
 		"power": return {"kind": "power", "ptype": e.ptype}
 		"instance": return {"kind": "copy", "module_id": e.module_id}
@@ -2571,8 +2830,9 @@ func stamp(id: String, x: int, y: int):
 	var m = template_by_id(id)
 	if m == null:
 		return B.t("The template doesn't exist.")
-	if not in_reach(x, y, int(m.w), int(m.h)):
-		return B.t("Too far away – go closer.")
+	var re := reach_error(x, y, int(m.w), int(m.h), true)
+	if re != "":
+		return re
 	var taken := {}
 	for q in sites:
 		for dy in int(q.h):
@@ -2637,8 +2897,9 @@ func place_site(t: Dictionary, x: int, y: int, rot: int):
 	var tl := t.duplicate(true)
 	tl.erase("site")
 	var sz := tool_size(tl, rot, self)
-	if not in_reach(x, y, sz.x, sz.y):
-		return B.t("Too far away – go closer.")
+	var re := reach_error(x, y, sz.x, sz.y, true)
+	if re != "":
+		return re
 	var taken := {}
 	for q in sites:
 		for dy in int(q.h):
@@ -2653,11 +2914,21 @@ func place_site(t: Dictionary, x: int, y: int, rot: int):
 	log_event("site", {"kind": tl.kind})
 	return null
 
+## Vrider en lagd byggplats för band/delare/sorterare (så dragna fjärrband svänger rätt).
+func set_site_rot(x: int, y: int, rot: int) -> void:
+	var q = site_at(x, y)
+	if q != null and q.t.kind in ["belt", "splitter", "sorter"] and can_reach_site(int(q.x), int(q.y), int(q.w), int(q.h)):
+		if int(q.rot) != rot:
+			q.rot = rot
+			site_rev += 1
+
 ## Jag bygger en byggplats själv, ur ryggsäcken.
 func build_site(x: int, y: int):
 	var q = site_at(x, y)
 	if q == null:
 		return B.t("There is no build site here.")
+	if not in_reach(int(q.x), int(q.y), int(q.w), int(q.h)) and in_relay(int(q.x), int(q.y), int(q.w), int(q.h)):
+		return B.t("Apprentices build this site on location from local storages.")
 	return build("floor", q.t, int(q.x), int(q.y), int(q.rot))
 
 func remove_site(x: int, y: int):
@@ -2729,6 +3000,8 @@ func _tick_builder(r: Dictionary, spd: float, quick: int) -> bool:
 		if _depot_at(dc.x, dc.y) == null or _robot_unload(r, dc, r.dp, spd, quick):
 			r["dump"] = null
 		return true
+	if q == null and r.get("haul") != null:
+		return _tick_hauler(r, spd, quick) # en påbörjad flytt mellan lager görs klart först
 	if q == null:
 		if sites.is_empty():
 			# inget kvar att bygga: det som blev över bärs till ett lager
@@ -2741,7 +3014,7 @@ func _tick_builder(r: Dictionary, spd: float, quick: int) -> bool:
 					r["dp"] = cen + (off.normalized() if off.length() > 0.01 else Vector2(0, 1)) * 0.9
 					r.prog = 0
 					return true
-			return false
+			return _tick_hauler(r, spd, quick)
 		if (tick_n + rid) % 10 != 0:
 			return r.state == "nomat"
 		# närmaste lediga byggplats som det finns material till
@@ -2758,6 +3031,8 @@ func _tick_builder(r: Dictionary, spd: float, quick: int) -> bool:
 				bd = d
 				q = c
 		if q == null:
+			if _tick_hauler(r, spd, quick):
+				return true
 			r.state = "nomat"
 			return true
 		q.by = rid
@@ -2787,7 +3062,7 @@ func _tick_builder(r: Dictionary, spd: float, quick: int) -> bool:
 		r.state = "tobuild"
 		return true
 	r.state = "build"
-	if not net_mode and q.t.kind in ["drill", "copy", "power", "lager"] and covers_player(int(q.x), int(q.y), int(q.w), int(q.h)):
+	if not net_mode and q.t.kind in ["drill", "copy", "power", "lager", "rela"] and covers_player(int(q.x), int(q.y), int(q.w), int(q.h)):
 		return true # väntar tills gubben har gått ur vägen
 	r.prog = int(r.prog) + 1
 	if int(r.prog) < B.ROBOT_BUILD_TICKS / quick:
@@ -2875,6 +3150,8 @@ func tool_unlocked(t: Dictionary) -> bool:
 			return has_unlock("robot")
 		"mall", "stamp":
 			return has_unlock("mall")
+		"rela":
+			return has_unlock("rela")
 		"machine":
 			if t.mtype == "ugn": return has_unlock("ugn")
 			if t.mtype == "smaltverk": return has_unlock("smaltverk")
@@ -2902,6 +3179,7 @@ func in_bounds(view: String, x: int, y: int, w: int, h: int) -> bool:
 static func tool_size(t: Dictionary, rot: int, s = null) -> Vector2i:
 	match t.kind:
 		"drill": return Vector2i(2, 2)
+		"rela": return Vector2i(2, 2)
 		"power": return Vector2i(B.POWER[t.ptype].w, B.POWER[t.ptype].h)
 		"machine":
 			var d: Dictionary = B.MACHINES[t.mtype]
@@ -2916,7 +3194,7 @@ static func tool_size(t: Dictionary, rot: int, s = null) -> Vector2i:
 
 func tool_cost(t: Dictionary) -> Dictionary:
 	match t.kind:
-		"belt", "splitter", "sorter", "drill", "bridge", "lager", "matare": return B.LOGISTICS_COST[t.kind]
+		"belt", "splitter", "sorter", "drill", "bridge", "lager", "matare", "rela": return B.LOGISTICS_COST[t.kind]
 		"machine": return B.MACHINES[t.mtype].cost
 		"power": return B.POWER[t.ptype].cost
 		"robot": return B.ROBOT_COST
@@ -2971,6 +3249,10 @@ func build(view: String, t: Dictionary, x: int, y: int, rot: int, check_reach :=
 			if view != "floor":
 				return B.t("Power poles and power plants are placed in the world.")
 			e = Grid.make_power(t.ptype, x, y)
+		"rela":
+			if view != "floor":
+				return B.t("The field relay is placed in the world.")
+			e = Grid.make_rela(x, y)
 		"lager":
 			if view != "floor":
 				return B.t("The storage is placed in the world.")
@@ -3034,10 +3316,45 @@ func remove_at(view: String, x: int, y: int, check_reach := true):
 	var e = grid.at(x, y)
 	if e == null:
 		return null
+	var remote_rel = null
 	if view == "floor" and check_reach and not in_reach(e.x, e.y, e.w, e.h):
-		return B.t("Too far away – go closer.")
+		remote_rel = relay_covering(e.x, e.y, e.w, e.h)
+		if remote_rel == null:
+			return reach_error(e.x, e.y, e.w, e.h, true)
 	if e.kind == "workbench":
 		return B.t("The workbench stays.")
+	if e.kind == "source" and e.role != "feeder":
+		if view == "bench" and e.get("port_id", "") != "" and phase == "floor":
+			return remove_port(e.port_id)
+		return B.t("It can't be demolished.")
+	if e.kind == "sink" and e.role != "depot":
+		if view == "bench" and e.get("port_id", "") != "" and phase == "floor":
+			return remove_port(e.port_id)
+		return B.t("It can't be demolished.")
+	# Fjärr-rivning via fältrelä: återbetalningen går in i utpostens lager, aldrig till ryggsäcken.
+	if remote_rel != null:
+		var back := {}
+		if e.kind == "sink" and e.role == "depot":
+			back = Grid.add_cost(Grid.entity_cost(e), e.get("inv", {}))
+		elif e.kind == "source" and e.role == "feeder":
+			back = Grid.add_cost(Grid.entity_cost(e), {e.item: int(e.stock)})
+		elif e.kind == "instance":
+			var vr = get_version(e.module_id, e.version)
+			back = vr.card.cost if vr != null else {}
+		else:
+			back = Grid.entity_cost(e)
+		var ecen := Vector2(e.x + e.w / 2.0, e.y + e.h / 2.0)
+		var skip := int(e.id) if (e.kind == "sink" and e.role == "depot") else -1
+		if not _deposit_to_relay(back, remote_rel, ecen, skip):
+			return B.t("Place a storage with room at the outpost to demolish remotely.")
+		grid.remove(e.id)
+		if e.kind == "instance":
+			log_event("copy_removed", {"module": e.module_id, "version": e.version})
+		elif e.kind == "source" and e.role == "feeder":
+			log_event("remove", {"view": view, "kind": "matare"})
+		else:
+			log_event("remove", {"view": view, "kind": e.kind})
+		return null
 	if e.kind == "sink" and e.role == "depot":
 		store = Grid.add_cost(store, e.get("inv", {})) # det som låg i lagret hamnar i ryggsäcken
 	if e.kind == "source" and e.role == "feeder":
@@ -3046,10 +3363,6 @@ func remove_at(view: String, x: int, y: int, check_reach := true):
 		grid.remove(e.id)
 		log_event("remove", {"view": view, "kind": "matare"})
 		return null
-	if e.kind == "source" or (e.kind == "sink" and e.role != "depot"):
-		if view == "bench" and e.get("port_id", "") != "" and phase == "floor":
-			return remove_port(e.port_id)
-		return B.t("It can't be demolished.")
 	if e.kind == "instance":
 		var v = get_version(e.module_id, e.version)
 		if view == "floor": # på ritbordet kostar containrarna ingenting, så de ger inget tillbaka

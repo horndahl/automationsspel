@@ -80,7 +80,9 @@ func _init() -> void:
 	_ice_tests()
 	_trouble_tests()
 	_site_copy_tests()
+	_rela_tests()
 	_music_tests()
+	_haul_tests()
 	_lang_tests()
 	print("%d ok, %d fel" % [passed, failed])
 	quit(1 if failed > 0 else 0)
@@ -1828,7 +1830,7 @@ func _ice_tests() -> void:
 			s.on_deliver({"role": "store"}, "is")
 		s.tick()
 	check("is 30/min i tre minuter klarar den andra", s.ice_idx == 2 and s.current_ice_order() == null, [s.ice_idx, s.ice_hold])
-	var back = Game.from_text(s.to_text())
+	var back = Game.from_bytes(s.to_bytes())
 	check("Frostvikens läge följer med i sparningen", back != null and back.ice_idx == 2 and back.has_unlock("frostviken"))
 	check("isen har modeller", Shapes.has("item_is") and Shapes.has("malm_is_a"))
 
@@ -2167,6 +2169,84 @@ func _carrier_tests() -> void:
 		s.buy_carrier(route)
 	check("det finns ett tak för antalet bärare", s.carriers.size() == B.CARRIER_MAX and s.buy_carrier(route).begins_with("Du kan ha högst"))
 
+func _rela_tests() -> void:
+	print("fältreläet")
+	var s = Demo.floor_phase()
+	check("fältreläet finns i forskningsträdet och bygger på ritningsstämpeln", B.research_def("rela") != null and B.research_def("rela").needs == "mall")
+	check("fältreläet är låst innan det forskas fram", not s.tool_unlocked({"kind": "rela"}) and s.build("floor", {"kind": "rela"}, 35, 18, 0, false) != null)
+	# forska fram fältreläet
+	s.research_done.append_array(["robot", "mall"])
+	s.unlocks.append_array(["robot", "mall", "lager"])
+	s.store = {"plat": 200, "stal": 200, "kretskort": 200, "motor": 200, "trad": 200}
+	check("forskningen för fältreläet kan startas när mallen är klar", s.start_research("rela") == "")
+	ticks(s, 3000)
+	check("forskningen låser upp fältreläet", s.research_is_done("rela") and s.has_unlock("rela") and s.tool_unlocked({"kind": "rela"}))
+	# bygg en utpost långt norrut (nära isfältet, ~170 rutor bort)
+	var ix: int = int(B.ICE_FIELD.x)
+	var iy: int = int(B.ICE_FIELD.y)
+	s.player = Vector2(ix + 5.0, iy + 12.0)
+	var bag0: Dictionary = s.store.duplicate()
+	check("fältreläet byggs och kostar varor", s.build("floor", {"kind": "rela"}, ix + 4, iy + 9, 0) == null
+		and s.world.at(ix + 4, iy + 9).kind == "rela" and s.store.plat == bag0.plat - B.LOGISTICS_COST.rela.plat)
+	ticks(s, 5)
+	var rel = s.world.at(ix + 4, iy + 9)
+	check("fältreläet drar el och är nere utan kraft", s.power_demand_of(rel) == B.RELAY_KW and not s.relay_online(rel)
+		and s.troubles().any(func(t): return t.what == "rela" and t.kind == "noel"), [rel, s.troubles()])
+	# åk hem 170 rutor söderut och försök bygga på distans utan el
+	s.player = Vector2(36.0, 20.0)
+	var dark_err = s.place_site({"kind": "belt"}, ix + 1, iy + 8, 2)
+	check("utan el går det inte att fjärrbygga, och spelet säger varför", typeof(dark_err) == TYPE_STRING and dark_err.contains("ingen el") and s.sites.is_empty(), dark_err)
+	# koppla in el på utposten
+	s.build("floor", {"kind": "power", "ptype": "vind"}, ix + 7, iy + 9, 0, false)
+	s.build("floor", {"kind": "lager"}, ix + 1, iy + 10, 0, false)
+	var lg = s.world.at(ix + 1, iy + 10)
+	Grid.inv_add(lg, "plat", 40)
+	Grid.inv_add(lg, "trad", 20)
+	s.player = Vector2(ix + 2.5, iy + 12.0)
+	s.buy_robot(ix + 2, iy + 11)
+	ticks(s, 5)
+	check("med el är fältreläet uppkopplat och försvinner ur felen", s.relay_online(rel)
+		and not s.troubles().any(func(t): return t.what == "rela"), [rel, s.troubles()])
+	# hem igen: nu går fjärrbygge inom 40 rutor, men inte utanför 40 rutor
+	s.player = Vector2(36.0, 20.0)
+	var far_err = s.place_site({"kind": "belt"}, ix + 55, iy + 9, 1)
+	check("utanför radien på 40 rutor går det inte, och spelet säger varför", typeof(far_err) == TYPE_STRING and far_err.contains("utanför fältreläets"), far_err)
+	var bag_before: Dictionary = s.store.duplicate()
+	check("inom radien läggs byggplatser utan att gubben är där och utan att ta ur ryggsäcken",
+		s.place_site({"kind": "belt"}, ix + 1, iy + 8, 2) == null
+		and s.place_site({"kind": "drill"}, ix, iy + 2, 2) == null
+		and s.sites.size() == 2 and s.store == bag_before, [s.sites.size(), s.store == bag_before])
+	check("klick på fjärr-byggplats bygger den inte ur ryggsäcken", str(s.build_site(ix + 1, iy + 8)).contains("Lärlingarna") and s.store == bag_before)
+	s.set_site_rot(ix + 1, iy + 8, 1)
+	check("att vrida en fjärr-byggplats ändrar riktningen", s.site_at(ix + 1, iy + 8).rot == 1)
+	# lärlingen på platsen bygger fjärr-byggplatserna ur det lokala lagret
+	ticks(s, 900)
+	check("lärlingen bygger fjärr-byggplatserna ur utpostens lager, ryggsäcken orörd",
+		s.sites.is_empty() and s.world.at(ix + 1, iy + 8) != null and s.world.at(ix, iy + 2) != null
+		and s.world.at(ix, iy + 2).kind == "drill" and s.store == bag_before and int(lg.inv.get("plat", 0)) == 40 - 1 - 8,
+		[s.sites.size(), s.world.at(ix, iy + 2), lg.inv])
+	# fjärr-rivning lägger materialet i utpostens lager, aldrig i ryggsäcken
+	var plat_in_lg: int = int(lg.inv.get("plat", 0))
+	check("fjärr-rivning lägger materialet i utpostens lager, inte i ryggsäcken",
+		s.remove_at("floor", ix + 1, iy + 8) == null and s.world.at(ix + 1, iy + 8) == null
+		and int(lg.inv.get("plat", 0)) == plat_in_lg + 1 and s.store == bag_before, [lg.inv, s.store == bag_before])
+	# utan ledigt lager vid utposten nekas fjärr-rivning
+	check("utan annat lager vid utposten kan sista lagret inte rivas på distans",
+		typeof(s.remove_at("floor", ix + 1, iy + 10)) == TYPE_STRING and s.world.at(ix + 1, iy + 10) != null)
+	# nätspel + sparning
+	var pp: Vector2 = s.player
+	check("kommandon för fältreläet och fjärr-vridning godkänns i nätspel",
+		Game.valid_cmd(cmd("build", ["floor", {"kind": "rela"}, ix + 10, iy + 10, 0], pp))
+		and Game.valid_cmd(cmd("place_site", [{"kind": "rela"}, ix + 10, iy + 10, 0], pp))
+		and Game.valid_cmd(cmd("set_site_rot", [ix + 1, iy + 8, 2], pp))
+		and not Game.valid_cmd(cmd("set_site_rot", [ix + 1, iy + 8, 9], pp)))
+	var rcmd := cmd("place_site", [{"kind": "belt"}, ix + 1, iy + 8, 2], pp, 2)
+	check("fjärr-byggplats fungerar genom exec_cmd med spelarens position långt bort",
+		s.exec_cmd(rcmd) == null and s.site_at(ix + 1, iy + 8) != null)
+	var s2 = Game.from_bytes(s.to_bytes())
+	check("fältreläet sparas, läses in och ger samma kontrollsumma",
+		s2 != null and s2.checksum() == s.checksum() and s2.relays().size() == 1)
+
 ## Språk: koden står på engelska, och varje text som visas ska finnas i den svenska tabellen.
 func _lang_specs(s: String) -> Array:
 	var re := RegEx.create_from_string("%[-+0-9.]*[sdf%]")
@@ -2249,3 +2329,79 @@ func _lang_state(l: String) -> String:
 	for i in 40:
 		g.tick()
 	return str(g.checksum()) + "|" + str(g.templates.map(func(q): return q.name))
+
+## Ihopkopplade lager: önskemål per lager, och lediga lärlingar som flyttar överskott dit det fattas.
+func _haul_lager(s, x: int, y: int):
+	s.player = Vector2(x + 0.5, y + 2.5)
+	return s.world.at(x, y) if s.build("floor", {"kind": "lager"}, x, y, 0) == null else null
+
+func _haul_tests() -> void:
+	print("ihopkopplade lager")
+	var s = Demo.floor_phase()
+	s.unlocks.append_array(["lager", "robot"])
+	s.store = {"plat": 400, "trad": 300, "motor": 40, "stal": 40}
+	var c = null
+	for y in range(30, 70):
+		for x in range(-40, 20):
+			if c == null and s.world.is_free(x, y, 30, 8) and Game.ground_error(x, y, 30, 8) == "":
+				var ore := false
+				for dy in 8:
+					for dx in 30:
+						ore = ore or s.ore_at(x + dx, y + dy) != null
+				if not ore:
+					c = Vector2i(x, y)
+	check("det finns en fri plats för lagren", c != null)
+	if c == null:
+		return
+	var a = _haul_lager(s, c.x + 1, c.y + 1)
+	var b = _haul_lager(s, c.x + 12, c.y + 1)
+	check("två lager ställs ut", a != null and b != null)
+	if a == null or b == null:
+		return
+	Grid.inv_add(a, "plat", 40)
+	Grid.inv_add(a, "trad", 15)
+	check("summan per vara räknas över alla lager", s.stock_totals() == {"plat": 40, "trad": 15} and s.depots_with("plat") == [a] and s.depots_with("motor").is_empty(), s.stock_totals())
+	check("ett lager får ett önskemål", s.lager_want(b.x, b.y, "plat", 25) == null and b.want == {"plat": 25} and s.haul_short(b, "plat") == 25 and s.haul_spare(a, "plat") == 40)
+	check("ett önskemål går bara att sätta på ett lager", s.lager_want(c.x + 20, c.y + 5, "plat", 10) == "Det är inget lager.")
+	check("kommandot för önskemål kontrolleras", Game.valid_cmd({"op": "lager_want", "a": [1, 2, "plat", 40], "pos": Vector2.ZERO, "car": false})
+		and not Game.valid_cmd({"op": "lager_want", "a": [1, 2, "skrot", 40], "pos": Vector2.ZERO, "car": false})
+		and not Game.valid_cmd({"op": "lager_want", "a": [1, 2, "plat", 99999], "pos": Vector2.ZERO, "car": false}))
+	ticks(s, 600)
+	check("utan lärling flyttas ingenting", int(a.inv.get("plat", 0)) == 40 and b.get("inv", {}).is_empty())
+	s.player = Vector2(c.x + 6.5, c.y + 4.5)
+	check("lärlingen ställs ut", s.buy_robot(c.x + 6, c.y + 3) == null and s.robots.size() == 1)
+	var r: Dictionary = s.robots[0]
+	ticks(s, 40)
+	check("en ledig lärling tar en flytt och hämtar i lagret med överskott", r.get("haul") != null and r.haul.it == "plat" and r.haul.to == Vector2i(b.x, b.y) and r.state in ["fetch", "haul"], r)
+	check("det som är på väg räknas, så att ingen hämtar samma varor två gånger", s.haul_short(b, "plat") == 25 - int(r.haul.n) and (r.haul.got or s.haul_spare(a, "plat") == 40 - int(r.haul.n)))
+	var back = Game.from_bytes(s.to_bytes())
+	check("önskemål och påbörjad flytt följer med i sparningen", back != null and back.checksum() == s.checksum() and back.world.at(b.x, b.y).want == {"plat": 25} and back.robots[0].haul.it == "plat", [back != null, back.checksum() == s.checksum() if back != null else 0])
+	ticks(s, 2400)
+	check("lärlingen bär tills önskemålet är fyllt och inte mer", int(b.inv.get("plat", 0)) == 25 and int(a.inv.get("plat", 0)) == 15 and r.get("haul") == null and r.carry.is_empty() and r.state == "idle", [a.inv, b.inv, r])
+	check("det som ingen har önskat sig ligger kvar", int(a.inv.get("trad", 0)) == 15 and not b.inv.has("trad"))
+	# ett lager med eget önskemål lämnar bara det som ligger över
+	s.lager_want(a.x, a.y, "trad", 10)
+	s.lager_want(b.x, b.y, "trad", 20)
+	check("ett lager med önskemål lämnar bara överskottet", s.haul_spare(a, "trad") == 5 and s.haul_short(b, "trad") == 20)
+	ticks(s, 1200)
+	check("överskottet flyttas, resten ligger kvar", int(a.inv.get("trad", 0)) == 10 and int(b.inv.get("trad", 0)) == 5, [a.inv, b.inv])
+	s.lager_want(b.x, b.y, "trad", -1)
+	check("ett önskemål går att ta bort", b.want == {"plat": 25} and s.haul_short(b, "trad") == 0)
+	# för långt bort: det är bärarens jobb
+	var far = _haul_lager(s, c.x + 12 + int(B.HAUL_RANGE) + 6, c.y + 1) if s.world.is_free(c.x + 12 + int(B.HAUL_RANGE) + 6, c.y + 1, 1, 1) and Game.ground_error(c.x + 12 + int(B.HAUL_RANGE) + 6, c.y + 1, 1, 1) == "" else null
+	if far != null:
+		s.lager_want(far.x, far.y, "plat", 10)
+		ticks(s, 400)
+		check("lager längre bort än räckvidden lämnas åt bärare", far.get("inv", {}).is_empty() and r.get("haul") == null)
+	# byggplatser går före
+	s.lager_want(b.x, b.y, "plat", 35)
+	s.player = Vector2(c.x + 6.5, c.y + 6.5)
+	Grid.inv_add(a, "plat", 60)
+	Grid.inv_add(a, "trad", 60)
+	check("en byggplats läggs", s.place_site({"kind": "lager", "site": true}, c.x + 6, c.y + 1, 0) == null and s.sites.size() == 1, s.sites)
+	ticks(s, 12)
+	check("byggplatser går före flytt mellan lager", r.get("haul") == null and int(s.sites[0].by) == int(r.id) if not s.sites.is_empty() else false, r)
+	ticks(s, 2400)
+	check("efter bygget fortsätter flytten", s.sites.is_empty() and int(b.inv.get("plat", 0)) == 35, [b.inv, r])
+	s.scrap_robot(int(r.id))
+	check("skrotad lärling lämnar inga reservationer", s.haul_spare(a, "plat") == int(a.inv.get("plat", 0)) - 0)

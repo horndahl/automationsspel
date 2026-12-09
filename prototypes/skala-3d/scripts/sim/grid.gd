@@ -139,7 +139,7 @@ func _log_change(c: Array) -> void:
 		changes = changes.slice(CHANGES_MAX / 2)
 
 static func _power_kind(e: Dictionary) -> bool:
-	return e.kind == "power" or e.kind == "drill" or e.kind == "instance"
+	return e.kind == "power" or e.kind == "drill" or e.kind == "instance" or e.kind == "rela"
 
 func index() -> Dictionary:
 	if _idx_rev == rev:
@@ -258,6 +258,9 @@ static func make_drill(x: int, y: int, rot: int, item) -> Dictionary:
 static func make_power(ptype: String, x: int, y: int) -> Dictionary:
 	var d: Dictionary = B.POWER[ptype]
 	return {"kind": "power", "ptype": ptype, "x": x, "y": y, "w": d.w, "h": d.h, "rot": 0, "fuel": 0, "burn": 0.0, "lit": false}
+
+static func make_rela(x: int, y: int) -> Dictionary:
+	return {"kind": "rela", "x": x, "y": y, "w": 2, "h": 2, "rot": 0, "net": -1, "pw": 0.0}
 
 ## Antal tomma rutor mellan två fotytor (0 om de ligger kant i kant eller överlappar).
 static func gap(a: Dictionary, b: Dictionary) -> int:
@@ -862,7 +865,7 @@ static func entity_cost(e: Dictionary, ctx = null) -> Dictionary:
 			var v = ctx.get_version(e.module_id, e.version) if ctx != null else null
 			return v.card.cost if v != null else {}
 		"machine": return B.MACHINES[e.mtype].cost
-		"belt", "splitter", "sorter", "drill", "bridge": return B.LOGISTICS_COST[e.kind]
+		"belt", "splitter", "sorter", "drill", "bridge", "rela": return B.LOGISTICS_COST[e.kind]
 		"power": return B.POWER[e.ptype].cost
 		"sink": return B.LOGISTICS_COST.lager if e.role == "depot" else {}
 		"source": return B.LOGISTICS_COST.matare if e.role == "feeder" else {}

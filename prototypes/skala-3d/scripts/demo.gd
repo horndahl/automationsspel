@@ -386,6 +386,33 @@ static func build(name: String):
 			s.truck_load(43, 34, "stal", 15)
 			s.store = {"plat": 160, "trad": 90}
 			return s
+		"lagernat":
+			# tre lager: ett fullt vid garaget och två som önskar sig varor. Två lediga lärlingar bär emellan.
+			var s = floor_phase()
+			for u in ["robot", "lager", "bil"]:
+				if not s.has_unlock(u):
+					s.unlocks.append(u)
+			s.player = Vector2(46.5, 30.5)
+			s.store = {"plat": 400, "trad": 300, "motor": 40, "stal": 40}
+			for x in [40, 46, 52]:
+				s.build("floor", {"kind": "lager"}, x, 34, 0, false)
+			var la = s.world.at(40, 34)
+			if la != null:
+				for it in ["plat", "trad", "motor", "stal"]:
+					Grid.inv_add(la, it, 120)
+			var lb = s.world.at(46, 34)
+			if lb != null:
+				Grid.inv_add(lb, "trad", 30)
+				s.lager_want(46, 34, "plat", 60)
+				s.lager_want(46, 34, "motor", 40)
+			s.lager_want(52, 34, "stal", 40)
+			s.lager_want(52, 34, "trad", 60)
+			s.buy_robot(43, 32)
+			s.buy_robot(49, 32)
+			for i in 260:
+				s.tick()
+			s.store = {"plat": 60, "trad": 40}
+			return s
 		"mall":
 			# en mall av en borr med band, stämplad en bit bort. Två lediga lärlingar bygger den ur ett lager.
 			var s = floor_phase()
@@ -508,6 +535,39 @@ static func build(name: String):
 			s.store = {"plat": 120, "trad": 60, "motor": 10, "is": 12}
 			s.player = Vector2(B.ICE_FIELD.x + 0.5, B.ICE_FIELD.y + 9.6)
 			s.set_mining(Vector2i(int(B.ICE_FIELD.x), int(B.ICE_FIELD.y) + 6))
+			return s
+		"rela":
+			# en strömsatt utpost vid isfältet med fältrelä, vindsnurror, lager, lärlingar och några byggplatser,
+			# medan gubben står hemma vid fabriken ~170 rutor söderut.
+			var s = floor_phase()
+			for u in ["bil", "lager", "robot", "mall", "rela"]:
+				if not s.has_unlock(u):
+					s.unlocks.append(u)
+			var ix: int = int(B.ICE_FIELD.x)
+			var iy: int = int(B.ICE_FIELD.y)
+			s.store = {"plat": 400, "stal": 200, "kretskort": 120, "motor": 80, "trad": 400}
+			s.build("floor", {"kind": "rela"}, ix + 4, iy + 9, 0, false)
+			s.build("floor", {"kind": "power", "ptype": "vind"}, ix + 7, iy + 9, 0, false)
+			s.build("floor", {"kind": "power", "ptype": "vind"}, ix + 10, iy + 9, 0, false)
+			s.build("floor", {"kind": "power", "ptype": "pole"}, ix + 2, iy + 8, 0, false)
+			s.build("floor", {"kind": "lager"}, ix + 1, iy + 10, 0, false)
+			var lg = s.world.at(ix + 1, iy + 10)
+			if lg != null:
+				Grid.inv_add(lg, "plat", 120)
+				Grid.inv_add(lg, "trad", 80)
+				Grid.inv_add(lg, "motor", 20)
+			s.player = Vector2(ix + 3.5, iy + 12.5)
+			s.buy_robot(ix + 2, iy + 11)
+			s.buy_robot(ix + 4, iy + 12)
+			s.tick()
+			# gubben åker hem till garaget – sedan läggs fjärr-byggplatser på isfältet!
+			s.player = Vector2(36.0, 20.0)
+			s.place_site({"kind": "drill"}, ix, iy + 2, 2)
+			for dy in range(4, 10):
+				s.place_site({"kind": "belt"}, ix + 1, iy + dy, 2)
+			for i in 30:
+				s.tick()
+			s.store = {"plat": 140, "stal": 40, "kretskort": 20, "trad": 80, "motor": 12}
 			return s
 		"kol":
 			var s = Game.new_game()

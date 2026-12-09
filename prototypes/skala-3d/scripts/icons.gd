@@ -33,6 +33,7 @@ func tool_icon(t: Dictionary) -> Texture2D:
 		"outport": return model_icon("tool_outport", "store", 200.0)
 		"lager": return model_icon("tool_lager", "store", 200.0)
 		"matare": return model_icon("tool_matare", "matare", 200.0)
+		"rela": return model_icon("tool_rela", "rela", 35.0)
 		"robot": return robot_icon()
 		"machine": return model_icon("tool_" + t.mtype, t.mtype, 150.0)
 	return null

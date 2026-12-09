@@ -329,6 +329,15 @@ func _make(e: Dictionary, shape: int) -> Node3D:
 				n.add_child(dring)
 		"power":
 			n = Models.inst("power_" + e.ptype)
+		"rela":
+			n = Models.inst("rela")
+			var rlamp: MeshInstance3D = n.find_child("Lamp", true, false)
+			if rlamp:
+				var rm := StandardMaterial3D.new()
+				rm.emission_enabled = true
+				rm.emission_energy_multiplier = 3.2
+				lamp_mats[e.id] = rm
+				rlamp.material_override = rm
 		"workbench":
 			n = Models.inst("workbench")
 			n.add_child(_label(B.t("Workbench (E)"), Vector3(0, 2.4, 0), 40))
@@ -655,6 +664,8 @@ func _ensure_cache() -> void:
 					p["rotor"] = n.find_child("Rotor", true, false)
 				elif e.ptype in B.BURNERS:
 					p["glow"] = n.find_child("Glow", true, false)
+			"rela":
+				p["dish"] = n.find_child("Dish", true, false)
 			"machine":
 				p["spin"] = n.find_child("Spin", true, false)
 				p["warn"] = n.get_node_or_null("Warn")
@@ -725,7 +736,7 @@ func _update_alerts(dt: float) -> void:
 		l.font_size = 46 if alert_mode == "symbol" else 30
 		var col := trouble_color(t.kind)
 		l.modulate = Color(col.r, col.g, col.b, pulse)
-		l.position = Vector3(t.x, 3.4 if t.what == "instance" else 2.4, t.y)
+		l.position = Vector3(t.x, 3.4 if t.what == "instance" else (5.4 if t.what == "rela" else 2.4), t.y)
 	for id in _alerts.keys():
 		if not seen.has(id):
 			_alerts[id].queue_free()
@@ -786,6 +797,16 @@ func animate(dt: float, frac: float) -> void:
 					var glow: Node3D = p.get("glow")
 					if glow:
 						glow.visible = e.get("lit", false)
+			"rela":
+				var on: bool = ctx == null or ctx.relay_online(e)
+				var dish: Node3D = p.get("dish")
+				if dish and on:
+					dish.rotate_object_local(Vector3.UP, dt * 0.65)
+				var rlm: StandardMaterial3D = lamp_mats.get(e.id)
+				if rlm:
+					var col := Color("4ce8ff") if on else lamp_color("noel", false, now)
+					rlm.albedo_color = col
+					rlm.emission = col
 			"machine":
 				var spin: Node3D = p.spin
 				var working: bool = e.status == "work"

@@ -423,7 +423,11 @@ func _build_order() -> void:
 	alert_btn.visible = false
 	ovb.add_child(alert_btn)
 	# kameran följer en lärling: ett klick (eller Esc, eller att gå) tar den tillbaka
-	watch_btn = _cta("", func(): main.stop_watch(), B.t("The camera returns to you"), true)
+	watch_btn = _cta("", func():
+		if main.is_remote():
+			main.stop_remote()
+		else:
+			main.stop_watch(), B.t("The camera returns to you"), true)
 	watch_btn.anchor_left = 0.5
 	watch_btn.anchor_right = 0.5
 	watch_btn.offset_top = 70
@@ -1111,6 +1115,21 @@ func _update_robots_window(dt: float) -> void:
 func _update_watch() -> void:
 	var s = main.s
 	robots_btn.visible = s.has_unlock("robot")
+	if main.is_remote():
+		watch_btn.visible = true
+		var rc: Vector2 = main.remote_cam
+		var rx := floori(rc.x)
+		var ry := floori(rc.y)
+		var t: String
+		if s.in_relay(rx, ry):
+			t = B.t("Remote view · WASD pan · back to me (Esc)")
+		elif s.relay_dark_covering(rx, ry) != null:
+			t = B.t("Remote view · relay has no power · back to me (Esc)")
+		else:
+			t = B.t("Remote view · outside relay coverage · back to me (Esc)")
+		if watch_btn.text != t:
+			watch_btn.text = t
+		return
 	var on: bool = main.watch_robot >= 0
 	watch_btn.visible = on
 	if on:
@@ -1523,6 +1542,12 @@ func _rebuild_research() -> void:
 
 var map_panel: PanelContainer
 var map_rect: TextureRect
+var map_relays_box: HFlowContainer
+var map_relays_key := ""
+var map_stock_box: HFlowContainer # lagren: summan av varje vara, ett klick märker ut lagren som har den
+var map_stock_label: RichTextLabel
+var map_stock_key := ""
+var map_item := ""
 var map_t := 0.0
 
 func _build_map() -> void:
@@ -1531,11 +1556,16 @@ func _build_map() -> void:
 	var vb := VBoxContainer.new()
 	vb.add_theme_constant_override("separation", 8)
 	var head := HBoxContainer.new()
+	head.add_theme_constant_override("separation", 8)
 	var title := Label.new()
 	title.text = B.t("Map")
 	title.add_theme_font_size_override("font_size", 22)
-	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	head.add_child(title)
+	map_relays_box = HFlowContainer.new()
+	map_relays_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	map_relays_box.add_theme_constant_override("h_separation", 6)
+	map_relays_box.add_theme_constant_override("v_separation", 4)
+	head.add_child(map_relays_box)
 	map_zoom_btn = _button(B.t("Zoom in"), func():
 		map_zoom = not map_zoom
 		map_zoom_btn.text = B.t("Whole world") if map_zoom else B.t("Zoom in")
@@ -1543,11 +1573,21 @@ func _build_map() -> void:
 	head.add_child(map_zoom_btn)
 	head.add_child(_button(B.t("Close (M)"), func(): show_map(false)))
 	vb.add_child(head)
+	map_stock_box = HFlowContainer.new()
+	map_stock_box.add_theme_constant_override("h_separation", 5)
+	map_stock_box.add_theme_constant_override("v_separation", 4)
+	vb.add_child(map_stock_box)
+	map_stock_label = _rich(MAP_PX)
+	map_stock_label.visible = false
+	vb.add_child(map_stock_label)
 	map_rect = TextureRect.new()
 	map_rect.custom_minimum_size = Vector2(MAP_PX, MAP_PX * B.WORLD_H / B.WORLD_W)
 	map_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	map_rect.stretch_mode = TextureRect.STRETCH_SCALE
 	map_rect.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	map_rect.mouse_filter = Control.MOUSE_FILTER_STOP
+	map_rect.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	map_rect.gui_input.connect(_on_map_input)
 	vb.add_child(map_rect)
 	var legend := _rich(MAP_PX)
 	var parts := []
@@ -1561,12 +1601,34 @@ func _build_map() -> void:
 	parts.append(B.t("[color=#2966a0]■[/color] lake"))
 	parts.append(B.t("[color=#4aa0e8]■[/color] containers"))
 	parts.append(B.t("[color=#e0b040]■[/color] drills"))
+	parts.append(B.t("[color=#4ce8ff]■[/color] field relay (click to jump)"))
 	parts.append(B.t("[color=#ff5a4a]■[/color][color=#ffb347]■[/color] stopped (red: no power or empty field, orange: waiting for an item)"))
-	legend.text = "   ".join(parts) + B.t("\n[color=#aaaaaa]The fields near the garage are small. The farther away, the bigger and richer. Zoom in to see the land around you.[/color]")
+	legend.text = "   ".join(parts) + B.t("\n[color=#aaaaaa]The fields near the garage are small. The farther away, the bigger and richer. Click inside a field relay circle to build there remotely.[/color]")
 	vb.add_child(legend)
 	map_panel.add_child(vb)
 	map_panel.visible = false
 	root.add_child(map_panel)
+
+func _on_map_input(ev: InputEvent) -> void:
+	if not (ev is InputEventMouseButton and ev.pressed and ev.button_index == MOUSE_BUTTON_LEFT):
+		return
+	var sz := map_rect.size
+	if sz.x <= 1.0 or sz.y <= 1.0:
+		return
+	var s = main.s
+	var reg := map_region(s)
+	var wx: int = reg.position.x + floori(clampf(ev.position.x / sz.x, 0.0, 0.9999) * reg.size.x)
+	var wy: int = reg.position.y + floori(clampf(ev.position.y / sz.y, 0.0, 0.9999) * reg.size.y)
+	if s.relay_covering(wx, wy) != null or s.relay_dark_covering(wx, wy) != null:
+		main.play("click", -10.0)
+		main.enter_remote(Vector2(wx + 0.5, wy + 0.5))
+		return
+	if Vector2(wx, wy).distance_to(s.player) <= maxf(s.reach(), 16.0):
+		main.play("click", -12.0)
+		main.stop_remote()
+		show_map(false)
+		return
+	main.err(B.t("No field relay covers that spot. Place a powered field relay there first."))
 
 static func _map_color(it: String) -> Color:
 	match it:
@@ -1584,11 +1646,12 @@ func show_map(v: bool) -> void:
 		_close_others(map_panel)
 		map_t = 0.0
 		_map_base = null
+		map_relays_key = ""
 
 func map_visible() -> bool:
 	return map_panel.visible
 
-const MAP_PX := 800 # kartans bredd på skärmen
+const MAP_PX := 690 # kartans bredd på skärmen
 const Scenery = preload("res://scripts/scenery.gd")
 const Game = preload("res://scripts/sim/game.gd")
 const GridView = preload("res://scripts/grid_view.gd")
@@ -1678,6 +1741,7 @@ func _update_map() -> void:
 			"instance": col = Color("4aa0e8")
 			"drill": col = Color("e0b040")
 			"power": col = Color("fff06a")
+			"rela": col = Color("4ce8ff") if s.relay_online(e) else Color("ff6a4a")
 			"workbench": col = Color("b07a45")
 			"sink": col = Color(0.85, 0.85, 0.8)
 		for dy in int(e.h):
@@ -1686,6 +1750,86 @@ func _update_map() -> void:
 				var py: int = e.y + dy - y0
 				if px >= 0 and py >= 0 and px < B.WORLD_W and py < B.WORLD_H:
 					img.set_pixel(px, py, col)
+	# fältreläer: tydlig 40-rutors täckningsring + snabbknappar i kartfönstret
+	var rlist: Array = s.relays()
+	var rparts := []
+	for e in rlist:
+		var on: bool = s.relay_online(e)
+		rparts.append("%d:%d" % [e.id, 1 if on else 0])
+		var cx: float = e.x + e.w / 2.0 - x0
+		var cy: float = e.y + e.h / 2.0 - y0
+		var rcol := Color("4ce8ff") if on else Color("ff6a4a")
+		var steps := 240
+		for si in steps:
+			if not on and (si / 6) % 2 == 1:
+				continue # streckad ring när reläet saknar el
+			var a := TAU * float(si) / float(steps)
+			var rx := roundi(cx + cos(a) * B.RELAY_RADIUS)
+			var ry := roundi(cy + sin(a) * B.RELAY_RADIUS)
+			for oy in ([-1, 0, 1] if not map_zoom else [0]):
+				for ox in ([-1, 0, 1] if not map_zoom else [0]):
+					var qx: int = rx + int(ox)
+					var qy: int = ry + int(oy)
+					if qx >= 0 and qy >= 0 and qx < B.WORLD_W and qy < B.WORLD_H:
+						img.set_pixel(qx, qy, rcol)
+		var rb := 2 if map_zoom else 4
+		for dy in range(-rb, rb + 1):
+			for dx in range(-rb, rb + 1):
+				var q := Vector2i(roundi(cx) + dx, roundi(cy) + dy)
+				if q.x >= 0 and q.y >= 0 and q.x < B.WORLD_W and q.y < B.WORLD_H:
+					img.set_pixel(q.x, q.y, Color.WHITE if (absi(dx) == rb or absi(dy) == rb) else rcol)
+	var rkey := "|".join(rparts)
+	if rkey != map_relays_key:
+		map_relays_key = rkey
+		for c in map_relays_box.get_children():
+			c.queue_free()
+		for i in rlist.size():
+			var re: Dictionary = rlist[i]
+			var on: bool = s.relay_online(re)
+			var rpos := Vector2(re.x + re.w / 2.0, re.y + re.h / 2.0)
+			var st: Dictionary = s.relay_stats(re)
+			var lbl := B.t("Field relay %d · %s") % [i + 1, B.t("online") if on else B.t("no power")]
+			var tip := B.t("Jump to field relay %d (%d storages, %d idle apprentices)") % [i + 1, st.depots, st.idle]
+			map_relays_box.add_child(_cta(lbl, func(): main.enter_remote(rpos), tip, on))
+	# lagren: vad som finns totalt, och var den valda varan ligger
+	var totals: Dictionary = s.stock_totals()
+	if map_item != "" and not totals.has(map_item):
+		map_item = ""
+	var skey := str(totals) + map_item + str(Vector2i(s.player))
+	if skey != map_stock_key:
+		map_stock_key = skey
+		for c in map_stock_box.get_children():
+			c.queue_free()
+		map_stock_box.add_child(_small(B.t("In the storages:") if not totals.is_empty() else B.t("The storages are empty.")))
+		for it in B.ITEMS:
+			if not totals.has(it):
+				continue
+			var item: String = it
+			var pick := func():
+				map_item = "" if map_item == item else item
+				map_t = 0.0
+			var sb := _button("%s %d" % [B.item_name(it), int(totals[it])], pick, B.t("Show on the map which storages have %s") % B.item_name(it).to_lower())
+			if it == map_item:
+				sb.modulate = Color(1.0, 0.85, 0.5)
+			map_stock_box.add_child(sb)
+		var where_txt := ""
+		if map_item != "":
+			var places := []
+			for d in s.depots_with(map_item):
+				var where: String = Game.trouble_where([{"x": d.x + 0.5, "y": d.y + 0.5}], s.player)
+				places.append("[b]%d[/b] %s" % [int(d.inv[map_item]), where if where != "" else B.t("right here")])
+			where_txt = B.t("%s %s: [b]%d[/b] in all, in %d places (white frame on the map)") % [dot(map_item), B.item_name(map_item), int(totals[map_item]), places.size()] + "   " + " · ".join(places)
+		map_stock_label.text = where_txt
+		map_stock_label.visible = where_txt != ""
+	if map_item != "":
+		var mb := 2 if map_zoom else 5
+		var mcol: Color = B.item_color(map_item)
+		for d in s.depots_with(map_item):
+			for dy in range(-mb, mb + 1):
+				for dx in range(-mb, mb + 1):
+					var q := Vector2i(int(d.x) - x0 + dx, int(d.y) - y0 + dy)
+					if q.x >= 0 and q.y >= 0 and q.x < B.WORLD_W and q.y < B.WORLD_H:
+						img.set_pixel(q.x, q.y, Color.WHITE if (absi(dx) == mb or absi(dy) == mb) else mcol)
 	# det som står still: en fyrkant med vit kant, så att den syns också på kartan över hela världen
 	var tb := 2 if map_zoom else 4
 	for t in s.troubles():
@@ -2204,6 +2348,8 @@ func palette() -> Array:
 				break
 			out.append({"label": B.tname(m.name), "tool": {"kind": "copy", "module_id": m.id}})
 		out.append({"label": B.t("Storage"), "tool": {"kind": "lager"}})
+		if s.has_unlock("rela"):
+			out.append({"label": B.t("Field relay"), "tool": {"kind": "rela"}})
 		out.append({"label": B.t("Apprentice"), "tool": {"kind": "robot"}})
 	elif s.bench_level() >= 2:
 		# en hall: band och containrar, inga maskiner
@@ -2259,6 +2405,7 @@ static func tool_about(t: Dictionary) -> String:
 		"sorter": return B.t("The chosen item goes left, everything else straight ahead.")
 		"drill": return B.t("Mines the ore it stands on and puts it on the belt in front. Draws %d kW.") % B.POWER_DRILL_KW
 		"lager": return B.t("Holds %d stacks. Belts and apprentices leave items here, and builds are paid from storages within reach.") % B.LAGER_SLOTS
+		"rela": return B.t("Gives remote control within %d tiles when powered. Draws %d kW.") % [int(B.RELAY_RADIUS), B.RELAY_KW]
 		"robot": return B.t("An apprentice that mines ore, refuels power plants or builds build sites for you.")
 		"copy": return B.t("A copy of the container in the library. Draws %d kW per machine in it.") % B.POWER_MACHINE_KW
 		"inport": return B.t("An item enters the box here.")
@@ -2737,6 +2884,22 @@ func _selected_block(sel: Dictionary) -> void:
 			if sel.stale:
 				row.add_child(_button(B.t("Try to upgrade"), func(): main.act("retry_upgrade", [sel.id])))
 			context_box.add_child(row)
+		"rela":
+			context_box.add_child(_h(B.t("Selected: Field relay")))
+			var on: bool = s.relay_online(sel)
+			var st: Dictionary = s.relay_stats(sel)
+			var status := B.t("[color=#4ce8ff][b]Online[/b][/color] · remote build radius %d tiles") % int(B.RELAY_RADIUS) if on else B.t("[color=#ff7a6a][b]Offline – no power.[/b][/color]")
+			context_box.add_child(_p("%s\n%s%s" % [
+				status,
+				B.t("Within radius: %d storage(s) · %d apprentice(s) (%d idle)") % [st.depots, st.robots, st.idle],
+				_power_text(sel)]))
+			var rpos := Vector2(sel.x + sel.w / 2.0, sel.y + sel.h / 2.0)
+			var rrow := HBoxContainer.new()
+			if not main.is_remote():
+				rrow.add_child(_cta(B.t("Remote view"), func(): main.enter_remote(rpos), B.t("Pan over the outpost with WASD and lay build sites"), true))
+			else:
+				rrow.add_child(_button(B.t("Back to me (Esc)"), func(): main.stop_remote()))
+			context_box.add_child(rrow)
 
 ## En plats i lagret eller en hög i ryggsäcken: en ruta med varans bild och antalet i hörnet.
 func _slot(item, n: int, tip: String, cb = null) -> Control:
@@ -2792,11 +2955,12 @@ func _lager_block(sel: Dictionary) -> void:
 	context_box.add_child(_h(B.t("Storage · %d of %d slots") % [stacks.size(), B.LAGER_SLOTS]))
 	context_box.add_child(_grey(B.t("Click a stack to take it.")))
 	var g := _slot_grid()
-	for i in B.LAGER_SLOTS:
+	# bara så många rader som behövs (minst två), så att önskemålen får plats under
+	for i in clampi(ceili((stacks.size() + 1) / 5.0) * 5, 10, B.LAGER_SLOTS):
 		if i < stacks.size():
 			var it: String = stacks[i][0]
 			var n: int = stacks[i][1]
-			g.add_child(_slot(it, n, "Ta %d %s" % [n, B.item_name(it).to_lower()], func(): main.act("lager_take", [x, y, it, n])))
+			g.add_child(_slot(it, n, B.t("Take %d %s") % [n, B.item_name(it).to_lower()], func(): main.act("lager_take", [x, y, it, n])))
 		else:
 			g.add_child(_slot(null, 0, ""))
 	context_box.add_child(g)
@@ -2808,6 +2972,7 @@ func _lager_block(sel: Dictionary) -> void:
 	r.add_child(_cta(B.t("Take all"), func(): main.act("lager_take", [x, y, "", 0]), B.t("Everything in the storage to the backpack"), true))
 	r.add_child(_cta(B.t("Put in all"), func(): main.act("lager_put", [x, y, "", 0]), B.t("Everything in the backpack that fits")))
 	context_box.add_child(r)
+	_lager_wants(sel)
 	var gap := MarginContainer.new()
 	gap.add_theme_constant_override("margin_top", 8)
 	gap.add_child(_grey(B.t("The backpack. Click to put in a stack.")))
@@ -2820,6 +2985,41 @@ func _lager_block(sel: Dictionary) -> void:
 			bg.add_child(_slot(it, n, B.t("Put in %d %s") % [mini(n, B.STACK), B.item_name(it).to_lower()], func(): main.act("lager_put", [x, y, item, B.STACK])))
 	context_box.add_child(bg)
 	context_box.add_child(_p(B.t("[color=#aaaaaa]The storage hands out onto a belt that leads away from its front (%s).[/color]") % [B.t("north"), B.t("east"), B.t("south"), B.t("west")][int(sel.rot) % 4]))
+
+## Önskemålen i ett lager: så mycket vill det ha av varje vara. Lediga lärlingar fyller på från andra lager.
+func _lager_wants(sel: Dictionary) -> void:
+	var s = main.s
+	var x: int = sel.x
+	var y: int = sel.y
+	var want: Dictionary = sel.get("want", {})
+	context_box.add_child(_h(B.t("Keep in this storage")))
+	context_box.add_child(_p("[color=#aaaaaa]" + B.t("Idle apprentices fill it up from other storages within %d tiles. Only what lies above the wish is given away.") % int(B.HAUL_RANGE) + "[/color]"))
+	for it in B.ITEMS:
+		if not want.has(it):
+			continue
+		var item: String = it
+		var w: int = int(want[it])
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 6)
+		var l := _small(B.t("%s  %d of %d") % [B.item_name(it), int(sel.get("inv", {}).get(it, 0)), w])
+		l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		row.add_child(l)
+		row.add_child(_button("−20", func(): main.act("lager_want", [x, y, item, maxi(0, w - B.STACK)]), B.t("Wish for 20 fewer")))
+		row.add_child(_button("+20", func(): main.act("lager_want", [x, y, item, mini(B.LAGER_CAP, w + B.STACK)]), B.t("Wish for 20 more")))
+		row.add_child(_button("×", func(): main.act("lager_want", [x, y, item, -1]), B.t("Remove the wish")))
+		context_box.add_child(row)
+	var totals: Dictionary = s.stock_totals()
+	var add := HFlowContainer.new()
+	add.add_theme_constant_override("h_separation", 5)
+	add.add_theme_constant_override("v_separation", 4)
+	add.add_child(_small(B.t("Add: ")))
+	for it in B.ITEMS:
+		if want.has(it) or (int(totals.get(it, 0)) <= 0 and int(s.store.get(it, 0)) <= 0):
+			continue
+		var item2: String = it
+		add.add_child(_button(B.item_name(it), func(): main.act("lager_want", [x, y, item2, B.STACK]), B.t("Keep %s here") % B.item_name(it).to_lower()))
+	if add.get_child_count() > 1:
+		context_box.add_child(add)
 
 ## Från förarplatsen i lastbilen: flaket, lagret intill och ryggsäcken.
 func _truck_block() -> void:
@@ -3104,6 +3304,7 @@ func _part_name(t: Dictionary) -> String:
 		"sorter": return B.t("sorter")
 		"drill": return B.t("drill")
 		"lager": return B.t("storage")
+		"rela": return B.t("field relay")
 		"power": return B.t(str(B.POWER[t.ptype].get("name", t.ptype))).to_lower()
 		"copy":
 			var md = main.s.get_module(t.module_id)
@@ -3596,6 +3797,12 @@ func _inspect() -> String:
 			if e.stale:
 				lines.append(B.t("[color=#ff7a6a]no room for the new version[/color]"))
 			return "\n".join(lines) + _power_text(e)
+		"rela":
+			var on: bool = s.relay_online(e)
+			var st: Dictionary = s.relay_stats(e)
+			return B.t("[b]Field relay[/b] · %s\nRemote control within %d tiles. Within radius: %d storage(s), %d idle apprentice(s).%s") % [
+				B.t("[color=#4ce8ff]online[/color]") if on else B.t("[color=#ff7a6a]no power[/color]"),
+				int(B.RELAY_RADIUS), st.depots, st.idle, _power_text(e)]
 		"power":
 			var d: Dictionary = B.POWER[e.ptype]
 			var net = s.power_nets[e.net] if e.get("net", -1) >= 0 and e.net < s.power_nets.size() else null

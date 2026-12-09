@@ -130,6 +130,7 @@ const LOGISTICS_COST := {
 	"bridge": {"plat": 4},
 	"lager": {"plat": 6},
 	"matare": {"plat": 8, "motor": 1},
+	"rela": {"plat": 20, "stal": 10, "kretskort": 10, "trad": 20},
 }
 const FEEDER_CAP := 40
 const LAGER_SLOTS := 20 # platser i ett lager
@@ -165,6 +166,8 @@ const POWER_WIRE := 8
 const POWER_REACH := 3
 const POWER_DRILL_KW := 20
 const POWER_MACHINE_KW := 10 # per maskin i containern
+const RELAY_KW := 20 # fältreläets elförbrukning
+const RELAY_RADIUS := 40.0 # så långt från fältreläet går det att bygga på distans
 const COAL_BURN_TICKS := 100 # ett kol räcker 5 sekunder vid full last
 const COAL_CAP := 20
 const WOOD_BURN_TICKS := 40 # en ved räcker 2 sekunder vid full last
@@ -245,6 +248,7 @@ const TEMPLATE_MAX := 12
 const SITE_MAX := 200
 const ROBOT_BUILD_TICKS := 15
 const ROBOT_CARRY := 10 # så mycket bär en lärling innan den går och lastar av
+const HAUL_RANGE := 60.0 # så långt mellan två lager bär en ledig lärling; längre än så är bärarens jobb
 const DRILL_RATE := 30
 
 # Malmen tar slut. `rich` är ungefär hur mycket varje ruta innehåller. Fälten nära garaget är små och
@@ -460,6 +464,8 @@ const RESEARCH := [
 		"text": "The drawing board's frame can be 14 × 10.", "fx": {"frame_w": 14, "frame_h": 10}},
 	{"id": "mall", "name": "Blueprint stamp", "icon": "tool:belt", "cost": {"motor": 40, "kretskort": 20}, "needs": "robot",
 		"text": "Mark an area in the world and save it as a template. Stamp the template where you want it again. Idle apprentices build it with items from the storages.", "fx": {}, "unlocks": ["mall"]},
+	{"id": "rela", "name": "Field relay", "icon": "tool:rela", "cost": {"kretskort": 30, "stal": 20, "motor": 20}, "needs": "mall",
+		"text": "New building: the field relay. Gives remote control within 40 tiles when powered (20 kW). Jump there on the map and lay build sites for apprentices on location.", "fx": {}, "unlocks": ["rela"]},
 	{"id": "hall", "name": "The Hall", "icon": "tool:copy", "cost": {"motor": 60, "kretskort": 30}, "needs": "ram2",
 		"text": "New level: the hall. On the drawing board you place containers in a frame of up to 30 × 24 and seal them into a single building. If you change a container, the halls follow.", "fx": {}, "unlocks": ["hall"]},
 	{"id": "slutmontering", "name": "Final assembly", "icon": "item:manlandare", "cost": {"sondmodul": 40, "navigator": 20}, "needs": "hall",
@@ -513,7 +519,7 @@ const UNLOCK_NAMES := {
 	"belt": "Belt", "drill": "Drill", "montering": "Assembler", "splitter": "Splitter", "floor": "Sealing",
 	"ugn": "Furnace", "sorter": "Sorter", "bridge": "Belt bridge", "el": "Power supply",
 	"bil": "The Car", "lager": "Storage", "kolkraft": "Coal plant", "robot": "Apprentice",
-	"kristall": "Crystal", "slipverk": "Grinder", "matare": "Feeder", "sol": "Solar panel", "hall": "The Hall", "mall": "Blueprint stamp", "lastbil": "The Truck", "barare": "The Carrier", "slutmontering": "Final assembly", "frostviken": "Frostviken",
+	"kristall": "Crystal", "slipverk": "Grinder", "matare": "Feeder", "sol": "Solar panel", "hall": "The Hall", "mall": "Blueprint stamp", "rela": "Field relay", "lastbil": "The Truck", "barare": "The Carrier", "slutmontering": "Final assembly", "frostviken": "Frostviken",
 }
 
 static func item_name(it) -> String:
