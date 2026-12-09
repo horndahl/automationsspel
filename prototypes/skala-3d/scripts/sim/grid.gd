@@ -156,7 +156,18 @@ static func make_fluid(vt: String, x: int, y: int, rot: int) -> Dictionary:
 		e["prog"] = -1
 		e["buf"] = {}
 		e["made"] = 0
+		e["out"] = {}
+		e["rc"] = 0
+	if d.get("valve", false):
+		e["mode"] = 0
 	return e
+
+## Receptet en vätskemaskin kör: spjälkaren har flera att välja på, de andra ett.
+static func fluid_recipe(e: Dictionary) -> Dictionary:
+	var d: Dictionary = B.FLUID_PARTS[e.vt]
+	if d.has("recipes"):
+		return d.recipes[clampi(int(e.get("rc", 0)), 0, d.recipes.size() - 1)]
+	return d
 
 ## Sant om två byggnader har en sida mot varandra (hörn mot hörn räknas inte).
 static func touching(a: Dictionary, b: Dictionary) -> bool:

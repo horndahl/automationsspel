@@ -209,6 +209,41 @@ static func fluid_setup() -> Array:
 	s.build("floor", {"kind": "power", "ptype": "biokraft"}, o.x + 10, o.y + 5, 0, false)
 	return [s, o]
 
+## En fraktioneringsanläggning vid en sjö: pump och extraktor matar fraktionatorn, som lämnar tjärharts till en
+## tank (med ventil och spjälkare som gör harts av överskottet), biodrivmedel till en tank vid biokraftverket och
+## näring till vattenposten vid en bädd. Returnerar [spelet, hörnet].
+static func fraction_setup() -> Array:
+	var s = floor_phase()
+	for u in ["robot", "lager", "savskott", "odling", "plantskola", "vatska", "biokraft", "fraktion"]:
+		if not s.has_unlock(u):
+			s.unlocks.append(u)
+	s.store = {"plat": 900, "trad": 300, "motor": 60, "stal": 300, "ved": 100, "kretskort": 40}
+	var o = lake_site(s, 13, 8)
+	if o == null:
+		return [s, null]
+	s.player = Vector2(o.x + 6.5, o.y + 8.5)
+	var parts := [["pump", 0, 0], ["ror", 2, 0], ["ror", 3, 0], ["ror", 4, 0], ["ror", 4, 1],
+		["extraktor", 0, 3], ["ror", 2, 3], ["ror", 3, 3], ["fraktionator", 4, 2],
+		["ror", 6, 1], ["ror", 6, 0], ["ror", 7, 0], ["ror", 8, 0], ["tank", 9, 0],
+		["ror", 7, 3], ["ror", 8, 3], ["post", 9, 3],
+		["ror", 4, 4], ["tank", 3, 5], ["ror", 6, 5], ["spjalkare", 7, 5]]
+	for p in parts:
+		s.build("floor", {"kind": "vatska", "vt": p[0]}, o.x + int(p[1]), o.y + int(p[2]), 0, false)
+	s.build("floor", {"kind": "vatska", "vt": "ventil"}, o.x + 5, o.y + 5, 1, false)
+	s.build("floor", {"kind": "odling"}, o.x + 10, o.y + 3, 0, false)
+	s.build("floor", {"kind": "lager"}, o.x + 7, o.y + 7, 0, false)
+	s.build("floor", {"kind": "power", "ptype": "biokraft"}, o.x + 11, o.y, 0, false)
+	for w in [Vector2i(0, 6), Vector2i(11, 6)]:
+		s.build("floor", {"kind": "power", "ptype": "vind"}, o.x + w.x, o.y + w.y, 0, false)
+	for w in [Vector2i(2, 2), Vector2i(6, 6)]:
+		s.build("floor", {"kind": "power", "ptype": "pole"}, o.x + w.x, o.y + w.y, 0, false)
+	# de tre utflödenas rör märks, så att fraktionatorn vet vart vad ska
+	s.world.at(o.x + 4, o.y + 4).fk = "tjarharts"
+	s.world.at(o.x + 6, o.y + 1).fk = "biodrivmedel"
+	s.world.at(o.x + 7, o.y + 3).fk = "naring"
+	s.world.at(o.x + 7, o.y + 5).rc = 2 # spjälkaren gör fast harts av tjärhartsen
+	return [s, o]
+
 static func floor_phase(power := true):
 	var s = bench_phase()
 	s.order_idx = 3
@@ -466,6 +501,19 @@ static func build(name: String):
 				s.buy_robot(spot.x + 1, spot.y + 2)
 				s.teach_robot(1, [{"k": "chop", "c": spot, "p": Vector2(spot.x + 0.5, spot.y + 1.4), "n": 3}, {"k": "feed", "c": Vector2i(spot.x, spot.y + 3), "p": Vector2(spot.x + 1.5, spot.y + 3.5)}])
 			s.store = {"plat": 60}
+			return s
+		"fraktion":
+			var fr := fraction_setup()
+			var s = fr[0]
+			if fr[1] != null:
+				var o: Vector2i = fr[1]
+				s.world.at(o.x, o.y + 3).buf = {"savbark": 600}
+				s.world.at(o.x + 3, o.y + 5).fl = 330
+				s.world.at(o.x + 10, o.y + 3).plots = [700, 300, 100, -1]
+				s.world.at(o.x + 10, o.y + 3).fert = 400
+				for i in 1800:
+					s.tick()
+			s.store = {"plat": 60, "stal": 20, "savbark": 12}
 			return s
 		"vatskor":
 			# pumpen fyller tanken, posten vattnar en utarmad bädd, och bark blir biodrivmedel till kraftverket

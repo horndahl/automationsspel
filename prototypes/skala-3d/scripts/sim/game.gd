@@ -1577,6 +1577,10 @@ const CMD_ARGS := {
 	"tend": [TYPE_INT, TYPE_INT],
 	"fluid_load": [TYPE_INT, TYPE_INT],
 	"fluid_flush": [TYPE_INT, TYPE_INT],
+	"fluid_take": [TYPE_INT, TYPE_INT],
+	"fluid_recipe": [TYPE_INT, TYPE_INT, TYPE_INT],
+	"fluid_mode": [TYPE_INT, TYPE_INT, TYPE_INT],
+	"fluid_mark": [TYPE_INT, TYPE_INT, TYPE_STRING],
 	"set_recipe": [TYPE_INT, TYPE_STRING],
 	"set_sorter_filter": [TYPE_STRING, TYPE_INT, TYPE_STRING],
 	"place_port": [TYPE_INT, TYPE_INT, TYPE_STRING, TYPE_NIL],
@@ -1984,7 +1988,117 @@ var _fluid_key := ""
 var _fluid_active: Array = []
 
 static func fluid_member(e: Dictionary) -> bool:
-	return e.kind == "vatska" and not B.FLUID_PARTS[e.vt].get("machine", false)
+	return e.kind == "vatska" and not B.FLUID_PARTS[e.vt].get("machine", false) and not B.FLUID_PARTS[e.vt].get("valve", false)
+
+## Nätet som en del hör till, eller null.
+func _net_of(o):
+	if o == null or not fluid_member(o) or int(o.fnet) < 0 or int(o.fnet) >= fluid_nets.size():
+		return null
+	return fluid_nets[int(o.fnet)]
+
+## Vart varje utflöde ska: ett nät intill som redan för vätskan, annars ett omärkt som inget annat utflöde tar.
+## null om något av dem inte får plats. Finns ett nät för vätskan men är fullt, spills den inte i ett omärkt.
+func _fluid_plan(e: Dictionary, outs: Dictionary):
+	var plan := {}
+	var taken := []
+	var nets: Array = nets_at(e)
+	for f in outs:
+		var pick = null
+		var has_own := false
+		for net in nets:
+			if net.kind == f:
+				has_own = true
+				if pick == null and int(net.cap) - int(net.amount) >= int(outs[f]):
+					pick = net
+		if pick == null and not has_own:
+			for net in nets:
+				if net.kind == "" and int(net.cap) - int(net.amount) >= int(outs[f]) and not taken.any(func(q): return is_same(q, net)):
+					pick = net
+					break
+		if pick == null:
+			return null
+		taken.append(pick)
+		plan[f] = pick
+	return plan
+
+## Färdiga varor lämnas på band och i lager som står intill maskinen.
+func _fluid_push(e: Dictionary) -> void:
+	if e.out.is_empty():
+		return
+	var cells := []
+	for dx in int(e.w):
+		cells.append([Vector2i(e.x + dx, e.y - 1), 0])
+	for dy in int(e.h):
+		cells.append([Vector2i(e.x + e.w, e.y + dy), 1])
+	for dx in int(e.w):
+		cells.append([Vector2i(e.x + dx, e.y + e.h), 2])
+	for dy in int(e.h):
+		cells.append([Vector2i(e.x - 1, e.y + dy), 3])
+	for c in cells:
+		if e.out.is_empty():
+			return
+		var o = world.at(c[0].x, c[0].y)
+		if o == null or not (o.kind == "belt" or (o.kind == "sink" and o.role == "depot")):
+			continue
+		var it: String = e.out.keys()[0]
+		if world.offer(self, c[0].x, c[0].y, it, c[1]):
+			e.out[it] = int(e.out[it]) - 1
+			if int(e.out[it]) <= 0:
+				e.out.erase(it)
+
+## Tar de färdiga varorna ur maskinen till ryggsäcken. null om det gick.
+func fluid_take(x: int, y: int):
+	var e = world.at(x, y)
+	if e == null or e.kind != "vatska" or e.get("out", {}).is_empty():
+		return B.t("There is nothing to take there.")
+	if not in_reach(e.x, e.y, e.w, e.h):
+		return B.t("Too far away – go closer.")
+	for it in e.out.keys():
+		store[it] = int(store.get(it, 0)) + int(e.out[it])
+	e.out = {}
+	return null
+
+## Väljer recept i en maskin som har flera. null om det gick.
+func fluid_recipe(x: int, y: int, idx: int):
+	var e = world.at(x, y)
+	if e == null or e.kind != "vatska" or not B.FLUID_PARTS[e.vt].has("recipes"):
+		return B.t("That machine has only one recipe.")
+	if idx < 0 or idx >= B.FLUID_PARTS[e.vt].recipes.size():
+		return B.t("Unknown recipe.")
+	if not in_reach(e.x, e.y, e.w, e.h):
+		return B.t("Too far away – go closer.")
+	e.rc = idx
+	e.prog = -1 # det påbörjade går förlorat
+	return null
+
+## Ställer in ventilen: 0 överflöde 80 %, 1 överflöde 50 %, 2 backventil. null om det gick.
+func fluid_mode(x: int, y: int, mode: int):
+	var e = world.at(x, y)
+	if e == null or e.kind != "vatska" or not B.FLUID_PARTS[e.vt].get("valve", false):
+		return B.t("That is not a valve.")
+	if mode < 0 or mode >= B.VALVE_MODES.size():
+		return B.t("Unknown setting.")
+	if not in_reach(e.x, e.y, e.w, e.h):
+		return B.t("Too far away – go closer.")
+	e.mode = mode
+	return null
+
+## Märker tomma rör för en vätska ("" tar bort märkningen), så att en maskin med flera utflöden vet vart vad ska.
+func fluid_mark(x: int, y: int, kind: String):
+	var e = world.at(x, y)
+	if e == null or not fluid_member(e):
+		return B.t("That is not a pipe or a tank.")
+	if kind != "" and not B.FLUIDS.has(kind):
+		return B.t("Unknown liquid.")
+	if not in_reach(e.x, e.y, e.w, e.h):
+		return B.t("Too far away – go closer.")
+	_fluid_sync()
+	for net in nets_at(e):
+		if int(net.amount) > 0 and net.kind != kind:
+			return B.t("There is liquid in the pipes. Empty them first.")
+		net.kind = kind
+	_fluid_store()
+	return null
 
 static func _at_water(e: Dictionary) -> bool:
 	for y in range(e.y - 1, e.y + e.h + 1):
@@ -2018,7 +2132,7 @@ func _rebuild_fluids() -> void:
 			if fluid_member(e):
 				e.fnet = -1
 				members.append(e)
-			if B.FLUID_PARTS[e.vt].get("machine", false) or e.vt == "pump" or e.vt == "post":
+			if not fluid_member(e) or e.vt == "pump" or e.vt == "post":
 				_fluid_active.append(e)
 		elif e.kind == "power" and e.ptype == "biokraft":
 			_fluid_active.append(e)
@@ -2175,35 +2289,60 @@ func _tick_fluids() -> void:
 				e.st = "nopower"
 		elif e.vt == "post":
 			e.st = "idle"
-			var net = _fluid_source(e, "vatten", 1)
+			var net = _fluid_source(e, "naring", 1)
+			var rich: bool = net != null
+			if net == null:
+				net = _fluid_source(e, "vatten", 1)
+			# vatten ges bara när jorden behöver det; näring också medan något växer, för då växer det fortare
+			var thirsty := func(b): return Grid.gap(e, b) <= B.POST_RADIUS and (int(b.fert) < B.FERT_MAX or (rich and b.plots.any(func(p): return int(p) >= 0 and int(p) < B.GROW_TICKS)))
 			if (tick_n / 20) % B.POST_EVERY != 0:
-				e.st = "work" if net != null and odlingar().any(func(b): return int(b.fert) < B.FERT_MAX and Grid.gap(e, b) <= B.POST_RADIUS) else "idle"
+				e.st = "work" if net != null and odlingar().any(thirsty) else "idle"
 				continue
 			for bed in odlingar():
 				if net == null or int(net.amount) < 1:
 					break
-				if int(bed.fert) < B.FERT_MAX and Grid.gap(e, bed) <= B.POST_RADIUS:
+				if thirsty.call(bed):
 					net.amount -= 1
-					bed.fert = mini(B.FERT_MAX, int(bed.fert) + B.WATER_FERT)
+					bed.fert = mini(B.FERT_MAX, int(bed.fert) + (B.NUTRIENT_FERT if rich else B.WATER_FERT))
+					if rich:
+						bed["nar"] = tick_n + B.POST_EVERY * 20 + 20
+					e.st = "work"
+		elif d.get("valve", false):
+			# ventilen släpper fram det som ligger över gränsen i nätet bakom den, åt ett håll
+			var rot: int = int(e.rot)
+			var src = _net_of(world.at(e.x - Grid.DX[rot], e.y - Grid.DY[rot]))
+			var dst = _net_of(world.at(e.x + Grid.DX[rot], e.y + Grid.DY[rot]))
+			e.st = "idle"
+			if src != null and dst != null and not is_same(src, dst) and src.kind != "" and (dst.kind == src.kind or dst.kind == ""):
+				var lim: int = B.VALVE_MODES[clampi(int(e.get("mode", 0)), 0, B.VALVE_MODES.size() - 1)]
+				var k: int = mini(mini(int(src.amount) - int(src.cap) * lim / 100, B.VALVE_RATE), int(dst.cap) - int(dst.amount))
+				if k > 0:
+					src.amount -= k
+					dst.amount += k
+					dst.kind = src.kind
 					e.st = "work"
 		else:
+			var rc: Dictionary = Grid.fluid_recipe(e)
+			if not e.has("out"):
+				e["out"] = {}
+			_fluid_push(e)
 			if int(e.prog) < 0:
 				var ok := true
-				for it in d.solid:
-					ok = ok and int(e.buf.get(it, 0)) >= int(d.solid[it])
-				for f in d.ins:
-					ok = ok and _fluid_source(e, f, int(d.ins[f])) != null
+				for it in rc.solid:
+					ok = ok and int(e.buf.get(it, 0)) >= int(rc.solid[it])
+				for f in rc.ins:
+					ok = ok and _fluid_source(e, f, int(rc.ins[f])) != null
 				if not ok:
 					e.st = "wait"
 					continue
-				for it in d.solid:
-					e.buf[it] = int(e.buf[it]) - int(d.solid[it])
+				for it in rc.solid:
+					e.buf[it] = int(e.buf[it]) - int(rc.solid[it])
 					if int(e.buf[it]) <= 0:
 						e.buf.erase(it)
-				for f in d.ins:
-					_fluid_source(e, f, int(d.ins[f])).amount -= int(d.ins[f])
+				for f in rc.ins:
+					_fluid_source(e, f, int(rc.ins[f])).amount -= int(rc.ins[f])
 				e.prog = 0
-			if int(e.prog) < int(d.seconds):
+			if int(e.prog) < int(rc.seconds):
 				if e.get("net", -1) < 0 and power_required():
 					e.st = "nopower"
 					continue
@@ -2212,20 +2351,26 @@ func _tick_fluids() -> void:
 					e.st = "work"
 				else:
 					e.st = "nopower"
-			if int(e.prog) >= int(d.seconds):
+			if int(e.prog) >= int(rc.seconds):
 				# allt som kommer ut måste få plats, annars står maskinen
-				var room := true
-				for f in d.outs:
-					room = room and _fluid_dest(e, f, int(d.outs[f])) != null
-				if not room:
+				var plan = _fluid_plan(e, rc.outs)
+				var items: Dictionary = rc.get("items", {})
+				var held := 0
+				for it in e.out:
+					held += int(e.out[it])
+				for it in items:
+					held += int(items[it])
+				if plan == null or (not items.is_empty() and held > B.FLUID_OUT_CAP):
 					e.st = "full"
 					continue
-				for f in d.outs:
-					var dst: Dictionary = _fluid_dest(e, f, int(d.outs[f]))
-					dst.amount += int(d.outs[f])
-					dst.kind = f
+				for f in rc.outs:
+					plan[f].amount += int(rc.outs[f])
+					plan[f].kind = f
+				for it in items:
+					e.out[it] = int(e.out.get(it, 0)) + int(items[it])
 				e.prog = -1
 				e.made = int(e.made) + 1
+				_fluid_push(e)
 	_fluid_store()
 
 # ---------- odling ----------
@@ -2313,6 +2458,8 @@ func _tick_beds() -> void:
 	for e in odlingar():
 		e.fert = mini(B.FERT_MAX, int(e.fert) + B.FERT_REGEN)
 		var grow: int = 20 if int(e.fert) >= B.FERT_SLOW else 10
+		if int(e.get("nar", 0)) > tick_n:
+			grow *= 2 # näring ur vattenposten: dubbel växtfart
 		for i in e.plots.size():
 			var p: int = int(e.plots[i])
 			if p >= 0 and p < B.GROW_TICKS:
@@ -3646,7 +3793,7 @@ func tool_unlocked(t: Dictionary) -> bool:
 		"odling":
 			return has_unlock("odling")
 		"vatska":
-			return has_unlock("vatska")
+			return has_unlock(str(B.FLUID_PARTS[t.vt].get("unlock", "vatska")))
 		"machine":
 			if t.mtype == "plantskola": return has_unlock("plantskola")
 			if t.mtype == "ugn": return has_unlock("ugn")

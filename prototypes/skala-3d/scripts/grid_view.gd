@@ -343,6 +343,8 @@ func _make(e: Dictionary, shape: int) -> Node3D:
 				soil.material_override = soil.material_override.duplicate()
 		"vatska":
 			n = Models.inst(e.vt)
+			if e.vt == "ventil":
+				n.rotation.y = rot_y(e.rot)
 			var fln: MeshInstance3D = n.get_node_or_null("Fluid")
 			if fln:
 				var fm := StandardMaterial3D.new()
@@ -847,7 +849,8 @@ func animate(dt: float, frac: float) -> void:
 					# rör och tankar visar vätskan de är märkta med; maskiner visar det de gör medan de arbetar
 					var fk: String = str(e.get("fk", ""))
 					if fd.get("machine", false):
-						fk = str(fd.outs.keys()[0]) if e.get("st", "") == "work" else ""
+						var fouts: Dictionary = Grid.fluid_recipe(e).outs
+						fk = str(fouts.keys()[0]) if e.get("st", "") == "work" and not fouts.is_empty() else ""
 					elif e.vt == "pump":
 						fk = "vatten" if e.get("st", "") == "work" else fk
 					fnode.visible = fk != "" and (e.vt != "tank" or int(e.fl) > 0)

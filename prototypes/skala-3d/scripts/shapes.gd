@@ -492,7 +492,8 @@ static func _ore(n: Node3D, kind: String, b: bool) -> void:
 
 const NAMES := ["item_is", "item_manlandare", "slutmontering", "item_ved", "ore_kristall", "item_kristall", "item_lins", "item_laser", "item_navigator", "slipverk", "power_sol", "power_vedpanna", "funnel",
 	"item_savskott", "item_savbark", "item_harts", "plantskola", "odling", "savtrad",
-	"ror", "rorbro", "tank", "pump", "post", "extraktor", "destillator", "power_biokraft"]
+	"ror", "rorbro", "tank", "pump", "post", "extraktor", "destillator", "power_biokraft",
+	"smaltare", "fraktionator", "spjalkare", "ventil"]
 
 static func has(name: String) -> bool:
 	return name in NAMES or name.begins_with("malm_") or name in PLANTS
@@ -809,6 +810,58 @@ static func build(name: String) -> Node3D:
 			dspin.position = Vector3(0.5, 2.3, 0.4)
 			n.add_child(dspin)
 			_part(dspin, _box(0.5, 0.06, 0.1), dark, Vector3.ZERO)
+		"smaltare":
+			# en öppen gryta med glöd under, där is blir vatten
+			_part(n, _box(1.8, 0.24, 1.8), dark, Vector3(0, 0.12, 0))
+			_part(n, _cyl(0.78, 0.86, 0.9, 16), steel, Vector3(0, 0.75, 0))
+			_part(n, _box(0.9, 0.16, 0.1), _mat(Color("ff7a2a"), 2.2, 0.3), Vector3(0, 0.36, 0.84))
+			var sfl := _part(n, _cyl(0.68, 0.68, 0.08, 16), glass, Vector3(0, 1.18, 0))
+			sfl.name = "Fluid"
+		"fraktionator":
+			# tre gånger två rutor: en panna och tre kolonner i fallande höjd, en för varje vätska som kommer ut
+			var fcop := _mat(Color("c9793a"), 0.0, 0.35, 0.6)
+			_part(n, _box(2.8, 0.24, 1.8), dark, Vector3(0, 0.12, 0))
+			_part(n, _box(2.4, 0.6, 0.7), fcop, Vector3(0, 0.54, 0.45))
+			var fcols := [Color("9a4a22"), Color("3fc46a"), Color("b9f25a")]
+			for i in 3:
+				var fh: float = 2.6 - 0.6 * i
+				var fx: float = -0.9 + 0.9 * i
+				_part(n, _cyl(0.3, 0.3, fh, 12), steel, Vector3(fx, 0.24 + fh / 2.0, -0.35))
+				_part(n, _cyl(0.33, 0.33, 0.18, 12), _mat(fcols[i], 0.6, 0.3), Vector3(fx, 0.24 + fh - 0.3, -0.35))
+				_limb(n, fcop, Vector3(fx, 0.8, 0.3), Vector3(fx, 1.0, -0.2), 0.07, 0.07)
+			var ffl := _part(n, _ball(0.26, 0.52), glass, Vector3(1.15, 0.6, 0.55))
+			ffl.name = "Fluid"
+			var fspin := Node3D.new()
+			fspin.name = "Spin"
+			fspin.position = Vector3(-0.9, 2.95, -0.35)
+			n.add_child(fspin)
+			_part(fspin, _box(0.6, 0.06, 0.1), dark, Vector3.ZERO)
+		"spjalkare":
+			# ett klot med en gul ring: här slås en vätska sönder till en annan
+			_part(n, _box(1.8, 0.24, 1.8), dark, Vector3(0, 0.12, 0))
+			_part(n, _ball(0.72, 1.3), steel, Vector3(0, 0.95, 0))
+			_part(n, _cyl(0.76, 0.76, 0.14, 16), yellow, Vector3(0, 0.95, 0))
+			for sx in [-0.6, 0.6]:
+				_part(n, _box(0.12, 0.8, 0.12), dark, Vector3(sx, 0.5, 0.6))
+			var cfl := _part(n, _cyl(0.2, 0.2, 0.6, 10), glass, Vector3(0.72, 0.6, 0.72))
+			cfl.name = "Fluid"
+			var cspin := Node3D.new()
+			cspin.name = "Spin"
+			cspin.position = Vector3(0, 1.68, 0)
+			n.add_child(cspin)
+			_part(cspin, _cyl(0.28, 0.28, 0.06, 10), _mat(Color("d8433a")), Vector3.ZERO)
+			_part(cspin, _box(0.6, 0.05, 0.08), dark, Vector3(0, 0.04, 0))
+		"ventil":
+			# ett rörstycke med ventilhus, ratt och en pil som visar åt vilket håll vätskan släpps (mot -Z)
+			_part(n, _cyl(0.14, 0.14, 1.0, 10), steel, Vector3(0, 0.3, 0), Vector3(PI / 2, 0, 0))
+			_part(n, _box(0.42, 0.42, 0.42), yellow, Vector3(0, 0.3, 0))
+			_part(n, _box(0.1, 0.04, 0.3), dark, Vector3(0, 0.53, 0.02))
+			_part(n, _cyl(0.0, 0.16, 0.2, 3), dark, Vector3(0, 0.53, -0.22), Vector3(-PI / 2, 0, 0))
+			var vspin := Node3D.new()
+			vspin.name = "Spin"
+			vspin.position = Vector3(0.26, 0.3, 0)
+			n.add_child(vspin)
+			_part(vspin, _cyl(0.17, 0.17, 0.05, 10), _mat(Color("d8433a")), Vector3.ZERO, Vector3(0, 0, PI / 2))
 		"power_biokraft":
 			# ett motorblock med två avgasrör; Glow lyser grönt när den går
 			var green := _mat(Color("2f7d4a"), 0.0, 0.5)

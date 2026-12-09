@@ -2478,7 +2478,11 @@ static func fluid_about(vt: String) -> String:
 		"rorbro": return B.t("A pipe that also reaches another pipe bridge two tiles away, straight across a belt or another pipe.")
 		"tank": return B.t("Holds %d litres of one liquid.") % int(d.cap)
 		"pump": return B.t("Must stand at a lake. Pumps %d litres of water a minute into the pipe next to it. Draws %d kW.") % [B.PUMP_RATE * 60, int(d.kw)]
-		"post": return B.t("Waters planter beds within %d tiles with water from the pipe next to it, so the soil recovers faster.") % B.POST_RADIUS
+		"post": return B.t("Waters planter beds within %d tiles with water from the pipe next to it, so the soil recovers faster.") % B.POST_RADIUS + " " + B.t("With nutrient in the pipe instead of water, the trees also grow twice as fast.")
+		"smaltare": return B.t("Melts 1 ice into %d litres of water. Ice comes by belt or by hand. Draws %d kW.") % [int(d.outs.vatten), int(d.kw)]
+		"fraktionator": return B.t("Gets tar resin, biofuel and nutrient out of raw sap and water, all at once. It stands still when any of the three has no room. Give it one pipe for each liquid, and mark the empty ones so it knows what goes where. Draws %d kW.") % int(d.kw)
+		"spjalkare": return B.t("Turns one liquid into another, or tar resin into solid resin. Choose what in the panel. Draws %d kW.") % int(d.kw)
+		"ventil": return B.t("Lets liquid through in the direction of the arrow, but only what is above the limit in the pipes behind it. Sends the surplus of a full tank on to something that can use it.")
 		"extraktor": return B.t("Presses %d litres of raw sap from %d sap bark. Bark comes by belt or by hand, and the sap goes into the pipe next to it. Draws %d kW.") % [int(d.outs.rasav), int(d.solid.savbark), int(d.kw)]
 		"destillator": return B.t("Makes %d litres of biofuel from %d litres of raw sap. It needs two pipes: one with sap in, and an empty one for the fuel. Draws %d kW.") % [int(d.outs.biodrivmedel), int(d.ins.rasav), int(d.kw)]
 	return ""
@@ -2488,6 +2492,12 @@ func _fluid_text(e: Dictionary) -> String:
 	var s = main.s
 	var d: Dictionary = B.FLUID_PARTS[e.vt]
 	var lines := ["[b]%s[/b]" % B.t(d.name), fluid_about(e.vt)]
+	if d.get("machine", false):
+		lines.append(fluid_recipe_text(Grid.fluid_recipe(e)))
+		for it in e.get("out", {}):
+			lines.append(B.t("%s Ready: %d %s") % [dot(it), int(e.out[it]), B.item_name(it).to_lower()])
+	if d.get("valve", false):
+		lines.append(valve_mode_text(int(e.get("mode", 0))))
 	for it in d.get("solid", {}):
 		lines.append("%s %s: %d" % [dot(it), B.item_name(it), int(e.buf.get(it, 0))])
 	var nets: Array = s.nets_at(e)
@@ -2504,6 +2514,24 @@ func _fluid_text(e: Dictionary) -> String:
 		"full": lines.append(B.t("[color=#ffb060]Nowhere to put the liquid. Connect an empty pipe or a tank, or use what is there.[/color]"))
 	return "\n".join(lines) + (_power_text(e) if d.has("kw") else "")
 
+## "6 L råsav + 4 L vatten → 2 L tjärharts + 3 L biodrivmedel (6 s)"
+static func fluid_recipe_text(rc: Dictionary) -> String:
+	var a := []
+	var b := []
+	for it in rc.get("solid", {}):
+		a.append("%d %s" % [int(rc.solid[it]), B.item_name(it).to_lower()])
+	for f in rc.ins:
+		a.append(B.t("%d L %s") % [int(rc.ins[f]), B.fluid_name(f).to_lower()])
+	for f in rc.outs:
+		b.append(B.t("%d L %s") % [int(rc.outs[f]), B.fluid_name(f).to_lower()])
+	for it in rc.get("items", {}):
+		b.append("%d %s" % [int(rc.items[it]), B.item_name(it).to_lower()])
+	return B.t("%s → %s (%d s)") % [" + ".join(a), " + ".join(b), int(rc.seconds)]
+
+static func valve_mode_text(mode: int) -> String:
+	var lim: int = B.VALVE_MODES[clampi(mode, 0, B.VALVE_MODES.size() - 1)]
+	return B.t("One-way valve: lets everything through") if lim == 0 else B.t("Overflow: lets through what is above %d %%") % lim
+
 func _fluid_row() -> HBoxContainer:
 	var r := HBoxContainer.new()
 	var l := Label.new()
@@ -2511,6 +2539,8 @@ func _fluid_row() -> HBoxContainer:
 	r.add_child(l)
 	var opts := []
 	for vt in B.FLUID_PARTS:
+		if not main.s.tool_unlocked({"kind": "vatska", "vt": vt}):
+			continue
 		opts.append([vt, "%s · %s" % [B.t(B.FLUID_PARTS[vt].name), B.cost_label(B.FLUID_PARTS[vt].cost)]])
 	r.add_child(_options(opts, main.fluid_part, func(v):
 		main.fluid_part = v
@@ -2994,11 +3024,35 @@ func _selected_block(sel: Dictionary) -> void:
 			var fy: int = sel.y
 			var frow := HBoxContainer.new()
 			frow.add_theme_constant_override("separation", 8)
-			if not B.FLUID_PARTS[sel.vt].get("solid", {}).is_empty():
-				frow.add_child(_cta(B.t("Put in bark"), func(): main.act("fluid_load", [fx, fy]), B.t("Puts sap bark from the backpack in the machine."), true))
+			var fd: Dictionary = B.FLUID_PARTS[sel.vt]
+			if not sel.get("out", {}).is_empty():
+				frow.add_child(_cta(B.t("Take the goods"), func(): main.act("fluid_take", [fx, fy]), B.t("Moves what the machine has made to the backpack."), true))
+			if not fd.get("solid", {}).is_empty():
+				frow.add_child(_cta(B.t("Put in %s") % B.item_name(fd.solid.keys()[0]).to_lower(), func(): main.act("fluid_load", [fx, fy]), B.t("Puts it in from the backpack."), sel.get("out", {}).is_empty()))
 			if s.fluid_member(sel):
 				frow.add_child(_button(B.t("Empty the pipes"), func(): main.act("fluid_flush", [fx, fy]), B.t("Pours out everything in these pipes and tanks, so that they can carry another liquid.")))
 			context_box.add_child(frow)
+			if fd.has("recipes"):
+				var ropts := []
+				for i in fd.recipes.size():
+					ropts.append([i, fluid_recipe_text(fd.recipes[i])])
+				context_box.add_child(_options(ropts, int(sel.get("rc", 0)), func(v): main.act("fluid_recipe", [fx, fy, int(v)])))
+			if fd.get("valve", false):
+				var mopts := []
+				for i in B.VALVE_MODES.size():
+					mopts.append([i, valve_mode_text(i)])
+				context_box.add_child(_options(mopts, int(sel.get("mode", 0)), func(v): main.act("fluid_mode", [fx, fy, int(v)])))
+			if s.fluid_member(sel) and int(sel.get("fl", 0)) == 0:
+				# tomma rör kan märkas, så att en maskin med flera utflöden vet vart vad ska
+				var kopts := [["", B.t("Any liquid")]]
+				for f in B.FLUIDS:
+					kopts.append([f, B.t("Only %s") % B.fluid_name(f).to_lower()])
+				var krow := HBoxContainer.new()
+				var kl := Label.new()
+				kl.text = B.t("These pipes take:")
+				krow.add_child(kl)
+				krow.add_child(_options(kopts, str(sel.get("fk", "")), func(v): main.act("fluid_mark", [fx, fy, str(v)])))
+				context_box.add_child(krow)
 		"odling":
 			context_box.add_child(_h(B.t("Selected: Planter bed")))
 			context_box.add_child(_p(_bed_text(sel)))

@@ -86,6 +86,7 @@ func _init() -> void:
 	_odling_tests()
 	_robot_chop_tests()
 	_vatska_tests()
+	_fraktion_tests()
 	_lang_tests()
 	print("%d ok, %d fel" % [passed, failed])
 	quit(1 if failed > 0 else 0)
@@ -2669,3 +2670,110 @@ func _vatska_tests() -> void:
 	ticks(s, 20)
 	check("ett rivet rör delar nätet i två och ger plåten tillbaka", int(s.store.get("plat", 0)) == plat0 + 1 and s.world.at(o.x + 2, o.y).fnet != tank.fnet and s.nets_at(tank)[0].kind == "vatten", s.fluid_nets.map(func(n): return [n.kind, n.amount, n.members.size()]))
 	check("svenskan har namnen", B.fluid_name("rasav") == "Råsav" and B.t(B.FLUID_PARTS.destillator.name) == "Destillator" and B.t(B.POWER.biokraft.name) == "Biokraftverk")
+
+## Vätskor, pass två: fraktionator med tre utflöden, spjälkare, överflödesventil, issmältare och näring.
+func _fraktion_tests() -> void:
+	print("fraktionering")
+	var s1 = Demo.fluid_setup()[0]
+	check("fraktionator, spjälkare och ventil är låsta tills fraktioneringen forskats fram, men issmältaren följer med vätskorna",
+		not s1.tool_unlocked({"kind": "vatska", "vt": "fraktionator"}) and not s1.tool_unlocked({"kind": "vatska", "vt": "ventil"}) and s1.tool_unlocked({"kind": "vatska", "vt": "smaltare"})
+		and B.RESEARCH.any(func(r): return r.id == "fraktion" and r.needs == "vatskor" and "fraktion" in r.unlocks))
+	var fr: Array = Demo.fraction_setup()
+	var s = fr[0]
+	check("det finns en plats vid en sjö", fr[1] != null)
+	if fr[1] == null:
+		return
+	var o: Vector2i = fr[1]
+	var ext = s.world.at(o.x, o.y + 3)
+	var frak = s.world.at(o.x + 4, o.y + 2)
+	var t_tar = s.world.at(o.x + 3, o.y + 5)
+	var t_bio = s.world.at(o.x + 9, o.y)
+	var post = s.world.at(o.x + 9, o.y + 3)
+	var valve = s.world.at(o.x + 5, o.y + 5)
+	var crack = s.world.at(o.x + 7, o.y + 5)
+	var lager = s.world.at(o.x + 7, o.y + 7)
+	var bed = s.world.at(o.x + 10, o.y + 3)
+	var after = s.world.at(o.x + 6, o.y + 5)
+	check("anläggningen blev byggd", frak != null and frak.get("vt") == "fraktionator" and frak.w == 3 and valve != null and valve.get("vt") == "ventil" and valve.rot == 1 and crack != null and crack.get("vt") == "spjalkare"
+		and t_tar != null and t_bio != null and post != null and lager != null and bed != null and after != null and ext != null, [frak, valve, crack])
+	ext.buf = {"savbark": 600}
+	bed.plots = [0, -1, -1, -1]
+	ticks(s, 20)
+	check("ventilen hör inte till något nät, utan står mellan två", not Game.fluid_member(valve) and s.nets_at(t_tar)[0].members.size() == 2 and s.nets_at(after)[0].members.size() == 1 and s.fluid_nets.size() == 6, s.fluid_nets.map(func(n): return [n.kind, n.members.size()]))
+	check("fraktionatorn drar 20 kW och har ström", s.power_demand_of(frak) == 20.0 and frak.net >= 0 and crack.net >= 0 and s.world.at(o.x, o.y).net >= 0)
+	ticks(s, 500)
+	check("fraktionatorn får ut tre vätskor på en gång, var och en i sitt märkta rör", int(frak.made) >= 2 and s.nets_at(t_tar)[0].kind == "tjarharts" and s.nets_at(t_tar)[0].amount == 2 * int(frak.made)
+		and s.nets_at(t_bio)[0].kind == "biodrivmedel" and s.nets_at(t_bio)[0].amount + int(s.world.at(o.x + 11, o.y).fuel) == 3 * int(frak.made) and s.nets_at(post)[0].kind == "naring", [frak, s.fluid_nets.map(func(n): return [n.kind, n.amount])])
+	check("näringen når bädden, som växer dubbelt så fort", int(bed.get("nar", 0)) > s.tick_n - 80 and int(bed.plots[0]) > 26 * 20 + 100, [bed, s.tick_n])
+	check("under gränsen släpper ventilen ingenting", valve.st == "idle" and s.nets_at(after)[0].amount == 0 and int(crack.made) == 0)
+	# när en av de tre inte får plats står allt
+	bed.plots = [-1, -1, -1, -1]
+	bed.fert = B.FERT_MAX
+	for m in s.nets_at(post)[0].members:
+		m.fl = B.FLUID_PARTS[m.vt].cap
+	s._fluid_key = ""
+	ticks(s, 200)
+	var bio0: int = s.nets_at(t_bio)[0].amount + int(s.world.at(o.x + 11, o.y).fuel)
+	var made0: int = int(frak.made)
+	ticks(s, 300)
+	check("när näringen inte får plats står fraktionatorn, och då kommer inget drivmedel heller", frak.st == "full" and int(frak.made) == made0 and s.nets_at(t_bio)[0].amount + int(s.world.at(o.x + 11, o.y).fuel) <= bio0, [frak, bio0])
+	# ventilen: bara det som ligger över gränsen går vidare
+	s.player = Vector2(valve.x + 0.5, valve.y + 1.6)
+	t_tar.fl = 230
+	s._fluid_key = ""
+	ticks(s, 100)
+	check("vid 80 % släpper den inte 230 av 410 liter", s.nets_at(t_tar)[0].amount >= 230 and int(crack.made) == 0, s.nets_at(t_tar)[0])
+	check("ventilen ställs om i rutan", s.fluid_mode(valve.x, valve.y, 1) == null and valve.mode == 1 and s.fluid_mode(valve.x, valve.y, 7) == "Okänd inställning." and s.fluid_mode(t_tar.x, t_tar.y, 1) == "Det där är ingen ventil.")
+	ticks(s, 1100)
+	check("vid 50 % går överskottet till spjälkaren, och tanken stannar vid gränsen", s.nets_at(t_tar)[0].amount == 205 and int(crack.made) >= 12, [s.nets_at(t_tar)[0].amount, crack])
+	check("spjälkaren gör harts av tjärhartsen och lämnar den i lagret intill", int(lager.inv.get("harts", 0)) >= 12 and crack.out.is_empty(), [lager.inv, crack])
+	s.fluid_mode(valve.x, valve.y, 2)
+	t_tar.fl = 20
+	s._fluid_key = ""
+	ticks(s, 900)
+	check("som backventil släpper den fram allt", s.nets_at(t_tar)[0].amount == 0, s.nets_at(t_tar)[0])
+	# utan lager stannar harten i maskinen tills den är full, och tas för hand
+	s.remove_at("floor", lager.x, lager.y, false)
+	t_tar.fl = 100
+	s._fluid_key = ""
+	s.store.erase("harts")
+	ticks(s, 900)
+	check("utan band eller lager intill fylls maskinen och står", int(crack.out.get("harts", 0)) == B.FLUID_OUT_CAP and crack.st == "full", crack)
+	s.player = Vector2(crack.x + 1.0, crack.y + 2.6)
+	check("varorna tas för hand", s.fluid_take(crack.x, crack.y) == null and int(s.store.get("harts", 0)) == B.FLUID_OUT_CAP and crack.out.is_empty() and s.fluid_take(crack.x, crack.y) == "Där finns inget att ta.")
+	# recept
+	var Hud = load("res://scripts/hud.gd")
+	check("spjälkarens recept går att byta, och står i klartext", s.fluid_recipe(crack.x, crack.y, 0) == null and crack.rc == 0 and Hud.fluid_recipe_text(Grid.fluid_recipe(crack)) == "2 L tjärharts + 1 L vatten → 2 L biodrivmedel (4 s)"
+		and Hud.fluid_recipe_text(B.FLUID_PARTS.spjalkare.recipes[2]) == "2 L tjärharts → 1 harts (3 s)" and s.fluid_recipe(crack.x, crack.y, 9) == "Okänt recept.", Hud.fluid_recipe_text(Grid.fluid_recipe(crack)))
+	s.player = Vector2(ext.x + 1.0, ext.y + 2.6)
+	check("en maskin med ett recept har inget att välja på", s.fluid_recipe(ext.x, ext.y, 0) == "Den maskinen har bara ett recept.")
+	check("fraktionatorns recept", Hud.fluid_recipe_text(Grid.fluid_recipe(frak)) == "6 L råsav + 4 L vatten → 2 L tjärharts + 3 L biodrivmedel + 3 L näring (6 s)", Hud.fluid_recipe_text(Grid.fluid_recipe(frak)))
+	# märkning
+	s.player = Vector2(after.x + 0.5, after.y + 1.6)
+	after.fl = 5
+	after.fk = "tjarharts"
+	s._fluid_key = ""
+	check("rör med vätska i går inte att märka om förrän de är tömda", s.fluid_mark(after.x, after.y, "vatten") == "Det finns vätska i rören. Töm dem först." and s.fluid_flush(after.x, after.y) == null
+		and s.fluid_mark(after.x, after.y, "vatten") == null and after.fk == "vatten" and s.fluid_mark(after.x, after.y, "olja") == "Okänd vätska." and s.fluid_mark(after.x, after.y, "") == null and after.fk == "", after)
+	check("kommandona kontrolleras", Game.valid_cmd({"op": "fluid_mark", "a": [1, 2, "vatten"], "pos": Vector2.ZERO, "car": false}) and not Game.valid_cmd({"op": "fluid_mark", "a": [1, 2, 3], "pos": Vector2.ZERO, "car": false})
+		and Game.valid_cmd({"op": "fluid_mode", "a": [1, 2, 99], "pos": Vector2.ZERO, "car": false}) and Game.valid_cmd({"op": "fluid_recipe", "a": [1, 2, -4], "pos": Vector2.ZERO, "car": false})
+		and Game.valid_cmd({"op": "fluid_take", "a": [1, 2], "pos": Vector2.ZERO, "car": false}))
+	# issmältaren
+	s.remove_at("floor", o.x + 11, o.y + 6, false)
+	check("issmältaren byggs med ett rör och en stolpe", s.build("floor", {"kind": "vatska", "vt": "smaltare"}, o.x + 11, o.y + 6, 0, false) == null and s.build("floor", {"kind": "vatska", "vt": "ror"}, o.x + 10, o.y + 6, 0, false) == null
+		and s.build("floor", {"kind": "power", "ptype": "pole"}, o.x + 10, o.y + 7, 0, false) == null)
+	var melt = s.world.at(o.x + 11, o.y + 6)
+	check("den tar is från band, två åt gången", s.world.offer(s, melt.x, melt.y, "is", 1) and s.world.offer(s, melt.x, melt.y, "is", 1) and not s.world.offer(s, melt.x, melt.y, "is", 1) and not s.world.offer(s, melt.x, melt.y, "savbark", 1))
+	ticks(s, 140)
+	check("en is blir fyra liter vatten", int(melt.made) == 2 and s.nets_at(s.world.at(o.x + 10, o.y + 6))[0].kind == "vatten" and s.nets_at(s.world.at(o.x + 10, o.y + 6))[0].amount == 8, [melt, s.nets_at(melt)])
+	var back = Game.from_bytes(s.to_bytes())
+	check("allt följer med i sparningen", back != null and back.checksum() == s.checksum())
+	ticks(back, 60)
+	ticks(s, 60)
+	check("och spelet går likadant vidare efter laddningen", back.checksum() == s.checksum())
+	# en maskin sparad före pass två saknar fälten för färdiga varor och recept
+	ext.erase("out")
+	ext.erase("rc")
+	ticks(s, 40)
+	check("en maskin från en äldre sparning går vidare", ext.has("out") and Grid.fluid_recipe(ext).outs.has("rasav"))
+	check("svenskan har namnen", B.fluid_name("tjarharts") == "Tjärharts" and B.fluid_name("naring") == "Näring" and B.t(B.FLUID_PARTS.ventil.name) == "Överflödesventil" and Hud.valve_mode_text(0) == "Överflöde: släpper fram det som ligger över 80 %" and Hud.valve_mode_text(2) == "Backventil: släpper fram allt")

@@ -87,6 +87,8 @@ const FLUIDS := {
 	"vatten": {"name": "Water", "color": Color("4aa8e8")},
 	"rasav": {"name": "Raw sap", "color": Color("e0a030")},
 	"biodrivmedel": {"name": "Biofuel", "color": Color("3fc46a")},
+	"tjarharts": {"name": "Tar resin", "color": Color("9a4a22")},
+	"naring": {"name": "Nutrient", "color": Color("b9f25a")},
 }
 const FLUID_PARTS := {
 	"ror": {"name": "Pipe", "w": 1, "h": 1, "cap": 10, "cost": {"plat": 1}},
@@ -98,7 +100,23 @@ const FLUID_PARTS := {
 		"solid": {"savbark": 4}, "ins": {}, "outs": {"rasav": 4}, "seconds": 4},
 	"destillator": {"name": "Distiller", "w": 2, "h": 2, "kw": 10, "machine": true, "cost": {"plat": 12, "stal": 6},
 		"solid": {}, "ins": {"rasav": 6}, "outs": {"biodrivmedel": 3}, "seconds": 6},
+	"smaltare": {"name": "Ice melter", "w": 2, "h": 2, "kw": 10, "machine": true, "cost": {"plat": 10, "stal": 4},
+		"solid": {"is": 1}, "ins": {}, "outs": {"vatten": 4}, "seconds": 2},
+	# fraktionatorn ger tre vätskor på en gång, och står när någon av dem inte får plats
+	"fraktionator": {"name": "Fractionator", "w": 3, "h": 2, "kw": 20, "machine": true, "unlock": "fraktion", "cost": {"plat": 20, "stal": 12, "kretskort": 4},
+		"solid": {}, "ins": {"rasav": 6, "vatten": 4}, "outs": {"tjarharts": 2, "biodrivmedel": 3, "naring": 3}, "seconds": 6},
+	"spjalkare": {"name": "Cracker", "w": 2, "h": 2, "kw": 10, "machine": true, "unlock": "fraktion", "cost": {"plat": 12, "stal": 8},
+		"recipes": [
+			{"solid": {}, "ins": {"tjarharts": 2, "vatten": 1}, "outs": {"biodrivmedel": 2}, "seconds": 4},
+			{"solid": {}, "ins": {"biodrivmedel": 2, "vatten": 1}, "outs": {"naring": 2}, "seconds": 4},
+			{"solid": {}, "ins": {"tjarharts": 2}, "outs": {}, "items": {"harts": 1}, "seconds": 3},
+		]},
+	"ventil": {"name": "Overflow valve", "w": 1, "h": 1, "valve": true, "unlock": "fraktion", "cost": {"stal": 2, "kretskort": 1}},
 }
+const VALVE_RATE := 5 # liter per sekund genom en ventil
+const VALVE_MODES := [80, 50, 0] # släpper igenom det som ligger över så många procent av ingångsnätet; 0 är backventil
+const NUTRIENT_FERT := 45 # så mycket bördighet ger en liter näring
+const FLUID_OUT_CAP := 8 # så många färdiga varor ryms i en vätskemaskin
 const PUMP_RATE := 1 # liter per sekund: 60 L/min
 const POST_RADIUS := 5 # så långt från vattenposten bevattnas odlingsbäddar
 const WATER_FERT := 18 # så mycket bördighet ger en liter vatten
@@ -504,6 +522,9 @@ const RESEARCH := [
 	{"id": "vatskor", "name": "Liquids", "icon": "vatska:tank", "cost": {"harts": 20, "stal": 20}, "needs": "odling",
 		"text": "New buildings: pipes, the glass tank, the water pump (at a lake), the extractor that presses raw sap from sap bark, the distiller that makes biofuel from raw sap, and the watering post that waters planter beds.", "fx": {},
 		"unlocks": ["vatska"]},
+	{"id": "fraktion", "name": "Fractionation", "icon": "vatska:fraktionator", "cost": {"harts": 40, "kretskort": 20}, "needs": "vatskor",
+		"text": "New buildings: the fractionator, which gets tar resin, biofuel and nutrient out of raw sap and water at once, the cracker that turns one liquid into another or into resin, and the overflow valve that lets through what a full tank cannot hold.", "fx": {},
+		"unlocks": ["fraktion"]},
 	{"id": "biokraft", "name": "Bio plant", "icon": "power:biokraft", "cost": {"stal": 40, "motor": 20}, "needs": "vatskor",
 		"text": "New building: the bio plant. It burns biofuel straight from a pipe and gives 360 kW.", "fx": {}, "unlocks": ["biokraft"]},
 	{"id": "hartskort", "name": "Resin boards", "icon": "item:kretskort", "cost": {"harts": 20}, "needs": "odling",
@@ -577,7 +598,7 @@ const UNLOCK_NAMES := {
 	"belt": "Belt", "drill": "Drill", "montering": "Assembler", "splitter": "Splitter", "floor": "Sealing",
 	"ugn": "Furnace", "sorter": "Sorter", "bridge": "Belt bridge", "el": "Power supply",
 	"bil": "The Car", "lager": "Storage", "kolkraft": "Coal plant", "robot": "Apprentice",
-	"kristall": "Crystal", "slipverk": "Grinder", "matare": "Feeder", "sol": "Solar panel", "hall": "The Hall", "mall": "Blueprint stamp", "rela": "Field relay", "odling": "Planter bed", "vatska": "Liquids", "biokraft": "Bio plant", "plantskola": "Nursery", "savskott": "Sapling", "lastbil": "The Truck", "barare": "The Carrier", "slutmontering": "Final assembly", "frostviken": "Frostviken",
+	"kristall": "Crystal", "slipverk": "Grinder", "matare": "Feeder", "sol": "Solar panel", "hall": "The Hall", "mall": "Blueprint stamp", "rela": "Field relay", "odling": "Planter bed", "vatska": "Liquids", "fraktion": "Fractionation", "biokraft": "Bio plant", "plantskola": "Nursery", "savskott": "Sapling", "lastbil": "The Truck", "barare": "The Carrier", "slutmontering": "Final assembly", "frostviken": "Frostviken",
 }
 
 static func item_name(it) -> String:

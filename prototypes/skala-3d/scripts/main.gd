@@ -1055,7 +1055,7 @@ func _done(c: Dictionary, r) -> void:
 				err(msg)
 			hud.context_key = ""
 			hud.refresh_context()
-		"lager_take", "lager_put", "fluid_load", "fluid_flush":
+		"lager_take", "lager_put", "fluid_load", "fluid_flush", "fluid_take", "fluid_recipe", "fluid_mode", "fluid_mark":
 			if own:
 				err(msg)
 				if msg == null:
@@ -2891,7 +2891,7 @@ func _update_ghost() -> void:
 	else:
 		Models.set_override(ghost, ghost_ok if _would_build(hover) else ghost_bad)
 	# riktningspil: åt vilket håll varorna går eller kommer ut
-	ghost_arrow.visible = not (tool.kind in ["bridge", "copy", "machine", "drill", "power", "rela", "odling", "vatska"])
+	ghost_arrow.visible = not (tool.kind in ["bridge", "copy", "machine", "drill", "power", "rela", "odling", "vatska"]) or (tool.kind == "vatska" and tool.vt == "ventil")
 	# el: visa ytan som stolpen eller kraftverket försörjer
 	if ghost_reach == null:
 		ghost_reach = MeshInstance3D.new()
@@ -3581,8 +3581,10 @@ func left_press(c: Vector2i) -> void:
 						act("load_feeder", [c.x, c.y]) # ett klick lägger i kristall ur ryggsäcken
 					elif e.kind == "odling":
 						act("tend", [c.x, c.y]) # ett klick skördar det mogna och planterar skott ur ryggsäcken
-					elif e.kind == "vatska" and not B.FLUID_PARTS[e.vt].get("solid", {}).is_empty() and int(s.store.get("savbark", 0)) > 0:
-						act("fluid_load", [c.x, c.y]) # ett klick lägger i bark ur ryggsäcken
+					elif e.kind == "vatska" and not e.get("out", {}).is_empty():
+						act("fluid_take", [c.x, c.y]) # ett klick tar det färdiga
+					elif e.kind == "vatska" and not B.FLUID_PARTS[e.vt].get("solid", {}).is_empty() and int(s.store.get(B.FLUID_PARTS[e.vt].solid.keys()[0], 0)) > 0:
+						act("fluid_load", [c.x, c.y]) # ett klick lägger i råvara ur ryggsäcken
 					elif e.kind == "sink" and e.role == "depot" and teach != null:
 						_teach_feed(c.x, c.y) # under en visning: här ska lärlingen lasta av
 				else:
