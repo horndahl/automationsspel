@@ -259,6 +259,10 @@ static func make_power(ptype: String, x: int, y: int) -> Dictionary:
 	var d: Dictionary = B.POWER[ptype]
 	return {"kind": "power", "ptype": ptype, "x": x, "y": y, "w": d.w, "h": d.h, "rot": 0, "fuel": 0, "burn": 0.0, "lit": false}
 
+## En odlingsbädd: fyra platser där skott växer till savträd. -1 är en tom plats, annars hur långt trädet har vuxit.
+static func make_bed(x: int, y: int) -> Dictionary:
+	return {"kind": "odling", "x": x, "y": y, "w": 3, "h": 3, "rot": 0, "plots": [-1, -1, -1, -1], "fert": B.FERT_MAX}
+
 static func make_rela(x: int, y: int) -> Dictionary:
 	return {"kind": "rela", "x": x, "y": y, "w": 2, "h": 2, "rot": 0, "net": -1, "pw": 0.0}
 
@@ -865,7 +869,7 @@ static func entity_cost(e: Dictionary, ctx = null) -> Dictionary:
 			var v = ctx.get_version(e.module_id, e.version) if ctx != null else null
 			return v.card.cost if v != null else {}
 		"machine": return B.MACHINES[e.mtype].cost
-		"belt", "splitter", "sorter", "drill", "bridge", "rela": return B.LOGISTICS_COST[e.kind]
+		"belt", "splitter", "sorter", "drill", "bridge", "rela", "odling": return B.LOGISTICS_COST[e.kind]
 		"power": return B.POWER[e.ptype].cost
 		"sink": return B.LOGISTICS_COST.lager if e.role == "depot" else {}
 		"source": return B.LOGISTICS_COST.matare if e.role == "feeder" else {}

@@ -45,7 +45,7 @@ const BELT_STEP := 10 # ticks per ruta -> 120/min
 
 const ITEMS := ["metall", "koppar", "kisel", "kol", "plat", "trad", "wafer", "folie", "grafit", "kolfiber", "stal",
 	"motor", "ram", "kretskort", "tryckkarl", "sensor", "servo", "sondmodul",
-	"kristall", "lins", "laser", "navigator", "ved", "manlandare", "is"]
+	"kristall", "lins", "laser", "navigator", "ved", "manlandare", "is", "savskott", "savbark", "harts"]
 const RAW := ["metall", "koppar", "kisel", "kol", "kristall", "is"]
 ## Det som inte går att borra. Det bryts för hand eller av en lärling.
 const HAND_ONLY := ["kristall"]
@@ -76,6 +76,9 @@ const ITEM_INFO := {
 	"ved": {"name": "Wood", "color": Color("b9824a")},
 	"manlandare": {"name": "Moon lander", "color": Color("e8e2d0")},
 	"is": {"name": "Ice", "color": Color("bfe6f5")},
+	"savskott": {"name": "Sapling", "color": Color("7ed957")},
+	"savbark": {"name": "Sap bark", "color": Color("c98a3c")},
+	"harts": {"name": "Resin", "color": Color("f2b233")},
 }
 
 const RECIPES := {
@@ -100,6 +103,10 @@ const RECIPES := {
 	"navigator": {"inputs": {"laser": 1, "sensor": 1, "tryckkarl": 1}, "output": "navigator", "count": 1, "seconds": 10},
 	# slutmonteringen står bara i en hall: det är här de två kundernas grenar möts
 	"manlandare": {"inputs": {"sondmodul": 2, "navigator": 1, "ram": 4}, "output": "manlandare", "count": 1, "seconds": 30},
+	# odlingen: barken skördas i odlingsbäddar. En del av den måste bli skott igen, annars dör odlingen ut.
+	"savskott": {"inputs": {"savbark": 1}, "output": "savskott", "count": 2, "seconds": 2},
+	"harts": {"inputs": {"savbark": 2}, "output": "harts", "count": 1, "seconds": 3},
+	"kretskort_harts": {"inputs": {"wafer": 1, "harts": 1}, "output": "kretskort", "count": 1, "seconds": 4, "name": "Circuit board (resin)"},
 	# ritningar (alternativa recept)
 	"trad_folie": {"inputs": {"folie": 1}, "output": "trad", "count": 3, "seconds": 2, "name": "Wire from foil"},
 	"motor_stal": {"inputs": {"stal": 1, "trad": 2}, "output": "motor", "count": 1, "seconds": 5, "name": "Motor (steel)"},
@@ -108,18 +115,19 @@ const RECIPES := {
 const MACHINES := {
 	# Formarna är verb: `by_input` säger vad maskinen gör av varje råvara. `fixed` är utgångsläget.
 	"press": {"name": "Press", "w": 1, "h": 1, "fixed": "plat", "cost": {"plat": 5},
-		"by_input": {"metall": "plat", "koppar": "folie"}},
+		"by_input": {"metall": "plat", "koppar": "folie", "savbark": "harts"}},
 	"dragverk": {"name": "Wire drawer", "w": 1, "h": 1, "fixed": "trad", "cost": {"plat": 4, "trad": 2},
 		"by_input": {"koppar": "trad", "kol": "kolfiber", "folie": "trad_folie"}},
 	"ugn": {"name": "Furnace", "w": 1, "h": 2, "fixed": "wafer", "cost": {"plat": 6, "trad": 4},
 		"by_input": {"kisel": "wafer", "kol": "grafit"}},
 	"smaltverk": {"name": "Smelter", "w": 2, "h": 2, "fixed": "stal", "cost": {"plat": 10, "trad": 4}},
+	"plantskola": {"name": "Nursery", "w": 1, "h": 2, "fixed": "savskott", "cost": {"plat": 8, "ved": 6}},
 	"slipverk": {"name": "Grinder", "w": 1, "h": 2, "fixed": "lins", "cost": {"plat": 10, "stal": 6, "kretskort": 4}},
 	# hallens egen maskin: den går bara att ställa i en hall, bredvid containrarna
 	"slutmontering": {"name": "Final assembly", "w": 4, "h": 4, "fixed": "manlandare", "hall_only": true,
 		"cost": {"plat": 60, "stal": 40, "motor": 20, "kretskort": 10}},
 	"montering": {"name": "Assembler", "w": 2, "h": 2, "fixed": "",
-		"recipes": ["motor", "motor_stal", "ram", "kretskort", "tryckkarl", "sensor", "servo", "sondmodul", "laser", "navigator"], "cost": {"plat": 6, "trad": 6}},
+		"recipes": ["motor", "motor_stal", "ram", "kretskort", "kretskort_harts", "tryckkarl", "sensor", "servo", "sondmodul", "laser", "navigator"], "cost": {"plat": 6, "trad": 6}},
 }
 
 const LOGISTICS_COST := {
@@ -130,6 +138,7 @@ const LOGISTICS_COST := {
 	"bridge": {"plat": 4},
 	"lager": {"plat": 6},
 	"matare": {"plat": 8, "motor": 1},
+	"odling": {"plat": 8, "ved": 10},
 	"rela": {"plat": 20, "stal": 10, "kretskort": 10, "trad": 20},
 }
 const FEEDER_CAP := 40
@@ -141,9 +150,9 @@ const STACK := 20 # en bunt: så många av samma vara ryms på en plats
 const LAGER_CAP := LAGER_SLOTS * STACK # fullt lager med hela buntar
 
 ## Det som går att förädla för hand, i den ordning kön betas av. Värdet är vad som måste vara upplåst först.
-const HAND_RECIPES := ["plat", "trad", "wafer", "folie", "grafit", "kolfiber", "stal",
+const HAND_RECIPES := ["plat", "trad", "wafer", "folie", "grafit", "kolfiber", "stal", "savskott", "harts",
 	"motor", "ram", "kretskort", "tryckkarl", "sensor", "servo", "sondmodul", "lins", "laser", "navigator"]
-const HAND_NEEDS := {"wafer": "ugn", "folie": "recipe:folie", "grafit": "kol", "kolfiber": "kol", "stal": "smaltverk",
+const HAND_NEEDS := {"savskott": "odling", "harts": "odling", "wafer": "ugn", "folie": "recipe:folie", "grafit": "kol", "kolfiber": "kol", "stal": "smaltverk",
 	"motor": "recipe:motor", "ram": "recipe:ram", "kretskort": "recipe:kretskort", "tryckkarl": "recipe:tryckkarl",
 	"sensor": "recipe:sensor", "servo": "recipe:servo", "sondmodul": "recipe:sondmodul",
 	"lins": "slipverk", "laser": "recipe:laser", "navigator": "recipe:navigator"}
@@ -248,6 +257,15 @@ const TEMPLATE_MAX := 12
 const SITE_MAX := 200
 const ROBOT_BUILD_TICKS := 15
 const ROBOT_CARRY := 10 # så mycket bär en lärling innan den går och lastar av
+# odling: en bädd har fyra platser. Ett skott blir ett moget savträd, som skördas till bark.
+const BED_PLOTS := 4
+const GROW_TICKS := 960 # 48 sekunder i bördig jord
+const BARK_YIELD := 3 # bark per skördat träd
+const FERT_MAX := 1000 # bördigheten räknas i promille
+const FERT_HARVEST := 50 # så mycket tär en skörd av ett träd
+const FERT_REGEN := 2 # så mycket återhämtar sig jorden per sekund av sig själv
+const FERT_COMPOST := 50 # så mycket ger ett skott som myllas ner
+const FERT_SLOW := 500 # under det växer träden hälften så fort
 const HAUL_RANGE := 60.0 # så långt mellan två lager bär en ledig lärling; längre än så är bärarens jobb
 const DRILL_RATE := 30
 
@@ -450,6 +468,12 @@ const RESEARCH := [
 		"when_text": "Find crystal first. It can't be drilled: mine it by hand.",
 		"text": "New building: the grinder, which grinds a lens from 2 crystal. Apprentices carry the crystal to a storage, and a belt from the front of the storage takes it on.", "fx": {},
 		"unlocks": ["slipverk"]},
+	{"id": "odling", "name": "Cultivation", "icon": "tool:odling", "cost": {"plat": 40, "ved": 20}, "when": "savskott",
+		"when_text": "Find a sapling first. Fell a tree: there is one among the roots.",
+		"text": "New building: the planter bed, where four saplings grow into sap trees. Harvest the bark, press it into resin, and let the nursery turn part of the bark into new saplings. Apprentices can tend the bed.", "fx": {},
+		"unlocks": ["odling", "plantskola"]},
+	{"id": "hartskort", "name": "Resin boards", "icon": "item:kretskort", "cost": {"harts": 20}, "needs": "odling",
+		"text": "New recipe in the assembler: circuit board = 1 wafer + 1 resin. No copper needed.", "fx": {}, "unlocks": ["recipe:kretskort_harts"]},
 	{"id": "sele", "name": "Carrying harness", "icon": "tool:robot", "cost": {"lins": 10, "motor": 20}, "needs": "robot2",
 		"text": "The apprentices carry 20 at a time instead of 10.", "fx": {"robot_carry": 20}},
 	{"id": "sol", "name": "Solar panel", "icon": "power:sol", "cost": {"lins": 20}, "needs": "slipverk",
@@ -519,7 +543,7 @@ const UNLOCK_NAMES := {
 	"belt": "Belt", "drill": "Drill", "montering": "Assembler", "splitter": "Splitter", "floor": "Sealing",
 	"ugn": "Furnace", "sorter": "Sorter", "bridge": "Belt bridge", "el": "Power supply",
 	"bil": "The Car", "lager": "Storage", "kolkraft": "Coal plant", "robot": "Apprentice",
-	"kristall": "Crystal", "slipverk": "Grinder", "matare": "Feeder", "sol": "Solar panel", "hall": "The Hall", "mall": "Blueprint stamp", "rela": "Field relay", "lastbil": "The Truck", "barare": "The Carrier", "slutmontering": "Final assembly", "frostviken": "Frostviken",
+	"kristall": "Crystal", "slipverk": "Grinder", "matare": "Feeder", "sol": "Solar panel", "hall": "The Hall", "mall": "Blueprint stamp", "rela": "Field relay", "odling": "Planter bed", "plantskola": "Nursery", "savskott": "Sapling", "lastbil": "The Truck", "barare": "The Carrier", "slutmontering": "Final assembly", "frostviken": "Frostviken",
 }
 
 static func item_name(it) -> String:

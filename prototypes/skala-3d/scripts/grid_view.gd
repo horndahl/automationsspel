@@ -329,6 +329,18 @@ func _make(e: Dictionary, shape: int) -> Node3D:
 				n.add_child(dring)
 		"power":
 			n = Models.inst("power_" + e.ptype)
+		"odling":
+			n = Models.inst("odling")
+			for i in B.BED_PLOTS:
+				var tr: Node3D = Models.inst("savtrad")
+				tr.name = "Tree%d" % i
+				tr.position = Vector3(-0.7 if i % 2 == 0 else 0.7, 0.2, -0.7 if i < 2 else 0.7)
+				tr.rotation.y = i * 1.7
+				tr.visible = false
+				n.add_child(tr)
+			var soil: MeshInstance3D = n.get_node_or_null("Soil")
+			if soil:
+				soil.material_override = soil.material_override.duplicate()
 		"rela":
 			n = Models.inst("rela")
 			var rlamp: MeshInstance3D = n.find_child("Lamp", true, false)
@@ -664,6 +676,12 @@ func _ensure_cache() -> void:
 					p["rotor"] = n.find_child("Rotor", true, false)
 				elif e.ptype in B.BURNERS:
 					p["glow"] = n.find_child("Glow", true, false)
+			"odling":
+				p["trees"] = []
+				for i in B.BED_PLOTS:
+					p["trees"].append(n.get_node("Tree%d" % i))
+				var sn: MeshInstance3D = n.get_node_or_null("Soil")
+				p["soil"] = sn.material_override if sn else null
 			"rela":
 				p["dish"] = n.find_child("Dish", true, false)
 			"machine":
@@ -797,6 +815,17 @@ func animate(dt: float, frac: float) -> void:
 					var glow: Node3D = p.get("glow")
 					if glow:
 						glow.visible = e.get("lit", false)
+			"odling":
+				var trees: Array = p.get("trees", [])
+				for i in trees.size():
+					var g: int = int(e.plots[i])
+					trees[i].visible = g >= 0
+					if g >= 0:
+						trees[i].scale = Vector3.ONE * (0.18 + 0.82 * float(g) / B.GROW_TICKS)
+						trees[i].get_node("Ripe").visible = g >= B.GROW_TICKS
+				var som: StandardMaterial3D = p.get("soil")
+				if som:
+					som.albedo_color = Color("9a8f78").lerp(Color("3a2a1c"), float(e.fert) / B.FERT_MAX)
 			"rela":
 				var on: bool = ctx == null or ctx.relay_online(e)
 				var dish: Node3D = p.get("dish")

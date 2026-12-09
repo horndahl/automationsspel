@@ -34,9 +34,23 @@ func tool_icon(t: Dictionary) -> Texture2D:
 		"lager": return model_icon("tool_lager", "store", 200.0)
 		"matare": return model_icon("tool_matare", "matare", 200.0)
 		"rela": return model_icon("tool_rela", "rela", 35.0)
+		"odling": return model_icon("tool_odling", "", 35.0, 128, bed_model([960, 500, 960, 120]))
 		"robot": return robot_icon()
 		"machine": return model_icon("tool_" + t.mtype, t.mtype, 150.0)
 	return null
+
+## En odlingsbädd med träd i, för ikonen. `plots` är hur långt varje träd har vuxit (-1: tom plats).
+func bed_model(plots: Array) -> Node3D:
+	var n: Node3D = Models.inst("odling")
+	for i in plots.size():
+		if int(plots[i]) < 0:
+			continue
+		var t: Node3D = Models.inst("savtrad")
+		t.position = Vector3(-0.7 if i % 2 == 0 else 0.7, 0.2, -0.7 if i < 2 else 0.7)
+		t.scale = Vector3.ONE * (0.18 + 0.82 * float(plots[i]) / B.GROW_TICKS)
+		t.get_node("Ripe").visible = int(plots[i]) >= B.GROW_TICKS
+		n.add_child(t)
+	return n
 
 ## Lärlingen byggs av enkla former (scripts/robot.gd) och har ingen modellfil.
 func robot_icon() -> Texture2D:

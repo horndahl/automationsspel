@@ -6,7 +6,7 @@ const Grid = preload("res://scripts/sim/grid.gd")
 const Game = preload("res://scripts/sim/game.gd")
 
 const SAVE_VERSION := 3
-const SOLID := {"drill": true, "instance": true, "workbench": true, "sink": true, "power": true, "rela": true}
+const SOLID := {"drill": true, "instance": true, "workbench": true, "sink": true, "power": true, "rela": true, "odling": true}
 const ACTIONS := {"build": 1, "remove": 1, "load": 1, "seal": 1, "reseal": 1, "copy_placed": 1, "copy_removed": 1,
 	"port": 1, "frame": 1, "recipe": 1, "open_module": 1, "new_design": 1, "insyn": 1}
 
@@ -1032,7 +1032,11 @@ func chop(c: Vector2i):
 	felled[c] = tick_n
 	var w: int = B.WOOD_YIELD[size]
 	store["ved"] = store.get("ved", 0) + w
-	events.append({"kind": "tree_fell", "cell": c, "big": size == "big", "n": w, "from": player})
+	# bland rötterna sitter ett skott
+	var shoot := 1 if bag_room("savskott") > 0 else 0
+	if shoot > 0:
+		store["savskott"] = int(store.get("savskott", 0)) + shoot
+	events.append({"kind": "tree_fell", "cell": c, "big": size == "big", "n": w, "skott": shoot, "from": player})
 	return null
 
 ## Fällda träd växer upp igen efter ett dygn, om ingenting har byggts på rutan.
@@ -1232,6 +1236,10 @@ func _tick_side_orders() -> void:
 		unlocks.append("kol")
 		log_event("discover", {"item": "kol"})
 		say(B.t("You have found coal. Now the Smelter can be researched (F): it makes steel from 2 metal + 1 coal. The wire drawer draws carbon fibre and the furnace burns graphite. Bergslaget wants to buy steel."))
+	if not has_unlock("savskott") and int(store.get("savskott", 0)) > 0:
+		unlocks.append("savskott")
+		log_event("discover", {"item": "savskott"})
+		say(B.t("You have found a sapling. Now Cultivation can be researched (F): planter beds where saplings grow into sap trees."))
 	if not has_unlock("kristall") and int(store.get("kristall", 0)) > 0:
 		unlocks.append("kristall")
 		log_event("discover", {"item": "kristall"})
@@ -1566,6 +1574,7 @@ const CMD_ARGS := {
 	"lager_take": [TYPE_INT, TYPE_INT, TYPE_STRING, TYPE_INT],
 	"lager_put": [TYPE_INT, TYPE_INT, TYPE_STRING, TYPE_INT],
 	"lager_want": [TYPE_INT, TYPE_INT, TYPE_STRING, TYPE_INT],
+	"tend": [TYPE_INT, TYPE_INT],
 	"set_recipe": [TYPE_INT, TYPE_STRING],
 	"set_sorter_filter": [TYPE_STRING, TYPE_INT, TYPE_STRING],
 	"place_port": [TYPE_INT, TYPE_INT, TYPE_STRING, TYPE_NIL],
@@ -1665,7 +1674,7 @@ static func _valid_steps(steps: Array) -> bool:
 	if steps.size() > 20:
 		return false
 	for st in steps:
-		if typeof(st) != TYPE_DICTIONARY or not (st.get("k") in ["mine", "coal", "feed"]):
+		if typeof(st) != TYPE_DICTIONARY or not (st.get("k") in ["mine", "coal", "feed", "tend"]):
 			return false
 		if typeof(st.get("c")) != TYPE_VECTOR2I or typeof(st.get("p")) != TYPE_VECTOR2:
 			return false
@@ -1690,7 +1699,7 @@ static func _valid_route(steps: Array) -> bool:
 
 static func _valid_tool(t: Dictionary) -> bool:
 	match t.get("kind", ""):
-		"belt", "bridge", "splitter", "drill", "lager", "matare", "rela":
+		"belt", "bridge", "splitter", "drill", "lager", "matare", "rela", "odling":
 			return true
 		"sorter":
 			return t.get("filter", "metall") in B.ITEMS
@@ -1958,6 +1967,136 @@ func lager_put(x: int, y: int, item: String, n := 0):
 	log_event("lager_put", {"n": moved})
 	return null
 
+# ---------- odling ----------
+# En odlingsbädd har fyra platser. Ett skott växer till ett savträd, som skördas till bark. Skörden tär på
+# jorden: under halv bördighet växer träden hälften så fort. Jorden återhämtar sig långsamt av sig själv,
+# och fortare om skott myllas ner. Barken blir harts i pressen, och skott igen i plantskolan.
+
+var _bed_world = null
+var _bed_rev := -1
+var _bed_list: Array = []
+
+func odlingar() -> Array:
+	if not is_same(_bed_world, world) or _bed_rev != world.rev:
+		_bed_world = world
+		_bed_rev = world.rev
+		_bed_list = world.entities.filter(func(e): return e.kind == "odling")
+	return _bed_list
+
+func _bed_at(x: int, y: int):
+	var e = world.at(x, y)
+	return e if e != null and e.kind == "odling" else null
+
+static func bed_ripe(e: Dictionary) -> int:
+	return e.plots.filter(func(p): return int(p) >= B.GROW_TICKS).size()
+
+static func bed_empty(e: Dictionary) -> int:
+	return e.plots.filter(func(p): return int(p) < 0).size()
+
+## Så många skott bädden kan ta emot just nu: tomma platser, och så mycket som jorden kan mylla ner.
+static func bed_wants(e: Dictionary) -> int:
+	return bed_empty(e) + (B.FERT_MAX - int(e.fert)) / B.FERT_COMPOST
+
+## Skördar mogna träd, högst så många som barken får plats för. Returnerar antalet träd.
+static func _bed_harvest(e: Dictionary, into: Dictionary, room: int) -> int:
+	var n := 0
+	for i in e.plots.size():
+		if int(e.plots[i]) >= B.GROW_TICKS and room >= B.BARK_YIELD:
+			e.plots[i] = -1
+			e.fert = maxi(0, int(e.fert) - B.FERT_HARVEST)
+			into["savbark"] = int(into.get("savbark", 0)) + B.BARK_YIELD
+			room -= B.BARK_YIELD
+			n += 1
+	return n
+
+## Planterar skott på tomma platser och myllar ner resten så länge jorden tar emot. Returnerar [planterade, myllade].
+static func _bed_plant(e: Dictionary, from: Dictionary) -> Array:
+	var have: int = int(from.get("savskott", 0))
+	var planted := 0
+	for i in e.plots.size():
+		if int(e.plots[i]) < 0 and have > 0:
+			e.plots[i] = 0
+			have -= 1
+			planted += 1
+	var mulch: int = mini(have, (B.FERT_MAX - int(e.fert)) / B.FERT_COMPOST)
+	e.fert = int(e.fert) + mulch * B.FERT_COMPOST
+	have -= mulch
+	if have > 0:
+		from["savskott"] = have
+	else:
+		from.erase("savskott")
+	return [planted, mulch]
+
+## Sköter bädden för hand: skördar det som är moget och planterar skott ur ryggsäcken. null om något hände.
+func tend(x: int, y: int):
+	var e = _bed_at(x, y)
+	if e == null:
+		return B.t("That is not a planter bed.")
+	if not in_reach(e.x, e.y, e.w, e.h):
+		return B.t("Too far away – go closer.")
+	var ripe := bed_ripe(e)
+	var cut := _bed_harvest(e, store, bag_room("savbark"))
+	var put: Array = _bed_plant(e, store)
+	if cut + int(put[0]) + int(put[1]) == 0:
+		if ripe > 0:
+			return bag_full_text("savbark")
+		if bed_empty(e) > 0:
+			return B.t("You have no saplings. Fell a tree, or let a nursery make saplings from sap bark.")
+		return B.t("Nothing is ripe yet.")
+	last_action_ms = play_ms
+	events.append({"kind": "bed_tended", "cell": Vector2i(e.x, e.y), "cut": cut, "planted": put[0], "mulch": put[1]})
+	log_event("tend", {"cut": cut, "planted": put[0], "mulch": put[1]})
+	return null
+
+func _tick_beds() -> void:
+	for e in odlingar():
+		e.fert = mini(B.FERT_MAX, int(e.fert) + B.FERT_REGEN)
+		var grow: int = 20 if int(e.fert) >= B.FERT_SLOW else 10
+		for i in e.plots.size():
+			var p: int = int(e.plots[i])
+			if p >= 0 and p < B.GROW_TICKS:
+				e.plots[i] = mini(B.GROW_TICKS, p + grow)
+
+## Lärlingens steg vid en bädd: hämtar skott i ett lager om bädden behöver, planterar, skördar, och går
+## vidare till nästa steg när den har bark i famnen. Annars väntar den på att träden ska mogna.
+func _robot_tend(r: Dictionary, ch: Dictionary, c: Vector2i, stand: Vector2, spd: float, quick: int) -> void:
+	var bed = _bed_at(c.x, c.y)
+	if bed == null:
+		r.state = "empty" # bädden är riven: går vidare
+		_robot_next(r, ch)
+		return
+	var here := Vector2(r.x, r.y)
+	var cap := robot_carry_max()
+	var want: int = mini(bed_wants(bed), cap - carried(r))
+	if want > 0 and int(r.carry.get("savskott", 0)) == 0:
+		var dep = _depot_with(Vector2(bed.x + 1.5, bed.y + 1.5), {"savskott": 1})
+		if dep != null and Vector2(dep.x + 0.5, dep.y + 0.5).distance_to(Vector2(bed.x + 1.5, bed.y + 1.5)) <= B.HAUL_RANGE:
+			var cen := Vector2(dep.x + 0.5, dep.y + 0.5)
+			var off := here - cen
+			r.state = "fetch"
+			if off.length() > 0.95:
+				_robot_walk(r, cen + off.normalized() * 0.9, spd)
+				return
+			var take: int = mini(want, int(dep.inv.get("savskott", 0)))
+			Grid.inv_add(dep, "savskott", -take)
+			r.carry["savskott"] = take
+			r.prog = 0
+			return
+	if not _robot_walk(r, stand, spd):
+		r.state = "walk"
+		return
+	r.prog = int(r.prog) + 1
+	r.state = "tend" if bed_ripe(bed) > 0 or (bed_wants(bed) > 0 and r.carry.has("savskott")) else "grow"
+	if int(r.prog) < B.ROBOT_ACT_TICKS / quick:
+		return
+	r.prog = 0
+	var put: Array = _bed_plant(bed, r.carry)
+	var cut := _bed_harvest(bed, r.carry, cap - carried(r))
+	if cut + int(put[0]) + int(put[1]) > 0:
+		events.append({"kind": "bed_tended", "cell": c, "cut": cut, "planted": put[0], "mulch": put[1], "robot": true})
+	if cut > 0:
+		_robot_next(r, ch)
+
 # ---------- ihopkopplade lager ----------
 # Ett lager kan önska sig ett antal av en vara. Lediga lärlingar bär dit det som fattas från andra lager
 # inom räckvidd. Ett lager utan önskemål för varan lämnar ifrån sig allt; ett lager med önskemål bara det
@@ -2190,10 +2329,14 @@ func teach_robot(id: int, steps: Array):
 				clean.append({"k": "mine", "c": st.c, "p": st.p, "n": int(st.n), "it": it})
 		elif st.k == "feed":
 			clean.append({"k": "feed", "c": st.c, "p": st.p})
+		elif st.k == "tend":
+			var bed = _bed_at(st.c.x, st.c.y)
+			if bed != null:
+				clean.append({"k": "tend", "c": Vector2i(bed.x, bed.y), "p": st.p})
 		else:
 			clean.append({"k": "coal", "c": st.c, "p": st.p})
 	if clean.is_empty():
-		return B.t("You showed nothing. Mine ore, click a storage or refuel a coal plant while the apprentice watches.")
+		return B.t("You showed nothing. Mine ore, click a storage, tend a planter bed or refuel a coal plant while the apprentice watches.")
 	var ch = chore_by_id(r.chore) if r.chore != "" else null
 	if ch == null:
 		ch = {"id": "s%d" % next_chore_id, "name": "Chore %d" % next_chore_id, "steps": []}
@@ -2224,6 +2367,8 @@ func steps_text(steps: Array) -> String:
 	for st in steps:
 		if st.k == "mine":
 			parts.append(B.t("mines %d %s") % [st.n, B.item_name(st.get("it", ore.get(st.c, null))).to_lower()])
+		elif st.k == "tend":
+			parts.append(B.t("tends the planter bed"))
 		elif st.k == "feed":
 			parts.append(B.t("unloads into the storage") if _depot_at(st.c.x, st.c.y) != null else B.t("carries to the feeder"))
 		else:
@@ -2364,6 +2509,8 @@ func _tick_robots() -> void:
 		elif st.k == "feed":
 			if _robot_unload(r, c, stand, spd, quick):
 				_robot_next(r, ch)
+		elif st.k == "tend":
+			_robot_tend(r, ch, c, stand, spd, quick)
 		else:
 			# kolkraftverket fylls med det kol lärlingen bär
 			if not _robot_walk(r, stand, spd):
@@ -2702,7 +2849,7 @@ func _tick_carriers() -> void:
 ## Verktyget som bygger entiteten igen, eller null om den inte hör hemma i en mall.
 static func tool_of(e: Dictionary):
 	match e.kind:
-		"belt", "bridge", "splitter", "drill", "rela": return {"kind": e.kind}
+		"belt", "bridge", "splitter", "drill", "rela", "odling": return {"kind": e.kind}
 		"sorter": return {"kind": "sorter", "filter": e.filter}
 		"power": return {"kind": "power", "ptype": e.ptype}
 		"instance": return {"kind": "copy", "module_id": e.module_id}
@@ -3099,6 +3246,8 @@ func tick() -> void:
 	if phase == "floor" and tick_n % 10 == 0:
 		_tick_wave()
 	_tick_mining()
+	if tick_n % 20 == 0:
+		_tick_beds()
 	if tick_n % 100 == 0 and not felled.is_empty():
 		_tick_regrow()
 	_tick_craft()
@@ -3152,7 +3301,10 @@ func tool_unlocked(t: Dictionary) -> bool:
 			return has_unlock("mall")
 		"rela":
 			return has_unlock("rela")
+		"odling":
+			return has_unlock("odling")
 		"machine":
+			if t.mtype == "plantskola": return has_unlock("plantskola")
 			if t.mtype == "ugn": return has_unlock("ugn")
 			if t.mtype == "smaltverk": return has_unlock("smaltverk")
 			if t.mtype == "slipverk": return has_unlock("slipverk")
@@ -3180,6 +3332,7 @@ static func tool_size(t: Dictionary, rot: int, s = null) -> Vector2i:
 	match t.kind:
 		"drill": return Vector2i(2, 2)
 		"rela": return Vector2i(2, 2)
+		"odling": return Vector2i(3, 3)
 		"power": return Vector2i(B.POWER[t.ptype].w, B.POWER[t.ptype].h)
 		"machine":
 			var d: Dictionary = B.MACHINES[t.mtype]
@@ -3194,7 +3347,7 @@ static func tool_size(t: Dictionary, rot: int, s = null) -> Vector2i:
 
 func tool_cost(t: Dictionary) -> Dictionary:
 	match t.kind:
-		"belt", "splitter", "sorter", "drill", "bridge", "lager", "matare", "rela": return B.LOGISTICS_COST[t.kind]
+		"belt", "splitter", "sorter", "drill", "bridge", "lager", "matare", "rela", "odling": return B.LOGISTICS_COST[t.kind]
 		"machine": return B.MACHINES[t.mtype].cost
 		"power": return B.POWER[t.ptype].cost
 		"robot": return B.ROBOT_COST
@@ -3253,6 +3406,10 @@ func build(view: String, t: Dictionary, x: int, y: int, rot: int, check_reach :=
 			if view != "floor":
 				return B.t("The field relay is placed in the world.")
 			e = Grid.make_rela(x, y)
+		"odling":
+			if view != "floor":
+				return B.t("The planter bed is placed in the world.")
+			e = Grid.make_bed(x, y)
 		"lager":
 			if view != "floor":
 				return B.t("The storage is placed in the world.")

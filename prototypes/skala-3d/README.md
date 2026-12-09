@@ -18,7 +18,7 @@ Spelets regel: **en färdig fabrik blir en maskin.** Det du bygger i arbetsbänk
 | `spela.cmd -- --demo` | startar med en färdig fabrik: två Motorlinjer som ger 24 motorer/min (sparar inte) |
 | `spela.cmd -- --demo=bank` | öppnar arbetsbänken med motorlinjen byggd (sparar inte) |
 | `redigera.cmd` | öppnar projektet i Godot-editorn (F5 kör spelet) |
-| `testa.cmd` | kör testerna av spelreglerna utan fönster (619 stycken) |
+| `testa.cmd` | kör testerna av spelreglerna utan fönster (651 stycken) |
 | `modeller.cmd` | genererar om modellerna i `models/` från `blender/make_models.py` |
 
 Spelet sparas automatiskt var tionde sekund och när fönstret stängs. Filen heter `skala3d.sav` och ligger i Godots användarmapp. **Huvudmenyn** (Esc, eller *Meny* i menyraden) visas när spelet startar och har *Nytt spel*, *Ladda spel*, *Spara spel*, *Inställningar*, *Spela tillsammans*, *Hjälp* och *Avsluta*. Spelet står still medan den är framme. Sparade spel är kopior med namn i mappen `sparade` bredvid `skala3d.sav`. *Nytt spel* och *Ladda spel* lägger först undan spelet som är igång som `Auto <datum>`, så inget skrivs över.
@@ -227,6 +227,7 @@ Norr om garaget och långt i sydost finns **kol**, de svarta stenarna. Första g
 - **Status på håll.** När du zoomar ut (från zoom 1,9) får varje container en list runt taket i statusfärgen: grön arbetar, orange väntar på en vara, röd fullt ut, gul som blinkar ingen el. I närbild är det lampan på taket som visar samma sak.
 - **Sliten mark.** Där du bygger blir marken packad jord, med ojämn kant ut i gräset: stråk längs banden och en plätt runt varje byggnad. Rutnätet syns tydligt bara när du håller ett byggverktyg.
 - **Städad skärm.** Beställningsrutan visar vara, takt och mätare; *Visa uppdragstexten* fäller ut resten. Meddelanden tonar bort av sig själva och finns kvar i loggen (J). Raden under verktygen visar bara det som gäller verktyget du håller; alla tangenter står i hjälpen (H).
+- **Odling.** Varje fällt träd ger ett skott. Det första öppnar forskningen *Odling*, som ger odlingsbädden (3×3) och plantskolan. Ett skott växer till ett savträd på 48 sekunder och ger 3 savbark. Klicka på bädden för att skörda och plantera; skott som blir över myllas ner. Skörden tär på jorden: under 50 % bördighet växer träden hälften så fort, och jorden bleknar. Pressen gör harts av bark, plantskolan gör 2 skott av 1 bark, så en del av skörden måste tillbaka. Visa en lärling bädden och ett lager, så hämtar den skott i lagren själv. Forskningen *Hartskort* ger kretskort av wafer och harts, utan koppar. Prova med `--demo=odling`.
 - **Ihopkopplade lager.** Öppna ett lager och välj under *Ha i det här lagret* hur mycket det ska ha av en vara (Lägg till, −20, +20, ×). Lediga lärlingar bär dit det som fattas från andra lager inom 60 rutor. Ett lager utan önskemål för varan lämnar ifrån sig allt, ett lager med önskemål bara det som ligger över. Byggplatser går före. Längre sträckor är bärarens jobb. Kartan (M) visar överst summan av varje vara i alla lager; klicka på en vara så märks lagren som har den ut med vit ram och antalen skrivs ut. Prova med `--demo=lagernat`.
 - **Lärlingsfönstret (L)** listar alla lärlingar: syssla, vad de gör just nu, vad de bär och hur långt bort de är. De som har problem står överst. *Visa* flyttar kameran till lärlingen och följer den, och lärlingen blir vald. Gå själv eller tryck Esc så kommer kameran tillbaka.
 - **Lärlingar bygger ur biblioteket.** Tre vägar: knappen *Lärling bygger* på kortet, *Låt bygga ur biblioteket* när du har klickat på en lärling, eller Shift+klick med en container, borr, kraftkälla, lager, delare eller sorterare i handen. Det blir en byggplats, och en lärling utan syssla hämtar materialet i närmaste lager som har det. Peka på en byggplats för att se vad den kostar och vad som saknas i lagren.
@@ -362,7 +363,7 @@ blender/models_bil.py    bilen (SKALA_SKIP=bil bygger bara den)
 blender/models_el.py     elstolpe, vindsnurra och kolkraftverk (SKALA_SKIP=el bygger bara dem)
 blender/models_v4.py     de detaljerade maskinerna och föremålen till världen (SKALA_SKIP=v4 bygger bara dem)
 tools/make_sounds.py     syntetiserar ljuden (.wav) med Pythons standardbibliotek
-tests/run_tests.gd       619 tester
+tests/run_tests.gd       651 tester
 ```
 
 Spelets argument skrivs efter `--`:

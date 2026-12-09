@@ -83,6 +83,7 @@ func _init() -> void:
 	_rela_tests()
 	_music_tests()
 	_haul_tests()
+	_odling_tests()
 	_lang_tests()
 	print("%d ok, %d fel" % [passed, failed])
 	quit(1 if failed > 0 else 0)
@@ -1731,7 +1732,7 @@ func _site_copy_tests() -> void:
 	check("menyradens ikoner ritas en gång och har något i sig", ic.get_width() == 36 and ic_px > 80 and ic_px < 900 and Hud.ui_icon("karta") == ic and Hud.ui_icon("hjalp") != ic, ic_px)
 	var ma_press: String = Hud.machine_about("press")
 	var ma_mont: String = Hud.machine_about("montering")
-	check("varje maskin har en egen hjälptext ur sina recept", ma_press.begins_with("Gör plåt av metall och folie av koppar.") and Hud.machine_about("smaltverk").contains("Gör stål av") and Hud.machine_about("smaltverk").contains("2 × 2")
+	check("varje maskin har en egen hjälptext ur sina recept", ma_press.begins_with("Gör plåt av metall, folie av koppar och harts av savbark.") and Hud.machine_about("smaltverk").contains("Gör stål av") and Hud.machine_about("smaltverk").contains("2 × 2")
 		and ma_mont.contains("motor") and ma_mont.count("motor,") + ma_mont.count("motor ") <= 1 and Hud.machine_about("slutmontering").contains("hall") and Hud.tool_about({"kind": "machine", "mtype": "ugn"}).contains("wafer av kisel"), [ma_press, ma_mont])
 	check("borrens läge: arbetar, tomt fält, fullt ut, ingen el", GridView.drill_status({"out": 0}) == "work" and GridView.drill_status({"out": 2}) == "block" and GridView.drill_status({"out": 2, "empty": true}) == "starve" and GridView.drill_status({"out": 0, "pw": 0.0, "empty": true}) == "noel")
 	check("tipsraden visar bara det som gäller verktyget", Hud.tool_hint("select", true, true).contains("bryta") and not Hud.tool_hint("select", true, true).contains("vrid")
@@ -2405,3 +2406,113 @@ func _haul_tests() -> void:
 	check("efter bygget fortsätter flytten", s.sites.is_empty() and int(b.inv.get("plat", 0)) == 35, [b.inv, r])
 	s.scrap_robot(int(r.id))
 	check("skrotad lärling lämnar inga reservationer", s.haul_spare(a, "plat") == int(a.inv.get("plat", 0)) - 0)
+
+## Odling: skott ur stora träd, odlingsbädd, bördighet, och lärlingen som sköter bädden.
+func _odling_tests() -> void:
+	print("odling")
+	var s = Demo.floor_phase()
+	s.store = {"plat": 400, "trad": 300, "motor": 40, "ved": 100}
+	# varje fällt träd ger ett skott
+	var small = null
+	for y in range(-40, 80):
+		for x in range(-90, 50):
+			if small == null and s.world.at(x, y) == null and s.ore_at(x, y) == null and s.tree_at(x, y) == "small":
+				small = Vector2i(x, y)
+	check("det finns ett träd att fälla", small != null)
+	if small == null:
+		return
+	s.player = Vector2(small.x + 0.5, small.y + 1.5)
+	for i in B.CHOP_HITS.small:
+		s.chop(small)
+	check("ett fällt träd ger ved och ett skott", int(s.store.get("ved", 0)) == 100 + B.WOOD_YIELD.small and int(s.store.get("savskott", 0)) == 1, s.store)
+	check("odlingen är låst innan skottet är upptäckt", not s.has_unlock("savskott") and s.build("floor", {"kind": "odling"}, 0, 0, 0) == "Inte upplåst ännu.")
+	ticks(s, 20)
+	check("första skottet öppnar grenen i forskningen", s.has_unlock("savskott") and B.research_def("odling").when == "savskott" and B.research_def("odling").unlocks == ["odling", "plantskola"])
+	s.unlocks.append_array(["odling", "plantskola", "lager", "robot"])
+	var c = null
+	for y in range(30, 70):
+		for x in range(-40, 20):
+			if c == null and s.world.is_free(x, y, 12, 9) and Game.ground_error(x, y, 12, 9) == "":
+				var ore := false
+				for dy in 9:
+					for dx in 12:
+						ore = ore or s.ore_at(x + dx, y + dy) != null
+				if not ore:
+					c = Vector2i(x, y)
+	check("det finns en fri plats för bädden", c != null)
+	if c == null:
+		return
+	s.player = Vector2(c.x + 2.5, c.y + 5.5)
+	var plat0: int = int(s.store.plat)
+	check("bädden byggs för plåt och ved och tar tre gånger tre rutor", s.build("floor", {"kind": "odling"}, c.x + 1, c.y + 1, 0) == null and int(s.store.plat) == plat0 - 8
+		and s.world.at(c.x + 3, c.y + 3) != null and s.world.at(c.x + 3, c.y + 3).kind == "odling" and s.world.at(c.x + 4, c.y + 1) == null)
+	var bed = s.world.at(c.x + 1, c.y + 1)
+	check("en ny bädd är tom och bördig", bed.plots == [-1, -1, -1, -1] and bed.fert == B.FERT_MAX and Game.bed_empty(bed) == 4 and Game.bed_wants(bed) == 4)
+	s.store.erase("savskott")
+	check("utan skott går det inte att plantera", s.tend(bed.x, bed.y) == "Du har inga skott. Fäll ett träd, eller låt en plantskola göra skott av savbark.")
+	s.store["savskott"] = 6
+	check("skott ur ryggsäcken planteras, och jorden tar inte fler än den behöver", s.tend(bed.x + 2, bed.y + 2) == null and bed.plots == [0, 0, 0, 0] and int(s.store.savskott) == 2)
+	check("inget är moget direkt", s.tend(bed.x, bed.y) == "Inget är moget än.")
+	ticks(s, B.GROW_TICKS - 20)
+	check("träden växer men är inte mogna förrän efter 48 sekunder", Game.bed_ripe(bed) == 0 and int(bed.plots[0]) > 800, bed.plots)
+	ticks(s, 40)
+	check("efter 48 sekunder är alla fyra mogna", Game.bed_ripe(bed) == 4, bed.plots)
+	check("rutan beskriver bädden på svenska", load("res://scripts/hud.gd")._bed_text(bed) == "[color=#ffb52e][b]4 mogna[/b][/color]\nJorden: [b]100 %[/b] bördig", load("res://scripts/hud.gd")._bed_text(bed))
+	s.store["savskott"] = 0
+	s.store.erase("savskott")
+	check("skörden ger bark och tär på jorden", s.tend(bed.x, bed.y) == null and int(s.store.get("savbark", 0)) == 4 * B.BARK_YIELD and bed.fert == B.FERT_MAX - 4 * B.FERT_HARVEST and bed.plots == [-1, -1, -1, -1], [s.store, bed])
+	ticks(s, 100)
+	check("jorden återhämtar sig långsamt av sig själv", bed.fert == B.FERT_MAX - 4 * B.FERT_HARVEST + 5 * B.FERT_REGEN, bed.fert)
+	bed.fert = 300
+	s.store["savskott"] = 20
+	check("skott som blir över myllas ner och höjer bördigheten", s.tend(bed.x, bed.y) == null and bed.plots == [0, 0, 0, 0] and bed.fert == 300 + 14 * B.FERT_COMPOST and int(s.store.savskott) == 2, [bed, s.store])
+	bed.fert = 100
+	bed.plots = [0, 0, -1, -1]
+	ticks(s, 200)
+	check("i utarmad jord växer träden hälften så fort", int(bed.plots[0]) == 100 and bed.fert == 100 + 10 * B.FERT_REGEN, bed)
+	s.store["savbark"] = B.BAG_CAP
+	bed.plots = [B.GROW_TICKS, -1, -1, -1]
+	s.store.erase("savskott")
+	check("full ryggsäck stoppar skörden", s.tend(bed.x, bed.y) == "Ryggsäcken är full av savbark (%d). Lägg i ett lager eller använd det." % B.BAG_CAP and Game.bed_ripe(bed) == 1)
+	s.store["savbark"] = 0
+	check("kretsloppet går ihop: ett träd ger mer bark än skottet kostar", B.BARK_YIELD * int(B.RECIPES.savskott.count) > 1 and B.RECIPES.savskott.inputs == {"savbark": 1} and B.RECIPES.harts.inputs == {"savbark": 2}
+		and B.MACHINES.press.by_input.savbark == "harts" and B.MACHINES.plantskola.fixed == "savskott" and "kretskort_harts" in B.MACHINES.montering.recipes)
+	var nursery: Dictionary = Grid.make_machine("plantskola", 0, 0, 0)
+	var press: Dictionary = Grid.make_machine("press", 0, 0, 0)
+	Grid._switch_verb(press, "savbark")
+	check("plantskolan och pressen tar emot bark", press.recipe == "harts" and nursery.recipe == "savskott" and Grid.machine_accepts(nursery, "savbark") and Grid.machine_accepts(press, "savbark") and not Grid.machine_accepts(nursery, "metall"))
+	var shapes = load("res://scripts/shapes.gd")
+	var built := 0
+	for nm in ["item_savskott", "item_savbark", "item_harts", "plantskola", "odling", "savtrad"]:
+		var node: Node3D = shapes.build(nm)
+		built += 1 if shapes.has(nm) and node.get_child_count() >= 2 else 0
+		node.free()
+	check("varorna, bädden, savträdet och plantskolan har egna former", built == 6, built)
+	check("plantskolan är låst tills odlingen är forskad", s.tool_unlocked({"kind": "machine", "mtype": "plantskola"}) and not Demo.floor_phase().tool_unlocked({"kind": "machine", "mtype": "plantskola"}))
+	check("kommandot för att sköta bädden kontrolleras", Game.valid_cmd({"op": "tend", "a": [1, 2], "pos": Vector2.ZERO, "car": false}) and not Game.valid_cmd({"op": "tend", "a": [1, "x"], "pos": Vector2.ZERO, "car": false})
+		and Game.valid_cmd({"op": "teach_robot", "a": [1, [{"k": "tend", "c": Vector2i(1, 2), "p": Vector2(1, 2)}]], "pos": Vector2.ZERO, "car": false}))
+	# lärlingen sköter bädden: hämtar skott i lagret, planterar, väntar, skördar och lastar av
+	bed.plots = [-1, -1, -1, -1]
+	bed.fert = B.FERT_MAX
+	s.player = Vector2(c.x + 6.5, c.y + 5.5)
+	check("lagret och lärlingen ställs ut", s.build("floor", {"kind": "lager"}, c.x + 7, c.y + 2, 0) == null and s.buy_robot(c.x + 6, c.y + 5) == null)
+	var lg = s.world.at(c.x + 7, c.y + 2)
+	Grid.inv_add(lg, "savskott", 12)
+	check("ett steg vid något som inte är en bädd räknas inte", s.teach_robot(1, [{"k": "tend", "c": Vector2i(lg.x, lg.y), "p": Vector2(lg.x, lg.y + 1.5)}]) != null)
+	check("lärlingen får sysslan att sköta bädden och lasta av", s.teach_robot(1, [{"k": "tend", "c": Vector2i(bed.x + 1, bed.y + 1), "p": Vector2(bed.x + 1.5, bed.y + 3.6)}, {"k": "feed", "c": Vector2i(lg.x, lg.y), "p": Vector2(lg.x + 0.5, lg.y + 1.6)}]) == null
+		and s.chores[0].steps[0].c == Vector2i(bed.x, bed.y) and s.steps_text(s.chores[0].steps) == "sköter odlingsbädden → lastar av i lagret", s.chores)
+	var r: Dictionary = s.robots[0]
+	ticks(s, 300)
+	check("lärlingen hämtar skott i lagret och planterar", bed.plots.min() >= 0 and int(lg.inv.get("savskott", 0)) == 8 and r.state == "grow", [bed, lg.inv, r])
+	var back = Game.from_bytes(s.to_bytes())
+	check("bädden följer med i sparningen", back != null and back.checksum() == s.checksum() and back.world.at(bed.x, bed.y).plots == bed.plots and back.odlingar().size() == 1)
+	ticks(s, B.GROW_TICKS + 400)
+	check("lärlingen skördar och bär barken till lagret", int(lg.inv.get("savbark", 0)) == 4 * B.BARK_YIELD and int(lg.inv.get("savskott", 0)) < 8, [lg.inv, bed, r])
+	Grid.inv_add(lg, "savskott", 60)
+	ticks(s, 4 * B.GROW_TICKS)
+	check("den håller bädden igång varv efter varv och myllar ner skott", int(lg.inv.get("savbark", 0)) >= 12 * B.BARK_YIELD and bed.fert >= B.FERT_MAX - 4 * B.FERT_HARVEST and int(lg.inv.get("savskott", 0)) < 50, [lg.inv, bed])
+	s.player = Vector2(bed.x + 1.5, bed.y + 4.5)
+	var n0: int = s.world.entities.size()
+	s.remove_at("floor", bed.x, bed.y)
+	ticks(s, 100)
+	check("river man bädden går lärlingen vidare utan fel", s.world.entities.size() == n0 - 1 and s.odlingar().is_empty() and r.state != "tend")

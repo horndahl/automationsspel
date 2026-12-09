@@ -386,6 +386,28 @@ static func build(name: String):
 			s.truck_load(43, 34, "stal", 15)
 			s.store = {"plat": 160, "trad": 90}
 			return s
+		"odling":
+			# två odlingsbäddar, en bördig och en utarmad, ett lager med skott och en lärling som sköter den ena
+			var s = floor_phase()
+			for u in ["robot", "lager", "savskott", "odling", "plantskola"]:
+				if not s.has_unlock(u):
+					s.unlocks.append(u)
+			s.player = Vector2(46.5, 31.0)
+			s.store = {"plat": 400, "trad": 300, "motor": 40, "ved": 60, "savskott": 12}
+			s.build("floor", {"kind": "odling"}, 41, 33, 0, false)
+			s.build("floor", {"kind": "odling"}, 47, 33, 0, false)
+			s.build("floor", {"kind": "lager"}, 45, 37, 0, false)
+			var b1 = s.world.at(41, 33)
+			var b2 = s.world.at(47, 33)
+			if b1 != null and b2 != null:
+				b1.plots = [B.GROW_TICKS, 700, 300, B.GROW_TICKS]
+				b2.plots = [400, -1, 150, B.GROW_TICKS]
+				b2.fert = 300
+				Grid.inv_add(s.world.at(45, 37), "savskott", 30)
+				s.buy_robot(44, 36)
+				s.teach_robot(1, [{"k": "tend", "c": Vector2i(41, 33), "p": Vector2(42.5, 36.6)}, {"k": "feed", "c": Vector2i(45, 37), "p": Vector2(44.2, 37.5)}])
+			s.store = {"plat": 60, "ved": 20, "savskott": 6}
+			return s
 		"lagernat":
 			# tre lager: ett fullt vid garaget och två som önskar sig varor. Två lediga lärlingar bär emellan.
 			var s = floor_phase()

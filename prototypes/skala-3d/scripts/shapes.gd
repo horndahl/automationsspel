@@ -490,7 +490,8 @@ static func _ore(n: Node3D, kind: String, b: bool) -> void:
 				_crystal(n, pale, Vector3(-0.05, 0.06, -0.22), 0.065, 0.28, Vector3(-0.55, 0, -0.1))
 				_crystal(n, pale, Vector3(-0.27, 0.06, 0.18), 0.04, 0.18, Vector3(0.3, 0, 0.7))
 
-const NAMES := ["item_is", "item_manlandare", "slutmontering", "item_ved", "ore_kristall", "item_kristall", "item_lins", "item_laser", "item_navigator", "slipverk", "power_sol", "power_vedpanna", "funnel"]
+const NAMES := ["item_is", "item_manlandare", "slutmontering", "item_ved", "ore_kristall", "item_kristall", "item_lins", "item_laser", "item_navigator", "slipverk", "power_sol", "power_vedpanna", "funnel",
+	"item_savskott", "item_savbark", "item_harts", "plantskola", "odling", "savtrad"]
 
 static func has(name: String) -> bool:
 	return name in NAMES or name.begins_with("malm_") or name in PLANTS
@@ -671,6 +672,64 @@ static func build(name: String) -> Node3D:
 				for iz in 3:
 					_part(panel, _box(0.4, 0.03, 0.42), cell, Vector3(-0.675 + ix * 0.45, 0.045, -0.47 + iz * 0.47))
 			_part(n, _box(0.3, 0.3, 0.3), yellow, Vector3(0.5, 0.27, 0.5))
+		"item_savskott":
+			# ett skott med rotklump och två blad
+			var sgreen := _matx(Color("6fcf4f"), "leaf")
+			_part(n, _ball(0.07, 0.1), _mat(Color("5a4030"), 0.0, 0.95), Vector3(0, 0.05, 0))
+			_limb(n, _mat(Color("7a9a4a")), Vector3(0, 0.08, 0), Vector3(0.01, 0.24, 0), 0.02, 0.012)
+			_part(n, _ball(0.07, 0.05), sgreen, Vector3(0.06, 0.25, 0), Vector3(0, 0, 0.5))
+			_part(n, _ball(0.06, 0.045), sgreen, Vector3(-0.05, 0.21, 0.02), Vector3(0, 0, -0.6))
+		"item_savbark":
+			# två böjda barkflak med bärnstensgul sav på insidan
+			var bbark := _matx(Color("7a5230"), "bark", 0.95)
+			var bsap := _mat(Color("e9a23a"), 0.25, 0.3)
+			for l in [[Vector3(-0.04, 0.05, 0.0), 0.3], [Vector3(0.05, 0.1, 0.02), -0.25]]:
+				_part(n, _box(0.12, 0.035, 0.26), bbark, l[0], Vector3(0, l[1], 0.15))
+				_part(n, _box(0.09, 0.012, 0.22), bsap, l[0] + Vector3(0, 0.022, 0), Vector3(0, l[1], 0.15))
+		"item_harts":
+			# en gjuten klump harts, halvt genomskinlig
+			_part(n, _box(0.2, 0.11, 0.15), _mat(Color("f2b233"), 0.45, 0.15), Vector3(0, 0.06, 0), Vector3(0, 0.3, 0))
+			_part(n, _ball(0.05, 0.06), _mat(Color("ffd36a"), 0.6, 0.1), Vector3(0.05, 0.13, 0.02))
+		"savtrad":
+			# ett lågt savträd: bärnstensfärgad bark och ljus krona. Dropparna (Ripe) syns när trädet är moget.
+			var sbark := _matx(Color("b0702c"), "bark", 0.85)
+			var l1 := _matx(Color("8fcf52"), "leaf")
+			var l2 := _matx(Color("b5dc5a"), "leaf")
+			_limb(n, sbark, Vector3(0, 0, 0), Vector3(0.02, 0.75, 0), 0.11, 0.07, 7)
+			_limb(n, sbark, Vector3(0.02, 0.6, 0), Vector3(0.26, 0.98, 0.08), 0.05, 0.03)
+			_limb(n, sbark, Vector3(0.02, 0.6, 0), Vector3(-0.24, 0.95, -0.1), 0.05, 0.03)
+			_crown(n, [l1, l2, l1], Vector3(0.0, 1.15, 0.0), 0.56, 5, 23, 0.8)
+			var ripe := Node3D.new()
+			ripe.name = "Ripe"
+			n.add_child(ripe)
+			var drop := _mat(Color("ffb52e"), 1.2, 0.2)
+			for dpos in [Vector3(0.12, 0.5, 0.0), Vector3(-0.1, 0.38, 0.05), Vector3(0.0, 0.62, -0.11), Vector3(0.02, 0.28, 0.1)]:
+				_part(ripe, _ball(0.05, 0.12), drop, dpos)
+		"odling":
+			# tre gånger tre rutor: en låg träram med jord i. Jordens färg (Soil) följer bördigheten.
+			var plank := _matx(Color("8a6a44"), "bark", 0.9)
+			for sx in [-1.0, 1.0]:
+				_part(n, _box(0.14, 0.3, 2.9), plank, Vector3(1.38 * sx, 0.15, 0))
+				_part(n, _box(2.9, 0.3, 0.14), plank, Vector3(0, 0.15, 1.38 * sx))
+			for cx in [-1.0, 1.0]:
+				for cz in [-1.0, 1.0]:
+					_part(n, _box(0.2, 0.42, 0.2), _mat(Color("5d452c"), 0.0, 0.9), Vector3(1.38 * cx, 0.21, 1.38 * cz))
+			var soil := _part(n, _box(2.66, 0.2, 2.66), _mat(Color("3a2a1c"), 0.0, 1.0), Vector3(0, 0.12, 0))
+			soil.name = "Soil"
+		"plantskola":
+			# en ruta bred, två djup: en låda med lock av glas där skott drivs upp. Bark in bak (+Z), skott ut fram (-Z).
+			var pgreen := _matx(Color("6fcf4f"), "leaf")
+			_part(n, _box(0.9, 0.16, 1.9), dark, Vector3(0, 0.08, 0))
+			_part(n, _box(0.8, 0.34, 1.5), _matx(Color("8a6a44"), "bark", 0.9), Vector3(0, 0.33, 0.1))
+			_part(n, _box(0.7, 0.06, 1.4), _mat(Color("3a2a1c"), 0.0, 1.0), Vector3(0, 0.51, 0.1))
+			for i in 4:
+				_part(n, _ball(0.09, 0.14), pgreen, Vector3(0.16 * (1 if i % 2 == 0 else -1), 0.6, -0.35 + 0.3 * i))
+			var lid := _mat(Color("9fe8ff"), 0.15, 0.1)
+			lid.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+			lid.albedo_color.a = 0.35
+			_part(n, _box(0.84, 0.36, 1.54), lid, Vector3(0, 0.7, 0.1))
+			_part(n, _box(0.88, 0.05, 1.58), steel, Vector3(0, 0.9, 0.1))
+			_part(n, _box(0.6, 0.3, 0.06), yellow, Vector3(0, 0.3, -0.93))
 		"funnel":
 			_part(n, _cyl(0.42, 0.2, 0.36, 4), violet2, Vector3(0, 0.78, 0), Vector3(0, PI / 4, 0))
 			_part(n, _box(0.62, 0.05, 0.62), yellow, Vector3(0, 0.97, 0))

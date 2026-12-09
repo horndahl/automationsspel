@@ -293,7 +293,7 @@ func _ready() -> void:
 		if args.select == "lager":
 			sel_list.reverse() # det senast byggda lagret
 		for e in sel_list:
-			if (e.kind == "machine" and e.mtype == args.select) or (e.kind == "source" and args.select == "inport") or (e.kind == "sink" and e.role == "depot" and args.select == "lager"):
+			if (e.kind == "machine" and e.mtype == args.select) or (e.kind == "source" and args.select == "inport") or (e.kind == "sink" and e.role == "depot" and args.select == "lager") or (e.kind == "odling" and args.select == "odling"):
 				selected_id = e.id
 				break
 		hud.refresh_context()
@@ -610,6 +610,16 @@ func _teach_coal(x: int, y: int) -> void:
 		st.append({"k": "coal", "c": c, "p": s.player})
 	hud.refresh_context()
 
+func _teach_tend(x: int, y: int) -> void:
+	var st: Array = teach.steps
+	var e = s.world.at(x, y)
+	if e == null or e.kind != "odling":
+		return
+	var c := Vector2i(e.x, e.y)
+	if (st.is_empty() or st[-1].k != "tend" or st[-1].c != c) and st.size() < 20:
+		st.append({"k": "tend", "c": c, "p": s.player})
+	hud.refresh_context()
+
 func _teach_feed(x: int, y: int) -> void:
 	var st: Array = teach.steps
 	var e = s.world.at(x, y)
@@ -856,7 +866,7 @@ func robot_key() -> String:
 	return "%d|%s|%d|%d" % [selected_robot, str(teach.steps) if teach != null else "-", s.robots.size(), hash(s.chores)] \
 		+ "|" + ",".join(s.robots.map(func(r): return r.chore)) + "|" + carrier_key()
 
-const ROBOT_STATE := {"idle": "waiting for a chore", "walk": "walking", "mine": "mining", "coal": "refuelling", "empty": "can't find any ore", "feed": "dropping off", "wait": "waiting, it is full", "dump": "carrying to the storage", "haul": "carrying between storages", "nolager": "is full and can't find a storage",
+const ROBOT_STATE := {"idle": "waiting for a chore", "walk": "walking", "mine": "mining", "coal": "refuelling", "empty": "can't find any ore", "feed": "dropping off", "wait": "waiting, it is full", "tend": "tending the bed", "grow": "waiting for the trees", "dump": "carrying to the storage", "haul": "carrying between storages", "nolager": "is full and can't find a storage",
 	"fetch": "fetching material", "tobuild": "carrying to the build", "build": "building", "nomat": "can't find a storage with the material"}
 
 func _update_robots(dt: float) -> void:
@@ -965,7 +975,7 @@ func _restore_cmd(v: String, e):
 		return null
 	var t = null
 	match e.kind:
-		"belt", "bridge", "splitter", "drill", "rela": t = {"kind": e.kind}
+		"belt", "bridge", "splitter", "drill", "rela", "odling": t = {"kind": e.kind}
 		"sorter": t = {"kind": "sorter", "filter": e.filter}
 		"power": t = {"kind": "power", "ptype": e.ptype}
 		"machine": t = {"kind": "machine", "mtype": e.mtype, "recipe": e.recipe}
@@ -1041,6 +1051,17 @@ func _done(c: Dictionary, r) -> void:
 				if msg == null:
 					play("click", -10.0)
 			hud.refresh_all()
+		"tend":
+			if own:
+				# under en visning räknas klicket som ett steg också när inget är moget
+				if teach != null:
+					_teach_tend(c.a[0], c.a[1])
+				else:
+					err(msg)
+				if msg == null:
+					play("click", -10.0)
+				hud.context_key = ""
+				hud.refresh_context()
 		"load_feeder":
 			if own:
 				# under en visning räknas klicket som ett steg också när ryggsäcken är tom
@@ -2525,6 +2546,15 @@ func _handle_events() -> void:
 				_spawn_particles(Vector3(rc.x + 0.5, 0.35, rc.y + 0.5), B.item_color(ev.item), 5)
 			"robot_built":
 				play("build", -6.0)
+			"bed_tended":
+				var bd: Vector2i = ev.cell
+				var bed_at := Vector3(bd.x + 1.5, 0.6, bd.y + 1.5)
+				if int(ev.get("cut", 0)) > 0:
+					_spawn_particles(bed_at + Vector3(0, 0.6, 0), B.item_color("savbark"), 10)
+					_spawn_particles(bed_at + Vector3(0, 1.0, 0), Color(0.55, 0.8, 0.3), 12)
+					audio.play_at("chop", bed_at, -9.0)
+				if int(ev.get("planted", 0)) + int(ev.get("mulch", 0)) > 0:
+					_spawn_particles(bed_at, Color(0.3, 0.22, 0.15), 8)
 			"robot_built_site":
 				var bc: Vector2i = ev.cell
 				_spawn_particles(Vector3(bc.x + 0.5, 0.4, bc.y + 0.5), Color(0.6, 0.9, 1.0), 8)
@@ -2719,7 +2749,7 @@ func _view_origin() -> Vector3:
 
 func _ghost_model(t: Dictionary) -> String:
 	match t.kind:
-		"belt", "bridge", "splitter", "sorter", "drill", "rela": return t.kind
+		"belt", "bridge", "splitter", "sorter", "drill", "rela", "odling": return t.kind
 		"power": return "power_" + t.ptype
 		"machine": return t.mtype
 		"copy": return "hall" if s != null and s.module_level(t.get("module_id", "")) >= 2 else "container"
@@ -2848,7 +2878,7 @@ func _update_ghost() -> void:
 	else:
 		Models.set_override(ghost, ghost_ok if _would_build(hover) else ghost_bad)
 	# riktningspil: åt vilket håll varorna går eller kommer ut
-	ghost_arrow.visible = not (tool.kind in ["bridge", "copy", "machine", "drill", "power", "rela"])
+	ghost_arrow.visible = not (tool.kind in ["bridge", "copy", "machine", "drill", "power", "rela", "odling"])
 	# el: visa ytan som stolpen eller kraftverket försörjer
 	if ghost_reach == null:
 		ghost_reach = MeshInstance3D.new()
@@ -3223,7 +3253,7 @@ func _enter_bench(force := false) -> void:
 	view = "bench"
 	selected_id = -1
 	s.set_mining(null)
-	if tool.kind in ["drill", "power", "mall", "stamp", "rela"] or (tool.kind == "copy" and s.bench_level() < 2):
+	if tool.kind in ["drill", "power", "mall", "stamp", "rela", "odling"] or (tool.kind == "copy" and s.bench_level() < 2):
 		tool = {"kind": "select"}
 	play("enter", -8.0)
 	hud.refresh_all()
@@ -3432,7 +3462,7 @@ func finish_mark() -> void:
 	act("save_template", [a.x, a.y, b.x, b.y, ""])
 
 ## Det som går att lägga som byggplats med Shift+klick. Band dras, så de byggs alltid direkt.
-const SITE_KINDS := ["copy", "drill", "power", "lager", "splitter", "sorter", "rela"]
+const SITE_KINDS := ["copy", "drill", "power", "lager", "splitter", "sorter", "rela", "odling"]
 
 ## Sant om klicket ska lägga en byggplats åt en lärling i stället för att bygga direkt:
 ## verktyget kommer från "Lärling bygger", eller Shift hålls nere.
@@ -3446,7 +3476,7 @@ func as_site(t: Dictionary, shift: bool) -> bool:
 func _remote_site_tool(t: Dictionary, c: Vector2i) -> bool:
 	if view != "floor":
 		return false
-	if not (t.kind in ["belt", "bridge", "splitter", "sorter", "drill", "power", "lager", "matare", "copy", "rela"]):
+	if not (t.kind in ["belt", "bridge", "splitter", "sorter", "drill", "power", "lager", "matare", "copy", "rela", "odling"]):
 		return false
 	var sz := Game.tool_size(t, rot, s)
 	if s.in_reach(c.x, c.y, sz.x, sz.y):
@@ -3533,6 +3563,8 @@ func left_press(c: Vector2i) -> void:
 						act("load_coal", [c.x, c.y]) # ett klick lägger i kol eller ved ur ryggsäcken
 					elif e.kind == "source" and e.role == "feeder":
 						act("load_feeder", [c.x, c.y]) # ett klick lägger i kristall ur ryggsäcken
+					elif e.kind == "odling":
+						act("tend", [c.x, c.y]) # ett klick skördar det mogna och planterar skott ur ryggsäcken
 					elif e.kind == "sink" and e.role == "depot" and teach != null:
 						_teach_feed(c.x, c.y) # under en visning: här ska lärlingen lasta av
 				else:

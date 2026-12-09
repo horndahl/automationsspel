@@ -826,8 +826,8 @@ func _build_bag() -> void:
 	head.add_child(title)
 	head.add_child(_button(B.t("Close (Q)"), func(): show_bag(false)))
 	vb.add_child(head)
-	var groups := [[B.t("Raw materials"), ["metall", "koppar", "kisel", "kol", "kristall", "is", "ved"]],
-		[B.t("Materials"), ["plat", "trad", "wafer", "stal", "kolfiber", "grafit", "folie", "lins"]],
+	var groups := [[B.t("Raw materials"), ["metall", "koppar", "kisel", "kol", "kristall", "is", "ved", "savskott", "savbark"]],
+		[B.t("Materials"), ["plat", "trad", "wafer", "stal", "kolfiber", "grafit", "folie", "lins", "harts"]],
 		[B.t("Components"), ["motor", "ram", "kretskort", "tryckkarl", "sensor", "servo", "sondmodul", "laser", "navigator", "manlandare"]]]
 	for g in groups:
 		var gl := Label.new()
@@ -1744,6 +1744,7 @@ func _update_map() -> void:
 			"rela": col = Color("4ce8ff") if s.relay_online(e) else Color("ff6a4a")
 			"workbench": col = Color("b07a45")
 			"sink": col = Color(0.85, 0.85, 0.8)
+			"odling": col = Color("8fcf52")
 		for dy in int(e.h):
 			for dx in int(e.w):
 				var px: int = e.x + dx - x0
@@ -1855,6 +1856,28 @@ func _update_map() -> void:
 	if map_zoom:
 		img = img.get_region(Rect2i(reg.position.x - x0, reg.position.y - y0, reg.size.x, reg.size.y))
 	map_rect.texture = ImageTexture.create_from_image(img)
+
+## Läget i en odlingsbädd: träden och jorden.
+static func _bed_text(e: Dictionary) -> String:
+	var ripe: int = Game.bed_ripe(e)
+	var empty: int = Game.bed_empty(e)
+	var growing: int = B.BED_PLOTS - ripe - empty
+	var parts := []
+	if ripe > 0:
+		parts.append(B.t("[color=#ffb52e][b]%d ripe[/b][/color]") % ripe)
+	if growing > 0:
+		var most := 0
+		for p in e.plots:
+			if int(p) < B.GROW_TICKS:
+				most = maxi(most, int(p))
+		parts.append(B.t("%d growing (%d %%)") % [growing, most * 100 / B.GROW_TICKS])
+	if empty > 0:
+		parts.append(B.t("%d empty") % empty)
+	var pct: int = int(e.fert) * 100 / B.FERT_MAX
+	var soil: String = B.t("Soil: [b]%d %%[/b] fertile") % pct
+	if int(e.fert) < B.FERT_SLOW:
+		soil = B.t("[color=#ffb060]Soil: [b]%d %%[/b] fertile. Worn out: the trees grow at half speed. Dig in saplings or let it rest.[/color]") % pct
+	return " · ".join(parts) + "\n" + soil
 
 ## Raden om el för en borr eller container.
 func _power_text(e: Dictionary) -> String:
@@ -2019,7 +2042,7 @@ func _book_tree_add(tree: Tree, parent: TreeItem, item: String, count: int) -> v
 	ti.set_selectable(0, false)
 	var rid := main_recipe(item)
 	if rid == "":
-		ti.set_text(0, B.t("%d × %s   ·   raw material: mined by hand or with a drill") % [count, B.item_name(item)])
+		ti.set_text(0, (B.t("%d × %s   ·   harvested in a planter bed") if item == "savbark" else B.t("%d × %s   ·   raw material: mined by hand or with a drill")) % [count, B.item_name(item)])
 		return
 	var r: Dictionary = B.RECIPES[rid]
 	var known := recipe_known(rid)
@@ -2037,8 +2060,8 @@ func _rebuild_book() -> void:
 		c.queue_free()
 	var groups := [[B.t("End products and assemblies"), ["sondmodul", "navigator", "servo", "sensor"]],
 		[B.t("Parts"), ["motor", "ram", "kretskort", "tryckkarl", "laser"]],
-		[B.t("Materials"), ["plat", "trad", "wafer", "stal", "kolfiber", "grafit", "folie", "lins"]],
-		[B.t("Raw materials"), ["metall", "koppar", "kisel", "kol", "kristall", "is"]]]
+		[B.t("Materials"), ["plat", "trad", "wafer", "stal", "kolfiber", "grafit", "folie", "lins", "harts", "savskott"]],
+		[B.t("Raw materials"), ["metall", "koppar", "kisel", "kol", "kristall", "is", "savbark"]]]
 	for g in groups:
 		book_list.add_child(_group_label(g[0]))
 		for it in g[1]:
@@ -2062,7 +2085,7 @@ func _rebuild_book() -> void:
 	var sub := Label.new()
 	sub.add_theme_color_override("font_color", Color(0.72, 0.75, 0.8))
 	if rid == "":
-		sub.text = B.t("Raw material. Mined by hand or with a drill. The fields show on the map (M).")
+		sub.text = B.t("Harvested from sap trees in a planter bed. A tree gives %d.") % B.BARK_YIELD if item == "savbark" else B.t("Raw material. Mined by hand or with a drill. The fields show on the map (M).")
 	else:
 		var r: Dictionary = B.RECIPES[rid]
 		sub.text = B.t("Made in %s · %d s · %.0f/min per machine%s") % [B.t(B.MACHINES[machine_of(rid)].name).to_lower(), r.seconds,
@@ -2348,6 +2371,8 @@ func palette() -> Array:
 				break
 			out.append({"label": B.tname(m.name), "tool": {"kind": "copy", "module_id": m.id}})
 		out.append({"label": B.t("Storage"), "tool": {"kind": "lager"}})
+		if s.has_unlock("odling"):
+			out.append({"label": B.t("Planter bed"), "tool": {"kind": "odling"}})
 		if s.has_unlock("rela"):
 			out.append({"label": B.t("Field relay"), "tool": {"kind": "rela"}})
 		out.append({"label": B.t("Apprentice"), "tool": {"kind": "robot"}})
@@ -2378,6 +2403,8 @@ func palette() -> Array:
 			mts.insert(3, "smaltverk")
 		if s.has_unlock("slipverk"):
 			mts.insert(mts.size() - 1, "slipverk")
+		if s.has_unlock("plantskola"):
+			mts.insert(mts.size() - 1, "plantskola")
 		for mt in mts:
 			var t := {"kind": "machine", "mtype": mt}
 			if mt == "montering":
@@ -2406,6 +2433,7 @@ static func tool_about(t: Dictionary) -> String:
 		"drill": return B.t("Mines the ore it stands on and puts it on the belt in front. Draws %d kW.") % B.POWER_DRILL_KW
 		"lager": return B.t("Holds %d stacks. Belts and apprentices leave items here, and builds are paid from storages within reach.") % B.LAGER_SLOTS
 		"rela": return B.t("Gives remote control within %d tiles when powered. Draws %d kW.") % [int(B.RELAY_RADIUS), B.RELAY_KW]
+		"odling": return B.t("Four saplings grow into sap trees here. Click to harvest and plant. Harvesting wears the soil.")
 		"robot": return B.t("An apprentice that mines ore, refuels power plants or builds build sites for you.")
 		"copy": return B.t("A copy of the container in the library. Draws %d kW per machine in it.") % B.POWER_MACHINE_KW
 		"inport": return B.t("An item enters the box here.")
@@ -2884,6 +2912,16 @@ func _selected_block(sel: Dictionary) -> void:
 			if sel.stale:
 				row.add_child(_button(B.t("Try to upgrade"), func(): main.act("retry_upgrade", [sel.id])))
 			context_box.add_child(row)
+		"odling":
+			context_box.add_child(_h(B.t("Selected: Planter bed")))
+			context_box.add_child(_p(_bed_text(sel)))
+			var bx: int = sel.x
+			var by: int = sel.y
+			var brow := HBoxContainer.new()
+			brow.add_theme_constant_override("separation", 8)
+			brow.add_child(_cta(B.t("Harvest and plant"), func(): main.act("tend", [bx, by]), B.t("Ripe trees become bark in the backpack. Saplings from the backpack are planted, and the rest are dug into the soil."), true))
+			context_box.add_child(brow)
+			context_box.add_child(_p("[color=#aaaaaa]" + B.t("A tree gives %d bark. The press makes resin from bark, and the nursery makes 2 saplings from 1 bark: part of the harvest has to go back. Show an apprentice the bed and a storage, and it fetches saplings from storages by itself.") % B.BARK_YIELD + "[/color]"))
 		"rela":
 			context_box.add_child(_h(B.t("Selected: Field relay")))
 			var on: bool = s.relay_online(sel)
@@ -3087,7 +3125,7 @@ func _context_robot() -> void:
 	var s = main.s
 	if main.teach != null:
 		context_box.add_child(_h(B.t("Showing a chore to apprentice %d") % main.teach.robot))
-		context_box.add_child(_p(B.t("Do the chore yourself now: mine ore or crystal (hold the left mouse button). Click a storage if the apprentice should unload right there, otherwise it goes to the nearest storage when it is full. A click on a coal plant makes it refuel the plant with coal it has mined.")))
+		context_box.add_child(_p(B.t("Do the chore yourself now: mine ore or crystal (hold the left mouse button). Click a storage if the apprentice should unload right there, otherwise it goes to the nearest storage when it is full. A click on a coal plant makes it refuel the plant with coal it has mined. A click on a planter bed makes it tend the bed.")))
 		var done: String = s.steps_text(main.teach.steps)
 		context_box.add_child(_p(B.t("[b]So far:[/b] %s") % (done if done != "" else B.t("nothing yet"))))
 		var trow := HBoxContainer.new()
@@ -3305,6 +3343,7 @@ func _part_name(t: Dictionary) -> String:
 		"drill": return B.t("drill")
 		"lager": return B.t("storage")
 		"rela": return B.t("field relay")
+		"odling": return B.t("planter bed")
 		"power": return B.t(str(B.POWER[t.ptype].get("name", t.ptype))).to_lower()
 		"copy":
 			var md = main.s.get_module(t.module_id)
@@ -3797,6 +3836,8 @@ func _inspect() -> String:
 			if e.stale:
 				lines.append(B.t("[color=#ff7a6a]no room for the new version[/color]"))
 			return "\n".join(lines) + _power_text(e)
+		"odling":
+			return B.t("[b]Planter bed[/b]") + "\n" + _bed_text(e)
 		"rela":
 			var on: bool = s.relay_online(e)
 			var st: Dictionary = s.relay_stats(e)
