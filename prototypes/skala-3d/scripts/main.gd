@@ -610,6 +610,14 @@ func _teach_coal(x: int, y: int) -> void:
 		st.append({"k": "coal", "c": c, "p": s.player})
 	hud.refresh_context()
 
+func _teach_chop(c: Vector2i) -> void:
+	var st: Array = teach.steps
+	if not st.is_empty() and st[-1].k == "chop":
+		st[-1].n = mini(50, int(st[-1].n) + 1) # fler träd i rad blir samma steg: den letar själv upp nästa
+	elif st.size() < 20:
+		st.append({"k": "chop", "c": c, "p": s.player, "n": 1})
+	hud.refresh_context()
+
 func _teach_tend(x: int, y: int) -> void:
 	var st: Array = teach.steps
 	var e = s.world.at(x, y)
@@ -866,7 +874,7 @@ func robot_key() -> String:
 	return "%d|%s|%d|%d" % [selected_robot, str(teach.steps) if teach != null else "-", s.robots.size(), hash(s.chores)] \
 		+ "|" + ",".join(s.robots.map(func(r): return r.chore)) + "|" + carrier_key()
 
-const ROBOT_STATE := {"idle": "waiting for a chore", "walk": "walking", "mine": "mining", "coal": "refuelling", "empty": "can't find any ore", "feed": "dropping off", "wait": "waiting, it is full", "tend": "tending the bed", "grow": "waiting for the trees", "dump": "carrying to the storage", "haul": "carrying between storages", "nolager": "is full and can't find a storage",
+const ROBOT_STATE := {"idle": "waiting for a chore", "walk": "walking", "mine": "mining", "coal": "refuelling", "empty": "can't find any ore", "chop": "chopping", "notree": "can't find any trees", "feed": "dropping off", "wait": "waiting, it is full", "tend": "tending the bed", "grow": "waiting for the trees", "dump": "carrying to the storage", "haul": "carrying between storages", "nolager": "is full and can't find a storage",
 	"fetch": "fetching material", "tobuild": "carrying to the build", "build": "building", "nomat": "can't find a storage with the material"}
 
 func _update_robots(dt: float) -> void:
@@ -908,7 +916,7 @@ func _update_robots(dt: float) -> void:
 				n.rotation.y = lerp_angle(n.rotation.y, atan2(-move.x, -move.z), minf(1.0, dt * 10.0))
 			n.position = n.position.lerp(target, minf(1.0, dt * 12.0))
 		var t := Time.get_ticks_msec() / 1000.0 + id
-		var working: bool = r.state == "mine" or r.state == "coal" or r.state == "feed" or r.state == "build"
+		var working: bool = r.state == "mine" or r.state == "chop" or r.state == "coal" or r.state == "feed" or r.state == "build"
 		if working:
 			# vänd dig mot det du arbetar med
 			var ch = s.chore_by_id(r.chore)
@@ -929,7 +937,7 @@ func _update_robots(dt: float) -> void:
 		elif best != "" or working:
 			mood = "happy"
 		# att hacka och fylla på görs med händerna fria; annars bärs lasten i famnen
-		Robot.animate(n, t, dt, {"walk": move.length() > 0.02 and not working, "work": r.state == "mine" or r.state == "coal" or r.state == "build",
+		Robot.animate(n, t, dt, {"walk": move.length() > 0.02 and not working, "work": r.state == "mine" or r.state == "chop" or r.state == "coal" or r.state == "build",
 			"carry": best != "", "mood": mood, "item": B.item_color(best) if best != "" else Color.WHITE})
 		var ch2 = s.chore_by_id(r.chore) if r.chore != "" else null
 		var tag: Label3D = n.get_node("Tag")
@@ -2578,6 +2586,8 @@ func _handle_events() -> void:
 				audio.play_at("chop", bark_at, -3.0)
 			"tree_fell":
 				var fc: Vector2i = ev.cell
+				if teach != null and ev.get("own", true) and not ev.get("robot", false):
+					_teach_chop(fc)
 				var fell_at := Vector3(fc.x + 0.5, 0.4, fc.y + 0.5)
 				_spawn_particles(fell_at, Color(0.82, 0.68, 0.45), 14)
 				_spawn_particles(fell_at + Vector3(0, 1.2, 0), Color(0.35, 0.55, 0.25), 18) # löv och barr

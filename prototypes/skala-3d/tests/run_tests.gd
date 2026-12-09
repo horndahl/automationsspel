@@ -84,6 +84,7 @@ func _init() -> void:
 	_music_tests()
 	_haul_tests()
 	_odling_tests()
+	_robot_chop_tests()
 	_lang_tests()
 	print("%d ok, %d fel" % [passed, failed])
 	quit(1 if failed > 0 else 0)
@@ -2516,3 +2517,52 @@ func _odling_tests() -> void:
 	s.remove_at("floor", bed.x, bed.y)
 	ticks(s, 100)
 	check("river man bädden går lärlingen vidare utan fel", s.world.entities.size() == n0 - 1 and s.odlingar().is_empty() and r.state != "tend")
+
+## Lärlingen hugger träd: fäller det visade trädet och sedan närmaste, och bär ved och skott till lagret.
+func _robot_chop_tests() -> void:
+	print("lärlingen hugger träd")
+	var s = Demo.floor_phase()
+	s.unlocks.append_array(["robot", "lager"])
+	s.store = {"plat": 400, "trad": 300, "motor": 40}
+	# ett träd med minst ett till inom räckvidd, och fri mark intill för lager och lärling
+	var a = null
+	for y in range(-40, 80):
+		for x in range(-90, 50):
+			if a == null and s.tree_at(x, y) == "small" and s.world.at(x, y) == null and s.ore_at(x, y) == null and s._robot_find_tree(Vector2i(x, y) + Vector2i(1, 0)) != Vector2i(x, y) 					and s.world.is_free(x - 1, y + 1, 3, 3) and Game.ground_error(x - 1, y + 1, 3, 3) == "" and s.tree_at(x, y + 2) == "" and s.tree_at(x + 1, y + 2) == "":
+				var near := 0
+				for dy in range(-6, 7):
+					for dx in range(-6, 7):
+						near += 1 if s._robot_tree_ok(Vector2i(x + dx, y + dy)) else 0
+				if near >= 3:
+					a = Vector2i(x, y)
+	check("det finns en dunge att hugga i", a != null)
+	if a == null:
+		return
+	s.player = Vector2(a.x + 0.5, a.y + 3.5)
+	check("lagret och lärlingen ställs ut", s.build("floor", {"kind": "lager"}, a.x, a.y + 2, 0) == null and s.buy_robot(a.x + 1, a.y + 2) == null, [a, s.world.at(a.x, a.y + 2)])
+	var lg = s.world.at(a.x, a.y + 2)
+	check("ett hugg i något som inte är ett träd räknas inte som steg", s.teach_robot(1, [{"k": "chop", "c": Vector2i(lg.x, lg.y), "p": Vector2(lg.x, lg.y + 1.5), "n": 1}]) != null)
+	check("kommandot för att visa hugget kontrolleras", Game.valid_cmd({"op": "teach_robot", "a": [1, [{"k": "chop", "c": a, "p": Vector2(a.x + 0.5, a.y + 1.4), "n": 2}]], "pos": Vector2.ZERO, "car": false})
+		and not Game.valid_cmd({"op": "teach_robot", "a": [1, [{"k": "chop", "c": a, "p": Vector2(a.x + 0.5, a.y + 1.4)}]], "pos": Vector2.ZERO, "car": false}))
+	check("lärlingen får sysslan att fälla träd", s.teach_robot(1, [{"k": "chop", "c": a, "p": Vector2(a.x + 0.5, a.y + 1.4), "n": 2}, {"k": "feed", "c": Vector2i(lg.x, lg.y), "p": Vector2(lg.x + 1.5, lg.y + 0.5)}]) == null
+		and s.steps_text(s.chores[0].steps) == "fäller 2 träd → lastar av i lagret", s.chores)
+	var r: Dictionary = s.robots[0]
+	var bag: Dictionary = s.store.duplicate()
+	ticks(s, B.ROBOT_MINE_TICKS * 2 + 40)
+	check("den går fram och hugger, och trädet står kvar efter två hugg", r.state == "chop" and s.tree_at(a.x, a.y) == "small" and s.events.any(func(e): return e.kind == "chopped" and e.cell == a), r)
+	s.events.clear()
+	ticks(s, B.ROBOT_MINE_TICKS * 3)
+	check("efter fyra hugg faller trädet, och veden och skottet hamnar i famnen", s.tree_at(a.x, a.y) == "" and s.felled.has(a) and int(r.carry.get("ved", 0)) == B.WOOD_YIELD.small and int(r.carry.get("savskott", 0)) == 1 and s.store == bag, [r, s.felled])
+	check("fallet syns och hörs som när du hugger själv", s.events.any(func(e): return e.kind == "tree_fell" and e.cell == a and e.get("robot", false)))
+	var back = Game.from_bytes(s.to_bytes())
+	check("huggandet följer med i sparningen", back != null and back.checksum() == s.checksum())
+	ticks(s, 1500)
+	check("den letar själv upp nästa träd och bär sedan allt till lagret", s.felled.size() >= 2 and int(lg.inv.get("ved", 0)) >= 2 * B.WOOD_YIELD.small and int(lg.inv.get("savskott", 0)) >= 2, [lg.inv, s.felled, r])
+	# när inga träd finns kvar går den vidare i sysslan i stället för att stå still
+	for dy in range(-B.ROBOT_TREE_SEEK, B.ROBOT_TREE_SEEK + 1):
+		for dx in range(-B.ROBOT_TREE_SEEK, B.ROBOT_TREE_SEEK + 1):
+			if s.tree_at(a.x + dx, a.y + dy) != "":
+				s.felled[Vector2i(a.x + dx, a.y + dy)] = s.tick_n
+	check("utan träd i närheten hittar den inget", s._robot_find_tree(a) == null)
+	ticks(s, 400)
+	check("då väntar den utan att krascha, och säger att träden är slut", r.state in ["notree", "feed", "walk", "dump"] and r.carry.get("ved", 0) == 0, r)

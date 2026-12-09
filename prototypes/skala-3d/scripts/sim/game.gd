@@ -1674,11 +1674,11 @@ static func _valid_steps(steps: Array) -> bool:
 	if steps.size() > 20:
 		return false
 	for st in steps:
-		if typeof(st) != TYPE_DICTIONARY or not (st.get("k") in ["mine", "coal", "feed", "tend"]):
+		if typeof(st) != TYPE_DICTIONARY or not (st.get("k") in ["mine", "coal", "feed", "tend", "chop"]):
 			return false
 		if typeof(st.get("c")) != TYPE_VECTOR2I or typeof(st.get("p")) != TYPE_VECTOR2:
 			return false
-		if st.k == "mine" and (typeof(st.get("n")) != TYPE_INT or st.n < 1 or st.n > 50):
+		if st.k in ["mine", "chop"] and (typeof(st.get("n")) != TYPE_INT or st.n < 1 or st.n > 50):
 			return false
 	return true
 
@@ -2057,6 +2057,76 @@ func _tick_beds() -> void:
 			if p >= 0 and p < B.GROW_TICKS:
 				e.plots[i] = mini(B.GROW_TICKS, p + grow)
 
+func _robot_tree_ok(c: Vector2i) -> bool:
+	return tree_at(c.x, c.y) != "" and world.at(c.x, c.y) == null and ore_at(c.x, c.y) == null
+
+## Närmaste träd som står kvar, räknat från det visade.
+func _robot_find_tree(from: Vector2i):
+	var best = null
+	var bd := 999999
+	for dy in range(-B.ROBOT_TREE_SEEK, B.ROBOT_TREE_SEEK + 1):
+		for dx in range(-B.ROBOT_TREE_SEEK, B.ROBOT_TREE_SEEK + 1):
+			var d := dx * dx + dy * dy
+			if d < bd and d <= B.ROBOT_TREE_SEEK * B.ROBOT_TREE_SEEK and _robot_tree_ok(from + Vector2i(dx, dy)):
+				bd = d
+				best = from + Vector2i(dx, dy)
+	return best
+
+## Lärlingens steg vid ett träd: fäller det visade trädet, eller närmaste som står kvar, och bär ved och skott.
+## När famnen är full går den till närmaste lager, precis som när den bryter malm.
+func _robot_chop(r: Dictionary, ch: Dictionary, st: Dictionary, spd: float, quick: int) -> void:
+	if carried(r) >= robot_carry_max():
+		r.state = "nolager"
+		if r.get("seek", 0) <= tick_n:
+			var dep = _nearest_depot(Vector2(r.x, r.y), r.carry.keys()[0] if not r.carry.is_empty() else "")
+			if dep == null:
+				r["seek"] = tick_n + 20
+			else:
+				var dcen := Vector2(dep.x + 0.5, dep.y + 0.5)
+				var off := Vector2(r.x, r.y) - dcen
+				r["dump"] = Vector2i(dep.x, dep.y)
+				r["dp"] = dcen + (off.normalized() if off.length() > 0.01 else Vector2(0, 1)) * 0.9
+				r.prog = 0
+		return
+	var c: Vector2i = r.tc if r.tc != null else st.c
+	if not _robot_tree_ok(c):
+		if r.get("seek", 0) > tick_n:
+			return
+		var alt = _robot_find_tree(st.c)
+		if alt == null:
+			r.state = "notree" # inga träd kvar i närheten: går vidare till nästa steg
+			r["seek"] = tick_n + 20
+			_robot_next(r, ch)
+		else:
+			r.tc = alt
+			r.prog = 0
+		return
+	# står på samma sida om trädet som du stod om det visade
+	var off2: Vector2 = st.p - Vector2(st.c.x + 0.5, st.c.y + 0.5)
+	var stand := Vector2(c.x + 0.5, c.y + 0.5) + (off2.normalized() if off2.length() > 0.01 else Vector2(0, 1)) * 0.9
+	if not _robot_walk(r, stand, spd):
+		r.state = "walk"
+		return
+	r.prog = int(r.prog) + 1
+	r.state = "chop"
+	if int(r.prog) % (B.ROBOT_MINE_TICKS / quick) != 0:
+		return
+	var size := tree_at(c.x, c.y)
+	if int(r.prog) / (B.ROBOT_MINE_TICKS / quick) < int(B.CHOP_HITS[size]):
+		events.append({"kind": "chopped", "cell": c, "robot": true})
+		return
+	r.prog = 0
+	chop_hits.erase(c)
+	felled[c] = tick_n
+	var w: int = B.WOOD_YIELD[size]
+	r.carry["ved"] = int(r.carry.get("ved", 0)) + w
+	r.carry["savskott"] = int(r.carry.get("savskott", 0)) + 1
+	events.append({"kind": "tree_fell", "cell": c, "big": size == "big", "n": w, "skott": 1, "from": Vector2(r.x, r.y), "robot": true})
+	r.tc = null
+	r.n = int(r.n) + 1
+	if int(r.n) >= int(st.n):
+		_robot_next(r, ch)
+
 ## Lärlingens steg vid en bädd: hämtar skott i ett lager om bädden behöver, planterar, skördar, och går
 ## vidare till nästa steg när den har bark i famnen. Annars väntar den på att träden ska mogna.
 func _robot_tend(r: Dictionary, ch: Dictionary, c: Vector2i, stand: Vector2, spd: float, quick: int) -> void:
@@ -2329,6 +2399,9 @@ func teach_robot(id: int, steps: Array):
 				clean.append({"k": "mine", "c": st.c, "p": st.p, "n": int(st.n), "it": it})
 		elif st.k == "feed":
 			clean.append({"k": "feed", "c": st.c, "p": st.p})
+		elif st.k == "chop":
+			if plant_kind(st.c.x, st.c.y) in TREE_KINDS:
+				clean.append({"k": "chop", "c": st.c, "p": st.p, "n": int(st.n)})
 		elif st.k == "tend":
 			var bed = _bed_at(st.c.x, st.c.y)
 			if bed != null:
@@ -2336,7 +2409,7 @@ func teach_robot(id: int, steps: Array):
 		else:
 			clean.append({"k": "coal", "c": st.c, "p": st.p})
 	if clean.is_empty():
-		return B.t("You showed nothing. Mine ore, click a storage, tend a planter bed or refuel a coal plant while the apprentice watches.")
+		return B.t("You showed nothing. Mine ore, fell a tree, click a storage, tend a planter bed or refuel a coal plant while the apprentice watches.")
 	var ch = chore_by_id(r.chore) if r.chore != "" else null
 	if ch == null:
 		ch = {"id": "s%d" % next_chore_id, "name": "Chore %d" % next_chore_id, "steps": []}
@@ -2367,6 +2440,8 @@ func steps_text(steps: Array) -> String:
 	for st in steps:
 		if st.k == "mine":
 			parts.append(B.t("mines %d %s") % [st.n, B.item_name(st.get("it", ore.get(st.c, null))).to_lower()])
+		elif st.k == "chop":
+			parts.append(B.t("fells %d trees") % int(st.n) if int(st.n) != 1 else B.t("fells a tree"))
 		elif st.k == "tend":
 			parts.append(B.t("tends the planter bed"))
 		elif st.k == "feed":
@@ -2511,6 +2586,8 @@ func _tick_robots() -> void:
 				_robot_next(r, ch)
 		elif st.k == "tend":
 			_robot_tend(r, ch, c, stand, spd, quick)
+		elif st.k == "chop":
+			_robot_chop(r, ch, st, spd, quick)
 		else:
 			# kolkraftverket fylls med det kol lärlingen bär
 			if not _robot_walk(r, stand, spd):

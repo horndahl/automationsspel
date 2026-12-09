@@ -408,6 +408,30 @@ static func build(name: String):
 				s.teach_robot(1, [{"k": "tend", "c": Vector2i(41, 33), "p": Vector2(42.5, 36.6)}, {"k": "feed", "c": Vector2i(45, 37), "p": Vector2(44.2, 37.5)}])
 			s.store = {"plat": 60, "ved": 20, "savskott": 6}
 			return s
+		"vedhuggare":
+			# en lärling som fäller träd i en dunge och bär ved och skott till ett lager
+			var s = floor_phase()
+			for u in ["robot", "lager"]:
+				if not s.has_unlock(u):
+					s.unlocks.append(u)
+			s.store = {"plat": 400, "trad": 300, "motor": 40}
+			var spot = null
+			for y in range(24, 70):
+				for x in range(24, 70):
+					if spot == null and s._robot_tree_ok(Vector2i(x, y)) and s.world.is_free(x - 1, y + 2, 3, 2) and Game.ground_error(x - 1, y + 2, 3, 2) == "":
+						var near := 0
+						for dy in range(-5, 6):
+							for dx in range(-5, 6):
+								near += 1 if s._robot_tree_ok(Vector2i(x + dx, y + dy)) else 0
+						if near >= 4:
+							spot = Vector2i(x, y)
+			if spot != null:
+				s.player = Vector2(spot.x + 2.5, spot.y + 4.0)
+				s.build("floor", {"kind": "lager"}, spot.x, spot.y + 3, 0, false)
+				s.buy_robot(spot.x + 1, spot.y + 2)
+				s.teach_robot(1, [{"k": "chop", "c": spot, "p": Vector2(spot.x + 0.5, spot.y + 1.4), "n": 3}, {"k": "feed", "c": Vector2i(spot.x, spot.y + 3), "p": Vector2(spot.x + 1.5, spot.y + 3.5)}])
+			s.store = {"plat": 60}
+			return s
 		"lagernat":
 			# tre lager: ett fullt vid garaget och två som önskar sig varor. Två lediga lärlingar bär emellan.
 			var s = floor_phase()

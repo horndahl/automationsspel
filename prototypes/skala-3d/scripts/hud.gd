@@ -3125,7 +3125,7 @@ func _context_robot() -> void:
 	var s = main.s
 	if main.teach != null:
 		context_box.add_child(_h(B.t("Showing a chore to apprentice %d") % main.teach.robot))
-		context_box.add_child(_p(B.t("Do the chore yourself now: mine ore or crystal (hold the left mouse button). Click a storage if the apprentice should unload right there, otherwise it goes to the nearest storage when it is full. A click on a coal plant makes it refuel the plant with coal it has mined. A click on a planter bed makes it tend the bed.")))
+		context_box.add_child(_p(B.t("Do the chore yourself now: mine ore or crystal, or fell a tree (hold the left mouse button). Click a storage if the apprentice should unload right there, otherwise it goes to the nearest storage when it is full. A click on a coal plant makes it refuel the plant with coal it has mined. A click on a planter bed makes it tend the bed.")))
 		var done: String = s.steps_text(main.teach.steps)
 		context_box.add_child(_p(B.t("[b]So far:[/b] %s") % (done if done != "" else B.t("nothing yet"))))
 		var trow := HBoxContainer.new()
