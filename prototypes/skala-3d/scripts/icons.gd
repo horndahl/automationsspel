@@ -34,6 +34,7 @@ func tool_icon(t: Dictionary) -> Texture2D:
 		"lager": return model_icon("tool_lager", "store", 200.0)
 		"matare": return model_icon("tool_matare", "matare", 200.0)
 		"rela": return model_icon("tool_rela", "rela", 35.0)
+		"vatska": return model_icon("tool_vatska_" + t.vt, t.vt, 35.0)
 		"odling": return model_icon("tool_odling", "", 35.0, 128, bed_model([960, 500, 960, 120]))
 		"robot": return robot_icon()
 		"machine": return model_icon("tool_" + t.mtype, t.mtype, 150.0)

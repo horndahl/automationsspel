@@ -139,7 +139,30 @@ func _log_change(c: Array) -> void:
 		changes = changes.slice(CHANGES_MAX / 2)
 
 static func _power_kind(e: Dictionary) -> bool:
-	return e.kind == "power" or e.kind == "drill" or e.kind == "instance" or e.kind == "rela"
+	return e.kind == "power" or power_user(e)
+
+## Det som drar el i världen: borrar, containrar, fältreläer, pumpar och vätskemaskiner.
+static func power_user(e: Dictionary) -> bool:
+	return e.kind == "drill" or e.kind == "instance" or e.kind == "rela" or (e.kind == "vatska" and B.FLUID_PARTS[e.vt].has("kw"))
+
+## En del i vätskesystemet: rör, tank, pump, post eller maskin. `fl` är litrarna den håller, `fk` vilken vätska.
+static func make_fluid(vt: String, x: int, y: int, rot: int) -> Dictionary:
+	var d: Dictionary = B.FLUID_PARTS[vt]
+	var e := {"kind": "vatska", "vt": vt, "x": x, "y": y, "w": d.w, "h": d.h, "rot": rot, "fl": 0, "fk": "", "fnet": -1, "st": "idle"}
+	if d.has("kw"):
+		e["net"] = -1
+		e["pw"] = 1.0
+	if d.get("machine", false):
+		e["prog"] = -1
+		e["buf"] = {}
+		e["made"] = 0
+	return e
+
+## Sant om två byggnader har en sida mot varandra (hörn mot hörn räknas inte).
+static func touching(a: Dictionary, b: Dictionary) -> bool:
+	var ox: int = mini(a.x + a.w, b.x + b.w) - maxi(a.x, b.x)
+	var oy: int = mini(a.y + a.h, b.y + b.h) - maxi(a.y, b.y)
+	return (ox > 0 and oy == 0) or (oy > 0 and ox == 0)
 
 func index() -> Dictionary:
 	if _idx_rev == rev:
@@ -511,6 +534,13 @@ func offer(ctx, x: int, y: int, item: String, dir: int) -> bool:
 			return true
 		"workbench":
 			return ctx != null and ctx.workbench_accept(e, x, y, item, dir)
+		"vatska":
+			# vätskemaskiner tar sin fasta råvara från band
+			var need: int = int(B.FLUID_PARTS[e.vt].get("solid", {}).get(item, 0))
+			if need == 0 or int(e.buf.get(item, 0)) >= need * 2:
+				return false
+			e.buf[item] = int(e.buf.get(item, 0)) + 1
+			return true
 		"power":
 			if not (e.ptype in B.BURNERS):
 				return false
@@ -870,6 +900,7 @@ static func entity_cost(e: Dictionary, ctx = null) -> Dictionary:
 			return v.card.cost if v != null else {}
 		"machine": return B.MACHINES[e.mtype].cost
 		"belt", "splitter", "sorter", "drill", "bridge", "rela", "odling": return B.LOGISTICS_COST[e.kind]
+		"vatska": return B.FLUID_PARTS[e.vt].cost
 		"power": return B.POWER[e.ptype].cost
 		"sink": return B.LOGISTICS_COST.lager if e.role == "depot" else {}
 		"source": return B.LOGISTICS_COST.matare if e.role == "feeder" else {}

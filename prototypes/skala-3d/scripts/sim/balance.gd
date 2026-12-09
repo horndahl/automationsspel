@@ -81,6 +81,33 @@ const ITEM_INFO := {
 	"harts": {"name": "Resin", "color": Color("f2b233")},
 }
 
+# vätskor. De går i rör, inte på band, och mäts i liter. Rör, tankar, pumpar och poster som hänger ihop
+# delar på samma vätska, som elnätet delar på elen.
+const FLUIDS := {
+	"vatten": {"name": "Water", "color": Color("4aa8e8")},
+	"rasav": {"name": "Raw sap", "color": Color("e0a030")},
+	"biodrivmedel": {"name": "Biofuel", "color": Color("3fc46a")},
+}
+const FLUID_PARTS := {
+	"ror": {"name": "Pipe", "w": 1, "h": 1, "cap": 10, "cost": {"plat": 1}},
+	"rorbro": {"name": "Pipe bridge", "w": 1, "h": 1, "cap": 10, "cost": {"plat": 4}},
+	"tank": {"name": "Glass tank", "w": 2, "h": 2, "cap": 400, "cost": {"plat": 8, "stal": 4}},
+	"pump": {"name": "Water pump", "w": 2, "h": 2, "cap": 20, "kw": 20, "cost": {"plat": 8, "stal": 4, "motor": 2}},
+	"post": {"name": "Watering post", "w": 1, "h": 1, "cap": 10, "cost": {"plat": 4, "trad": 2}},
+	"extraktor": {"name": "Extractor", "w": 2, "h": 2, "kw": 10, "machine": true, "cost": {"plat": 12, "motor": 2},
+		"solid": {"savbark": 4}, "ins": {}, "outs": {"rasav": 4}, "seconds": 4},
+	"destillator": {"name": "Distiller", "w": 2, "h": 2, "kw": 10, "machine": true, "cost": {"plat": 12, "stal": 6},
+		"solid": {}, "ins": {"rasav": 6}, "outs": {"biodrivmedel": 3}, "seconds": 6},
+}
+const PUMP_RATE := 1 # liter per sekund: 60 L/min
+const POST_RADIUS := 5 # så långt från vattenposten bevattnas odlingsbäddar
+const WATER_FERT := 18 # så mycket bördighet ger en liter vatten
+const POST_EVERY := 3 # vattenposten ger varje bädd en liter var tredje sekund, så att en pump räcker till tre bäddar
+const BIO_CAP := 10 # liter biodrivmedel i biokraftverkets egen tank
+
+static func fluid_name(f) -> String:
+	return t(FLUIDS[f].name) if f != null and FLUIDS.has(f) else "–"
+
 const RECIPES := {
 	"plat": {"inputs": {"metall": 1}, "output": "plat", "count": 1, "seconds": 2},
 	"trad": {"inputs": {"koppar": 1}, "output": "trad", "count": 2, "seconds": 2},
@@ -167,6 +194,7 @@ const POWER := {
 	# vedpannan finns från det att golvet öppnas: billig el som måste matas med ved för hand
 	"vedpanna": {"name": "Wood boiler", "w": 2, "h": 2, "kw": 80, "cost": {"plat": 12, "trad": 6}, "wood_ticks": 200, "wood_cap": 30},
 	"kolkraft": {"name": "Coal plant", "w": 2, "h": 2, "kw": 240, "cost": {"plat": 20, "stal": 10, "motor": 4, "trad": 20}},
+	"biokraft": {"name": "Bio plant", "w": 2, "h": 2, "kw": 360, "cost": {"plat": 20, "stal": 15, "motor": 6}, "fuel_ticks": 60},
 	"sol": {"name": "Solar panel", "w": 2, "h": 2, "kw": 100, "cost": {"plat": 10, "lins": 8, "kretskort": 4, "trad": 10}},
 }
 ## Kraftverk som eldas. De tänds bara när vinden och solen inte räcker.
@@ -473,6 +501,11 @@ const RESEARCH := [
 		"when_text": "Find a sapling first. Fell a tree: there is one among the roots.",
 		"text": "New building: the planter bed, where four saplings grow into sap trees. Harvest the bark, press it into resin, and let the nursery turn part of the bark into new saplings. Apprentices can tend the bed.", "fx": {},
 		"unlocks": ["odling", "plantskola"]},
+	{"id": "vatskor", "name": "Liquids", "icon": "vatska:tank", "cost": {"harts": 20, "stal": 20}, "needs": "odling",
+		"text": "New buildings: pipes, the glass tank, the water pump (at a lake), the extractor that presses raw sap from sap bark, the distiller that makes biofuel from raw sap, and the watering post that waters planter beds.", "fx": {},
+		"unlocks": ["vatska"]},
+	{"id": "biokraft", "name": "Bio plant", "icon": "power:biokraft", "cost": {"stal": 40, "motor": 20}, "needs": "vatskor",
+		"text": "New building: the bio plant. It burns biofuel straight from a pipe and gives 360 kW.", "fx": {}, "unlocks": ["biokraft"]},
 	{"id": "hartskort", "name": "Resin boards", "icon": "item:kretskort", "cost": {"harts": 20}, "needs": "odling",
 		"text": "New recipe in the assembler: circuit board = 1 wafer + 1 resin. No copper needed.", "fx": {}, "unlocks": ["recipe:kretskort_harts"]},
 	{"id": "sele", "name": "Carrying harness", "icon": "tool:robot", "cost": {"lins": 10, "motor": 20}, "needs": "robot2",
@@ -544,7 +577,7 @@ const UNLOCK_NAMES := {
 	"belt": "Belt", "drill": "Drill", "montering": "Assembler", "splitter": "Splitter", "floor": "Sealing",
 	"ugn": "Furnace", "sorter": "Sorter", "bridge": "Belt bridge", "el": "Power supply",
 	"bil": "The Car", "lager": "Storage", "kolkraft": "Coal plant", "robot": "Apprentice",
-	"kristall": "Crystal", "slipverk": "Grinder", "matare": "Feeder", "sol": "Solar panel", "hall": "The Hall", "mall": "Blueprint stamp", "rela": "Field relay", "odling": "Planter bed", "plantskola": "Nursery", "savskott": "Sapling", "lastbil": "The Truck", "barare": "The Carrier", "slutmontering": "Final assembly", "frostviken": "Frostviken",
+	"kristall": "Crystal", "slipverk": "Grinder", "matare": "Feeder", "sol": "Solar panel", "hall": "The Hall", "mall": "Blueprint stamp", "rela": "Field relay", "odling": "Planter bed", "vatska": "Liquids", "biokraft": "Bio plant", "plantskola": "Nursery", "savskott": "Sapling", "lastbil": "The Truck", "barare": "The Carrier", "slutmontering": "Final assembly", "frostviken": "Frostviken",
 }
 
 static func item_name(it) -> String:

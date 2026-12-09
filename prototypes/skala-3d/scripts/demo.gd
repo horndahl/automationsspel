@@ -174,6 +174,41 @@ static func landare_draft(s) -> void:
 
 ## Golvfasen: motorlinjen förseglad, två containrar, fyra borrar, band till lastkajen och en bandbro.
 ## `power` false lämnar fabriken utan el (demot el bygger sitt eget nät).
+## En plats vid en sjö: vatten strax väster om rutan och fri mark `w` gånger `h` rutor åt öster.
+static func lake_site(s, w: int, h: int):
+	for r in range(40, 400, 2):
+		for i in range(-r, r + 1, 2):
+			for c in [Vector2i(i, -r), Vector2i(i, r), Vector2i(-r, i), Vector2i(r, i)]:
+				if Game.terrain_at(c.x - 1, c.y) == "vatten" and Game.ground_error(c.x, c.y, w, h) == "" and s.world.is_free(c.x, c.y, w, h):
+					var clear := true
+					for dy in h:
+						for dx in w:
+							clear = clear and s.tree_at(c.x + dx, c.y + dy) == "" and s.ore_at(c.x + dx, c.y + dy) == null
+					if clear:
+						return c
+	return null
+
+## En liten vätskeanläggning vid en sjö. Övre raden: pump, rör, tank och vattenpost vid en odlingsbädd.
+## Nedre raden: extraktor, destillator, tank och biokraftverk. Returnerar [spelet, hörnet].
+static func fluid_setup() -> Array:
+	var s = floor_phase()
+	for u in ["robot", "lager", "savskott", "odling", "plantskola", "vatska", "biokraft"]:
+		if not s.has_unlock(u):
+			s.unlocks.append(u)
+	s.store = {"plat": 900, "trad": 300, "motor": 60, "stal": 300, "ved": 100}
+	var o = lake_site(s, 13, 8)
+	if o == null:
+		return [s, null]
+	s.player = Vector2(o.x + 6.5, o.y + 8.5)
+	var parts := [["pump", 0, 0], ["ror", 2, 0], ["ror", 3, 0], ["ror", 4, 0], ["tank", 5, 0], ["ror", 7, 0], ["ror", 8, 0], ["post", 9, 0],
+		["extraktor", 0, 5], ["ror", 2, 5], ["ror", 3, 5], ["destillator", 4, 5], ["ror", 6, 5], ["ror", 7, 5], ["tank", 8, 5]]
+	for p in parts:
+		s.build("floor", {"kind": "vatska", "vt": p[0]}, o.x + int(p[1]), o.y + int(p[2]), 0, false)
+	s.build("floor", {"kind": "odling"}, o.x + 9, o.y + 2, 0, false)
+	s.build("floor", {"kind": "power", "ptype": "vind"}, o.x + 3, o.y + 2, 0, false)
+	s.build("floor", {"kind": "power", "ptype": "biokraft"}, o.x + 10, o.y + 5, 0, false)
+	return [s, o]
+
 static func floor_phase(power := true):
 	var s = bench_phase()
 	s.order_idx = 3
@@ -431,6 +466,20 @@ static func build(name: String):
 				s.buy_robot(spot.x + 1, spot.y + 2)
 				s.teach_robot(1, [{"k": "chop", "c": spot, "p": Vector2(spot.x + 0.5, spot.y + 1.4), "n": 3}, {"k": "feed", "c": Vector2i(spot.x, spot.y + 3), "p": Vector2(spot.x + 1.5, spot.y + 3.5)}])
 			s.store = {"plat": 60}
+			return s
+		"vatskor":
+			# pumpen fyller tanken, posten vattnar en utarmad bädd, och bark blir biodrivmedel till kraftverket
+			var fs := fluid_setup()
+			var s = fs[0]
+			if fs[1] != null:
+				var o: Vector2i = fs[1]
+				s.world.at(o.x, o.y + 5).buf = {"savbark": 400}
+				var bed = s.world.at(o.x + 9, o.y + 2)
+				bed.fert = 150
+				bed.plots = [960, 500, 200, -1]
+				for i in 1600:
+					s.tick()
+			s.store = {"plat": 60, "stal": 20, "savbark": 12}
 			return s
 		"lagernat":
 			# tre lager: ett fullt vid garaget och två som önskar sig varor. Två lediga lärlingar bär emellan.

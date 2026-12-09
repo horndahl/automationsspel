@@ -85,6 +85,7 @@ func _init() -> void:
 	_haul_tests()
 	_odling_tests()
 	_robot_chop_tests()
+	_vatska_tests()
 	_lang_tests()
 	print("%d ok, %d fel" % [passed, failed])
 	quit(1 if failed > 0 else 0)
@@ -2566,3 +2567,105 @@ func _robot_chop_tests() -> void:
 	check("utan träd i närheten hittar den inget", s._robot_find_tree(a) == null)
 	ticks(s, 400)
 	check("då väntar den utan att krascha, och säger att träden är slut", r.state in ["notree", "feed", "walk", "dump"] and r.carry.get("ved", 0) == 0, r)
+
+## Vätskor: rör som delar på en vätska, pump vid sjö, extraktor, destillator, vattenpost och biokraftverk.
+func _vatska_tests() -> void:
+	print("vätskor")
+	var s0 = Demo.floor_phase()
+	check("vätskedelarna är låsta tills de forskats fram", not s0.tool_unlocked({"kind": "vatska", "vt": "ror"}) and not s0.tool_unlocked({"kind": "power", "ptype": "biokraft"}))
+	check("vätskorna forskas fram efter odlingen, och biokraftverket efter vätskorna", B.RESEARCH.any(func(r): return r.id == "vatskor" and r.needs == "odling" and "vatska" in r.unlocks)
+		and B.RESEARCH.any(func(r): return r.id == "biokraft" and r.needs == "vatskor"))
+	var fs: Array = Demo.fluid_setup()
+	var s = fs[0]
+	check("det finns en plats vid en sjö", fs[1] != null)
+	if fs[1] == null:
+		return
+	var o: Vector2i = fs[1]
+	var pump = s.world.at(o.x, o.y)
+	var tank = s.world.at(o.x + 5, o.y)
+	var post = s.world.at(o.x + 9, o.y)
+	var ext = s.world.at(o.x, o.y + 5)
+	var dist = s.world.at(o.x + 4, o.y + 5)
+	var tank2 = s.world.at(o.x + 8, o.y + 5)
+	var bio = s.world.at(o.x + 10, o.y + 5)
+	var bed = s.world.at(o.x + 9, o.y + 2)
+	check("allt i anläggningen blev byggt", pump != null and pump.get("vt") == "pump" and tank != null and post != null and ext != null and dist != null and tank2 != null and bio != null and bio.get("ptype") == "biokraft" and bed != null)
+	check("pumpen går bara att ställa vid en sjö", s.build("floor", {"kind": "vatska", "vt": "pump"}, o.x + 6, o.y + 3, 0, false) == "Vattenpumpen måste stå vid kanten av en sjö.")
+	check("rör går inte att lägga på ritbordet", s.build("bench", {"kind": "vatska", "vt": "ror"}, 1, 1, 0, false) == "Rör och vätskemaskiner ställs i världen.")
+	bed.fert = 100
+	ticks(s, 20)
+	check("rören, tanken och posten blir ett nät, och den nedre raden två egna", s.fluid_nets.size() == 3 and s.nets_at(tank).size() == 1 and s.nets_at(tank)[0].members.size() == 8 and s.nets_at(tank)[0].cap == 20 + 5 * 10 + 400 + 10, s.fluid_nets.map(func(n): return [n.kind, n.cap, n.members.size()]))
+	check("pumpen och maskinerna drar el", s.power_demand_of(pump) == 20.0 and s.power_demand_of(ext) == 10.0 and pump.net >= 0 and ext.net >= 0 and dist.net >= 0, [pump, ext])
+	ticks(s, 200)
+	var wnet: Dictionary = s.nets_at(tank)[0]
+	check("pumpen fyller nätet med vatten, en liter i sekunden, och posten tar en liter var tredje", wnet.kind == "vatten" and tank.fk == "vatten" and pump.st == "work" and wnet.amount >= 5 and wnet.amount <= 9, [wnet.kind, wnet.amount, pump.st])
+	check("vattenposten vattnar bädden, så att jorden återhämtar sig fortare än av sig själv", int(bed.fert) > 100 + 11 * B.FERT_REGEN and post.st == "work", [bed.fert, post.st])
+	check("mängden står på delarna och stämmer med nätet", s.nets_at(tank)[0].members.reduce(func(a, m): return a + int(m.fl), 0) == int(wnet.amount))
+	# utan el står pumpen
+	var wind = s.world.at(o.x + 3, o.y + 2)
+	s.remove_at("floor", wind.x, wind.y, false)
+	bed.fert = B.FERT_MAX
+	ticks(s, 40)
+	var before: int = s.nets_at(tank)[0].amount
+	ticks(s, 100)
+	check("utan el pumpar den inte", s.nets_at(tank)[0].amount == before and pump.st == "nopower", [before, s.nets_at(tank)[0].amount, pump.st])
+	s.build("floor", {"kind": "power", "ptype": "vind"}, o.x + 3, o.y + 2, 0, false)
+	# bark in: på band, för hand och med felmeddelanden
+	check("extraktorn tar bark från band men inget annat, och bara tills den är full", s.world.offer(s, ext.x, ext.y, "savbark", 1) and not s.world.offer(s, ext.x, ext.y, "ved", 1))
+	s.store["savbark"] = 20
+	s.player = Vector2(ext.x + 1.0, ext.y + 2.6)
+	check("bark läggs i för hand tills det är fullt", s.fluid_load(ext.x, ext.y) == null and int(ext.buf.savbark) == 8 and int(s.store.savbark) == 13 and s.fluid_load(ext.x, ext.y) == "Det är fullt.", [ext.buf, s.store])
+	check("i en tank går det inte att lägga något för hand", s.fluid_load(tank2.x, tank2.y) == "Där går det inte att lägga i något för hand.")
+	check("kommandona kontrolleras", Game.valid_cmd({"op": "fluid_load", "a": [1, 2], "pos": Vector2.ZERO, "car": false}) and Game.valid_cmd({"op": "fluid_flush", "a": [1, 2], "pos": Vector2.ZERO, "car": false})
+		and not Game.valid_cmd({"op": "fluid_load", "a": ["x", 2], "pos": Vector2.ZERO, "car": false}) and Game.valid_cmd({"op": "build", "a": ["floor", {"kind": "vatska", "vt": "ror"}, 1, 1, 0], "pos": Vector2.ZERO, "car": false})
+		and not Game.valid_cmd({"op": "build", "a": ["floor", {"kind": "vatska", "vt": "raket"}, 1, 1, 0], "pos": Vector2.ZERO, "car": false}))
+	ticks(s, 130)
+	var snet: Dictionary = s.nets_at(s.world.at(o.x + 2, o.y + 5))[0]
+	check("extraktorn pressar fyra liter råsav ur fyra bark", snet.kind == "rasav" and int(ext.made) >= 1 and int(ext.buf.get("savbark", 0)) <= 4, [snet, ext])
+	ext.buf = {"savbark": 400}
+	ticks(s, 600)
+	var fnet: Dictionary = s.nets_at(tank2)[0]
+	check("destillatorn gör biodrivmedel av saven och lämnar det i det andra röret", int(dist.made) >= 2 and fnet.kind == "biodrivmedel" and tank2.fk == "biodrivmedel", [dist, fnet.kind, fnet.amount])
+	check("biokraftverket fyller sin tank ur röret intill", int(bio.fuel) > 0 and int(bio.fuel) <= B.BIO_CAP, bio)
+	check("vätskorna blandas inte: tre nät med var sin vätska", s.fluid_nets.map(func(n): return n.kind) == ["vatten", "rasav", "biodrivmedel"], s.fluid_nets.map(func(n): return n.kind))
+	check("ett rör som skulle koppla ihop två vätskor går inte att bygga", s.build("floor", {"kind": "vatska", "vt": "ror"}, o.x + 2, o.y + 1, 0, false) == null and s.build("floor", {"kind": "vatska", "vt": "ror"}, o.x + 2, o.y + 2, 0, false) == null
+		and s.build("floor", {"kind": "vatska", "vt": "ror"}, o.x + 2, o.y + 3, 0, false) == null and s.build("floor", {"kind": "vatska", "vt": "ror"}, o.x + 2, o.y + 4, 0, false) == "Då kopplas rör med olika vätskor ihop. Töm ett av dem först.")
+	check("ett nytt rör intill ett märkt nät får samma vätska", s.world.at(o.x + 2, o.y + 3).fk == "vatten")
+	# biokraftverket driver nätet när det behövs
+	var load0: int = int(bio.fuel)
+	s.remove_at("floor", o.x + 3, o.y + 2, false)
+	check("en stolpe kopplar biokraftverket till maskinerna", s.build("floor", {"kind": "power", "ptype": "pole"}, o.x + 4, o.y + 3, 0, false) == null)
+	ticks(s, 20)
+	ticks(s, 200)
+	check("utan vind tänds biokraftverket och håller maskinerna igång", bio.lit and pump.pw >= 1.0 and bio.net == pump.net, [bio, pump.pw])
+	var back = Game.from_bytes(s.to_bytes())
+	check("vätskorna följer med i sparningen", back != null and back.checksum() == s.checksum())
+	ticks(back, 40)
+	ticks(s, 40)
+	check("och spelet går likadant vidare efter laddningen", back.checksum() == s.checksum() and back.fluid_nets.size() == s.fluid_nets.size())
+	# full tank stoppar maskinen
+	for m in s.nets_at(tank2)[0].members:
+		m.fl = B.FLUID_PARTS[m.vt].cap
+	s._fluid_key = ""
+	bio.fuel = B.BIO_CAP
+	bio.burn = 99999.0
+	dist.prog = 5
+	ticks(s, 60)
+	check("när drivmedlet inte får plats står destillatorn och säger varför", dist.st == "full" and load("res://scripts/hud.gd").fluid_about("tank") == "Rymmer 400 liter av en vätska.", dist)
+	# tömning
+	s.player = Vector2(tank2.x + 1.0, tank2.y + 2.6)
+	check("tömningen häller ut allt och tar bort märkningen", s.fluid_flush(tank2.x, tank2.y) == null and s.nets_at(tank2)[0].amount == 0 and s.nets_at(tank2)[0].kind == "" and tank2.fk == "" and int(tank2.fl) == 0, s.nets_at(tank2))
+	check("en maskin går inte att tömma", s.fluid_flush(ext.x, ext.y) == "Det där är inget rör och ingen tank.")
+	# rörbro: når en annan rörbro två rutor bort
+	var bx: int = o.x + 5
+	var by: int = o.y + 3
+	check("två rörbroar med en ruta emellan blir ett nät", s.build("floor", {"kind": "vatska", "vt": "rorbro"}, bx, by, 0, false) == null and s.build("floor", {"kind": "vatska", "vt": "rorbro"}, bx + 2, by, 0, false) == null
+		and s.build("floor", {"kind": "belt"}, bx + 1, by, 2, false) == null, s.world.at(bx, by))
+	ticks(s, 20)
+	check("bron bär vätskan över bandet", s.world.at(bx, by).fnet == s.world.at(bx + 2, by).fnet and s.nets_at(s.world.at(bx, by))[0].members.size() == 2)
+	# rivning ger tillbaka byggkostnaden och delar nätet
+	var plat0: int = int(s.store.get("plat", 0))
+	s.remove_at("floor", o.x + 3, o.y, false)
+	ticks(s, 20)
+	check("ett rivet rör delar nätet i två och ger plåten tillbaka", int(s.store.get("plat", 0)) == plat0 + 1 and s.world.at(o.x + 2, o.y).fnet != tank.fnet and s.nets_at(tank)[0].kind == "vatten", s.fluid_nets.map(func(n): return [n.kind, n.amount, n.members.size()]))
+	check("svenskan har namnen", B.fluid_name("rasav") == "Råsav" and B.t(B.FLUID_PARTS.destillator.name) == "Destillator" and B.t(B.POWER.biokraft.name) == "Biokraftverk")

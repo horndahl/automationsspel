@@ -341,6 +341,15 @@ func _make(e: Dictionary, shape: int) -> Node3D:
 			var soil: MeshInstance3D = n.get_node_or_null("Soil")
 			if soil:
 				soil.material_override = soil.material_override.duplicate()
+		"vatska":
+			n = Models.inst(e.vt)
+			var fln: MeshInstance3D = n.get_node_or_null("Fluid")
+			if fln:
+				var fm := StandardMaterial3D.new()
+				fm.roughness = 0.15
+				fm.emission_enabled = true
+				fm.emission_energy_multiplier = 0.5
+				fln.material_override = fm
 		"rela":
 			n = Models.inst("rela")
 			var rlamp: MeshInstance3D = n.find_child("Lamp", true, false)
@@ -674,7 +683,7 @@ func _ensure_cache() -> void:
 			"power":
 				if e.ptype == "vind":
 					p["rotor"] = n.find_child("Rotor", true, false)
-				elif e.ptype in B.BURNERS:
+				elif e.ptype in B.BURNERS or e.ptype == "biokraft":
 					p["glow"] = n.find_child("Glow", true, false)
 			"odling":
 				p["trees"] = []
@@ -682,6 +691,11 @@ func _ensure_cache() -> void:
 					p["trees"].append(n.get_node("Tree%d" % i))
 				var sn: MeshInstance3D = n.get_node_or_null("Soil")
 				p["soil"] = sn.material_override if sn else null
+			"vatska":
+				p["fluid"] = n.get_node_or_null("Fluid")
+				p["spin"] = n.get_node_or_null("Spin")
+				p["arms"] = [n.get_node_or_null("Arm0"), n.get_node_or_null("Arm1"), n.get_node_or_null("Arm2"), n.get_node_or_null("Arm3")]
+				p["rev"] = -1
 			"rela":
 				p["dish"] = n.find_child("Dish", true, false)
 			"machine":
@@ -811,7 +825,7 @@ func animate(dt: float, frac: float) -> void:
 					var rotor: Node3D = p.get("rotor")
 					if rotor:
 						rotor.rotate_object_local(Vector3(0, 0, 1), dt * (2.2 + hash(e.id) % 7 * 0.1))
-				elif e.ptype in B.BURNERS:
+				elif e.ptype in B.BURNERS or e.ptype == "biokraft":
 					var glow: Node3D = p.get("glow")
 					if glow:
 						glow.visible = e.get("lit", false)
@@ -826,6 +840,34 @@ func animate(dt: float, frac: float) -> void:
 				var som: StandardMaterial3D = p.get("soil")
 				if som:
 					som.albedo_color = Color("9a8f78").lerp(Color("3a2a1c"), float(e.fert) / B.FERT_MAX)
+			"vatska":
+				var fd: Dictionary = B.FLUID_PARTS[e.vt]
+				var fnode: MeshInstance3D = p.get("fluid")
+				if fnode:
+					# rör och tankar visar vätskan de är märkta med; maskiner visar det de gör medan de arbetar
+					var fk: String = str(e.get("fk", ""))
+					if fd.get("machine", false):
+						fk = str(fd.outs.keys()[0]) if e.get("st", "") == "work" else ""
+					elif e.vt == "pump":
+						fk = "vatten" if e.get("st", "") == "work" else fk
+					fnode.visible = fk != "" and (e.vt != "tank" or int(e.fl) > 0)
+					if fk != "":
+						var fcol: Color = B.FLUIDS[fk].color
+						fnode.material_override.albedo_color = fcol
+						fnode.material_override.emission = fcol
+						if e.vt == "tank":
+							var lvl: float = clampf(float(e.fl) / float(fd.cap), 0.02, 1.0)
+							fnode.scale.y = lerpf(fnode.scale.y, lvl, minf(1.0, dt * 3.0))
+							fnode.position.y = 0.25 + 0.7 * fnode.scale.y
+				var fsp: Node3D = p.get("spin")
+				if fsp and e.get("st", "") == "work":
+					fsp.rotation.y += dt * 5.0
+				var arms: Array = p.get("arms", [])
+				if not arms.is_empty() and arms[0] != null and p.rev != grid.rev:
+					p.rev = grid.rev
+					for i in 4:
+						var ao = grid.at(e.x + DX[i], e.y + DY[i])
+						arms[i].visible = ao != null and (ao.kind == "vatska" or (ao.kind == "power" and ao.ptype == "biokraft"))
 			"rela":
 				var on: bool = ctx == null or ctx.relay_online(e)
 				var dish: Node3D = p.get("dish")

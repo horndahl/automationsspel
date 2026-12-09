@@ -51,6 +51,7 @@ var tool := {"kind": "select"}
 var rot := 1
 var recipe := "motor"
 var sorter_filter := "metall"
+var fluid_part := "ror" # vilken del vätskeverktyget bygger
 var inport_item := "metall"
 var selected_id := -1
 var drag = null # {"kind": "build"|"remove", "last": Vector2i}
@@ -293,7 +294,7 @@ func _ready() -> void:
 		if args.select == "lager":
 			sel_list.reverse() # det senast byggda lagret
 		for e in sel_list:
-			if (e.kind == "machine" and e.mtype == args.select) or (e.kind == "source" and args.select == "inport") or (e.kind == "sink" and e.role == "depot" and args.select == "lager") or (e.kind == "odling" and args.select == "odling"):
+			if (e.kind == "machine" and e.mtype == args.select) or (e.kind == "source" and args.select == "inport") or (e.kind == "sink" and e.role == "depot" and args.select == "lager") or (e.kind == "odling" and args.select == "odling") or (e.kind == "vatska" and e.vt == args.select):
 				selected_id = e.id
 				break
 		hud.refresh_context()
@@ -984,6 +985,7 @@ func _restore_cmd(v: String, e):
 	var t = null
 	match e.kind:
 		"belt", "bridge", "splitter", "drill", "rela", "odling": t = {"kind": e.kind}
+		"vatska": t = {"kind": "vatska", "vt": e.vt}
 		"sorter": t = {"kind": "sorter", "filter": e.filter}
 		"power": t = {"kind": "power", "ptype": e.ptype}
 		"machine": t = {"kind": "machine", "mtype": e.mtype, "recipe": e.recipe}
@@ -1039,7 +1041,7 @@ func _done(c: Dictionary, r) -> void:
 		"build", "remove_at", "set_rot", "mine", "chop", "load_hatch", "take_output", "queue_craft", "set_sorter_filter":
 			if own:
 				err(msg)
-				if msg != null and c.op == "build" and drag != null and drag.kind == "build":
+				if msg != null and c.op == "build" and drag != null and drag.kind in ["build", "pipe"]:
 					drag = null
 		"load_coal":
 			if own:
@@ -1053,7 +1055,7 @@ func _done(c: Dictionary, r) -> void:
 				err(msg)
 			hud.context_key = ""
 			hud.refresh_context()
-		"lager_take", "lager_put":
+		"lager_take", "lager_put", "fluid_load", "fluid_flush":
 			if own:
 				err(msg)
 				if msg == null:
@@ -2760,6 +2762,7 @@ func _view_origin() -> Vector3:
 func _ghost_model(t: Dictionary) -> String:
 	match t.kind:
 		"belt", "bridge", "splitter", "sorter", "drill", "rela", "odling": return t.kind
+		"vatska": return t.vt
 		"power": return "power_" + t.ptype
 		"machine": return t.mtype
 		"copy": return "hall" if s != null and s.module_level(t.get("module_id", "")) >= 2 else "container"
@@ -2888,7 +2891,7 @@ func _update_ghost() -> void:
 	else:
 		Models.set_override(ghost, ghost_ok if _would_build(hover) else ghost_bad)
 	# riktningspil: åt vilket håll varorna går eller kommer ut
-	ghost_arrow.visible = not (tool.kind in ["bridge", "copy", "machine", "drill", "power", "rela", "odling"])
+	ghost_arrow.visible = not (tool.kind in ["bridge", "copy", "machine", "drill", "power", "rela", "odling", "vatska"])
 	# el: visa ytan som stolpen eller kraftverket försörjer
 	if ghost_reach == null:
 		ghost_reach = MeshInstance3D.new()
@@ -3036,6 +3039,9 @@ func _wire_point(e: Dictionary) -> Vector3:
 			"kolkraft": return c + Vector3(0.72, 1.68, -0.75)
 			"vedpanna": return c + Vector3(0.55, 0.62, -0.55)
 			"sol": return c + Vector3(0.5, 0.45, 0.5)
+			"biokraft": return c + Vector3(0.45, 1.75, -0.55)
+	if e.kind == "vatska":
+		return c + Vector3(-0.3, 1.05, 0) if e.vt == "pump" else c + Vector3(0, 1.15, 0)
 	if e.kind == "drill":
 		return c + Vector3(0, 1.5, 0)
 	if e.kind == "rela":
@@ -3263,7 +3269,7 @@ func _enter_bench(force := false) -> void:
 	view = "bench"
 	selected_id = -1
 	s.set_mining(null)
-	if tool.kind in ["drill", "power", "mall", "stamp", "rela", "odling"] or (tool.kind == "copy" and s.bench_level() < 2):
+	if tool.kind in ["drill", "power", "mall", "stamp", "rela", "odling", "vatska"] or (tool.kind == "copy" and s.bench_level() < 2):
 		tool = {"kind": "select"}
 	play("enter", -8.0)
 	hud.refresh_all()
@@ -3575,6 +3581,8 @@ func left_press(c: Vector2i) -> void:
 						act("load_feeder", [c.x, c.y]) # ett klick lägger i kristall ur ryggsäcken
 					elif e.kind == "odling":
 						act("tend", [c.x, c.y]) # ett klick skördar det mogna och planterar skott ur ryggsäcken
+					elif e.kind == "vatska" and not B.FLUID_PARTS[e.vt].get("solid", {}).is_empty() and int(s.store.get("savbark", 0)) > 0:
+						act("fluid_load", [c.x, c.y]) # ett klick lägger i bark ur ryggsäcken
 					elif e.kind == "sink" and e.role == "depot" and teach != null:
 						_teach_feed(c.x, c.y) # under en visning: här ska lärlingen lasta av
 				else:
@@ -3595,6 +3603,10 @@ func left_press(c: Vector2i) -> void:
 			elif ex == null or ex.kind != "bridge":
 				do_build(view, t, c.x, c.y, rot)
 			drag = {"kind": "build", "last": c}
+		"vatska":
+			do_build(view, t, c.x, c.y, rot)
+			if t.vt == "ror":
+				drag = {"kind": "pipe", "last": c} # rör dras ruta för ruta, som band
 		"inport":
 			act("place_port", [c.x, c.y, "in", inport_item])
 		"outport":
@@ -3619,6 +3631,13 @@ func drag_to(cell: Vector2i) -> void:
 				act("remove_site", [nxt.x, nxt.y])
 			else:
 				do_remove(view, nxt.x, nxt.y)
+			drag.last = nxt
+			continue
+		if drag.kind == "pipe":
+			if s.grid_of(view).at(nxt.x, nxt.y) == null:
+				do_build(view, {"kind": "vatska", "vt": "ror"}, nxt.x, nxt.y, 0)
+				if drag == null: # bygget nekades
+					return
 			drag.last = nxt
 			continue
 		var d := nxt - last

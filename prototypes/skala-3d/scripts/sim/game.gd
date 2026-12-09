@@ -1575,6 +1575,8 @@ const CMD_ARGS := {
 	"lager_put": [TYPE_INT, TYPE_INT, TYPE_STRING, TYPE_INT],
 	"lager_want": [TYPE_INT, TYPE_INT, TYPE_STRING, TYPE_INT],
 	"tend": [TYPE_INT, TYPE_INT],
+	"fluid_load": [TYPE_INT, TYPE_INT],
+	"fluid_flush": [TYPE_INT, TYPE_INT],
 	"set_recipe": [TYPE_INT, TYPE_STRING],
 	"set_sorter_filter": [TYPE_STRING, TYPE_INT, TYPE_STRING],
 	"place_port": [TYPE_INT, TYPE_INT, TYPE_STRING, TYPE_NIL],
@@ -1701,6 +1703,8 @@ static func _valid_tool(t: Dictionary) -> bool:
 	match t.get("kind", ""):
 		"belt", "bridge", "splitter", "drill", "lager", "matare", "rela", "odling":
 			return true
+		"vatska":
+			return B.FLUID_PARTS.has(t.get("vt", ""))
 		"sorter":
 			return t.get("filter", "metall") in B.ITEMS
 		"machine":
@@ -1743,6 +1747,8 @@ func power_demand_of(e: Dictionary) -> float:
 		return B.POWER_DRILL_KW
 	if e.kind == "rela":
 		return B.RELAY_KW
+	if e.kind == "vatska":
+		return float(B.FLUID_PARTS[e.vt].get("kw", 0))
 	if e.kind == "instance":
 		var v = get_version(e.module_id, e.version)
 		var n: int = Grid.machine_count(v.entities, self) if v != null else 0
@@ -1765,7 +1771,7 @@ func _rebuild_power() -> void:
 		if e.kind == "power":
 			e.net = -1
 			nodes.append(e)
-		elif e.kind == "drill" or e.kind == "instance" or e.kind == "rela":
+		elif Grid.power_user(e):
 			e.pw = pw0
 			e.net = -1
 			cons.append(e)
@@ -1806,7 +1812,7 @@ func _tick_power() -> void:
 		var wind := 0.0
 		var coal := []
 		for g in net.gens:
-			if g.ptype in B.BURNERS:
+			if g.ptype in B.BURNERS or g.ptype == "biokraft":
 				coal.append(g)
 			else:
 				wind += B.POWER[g.ptype].kw
@@ -1821,7 +1827,7 @@ func _tick_power() -> void:
 					g.burn = float(B.POWER[g.ptype].get("wood_ticks", B.WOOD_BURN_TICKS))
 				elif g.fuel > 0:
 					g.fuel -= 1
-					g.burn = float(B.COAL_BURN_TICKS)
+					g.burn = float(B.POWER[g.ptype].get("fuel_ticks", B.COAL_BURN_TICKS))
 			g.lit = g.burn > 0.0
 			if g.lit:
 				coal_kw += B.POWER[g.ptype].kw
@@ -1840,7 +1846,7 @@ func power_summary() -> Dictionary:
 	var out := {"supply": 0.0, "demand": 0.0, "nodes": 0, "cons": 0, "dark": 0, "dark_kw": 0.0}
 	if power_required():
 		for e in world.entities:
-			if (e.kind == "drill" or e.kind == "instance" or e.kind == "rela") and e.get("net", -1) < 0:
+			if Grid.power_user(e) and e.get("net", -1) < 0:
 				out.dark += 1
 				out.dark_kw += power_demand_of(e)
 	for net in power_nets:
@@ -1966,6 +1972,261 @@ func lager_put(x: int, y: int, item: String, n := 0):
 		return B.t("The storage is full.")
 	log_event("lager_put", {"n": moved})
 	return null
+
+# ---------- vätskor ----------
+# Rör, rörbroar, tankar, pumpar och vattenposter som har en sida mot varandra bildar ett nät med en gemensam
+# mängd av en vätska. Näten räknas en gång i sekunden. Varje del minns sin andel (`fl`) och vätskan (`fk`), så
+# att sparningen och nätspelet ser samma sak. Maskinerna hör inte till något nät: de tar ur och lämnar i de nät
+# de står intill.
+
+var fluid_nets: Array = []
+var _fluid_key := ""
+var _fluid_active: Array = []
+
+static func fluid_member(e: Dictionary) -> bool:
+	return e.kind == "vatska" and not B.FLUID_PARTS[e.vt].get("machine", false)
+
+static func _at_water(e: Dictionary) -> bool:
+	for y in range(e.y - 1, e.y + e.h + 1):
+		for x in range(e.x - 1, e.x + e.w + 1):
+			if terrain_at(x, y) == "vatten":
+				return true
+	return false
+
+## Vätskedelarna som har en sida mot `e`.
+func _fluid_neighbors(e: Dictionary) -> Array:
+	var out := []
+	var cells := []
+	for dx in int(e.w):
+		cells.append(Vector2i(e.x + dx, e.y - 1))
+		cells.append(Vector2i(e.x + dx, e.y + e.h))
+	for dy in int(e.h):
+		cells.append(Vector2i(e.x - 1, e.y + dy))
+		cells.append(Vector2i(e.x + e.w, e.y + dy))
+	for c in cells:
+		var o = world.at(c.x, c.y)
+		if o != null and o.kind == "vatska" and not out.any(func(q): return is_same(q, o)):
+			out.append(o)
+	return out
+
+func _rebuild_fluids() -> void:
+	fluid_nets = []
+	_fluid_active = []
+	var members := []
+	for e in world.entities:
+		if e.kind == "vatska":
+			if fluid_member(e):
+				e.fnet = -1
+				members.append(e)
+			if B.FLUID_PARTS[e.vt].get("machine", false) or e.vt == "pump" or e.vt == "post":
+				_fluid_active.append(e)
+		elif e.kind == "power" and e.ptype == "biokraft":
+			_fluid_active.append(e)
+	for start in members:
+		if int(start.fnet) >= 0:
+			continue
+		var idx := fluid_nets.size()
+		var net := {"kind": "", "amount": 0, "cap": 0, "members": []}
+		var queue := [start]
+		start.fnet = idx
+		while not queue.is_empty():
+			var n: Dictionary = queue.pop_back()
+			net.members.append(n)
+			net.cap += int(B.FLUID_PARTS[n.vt].cap)
+			net.amount += int(n.get("fl", 0))
+			if net.kind == "" and n.get("fk", "") != "":
+				net.kind = n.fk
+			var near: Array = _fluid_neighbors(n)
+			if n.vt == "rorbro":
+				# en rörbro når en annan rörbro två rutor bort, rakt över det som står emellan
+				for d in [Vector2i(2, 0), Vector2i(-2, 0), Vector2i(0, 2), Vector2i(0, -2)]:
+					var far = world.at(n.x + d.x, n.y + d.y)
+					if far != null and far.kind == "vatska" and far.vt == "rorbro":
+						near.append(far)
+			for o in near:
+				if fluid_member(o) and int(o.fnet) < 0:
+					o.fnet = idx
+					queue.append(o)
+		net.amount = mini(net.amount, net.cap)
+		fluid_nets.append(net)
+
+## Näten som `e` står intill (eller hör till).
+func nets_at(e: Dictionary) -> Array:
+	var out := []
+	if fluid_member(e):
+		if int(e.fnet) >= 0 and int(e.fnet) < fluid_nets.size():
+			out.append(fluid_nets[int(e.fnet)])
+		return out
+	for o in _fluid_neighbors(e):
+		if fluid_member(o) and int(o.fnet) >= 0 and int(o.fnet) < fluid_nets.size():
+			var net: Dictionary = fluid_nets[int(o.fnet)]
+			if not out.any(func(q): return is_same(q, net)):
+				out.append(net)
+	return out
+
+## Ett nät intill `e` som har minst `n` liter av vätskan, eller null.
+func _fluid_source(e: Dictionary, kind: String, n: int):
+	for net in nets_at(e):
+		if net.kind == kind and int(net.amount) >= n:
+			return net
+	return null
+
+## Ett nät intill `e` som tar emot `n` liter av vätskan: helst ett som redan för den, annars ett omärkt.
+func _fluid_dest(e: Dictionary, kind: String, n: int):
+	var blank = null
+	for net in nets_at(e):
+		if int(net.cap) - int(net.amount) < n:
+			continue
+		if net.kind == kind:
+			return net
+		if net.kind == "" and blank == null:
+			blank = net
+	return blank
+
+## Lägger fast råvara ur `from` i maskinen, så mycket som får plats. Returnerar antalet.
+func _fluid_load(e: Dictionary, from: Dictionary) -> int:
+	var moved := 0
+	var solid: Dictionary = B.FLUID_PARTS[e.vt].get("solid", {})
+	for it in solid:
+		var k: int = mini(int(from.get(it, 0)), int(solid[it]) * 2 - int(e.buf.get(it, 0)))
+		if k > 0:
+			e.buf[it] = int(e.buf.get(it, 0)) + k
+			from[it] = int(from[it]) - k
+			if int(from[it]) <= 0:
+				from.erase(it)
+			moved += k
+	return moved
+
+## Lägger råvara ur ryggsäcken i vätskemaskinen på rutan. null om det gick.
+func fluid_load(x: int, y: int):
+	var e = world.at(x, y)
+	if e == null or e.kind != "vatska" or B.FLUID_PARTS[e.vt].get("solid", {}).is_empty():
+		return B.t("Nothing can be put in there by hand.")
+	if not in_reach(e.x, e.y, e.w, e.h):
+		return B.t("Too far away – go closer.")
+	if _fluid_load(e, store) == 0:
+		var it: String = B.FLUID_PARTS[e.vt].solid.keys()[0]
+		return B.t("The backpack has no %s.") % B.item_name(it).to_lower() if int(store.get(it, 0)) < 1 else B.t("It is full.")
+	return null
+
+## Tömmer hela nätet som delen hör till, och tar bort märkningen. null om det gick.
+func fluid_flush(x: int, y: int):
+	var e = world.at(x, y)
+	if e == null or not fluid_member(e):
+		return B.t("That is not a pipe or a tank.")
+	if not in_reach(e.x, e.y, e.w, e.h):
+		return B.t("Too far away – go closer.")
+	_fluid_sync()
+	for net in nets_at(e):
+		net.amount = 0
+		net.kind = ""
+	_fluid_store()
+	log_event("fluid_flush")
+	return null
+
+func _fluid_sync() -> void:
+	var key := "%d:%d" % [world.get_instance_id(), world.rev]
+	if key != _fluid_key:
+		_fluid_key = key
+		_rebuild_fluids()
+
+## Skriver tillbaka nätens mängd på delarna, i proportion till vad de rymmer.
+func _fluid_store() -> void:
+	for net in fluid_nets:
+		var left: int = int(net.amount)
+		for m in net.members:
+			var share: int = int(net.amount) * int(B.FLUID_PARTS[m.vt].cap) / maxi(1, int(net.cap))
+			m.fl = share
+			m.fk = net.kind
+			left -= share
+		for m in net.members:
+			if left <= 0:
+				break
+			var add: int = mini(left, int(B.FLUID_PARTS[m.vt].cap) - int(m.fl))
+			m.fl = int(m.fl) + add
+			left -= add
+
+func _tick_fluids() -> void:
+	_fluid_sync()
+	if fluid_nets.is_empty() and _fluid_active.is_empty():
+		return
+	for e in _fluid_active:
+		if e.kind == "power":
+			# biokraftverket fyller sin egen tank ur röret
+			while int(e.fuel) < B.BIO_CAP:
+				var src = _fluid_source(e, "biodrivmedel", 1)
+				if src == null:
+					break
+				src.amount -= 1
+				e.fuel += 1
+			continue
+		var d: Dictionary = B.FLUID_PARTS[e.vt]
+		if e.vt == "pump":
+			var net = _fluid_dest(e, "vatten", B.PUMP_RATE)
+			if e.get("net", -1) < 0 and power_required():
+				e.st = "nopower"
+			elif net == null:
+				e.st = "full"
+			elif Grid.power_steps(e) > 0:
+				net.amount += B.PUMP_RATE
+				net.kind = "vatten"
+				e.st = "work"
+			else:
+				e.st = "nopower"
+		elif e.vt == "post":
+			e.st = "idle"
+			var net = _fluid_source(e, "vatten", 1)
+			if (tick_n / 20) % B.POST_EVERY != 0:
+				e.st = "work" if net != null and odlingar().any(func(b): return int(b.fert) < B.FERT_MAX and Grid.gap(e, b) <= B.POST_RADIUS) else "idle"
+				continue
+			for bed in odlingar():
+				if net == null or int(net.amount) < 1:
+					break
+				if int(bed.fert) < B.FERT_MAX and Grid.gap(e, bed) <= B.POST_RADIUS:
+					net.amount -= 1
+					bed.fert = mini(B.FERT_MAX, int(bed.fert) + B.WATER_FERT)
+					e.st = "work"
+		else:
+			if int(e.prog) < 0:
+				var ok := true
+				for it in d.solid:
+					ok = ok and int(e.buf.get(it, 0)) >= int(d.solid[it])
+				for f in d.ins:
+					ok = ok and _fluid_source(e, f, int(d.ins[f])) != null
+				if not ok:
+					e.st = "wait"
+					continue
+				for it in d.solid:
+					e.buf[it] = int(e.buf[it]) - int(d.solid[it])
+					if int(e.buf[it]) <= 0:
+						e.buf.erase(it)
+				for f in d.ins:
+					_fluid_source(e, f, int(d.ins[f])).amount -= int(d.ins[f])
+				e.prog = 0
+			if int(e.prog) < int(d.seconds):
+				if e.get("net", -1) < 0 and power_required():
+					e.st = "nopower"
+					continue
+				if Grid.power_steps(e) > 0:
+					e.prog = int(e.prog) + 1
+					e.st = "work"
+				else:
+					e.st = "nopower"
+			if int(e.prog) >= int(d.seconds):
+				# allt som kommer ut måste få plats, annars står maskinen
+				var room := true
+				for f in d.outs:
+					room = room and _fluid_dest(e, f, int(d.outs[f])) != null
+				if not room:
+					e.st = "full"
+					continue
+				for f in d.outs:
+					var dst: Dictionary = _fluid_dest(e, f, int(d.outs[f]))
+					dst.amount += int(d.outs[f])
+					dst.kind = f
+				e.prog = -1
+				e.made = int(e.made) + 1
+	_fluid_store()
 
 # ---------- odling ----------
 # En odlingsbädd har fyra platser. Ett skott växer till ett savträd, som skördas till bark. Skörden tär på
@@ -2509,6 +2770,8 @@ func _robot_unload(r: Dictionary, c: Vector2i, stand: Vector2, spd: float, quick
 		if carried(r) > 0:
 			r.state = "wait" # fullt: väntar tills det får plats
 			return false
+	elif e != null and e.kind == "vatska" and B.FLUID_PARTS[e.vt].get("machine", false):
+		_fluid_load(e, r.carry)
 	elif e != null and e.kind == "source" and e.role == "feeder":
 		var has: int = int(r.carry.get(e.item, 0))
 		var k2 := mini(has, int(e.cap) - int(e.stock))
@@ -2929,6 +3192,7 @@ static func tool_of(e: Dictionary):
 		"belt", "bridge", "splitter", "drill", "rela", "odling": return {"kind": e.kind}
 		"sorter": return {"kind": "sorter", "filter": e.filter}
 		"power": return {"kind": "power", "ptype": e.ptype}
+		"vatska": return {"kind": "vatska", "vt": e.vt}
 		"instance": return {"kind": "copy", "module_id": e.module_id}
 		"sink": return {"kind": "lager"} if e.role == "depot" else null
 	return null
@@ -3325,6 +3589,7 @@ func tick() -> void:
 	_tick_mining()
 	if tick_n % 20 == 0:
 		_tick_beds()
+		_tick_fluids()
 	if tick_n % 100 == 0 and not felled.is_empty():
 		_tick_regrow()
 	_tick_craft()
@@ -3380,6 +3645,8 @@ func tool_unlocked(t: Dictionary) -> bool:
 			return has_unlock("rela")
 		"odling":
 			return has_unlock("odling")
+		"vatska":
+			return has_unlock("vatska")
 		"machine":
 			if t.mtype == "plantskola": return has_unlock("plantskola")
 			if t.mtype == "ugn": return has_unlock("ugn")
@@ -3389,7 +3656,7 @@ func tool_unlocked(t: Dictionary) -> bool:
 			if t.mtype == "slutmontering": return has_unlock("slutmontering")
 			return true
 		"power":
-			return has_unlock(t.ptype) if t.ptype in ["kolkraft", "sol"] else has_unlock("floor")
+			return has_unlock(t.ptype) if t.ptype in ["kolkraft", "sol", "biokraft"] else has_unlock("floor")
 		"inport", "outport", "copy":
 			return phase == "floor"
 	return true
@@ -3410,6 +3677,7 @@ static func tool_size(t: Dictionary, rot: int, s = null) -> Vector2i:
 		"drill": return Vector2i(2, 2)
 		"rela": return Vector2i(2, 2)
 		"odling": return Vector2i(3, 3)
+		"vatska": return Vector2i(B.FLUID_PARTS[t.vt].w, B.FLUID_PARTS[t.vt].h)
 		"power": return Vector2i(B.POWER[t.ptype].w, B.POWER[t.ptype].h)
 		"machine":
 			var d: Dictionary = B.MACHINES[t.mtype]
@@ -3426,6 +3694,7 @@ func tool_cost(t: Dictionary) -> Dictionary:
 	match t.kind:
 		"belt", "splitter", "sorter", "drill", "bridge", "lager", "matare", "rela", "odling": return B.LOGISTICS_COST[t.kind]
 		"machine": return B.MACHINES[t.mtype].cost
+		"vatska": return B.FLUID_PARTS[t.vt].cost
 		"power": return B.POWER[t.ptype].cost
 		"robot": return B.ROBOT_COST
 		"copy":
@@ -3487,6 +3756,22 @@ func build(view: String, t: Dictionary, x: int, y: int, rot: int, check_reach :=
 			if view != "floor":
 				return B.t("The planter bed is placed in the world.")
 			e = Grid.make_bed(x, y)
+		"vatska":
+			if view != "floor":
+				return B.t("Pipes and liquid machines are placed in the world.")
+			e = Grid.make_fluid(t.vt, x, y, rot)
+			if t.vt == "pump" and not _at_water(e):
+				return B.t("The water pump must stand at the edge of a lake.")
+			if fluid_member(e):
+				# två rörnät med olika vätskor får inte kopplas ihop
+				var kinds := {}
+				for o in _fluid_neighbors(e):
+					if fluid_member(o) and o.get("fk", "") != "":
+						kinds[o.fk] = true
+				if kinds.size() > 1:
+					return B.t("That would join pipes with different liquids. Empty one of them first.")
+				if kinds.size() == 1:
+					e.fk = kinds.keys()[0]
 		"lager":
 			if view != "floor":
 				return B.t("The storage is placed in the world.")

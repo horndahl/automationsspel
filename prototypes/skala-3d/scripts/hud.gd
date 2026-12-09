@@ -16,6 +16,7 @@ var context_panel: PanelContainer
 var inspector: RichTextLabel
 var inspector_panel: PanelContainer
 var tools_box: HBoxContainer
+var tools_panel: Control
 var tools_info: Label
 var msg_box: VBoxContainer
 var help_panel: PanelContainer
@@ -480,8 +481,20 @@ func _build_inspector() -> void:
 	inspector_panel.add_child(inspector)
 	root.add_child(inspector_panel)
 
+## Verktygsraden krymps när den är bredare än fönstret, så att alla verktyg syns också sent i spelet.
+func _fit_tools() -> void:
+	await get_tree().process_frame
+	if tools_panel == null or not is_instance_valid(tools_panel):
+		return
+	var avail: float = get_viewport().get_visible_rect().size.x - 12.0
+	var w: float = tools_panel.size.x
+	tools_panel.pivot_offset = Vector2(w / 2.0, tools_panel.size.y)
+	var k := minf(1.0, avail / maxf(w, 1.0))
+	tools_panel.scale = Vector2(k, k)
+
 func _build_tools() -> void:
 	var p := _panel()
+	tools_panel = p
 	p.anchor_left = 0.5
 	p.anchor_right = 0.5
 	p.anchor_top = 1.0
@@ -1302,6 +1315,7 @@ func _research_icon(spec: String) -> Texture2D:
 		"item": return item_icon(p[1])
 		"machine": return Models.icons.tool_icon({"kind": "machine", "mtype": p[1]})
 		"power": return Models.icons.tool_icon({"kind": "power", "ptype": p[1]})
+		"vatska": return Models.icons.tool_icon({"kind": "vatska", "vt": p[1]})
 		"model": return Models.icons.model_icon("res_" + p[1], p[1], 35.0)
 	return Models.icons.tool_icon({"kind": p[1]})
 
@@ -1745,6 +1759,7 @@ func _update_map() -> void:
 			"workbench": col = Color("b07a45")
 			"sink": col = Color(0.85, 0.85, 0.8)
 			"odling": col = Color("8fcf52")
+			"vatska": col = Color("4aa8e8")
 		for dy in int(e.h):
 			for dx in int(e.w):
 				var px: int = e.x + dx - x0
@@ -2373,6 +2388,11 @@ func palette() -> Array:
 		out.append({"label": B.t("Storage"), "tool": {"kind": "lager"}})
 		if s.has_unlock("odling"):
 			out.append({"label": B.t("Planter bed"), "tool": {"kind": "odling"}})
+		if s.has_unlock("vatska"):
+			# ett verktyg för alla vätskedelar; vilken del väljs i rutan till vänster
+			out.append({"label": B.t(B.FLUID_PARTS[main.fluid_part].name), "tool": {"kind": "vatska", "vt": main.fluid_part}})
+		if s.has_unlock("biokraft"):
+			out.append({"label": B.t("Bio plant"), "tool": {"kind": "power", "ptype": "biokraft"}})
 		if s.has_unlock("rela"):
 			out.append({"label": B.t("Field relay"), "tool": {"kind": "rela"}})
 		out.append({"label": B.t("Apprentice"), "tool": {"kind": "robot"}})
@@ -2434,6 +2454,7 @@ static func tool_about(t: Dictionary) -> String:
 		"lager": return B.t("Holds %d stacks. Belts and apprentices leave items here, and builds are paid from storages within reach.") % B.LAGER_SLOTS
 		"rela": return B.t("Gives remote control within %d tiles when powered. Draws %d kW.") % [int(B.RELAY_RADIUS), B.RELAY_KW]
 		"odling": return B.t("Four saplings grow into sap trees here. Click to harvest and plant. Harvesting wears the soil.")
+		"vatska": return fluid_about(str(t.get("vt", "ror")))
 		"robot": return B.t("An apprentice that mines ore, refuels power plants or builds build sites for you.")
 		"copy": return B.t("A copy of the container in the library. Draws %d kW per machine in it.") % B.POWER_MACHINE_KW
 		"inport": return B.t("An item enters the box here.")
@@ -2444,9 +2465,58 @@ static func tool_about(t: Dictionary) -> String:
 			match t.ptype:
 				"pole": return B.t("Supplies drills and containers within %d tiles. Connects to poles and power plants within %d tiles.") % [B.POWER_REACH, B.POWER_WIRE]
 				"vind", "sol": return B.t("Gives %d kW. Always runs and needs no fuel.") % d.kw
+				"biokraft": return B.t("Gives %d kW. Burns biofuel from a pipe or a tank next to it.") % d.kw
 				"vedpanna": return B.t("Gives %d kW. Fired with wood, by hand or by belt.") % d.kw
 				"kolkraft": return B.t("Gives %d kW. Fired with coal, or wood if the coal runs out.") % d.kw
 	return ""
+
+## Vad en del i vätskesystemet gör, i en eller två meningar.
+static func fluid_about(vt: String) -> String:
+	var d: Dictionary = B.FLUID_PARTS[vt]
+	match vt:
+		"ror": return B.t("Carries one liquid. Pipes, tanks and pumps that touch share what is in them. Drag to lay a line.")
+		"rorbro": return B.t("A pipe that also reaches another pipe bridge two tiles away, straight across a belt or another pipe.")
+		"tank": return B.t("Holds %d litres of one liquid.") % int(d.cap)
+		"pump": return B.t("Must stand at a lake. Pumps %d litres of water a minute into the pipe next to it. Draws %d kW.") % [B.PUMP_RATE * 60, int(d.kw)]
+		"post": return B.t("Waters planter beds within %d tiles with water from the pipe next to it, so the soil recovers faster.") % B.POST_RADIUS
+		"extraktor": return B.t("Presses %d litres of raw sap from %d sap bark. Bark comes by belt or by hand, and the sap goes into the pipe next to it. Draws %d kW.") % [int(d.outs.rasav), int(d.solid.savbark), int(d.kw)]
+		"destillator": return B.t("Makes %d litres of biofuel from %d litres of raw sap. It needs two pipes: one with sap in, and an empty one for the fuel. Draws %d kW.") % [int(d.outs.biodrivmedel), int(d.ins.rasav), int(d.kw)]
+	return ""
+
+## Rutan för en del i vätskesystemet: vad den gör, vad som finns i rören intill och varför den står.
+func _fluid_text(e: Dictionary) -> String:
+	var s = main.s
+	var d: Dictionary = B.FLUID_PARTS[e.vt]
+	var lines := ["[b]%s[/b]" % B.t(d.name), fluid_about(e.vt)]
+	for it in d.get("solid", {}):
+		lines.append("%s %s: %d" % [dot(it), B.item_name(it), int(e.buf.get(it, 0))])
+	var nets: Array = s.nets_at(e)
+	for net in nets:
+		if net.kind == "":
+			lines.append(B.t("Empty pipes: room for %d litres of any liquid.") % int(net.cap))
+		else:
+			lines.append(B.t("[color=#%s]■[/color] %s: %d of %d litres") % [B.FLUIDS[net.kind].color.to_html(false), B.fluid_name(net.kind), int(net.amount), int(net.cap)])
+	if nets.is_empty() and not s.fluid_member(e):
+		lines.append(B.t("[color=#ffb060]No pipe next to it.[/color]"))
+	match str(e.get("st", "")):
+		"work": lines.append(B.t("[color=#8fe36b]Working.[/color]"))
+		"wait": lines.append(B.t("[color=#ffb060]Waiting for something to work with.[/color]"))
+		"full": lines.append(B.t("[color=#ffb060]Nowhere to put the liquid. Connect an empty pipe or a tank, or use what is there.[/color]"))
+	return "\n".join(lines) + (_power_text(e) if d.has("kw") else "")
+
+func _fluid_row() -> HBoxContainer:
+	var r := HBoxContainer.new()
+	var l := Label.new()
+	l.text = B.t("Build:")
+	r.add_child(l)
+	var opts := []
+	for vt in B.FLUID_PARTS:
+		opts.append([vt, "%s · %s" % [B.t(B.FLUID_PARTS[vt].name), B.cost_label(B.FLUID_PARTS[vt].cost)]])
+	r.add_child(_options(opts, main.fluid_part, func(v):
+		main.fluid_part = v
+		main.set_tool({"kind": "vatska", "vt": v})
+		refresh_tools()))
+	return r
 
 static func _and(parts: Array) -> String:
 	if parts.size() < 2:
@@ -2542,8 +2612,10 @@ func refresh_tools() -> void:
 			"disabled": _flat(Color(1, 1, 1, 0.02), Color(1, 1, 1, 0.07), 3, 4),
 		}
 	for c in tools_box.get_children():
+		tools_box.remove_child(c)
 		c.queue_free()
 	_tool_rows = []
+	_fit_tools()
 	_tool_have_t = 0.0
 	var s = main.s
 	var pal := palette()
@@ -2818,6 +2890,9 @@ func _context_bench(sel) -> void:
 			main.set_tool({"kind": "machine", "mtype": "montering", "recipe": v})))
 		context_box.add_child(r)
 		_recipe_block(main.recipe)
+	if main.tool.kind == "vatska":
+		context_box.add_child(_fluid_row())
+		context_box.add_child(_p("[color=#aaaaaa]" + fluid_about(main.tool.vt) + "[/color]"))
 	if main.tool.kind == "sorter":
 		context_box.add_child(_sorter_row(null))
 	if sel != null:
@@ -2912,6 +2987,18 @@ func _selected_block(sel: Dictionary) -> void:
 			if sel.stale:
 				row.add_child(_button(B.t("Try to upgrade"), func(): main.act("retry_upgrade", [sel.id])))
 			context_box.add_child(row)
+		"vatska":
+			context_box.add_child(_h(B.t("Selected: ") + B.t(B.FLUID_PARTS[sel.vt].name)))
+			context_box.add_child(_p(_fluid_text(sel)))
+			var fx: int = sel.x
+			var fy: int = sel.y
+			var frow := HBoxContainer.new()
+			frow.add_theme_constant_override("separation", 8)
+			if not B.FLUID_PARTS[sel.vt].get("solid", {}).is_empty():
+				frow.add_child(_cta(B.t("Put in bark"), func(): main.act("fluid_load", [fx, fy]), B.t("Puts sap bark from the backpack in the machine."), true))
+			if s.fluid_member(sel):
+				frow.add_child(_button(B.t("Empty the pipes"), func(): main.act("fluid_flush", [fx, fy]), B.t("Pours out everything in these pipes and tanks, so that they can carry another liquid.")))
+			context_box.add_child(frow)
 		"odling":
 			context_box.add_child(_h(B.t("Selected: Planter bed")))
 			context_box.add_child(_p(_bed_text(sel)))
@@ -3344,6 +3431,7 @@ func _part_name(t: Dictionary) -> String:
 		"lager": return B.t("storage")
 		"rela": return B.t("field relay")
 		"odling": return B.t("planter bed")
+		"vatska": return B.t(B.FLUID_PARTS[t.vt].name).to_lower()
 		"power": return B.t(str(B.POWER[t.ptype].get("name", t.ptype))).to_lower()
 		"copy":
 			var md = main.s.get_module(t.module_id)
@@ -3460,6 +3548,9 @@ func _context_floor(sel) -> void:
 				context_box.add_child(_library_card(m))
 				if main.tool.get("site", false):
 					context_box.add_child(_p(B.t("[color=#8fd8ff]Click where it should stand. It becomes a build site that an idle apprentice builds from the storages.[/color]")))
+	if main.tool.kind == "vatska":
+		context_box.add_child(_fluid_row())
+		context_box.add_child(_p("[color=#aaaaaa]" + fluid_about(main.tool.vt) + "[/color]"))
 	if main.tool.kind == "sorter":
 		context_box.add_child(_sorter_row(null))
 	if sel != null:
@@ -3836,6 +3927,8 @@ func _inspect() -> String:
 			if e.stale:
 				lines.append(B.t("[color=#ff7a6a]no room for the new version[/color]"))
 			return "\n".join(lines) + _power_text(e)
+		"vatska":
+			return _fluid_text(e)
 		"odling":
 			return B.t("[b]Planter bed[/b]") + "\n" + _bed_text(e)
 		"rela":
@@ -3859,6 +3952,9 @@ func _inspect() -> String:
 					return B.t("[b]Wind turbine[/b] · %d kW\nAlways runs and needs no fuel.%s") % [d.kw, nt]
 				"sol":
 					return B.t("[b]Solar panel[/b] · %d kW\nAlways runs and needs no fuel.%s") % [d.kw, nt]
+				"biokraft":
+					return B.t("[b]Bio plant[/b] · %d kW · %s\nBiofuel: %d of %d litres\nTakes biofuel from a pipe or a tank next to it. One litre lasts %d s at full load and longer when the load is small.%s") % [
+						d.kw, B.t("[color=#ffb060]burning[/color]") if e.get("lit", false) else B.t("unlit"), e.fuel, B.BIO_CAP, int(d.fuel_ticks) / B.TPS, nt]
 				"vedpanna":
 					return B.t("[b]Wood boiler[/b] · %d kW · %s\n%s Wood: %d of %d\nClick: put in wood from the backpack. Or run a belt here. One wood lasts %d s at full load and longer when the load is small.%s") % [
 						d.kw, B.t("[color=#ffb060]burning[/color]") if e.get("lit", false) else B.t("unlit"), dot("ved"), int(e.get("wood", 0)), Grid.wood_cap(e), int(d.wood_ticks) / B.TPS, nt]
