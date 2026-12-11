@@ -501,7 +501,516 @@ static func has(name: String) -> bool:
 const PLANTS := ["trad_gran_a", "trad_gran_b", "trad_tall", "trad_torr", "trad_bjork_a", "trad_bjork_b", "trad_lov",
 	"vaxt_buske", "vaxt_barbuske", "vaxt_stubbe", "vaxt_timmer", "sten_a", "sten_b"]
 
+# ---------- vätskespårets byggnader ----------
+# Rör, tankar och maskiner byggs av många små delar. De fasta delarna slås ihop till ett nät per material
+# (_bake), och varje form byggs bara en gång och kopieras sedan, så att detaljerna inte kostar ritanrop.
+
+const FLUID_SHAPES := ["ror", "rorbro", "tank", "pump", "post", "extraktor", "destillator", "smaltare",
+	"fraktionator", "spjalkare", "ventil", "tappverk", "power_biokraft"]
+static var _fluid_tpl := {}
+
+static func _fluid_build(name: String) -> Node3D:
+	if not _fluid_tpl.has(name):
+		var t := Node3D.new()
+		_fluid_model(t, name)
+		_bake(t)
+		_fluid_tpl[name] = t
+	return _fluid_tpl[name].duplicate()
+
+## Mallarna hör inte till något träd, så de frias för hand när spelet stängs.
+static func free_templates() -> void:
+	for k in _fluid_tpl:
+		_fluid_tpl[k].free()
+	_fluid_tpl = {}
+
+## Slår ihop delarna som inte rör sig till ett nät per material. Delar med eget namn (Fluid, Tank) lämnas,
+## och grupperna (Arm0..3, Spin, Glow) slås ihop var för sig.
+static func _bake(root: Node3D) -> void:
+	var groups: Array = [root]
+	for c in root.get_children():
+		if c is Node3D and not (c is MeshInstance3D):
+			groups.append(c)
+	for g in groups:
+		var tools := {}
+		var order := []
+		for mi in g.get_children():
+			if not (mi is MeshInstance3D) or str(mi.name) in ["Fluid", "Tank"]:
+				continue
+			var mat: Material = mi.material_override
+			if not tools.has(mat):
+				var st := SurfaceTool.new()
+				st.begin(Mesh.PRIMITIVE_TRIANGLES)
+				tools[mat] = st
+				order.append(mat)
+			tools[mat].append_from(mi.mesh, 0, mi.transform)
+			g.remove_child(mi)
+			mi.free()
+		for mat in order:
+			var m := MeshInstance3D.new()
+			m.mesh = tools[mat].commit()
+			m.material_override = mat
+			g.add_child(m)
+
+## Små bultar i en ring. `axis` är ringens axel: 0 x, 1 y, 2 z.
+static func _bolts(n: Node3D, mat: Material, c: Vector3, r: float, count: int, s := 0.05, axis := 1) -> void:
+	for i in count:
+		var a := TAU * i / count
+		var off := Vector3(cos(a) * r, 0, sin(a) * r)
+		if axis == 0:
+			off = Vector3(0, cos(a) * r, sin(a) * r)
+		elif axis == 2:
+			off = Vector3(cos(a) * r, sin(a) * r, 0)
+		_part(n, _box(s, s, s), mat, c + off)
+
+## Sockeln som en maskin står på: en mörk platta, en ljusare däcksplåt och fyra fötter.
+static func _plinth(n: Node3D, dark: Material, deck: Material, w: float, d: float) -> void:
+	_part(n, _box(w, 0.14, d), dark, Vector3(0, 0.07, 0))
+	_part(n, _box(w - 0.14, 0.08, d - 0.14), deck, Vector3(0, 0.18, 0))
+	for sx in [-1.0, 1.0]:
+		for sz in [-1.0, 1.0]:
+			_part(n, _box(0.14, 0.05, 0.14), dark, Vector3(float(sx) * (w / 2.0 - 0.17), 0.245, float(sz) * (d / 2.0 - 0.17)))
+
+## En stege som står på `base` och vetter åt `yaw`.
+static func _ladder(n: Node3D, mat: Material, base: Vector3, h: float, yaw: float) -> void:
+	var bx := Basis(Vector3.UP, yaw)
+	for sx in [-0.09, 0.09]:
+		_part(n, _box(0.025, h, 0.025), mat, base + bx * Vector3(float(sx), h / 2.0, 0))
+	var k := int(h / 0.18)
+	for i in k:
+		_part(n, _box(0.18, 0.022, 0.022), mat, base + bx * Vector3(0, 0.12 + 0.18 * i, 0), Vector3(0, yaw, 0))
+
+## En mätare med vit tavla och röd visare, som vetter åt `yaw`.
+static func _gauge(n: Node3D, dark: Material, face: Material, red: Material, pos: Vector3, yaw: float, r := 0.1) -> void:
+	var f := Basis(Vector3.UP, yaw) * Vector3(0, 0, 1)
+	_part(n, _cyl(r, r, 0.05, 12), dark, pos, Vector3(PI / 2, yaw, 0))
+	_part(n, _cyl(r * 0.8, r * 0.8, 0.05, 12), face, pos + f * 0.006, Vector3(PI / 2, yaw, 0))
+	_part(n, _box(r * 0.14, r * 0.7, 0.012), red, pos + f * 0.032 + Vector3(0, r * 0.2, 0), Vector3(0, yaw, 0.5))
+
+## Varningsränder mellan två punkter: gult och mörkt om vartannat.
+static func _stripes(n: Node3D, yellow: Material, dark: Material, a: Vector3, b: Vector3, count: int, h := 0.05, t := 0.05) -> void:
+	var d := b - a
+	var along_x: bool = absf(d.x) > absf(d.z)
+	var len := d.length() / count
+	for i in count:
+		var c := a + d * ((i + 0.5) / count)
+		_part(n, _box(len if along_x else t, h, t if along_x else len), yellow if i % 2 == 0 else dark, c)
+
+## En fläns: en krage med bultar runt ett rör längs axeln `axis`.
+static func _flange(n: Node3D, mat: Material, bolt: Material, c: Vector3, r: float, axis := 1) -> void:
+	var rot := Vector3.ZERO
+	if axis == 0:
+		rot = Vector3(0, 0, PI / 2)
+	elif axis == 2:
+		rot = Vector3(PI / 2, 0, 0)
+	_part(n, _cyl(r, r, 0.06, 12), mat, c, rot)
+	_bolts(n, bolt, c, r * 0.8, 6, 0.04, axis)
+
+## Rörarmarna Arm0..3 (norr, öst, syd, väst), som grid_view visar där det finns något att koppla till.
+static func _pipe_arms(n: Node3D, steel: Material, dark: Material) -> void:
+	for i in 4:
+		var arm := Node3D.new()
+		arm.name = "Arm%d" % i
+		n.add_child(arm)
+		var ad := Vector3([0, 1, 0, -1][i], 0, [-1, 0, 1, 0][i])
+		var ar := Vector3(0, 0, PI / 2) if i % 2 == 1 else Vector3(PI / 2, 0, 0)
+		_part(arm, _cyl(0.12, 0.12, 0.5, 12), steel, ad * 0.25 + Vector3(0, 0.3, 0), ar)
+		_part(arm, _cyl(0.145, 0.145, 0.05, 12), steel, ad * 0.2 + Vector3(0, 0.3, 0), ar)
+		_part(arm, _cyl(0.17, 0.17, 0.06, 12), dark, ad * 0.47 + Vector3(0, 0.3, 0), ar)
+		_bolts(arm, dark, ad * 0.43 + Vector3(0, 0.3, 0), 0.14, 6, 0.035, 0 if i % 2 == 1 else 2)
+
+static func _fluid_model(n: Node3D, name: String) -> void:
+	var dark := _mat(Color("23262d"), 0.0, 0.55)
+	var deck := _mat(Color("3b414c"), 0.0, 0.7)
+	var steel := _mat(Color("aeb4bf"), 0.0, 0.4, 0.3)
+	var lite := _mat(Color("d6dbe3"), 0.0, 0.35, 0.3)
+	var yellow := _mat(Color("f4b21a"))
+	var red := _mat(Color("d8433a"), 0.0, 0.5)
+	var white := _mat(Color("f2f2ee"), 0.1, 0.6)
+	var copper := _mat(Color("c9793a"), 0.0, 0.35, 0.6)
+	var brass := _mat(Color("d8b04a"), 0.0, 0.35, 0.5)
+	var ember := _mat(Color("ff7a2a"), 2.2, 0.3)
+	var glass := _mat(Color("9fe8ff"), 0.5, 0.1)
+	var shell := _mat(Color("cfefff"), 0.1, 0.05)
+	shell.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	shell.albedo_color.a = 0.28
+	match name:
+		"ror", "rorbro":
+			# en knut i mitten och en arm åt varje håll. Fluid är ett glas som får vätskans färg.
+			var bro: bool = name == "rorbro"
+			if bro:
+				_part(n, _cyl(0.3, 0.34, 0.1, 12), dark, Vector3(0, 0.05, 0))
+				_part(n, _cyl(0.22, 0.25, 0.82, 12), yellow, Vector3(0, 0.5, 0))
+				for y in [0.22, 0.4]:
+					_part(n, _cyl(0.245, 0.25, 0.06, 12), dark, Vector3(0, float(y), 0))
+				_part(n, _cyl(0.28, 0.28, 0.07, 12), steel, Vector3(0, 0.93, 0))
+				_bolts(n, dark, Vector3(0, 0.97, 0), 0.22, 6, 0.04)
+				_part(n, _ball(0.16, 0.14), steel, Vector3(0, 0.98, 0))
+			else:
+				_part(n, _ball(0.2, 0.4), steel, Vector3(0, 0.3, 0))
+				_part(n, _cyl(0.05, 0.08, 0.14, 8), steel, Vector3(0, 0.07, 0))
+				_part(n, _cyl(0.07, 0.07, 0.05, 8), steel, Vector3(0, 0.5, 0))
+			var band := _part(n, _cyl(0.225, 0.225, 0.14, 14), glass, Vector3(0, 0.66 if bro else 0.3, 0))
+			band.name = "Fluid"
+			_pipe_arms(n, steel, dark)
+		"tank":
+			# två gånger två rutor: en glascylinder där vätskan syns stiga och sjunka
+			_part(n, _cyl(0.94, 0.98, 0.14, 24), dark, Vector3(0, 0.07, 0))
+			_part(n, _cyl(0.84, 0.9, 0.11, 24), steel, Vector3(0, 0.195, 0))
+			_bolts(n, dark, Vector3(0, 0.16, 0), 0.9, 12, 0.05)
+			var tfl := _part(n, _cyl(0.72, 0.72, 1.4, 24), glass, Vector3(0, 0.95, 0))
+			tfl.name = "Fluid"
+			_part(n, _cyl(0.8, 0.8, 1.5, 24), shell, Vector3(0, 0.95, 0))
+			for y in [0.72, 1.2]:
+				_part(n, _cyl(0.815, 0.815, 0.05, 24, false), steel, Vector3(0, float(y), 0))
+			_part(n, _cyl(0.86, 0.86, 0.1, 24), steel, Vector3(0, 1.74, 0))
+			_part(n, _ball(0.8, 0.44), lite, Vector3(0, 1.79, 0))
+			_part(n, _cyl(0.2, 0.22, 0.1, 12), dark, Vector3(0, 2.03, 0))
+			_part(n, _cyl(0.24, 0.24, 0.03, 12), steel, Vector3(0, 2.09, 0))
+			_bolts(n, dark, Vector3(0, 1.8, 0), 0.82, 12, 0.045)
+			for i in 6:
+				var ta := TAU * (i + 0.5) / 6.0
+				_part(n, _box(0.06, 1.56, 0.06), steel, Vector3(cos(ta) * 0.83, 0.97, sin(ta) * 0.83), Vector3(0, -ta, 0))
+			_ladder(n, dark, Vector3(0, 0.25, 0.87), 1.6, 0.0)
+			# nivåstreck vid stegen och en mätare
+			for i in 5:
+				_part(n, _box(0.07, 0.015, 0.02), white, Vector3(0.2, 0.45 + 0.28 * i, 0.82))
+			_gauge(n, dark, white, red, Vector3(-0.3, 0.5, 0.86), 0.0)
+			# en stuts åt varje håll, så att röret intill går in i tanken
+			for i in 4:
+				var td := Vector3([0, 1, 0, -1][i], 0, [-1, 0, 1, 0][i])
+				_part(n, _cyl(0.12, 0.12, 0.2, 12), steel, td * 0.9 + Vector3(0, 0.3, 0), Vector3(0, 0, PI / 2) if i % 2 == 1 else Vector3(PI / 2, 0, 0))
+				_part(n, _cyl(0.17, 0.17, 0.05, 12), dark, td * 0.975 + Vector3(0, 0.3, 0), Vector3(0, 0, PI / 2) if i % 2 == 1 else Vector3(PI / 2, 0, 0))
+		"pump":
+			_plinth(n, dark, deck, 1.8, 1.8)
+			_stripes(n, yellow, dark, Vector3(-0.83, 0.235, 0.86), Vector3(0.83, 0.235, 0.86), 10)
+			# motorn: en liggande gul cylinder med kylflänsar, på två fötter
+			_part(n, _cyl(0.34, 0.34, 0.86, 16), yellow, Vector3(-0.36, 0.66, -0.1), Vector3(0, 0, PI / 2))
+			for i in 6:
+				_part(n, _cyl(0.38, 0.38, 0.035, 16), dark, Vector3(-0.7 + 0.12 * i, 0.66, -0.1), Vector3(0, 0, PI / 2))
+			_part(n, _cyl(0.24, 0.3, 0.1, 16), dark, Vector3(-0.84, 0.66, -0.1), Vector3(0, 0, PI / 2))
+			for sx in [-0.62, -0.1]:
+				_part(n, _box(0.12, 0.2, 0.7), dark, Vector3(float(sx), 0.32, -0.1))
+			_part(n, _box(0.3, 0.2, 0.24), steel, Vector3(-0.36, 1.06, -0.1))
+			# pumphuset: en snäcka med stigrör upp till synglaset
+			_part(n, _cyl(0.4, 0.4, 0.26, 18), steel, Vector3(0.28, 0.66, -0.1), Vector3(0, 0, PI / 2))
+			_flange(n, dark, lite, Vector3(0.43, 0.66, -0.1), 0.3, 0)
+			_part(n, _cyl(0.13, 0.13, 0.5, 12), steel, Vector3(0.68, 0.66, -0.1), Vector3(0, 0, PI / 2))
+			_flange(n, dark, lite, Vector3(0.9, 0.66, -0.1), 0.18, 0)
+			_limb(n, steel, Vector3(0.28, 0.98, -0.1), Vector3(0.62, 0.7, 0.5), 0.09, 0.09, 8)
+			_part(n, _cyl(0.17, 0.2, 0.46, 12), steel, Vector3(0.62, 0.47, 0.5))
+			_flange(n, dark, lite, Vector3(0.62, 0.72, 0.5), 0.22)
+			var pfl := _part(n, _ball(0.27, 0.54), glass, Vector3(0.62, 0.98, 0.5))
+			pfl.name = "Fluid"
+			_part(n, _cyl(0.1, 0.1, 0.06, 10), steel, Vector3(0.62, 1.26, 0.5))
+			# sugslangen: ner över kanten mot sjön
+			_limb(n, dark, Vector3(0.28, 0.5, -0.4), Vector3(0.28, 0.3, -0.8), 0.11, 0.11, 8)
+			_limb(n, dark, Vector3(0.28, 0.3, -0.8), Vector3(0.28, 0.04, -0.98), 0.11, 0.13, 8)
+			# manöverlåda med mätare och lampor
+			_part(n, _box(0.4, 0.5, 0.16), steel, Vector3(-0.55, 0.5, 0.62))
+			_part(n, _box(0.44, 0.04, 0.2), dark, Vector3(-0.55, 0.77, 0.62))
+			_gauge(n, dark, white, red, Vector3(-0.63, 0.58, 0.71), 0.0, 0.08)
+			_part(n, _box(0.06, 0.06, 0.03), _mat(Color("5dff8a"), 1.5, 0.3), Vector3(-0.44, 0.62, 0.71))
+			_part(n, _box(0.06, 0.06, 0.03), red, Vector3(-0.44, 0.5, 0.71))
+			var wheel := Node3D.new()
+			wheel.name = "Spin"
+			wheel.position = Vector3(-0.36, 1.2, -0.1)
+			n.add_child(wheel)
+			_part(wheel, _cyl(0.1, 0.1, 0.1, 10), dark, Vector3.ZERO)
+			for i in 4:
+				_part(wheel, _box(0.34, 0.02, 0.12), steel, Vector3(cos(i * PI / 2) * 0.2, 0.03, sin(i * PI / 2) * 0.2), Vector3(0.3, -i * PI / 2, 0))
+			_part(n, _cyl(0.4, 0.4, 0.04, 16, false), dark, Vector3(-0.36, 1.2, -0.1))
+		"post":
+			_part(n, _cyl(0.22, 0.3, 0.12, 12), dark, Vector3(0, 0.06, 0))
+			_part(n, _cyl(0.15, 0.18, 0.1, 12), steel, Vector3(0, 0.17, 0))
+			_part(n, _cyl(0.065, 0.065, 1.3, 10), steel, Vector3(0, 0.8, 0))
+			var pofl := _part(n, _cyl(0.12, 0.12, 0.3, 12), glass, Vector3(0, 0.62, 0))
+			pofl.name = "Fluid"
+			for y in [0.45, 0.79]:
+				_part(n, _cyl(0.14, 0.14, 0.04, 12), dark, Vector3(0, float(y), 0))
+			_part(n, _cyl(0.09, 0.09, 0.03, 10), red, Vector3(0.12, 1.0, 0), Vector3(0, 0, PI / 2))
+			_part(n, _cyl(0.02, 0.02, 0.1, 6), dark, Vector3(0.07, 1.0, 0), Vector3(0, 0, PI / 2))
+			# spridaren: ett kors med fyra munstycken under en blå hatt
+			var blue := _mat(Color("4aa8e8"), 0.2, 0.3)
+			_part(n, _box(0.72, 0.04, 0.05), steel, Vector3(0, 1.4, 0))
+			_part(n, _box(0.05, 0.04, 0.72), steel, Vector3(0, 1.4, 0))
+			for i in 4:
+				_part(n, _cyl(0.05, 0.025, 0.08, 8), blue, Vector3(cos(i * PI / 2) * 0.34, 1.35, sin(i * PI / 2) * 0.34))
+			_part(n, _cyl(0.06, 0.28, 0.1, 14), blue, Vector3(0, 1.5, 0))
+			_part(n, _ball(0.06, 0.1), steel, Vector3(0, 1.57, 0))
+			_pipe_arms(n, steel, dark)
+		"extraktor":
+			# en tratt för bark upptill, en press i en ram och ett glasrör där saven syns
+			_plinth(n, dark, deck, 1.8, 1.8)
+			_stripes(n, yellow, dark, Vector3(-0.83, 0.235, 0.86), Vector3(0.83, 0.235, 0.86), 10)
+			_part(n, _box(1.24, 0.86, 1.24), steel, Vector3(0, 0.67, 0))
+			for sx in [-1.0, 1.0]:
+				for sz in [-1.0, 1.0]:
+					_part(n, _box(0.13, 1.36, 0.13), dark, Vector3(float(sx) * 0.66, 0.9, float(sz) * 0.66))
+			for sz in [-0.66, 0.66]:
+				_part(n, _box(1.45, 0.1, 0.13), dark, Vector3(0, 1.53, float(sz)))
+			for sx in [-0.66, 0.66]:
+				_part(n, _box(0.13, 0.1, 1.45), dark, Vector3(float(sx), 1.53, 0))
+			# presskolven syns i en glugg, med galler och en panel
+			_part(n, _box(0.7, 0.4, 0.04), dark, Vector3(0, 0.74, 0.63))
+			for i in 5:
+				_part(n, _box(0.03, 0.4, 0.05), lite, Vector3(-0.28 + 0.14 * i, 0.74, 0.64))
+			_part(n, _box(0.5, 0.2, 0.05), lite, Vector3(-0.2, 0.36, 0.63))
+			_gauge(n, dark, white, red, Vector3(0.36, 0.38, 0.64), 0.0, 0.09)
+			for i in 4:
+				_part(n, _box(0.04, 0.5, 0.26), dark, Vector3(-0.63, 0.7, -0.42 + 0.28 * i))
+			_part(n, _cyl(0.78, 0.36, 0.56, 4), yellow, Vector3(0, 1.5, 0), Vector3(0, PI / 4, 0))
+			_part(n, _cyl(0.83, 0.8, 0.07, 4), dark, Vector3(0, 1.8, 0), Vector3(0, PI / 4, 0))
+			_part(n, _cyl(0.36, 0.3, 0.14, 4), dark, Vector3(0, 1.16, 0), Vector3(0, PI / 4, 0))
+			# savröret i hörnet, med lock, botten och ett rör in från pressen
+			var efl := _part(n, _cyl(0.15, 0.15, 1.0, 12), glass, Vector3(0.74, 0.8, -0.74))
+			efl.name = "Fluid"
+			_part(n, _cyl(0.19, 0.19, 0.08, 12), dark, Vector3(0.74, 0.28, -0.74))
+			_part(n, _cyl(0.19, 0.19, 0.08, 12), dark, Vector3(0.74, 1.32, -0.74))
+			_limb(n, copper, Vector3(0.6, 0.45, -0.3), Vector3(0.74, 0.4, -0.6), 0.05, 0.05, 6)
+			var screw := Node3D.new()
+			screw.name = "Spin"
+			screw.position = Vector3(0, 1.86, 0)
+			n.add_child(screw)
+			_part(screw, _cyl(0.08, 0.08, 0.5, 8), steel, Vector3(0, -0.2, 0))
+			_part(screw, _box(0.9, 0.06, 0.14), dark, Vector3.ZERO)
+			_part(screw, _box(0.14, 0.06, 0.9), dark, Vector3.ZERO)
+			_part(screw, _cyl(0.12, 0.12, 0.1, 10), red, Vector3(0, 0.05, 0))
+		"destillator":
+			# en kopparpanna med eldstad och en hög kolonn, med en svanhals emellan
+			_plinth(n, dark, deck, 1.8, 1.8)
+			_part(n, _cyl(0.6, 0.66, 0.3, 16), dark, Vector3(-0.32, 0.37, -0.2))
+			_part(n, _box(0.36, 0.14, 0.06), ember, Vector3(-0.32, 0.36, 0.44))
+			_part(n, _box(0.44, 0.22, 0.05), dark, Vector3(-0.32, 0.36, 0.42))
+			_part(n, _cyl(0.5, 0.6, 0.8, 16), copper, Vector3(-0.32, 0.92, -0.2))
+			_part(n, _ball(0.5, 0.62), copper, Vector3(-0.32, 1.32, -0.2))
+			for y in [0.62, 1.22]:
+				_part(n, _cyl(0.62 if y < 1.0 else 0.53, 0.62 if y < 1.0 else 0.53, 0.06, 16, false), steel, Vector3(-0.32, float(y), -0.2))
+				_bolts(n, dark, Vector3(-0.32, float(y), -0.2), 0.63 if y < 1.0 else 0.54, 10, 0.04)
+			_part(n, _cyl(0.12, 0.16, 0.2, 10), copper, Vector3(-0.32, 1.68, -0.2))
+			_gauge(n, dark, white, red, Vector3(-0.32, 1.0, 0.36), 0.0)
+			# svanhalsen
+			_limb(n, copper, Vector3(-0.32, 1.76, -0.2), Vector3(-0.1, 2.2, 0.0), 0.07, 0.07, 8)
+			_limb(n, copper, Vector3(-0.1, 2.2, 0.0), Vector3(0.36, 2.26, 0.3), 0.07, 0.07, 8)
+			_limb(n, copper, Vector3(0.36, 2.26, 0.3), Vector3(0.5, 2.1, 0.4), 0.07, 0.07, 8)
+			# kolonnen: flänsar, kylslinga, en liten plattform och en stege
+			_part(n, _cyl(0.3, 0.34, 0.16, 14), dark, Vector3(0.5, 0.32, 0.4))
+			_part(n, _cyl(0.22, 0.22, 1.9, 14), steel, Vector3(0.5, 1.3, 0.4))
+			for y in [0.7, 1.55, 2.2]:
+				_flange(n, lite, dark, Vector3(0.5, float(y), 0.4), 0.28)
+			for i in 4:
+				_part(n, _cyl(0.27, 0.27, 0.035, 14, false), copper, Vector3(0.5, 1.68 + 0.1 * i, 0.4))
+			var dfl := _part(n, _cyl(0.25, 0.25, 0.5, 14), glass, Vector3(0.5, 1.12, 0.4))
+			dfl.name = "Fluid"
+			_part(n, _cyl(0.1, 0.24, 0.16, 14), steel, Vector3(0.5, 2.33, 0.4))
+			_ladder(n, dark, Vector3(0.78, 0.24, 0.4), 1.3, PI / 2)
+			_part(n, _cyl(0.12, 0.12, 0.3, 10), steel, Vector3(0.5, 0.52, 0.72), Vector3(PI / 2, 0, 0))
+			_flange(n, dark, lite, Vector3(0.5, 0.52, 0.86), 0.17, 2)
+			var dspin := Node3D.new()
+			dspin.name = "Spin"
+			dspin.position = Vector3(0.5, 2.46, 0.4)
+			n.add_child(dspin)
+			_part(dspin, _cyl(0.03, 0.03, 0.12, 6), dark, Vector3.ZERO)
+			_part(dspin, _box(0.5, 0.05, 0.1), dark, Vector3(0, 0.06, 0))
+			_part(dspin, _box(0.1, 0.05, 0.5), red, Vector3(0, 0.06, 0))
+		"smaltare":
+			# en öppen gryta på en eldstad, där is blir vatten
+			_plinth(n, dark, deck, 1.8, 1.8)
+			_part(n, _cyl(0.8, 0.86, 0.34, 18), dark, Vector3(0, 0.39, 0))
+			for i in 5:
+				_part(n, _box(0.1, 0.2, 0.06), ember, Vector3(-0.3 + 0.15 * i, 0.38, 0.83))
+			_part(n, _box(0.86, 0.05, 0.08), steel, Vector3(0, 0.52, 0.84))
+			_part(n, _box(0.86, 0.05, 0.08), steel, Vector3(0, 0.26, 0.84))
+			_part(n, _cyl(0.84, 0.72, 0.66, 18), steel, Vector3(0, 0.89, 0))
+			_part(n, _cyl(0.9, 0.9, 0.07, 18, false), lite, Vector3(0, 1.2, 0))
+			_part(n, _cyl(0.875, 0.875, 0.05, 18, false), dark, Vector3(0, 0.78, 0))
+			_bolts(n, dark, Vector3(0, 1.0, 0), 0.82, 12, 0.05)
+			for sx in [-1.0, 1.0]:
+				_part(n, _cyl(0.1, 0.1, 0.2, 10), dark, Vector3(float(sx) * 0.92, 0.95, 0), Vector3(0, 0, PI / 2))
+				_part(n, _box(0.1, 0.7, 0.26), dark, Vector3(float(sx) * 0.98, 0.58, 0))
+			var sfl := _part(n, _cyl(0.76, 0.76, 0.08, 18), glass, Vector3(0, 1.14, 0))
+			sfl.name = "Fluid"
+			var ice := _mat(Color("d6f4ff"), 0.3, 0.15)
+			_part(n, _box(0.3, 0.22, 0.26), ice, Vector3(0.2, 1.2, -0.15), Vector3(0.2, 0.5, 0.1))
+			_part(n, _box(0.2, 0.18, 0.22), ice, Vector3(-0.3, 1.19, 0.2), Vector3(0.1, 1.2, 0.3))
+			_part(n, _box(0.16, 0.14, 0.14), ice, Vector3(-0.1, 1.18, -0.4), Vector3(0.4, 0.2, 0.2))
+			# rökrör baktill, och en stuts för vattnet
+			_part(n, _cyl(0.09, 0.11, 1.5, 10), dark, Vector3(-0.66, 1.0, -0.66))
+			_part(n, _cyl(0.17, 0.09, 0.1, 10), dark, Vector3(-0.66, 1.8, -0.66))
+			_part(n, _cyl(0.12, 0.12, 0.24, 10), steel, Vector3(0.84, 0.5, 0), Vector3(0, 0, PI / 2))
+			_flange(n, dark, lite, Vector3(0.94, 0.5, 0), 0.17, 0)
+		"fraktionator":
+			# tre gånger två rutor: en liggande panna och tre kolonner i fallande höjd, en för varje vätska som kommer ut
+			_plinth(n, dark, deck, 2.8, 1.8)
+			_stripes(n, yellow, dark, Vector3(-1.33, 0.235, 0.86), Vector3(1.33, 0.235, 0.86), 14)
+			# pannan med eldstad under
+			_part(n, _box(2.2, 0.26, 0.6), dark, Vector3(0, 0.37, 0.45))
+			for i in 7:
+				_part(n, _box(0.12, 0.14, 0.05), ember, Vector3(-0.72 + 0.24 * i, 0.37, 0.76))
+			_part(n, _cyl(0.36, 0.36, 2.1, 16), copper, Vector3(0, 0.86, 0.45), Vector3(0, 0, PI / 2))
+			for sx in [-1.0, 1.0]:
+				_part(n, _ball(0.36, 0.4), copper, Vector3(float(sx) * 1.05, 0.86, 0.45), Vector3(0, 0, PI / 2))
+			for i in 4:
+				_part(n, _cyl(0.38, 0.38, 0.06, 16, false), steel, Vector3(-0.78 + 0.52 * i, 0.86, 0.45), Vector3(0, 0, PI / 2))
+			_gauge(n, dark, white, red, Vector3(-0.52, 0.9, 0.82), 0.0)
+			_gauge(n, dark, white, red, Vector3(0.0, 0.9, 0.82), 0.0)
+			var fcols := [Color("9a4a22"), Color("3fc46a"), Color("b9f25a")]
+			for i in 3:
+				var fh: float = 2.6 - 0.6 * i
+				var fx: float = -0.9 + 0.9 * i
+				_part(n, _cyl(0.34, 0.38, 0.16, 14), dark, Vector3(fx, 0.32, -0.35))
+				_part(n, _cyl(0.27, 0.27, fh, 14), steel, Vector3(fx, 0.24 + fh / 2.0, -0.35))
+				var k := int(fh / 0.6)
+				for j in k:
+					_flange(n, lite, dark, Vector3(fx, 0.75 + 0.6 * j, -0.35), 0.32)
+				_part(n, _cyl(0.3, 0.3, 0.18, 14), _mat(fcols[i], 0.6, 0.3), Vector3(fx, 0.24 + fh - 0.3, -0.35))
+				_part(n, _ball(0.27, 0.3), lite, Vector3(fx, 0.24 + fh, -0.35))
+				_part(n, _cyl(0.05, 0.05, 0.16, 8), dark, Vector3(fx, 0.44 + fh, -0.35))
+				# ångröret från pannan, och en stuts baktill där vätskan lämnar kolonnen
+				_limb(n, copper, Vector3(fx, 1.18, 0.45), Vector3(fx, 1.4, 0.1), 0.07, 0.07, 8)
+				_limb(n, copper, Vector3(fx, 1.4, 0.1), Vector3(fx, 1.2, -0.14), 0.07, 0.07, 8)
+				_part(n, _cyl(0.11, 0.11, 0.3, 10), steel, Vector3(fx, 0.5, -0.72), Vector3(PI / 2, 0, 0))
+				_flange(n, dark, lite, Vector3(fx, 0.5, -0.86), 0.16, 2)
+			# gångbrygga mellan kolonnerna med räcke, och en stege upp
+			_part(n, _box(2.3, 0.04, 0.3), dark, Vector3(0, 1.5, -0.02))
+			for i in 6:
+				_part(n, _box(0.025, 0.3, 0.025), yellow, Vector3(-1.1 + 0.44 * i, 1.67, 0.12))
+			_part(n, _box(2.3, 0.03, 0.03), yellow, Vector3(0, 1.82, 0.12))
+			_ladder(n, dark, Vector3(1.22, 0.24, -0.02), 1.3, PI / 2)
+			var ffl := _part(n, _ball(0.24, 0.48), glass, Vector3(1.18, 0.62, 0.62))
+			ffl.name = "Fluid"
+			_part(n, _cyl(0.14, 0.18, 0.16, 10), dark, Vector3(1.18, 0.32, 0.62))
+			var fspin := Node3D.new()
+			fspin.name = "Spin"
+			fspin.position = Vector3(-0.9, 3.12, -0.35)
+			n.add_child(fspin)
+			_part(fspin, _box(0.6, 0.05, 0.1), dark, Vector3.ZERO)
+			_part(fspin, _box(0.1, 0.05, 0.6), red, Vector3.ZERO)
+		"spjalkare":
+			# ett tryckklot på fyra ben med en gul ring: här slås en vätska sönder till en annan
+			_plinth(n, dark, deck, 1.8, 1.8)
+			_stripes(n, yellow, dark, Vector3(-0.83, 0.235, 0.86), Vector3(0.83, 0.235, 0.86), 10)
+			for sx in [-1.0, 1.0]:
+				for sz in [-1.0, 1.0]:
+					_limb(n, dark, Vector3(float(sx) * 0.7, 0.22, float(sz) * 0.7), Vector3(float(sx) * 0.42, 0.8, float(sz) * 0.42), 0.07, 0.06, 6)
+			_part(n, _ball(0.7, 1.3), steel, Vector3(0, 1.0, 0))
+			_part(n, _cyl(0.73, 0.73, 0.14, 18, false), yellow, Vector3(0, 1.0, 0))
+			_bolts(n, dark, Vector3(0, 1.0, 0), 0.74, 14, 0.05)
+			_part(n, _cyl(0.5, 0.36, 0.1, 16, false), ember, Vector3(0, 0.5, 0))
+			_part(n, _cyl(0.2, 0.3, 0.2, 12), steel, Vector3(0, 1.68, 0))
+			_flange(n, lite, dark, Vector3(0, 1.8, 0), 0.26)
+			# rörslingan på sidan, mätare och ett synglas
+			_limb(n, copper, Vector3(-0.62, 0.8, 0.2), Vector3(-0.86, 1.1, 0.2), 0.05, 0.05, 6)
+			_limb(n, copper, Vector3(-0.86, 1.1, 0.2), Vector3(-0.86, 1.4, -0.1), 0.05, 0.05, 6)
+			_limb(n, copper, Vector3(-0.86, 1.4, -0.1), Vector3(-0.5, 1.5, -0.2), 0.05, 0.05, 6)
+			_gauge(n, dark, white, red, Vector3(0, 1.0, 0.72), 0.0, 0.12)
+			var cfl := _part(n, _cyl(0.17, 0.17, 0.6, 12), glass, Vector3(0.72, 0.6, -0.72))
+			cfl.name = "Fluid"
+			_part(n, _cyl(0.2, 0.2, 0.07, 12), dark, Vector3(0.72, 0.28, -0.72))
+			_part(n, _cyl(0.2, 0.2, 0.07, 12), dark, Vector3(0.72, 0.92, -0.72))
+			_limb(n, steel, Vector3(0.72, 0.95, -0.72), Vector3(0.45, 1.1, -0.45), 0.05, 0.05, 6)
+			var cspin := Node3D.new()
+			cspin.name = "Spin"
+			cspin.position = Vector3(0, 1.92, 0)
+			n.add_child(cspin)
+			_part(cspin, _cyl(0.03, 0.03, 0.16, 6), dark, Vector3(0, -0.04, 0))
+			_part(cspin, _cyl(0.3, 0.3, 0.04, 14, false), red, Vector3.ZERO)
+			_part(cspin, _box(0.6, 0.035, 0.05), red, Vector3.ZERO)
+			_part(cspin, _box(0.05, 0.035, 0.6), red, Vector3.ZERO)
+		"ventil":
+			# ett rörstycke med flänsar, ventilhus, ratt och en pil som visar åt vilket håll vätskan släpps (mot -Z)
+			_part(n, _cyl(0.12, 0.12, 1.0, 12), steel, Vector3(0, 0.3, 0), Vector3(PI / 2, 0, 0))
+			for sz in [-0.44, 0.44]:
+				_flange(n, dark, lite, Vector3(0, 0.3, float(sz)), 0.18, 2)
+			_part(n, _cyl(0.05, 0.08, 0.14, 8), steel, Vector3(0, 0.07, 0))
+			_part(n, _cyl(0.21, 0.21, 0.4, 12), yellow, Vector3(0, 0.3, 0), Vector3(PI / 2, 0, 0))
+			_part(n, _cyl(0.14, 0.18, 0.16, 12), yellow, Vector3(0, 0.52, 0))
+			_part(n, _cyl(0.17, 0.17, 0.04, 12), dark, Vector3(0, 0.6, 0))
+			_bolts(n, lite, Vector3(0, 0.62, 0), 0.13, 6, 0.035)
+			_part(n, _box(0.07, 0.03, 0.26), white, Vector3(0, 0.64, 0.06))
+			_part(n, _cyl(0.0, 0.14, 0.18, 3), white, Vector3(0, 0.64, -0.16), Vector3(-PI / 2, 0, 0))
+			_part(n, _cyl(0.025, 0.025, 0.14, 6), dark, Vector3(0.26, 0.3, 0), Vector3(0, 0, PI / 2))
+			var vspin := Node3D.new()
+			vspin.name = "Spin"
+			vspin.position = Vector3(0.34, 0.3, 0)
+			n.add_child(vspin)
+			_part(vspin, _cyl(0.17, 0.17, 0.035, 12, false), red, Vector3.ZERO, Vector3(0, 0, PI / 2))
+			_part(vspin, _box(0.03, 0.32, 0.04), red, Vector3.ZERO)
+			_part(vspin, _box(0.03, 0.04, 0.32), red, Vector3.ZERO)
+		"tappverk":
+			# en fyllstation: kärlen står på en vridskiva under en arm med slang, och en glaskupa visar drivmedlet
+			_plinth(n, dark, deck, 1.8, 1.8)
+			_stripes(n, yellow, dark, Vector3(-0.83, 0.235, 0.86), Vector3(0.83, 0.235, 0.86), 10)
+			_part(n, _box(0.5, 1.4, 0.5), steel, Vector3(-0.55, 0.94, -0.55))
+			_part(n, _box(0.56, 0.08, 0.56), dark, Vector3(-0.55, 0.28, -0.55))
+			_part(n, _box(0.56, 0.06, 0.56), dark, Vector3(-0.55, 1.66, -0.55))
+			_part(n, _box(0.34, 0.5, 0.03), dark, Vector3(-0.55, 1.1, -0.29))
+			_gauge(n, dark, white, red, Vector3(-0.55, 1.22, -0.28), 0.0, 0.09)
+			_part(n, _box(0.06, 0.06, 0.03), _mat(Color("5dff8a"), 1.5, 0.3), Vector3(-0.63, 0.98, -0.27))
+			_part(n, _box(0.06, 0.06, 0.03), red, Vector3(-0.47, 0.98, -0.27))
+			for i in 3:
+				_part(n, _box(0.03, 0.3, 0.3), dark, Vector3(-0.29, 0.6 + 0.0 * i, -0.67 + 0.12 * i))
+			_part(n, _cyl(0.26, 0.28, 0.08, 14), dark, Vector3(-0.55, 1.73, -0.55))
+			var bfl := _part(n, _ball(0.24, 0.48), _mat(Color("3fc46a"), 0.8, 0.15), Vector3(-0.55, 1.95, -0.55))
+			bfl.name = "Tank"
+			# armen med slang och munstycke över skivan
+			_part(n, _box(1.15, 0.14, 0.2), yellow, Vector3(0.0, 1.5, -0.55))
+			_part(n, _box(0.2, 0.14, 0.75), yellow, Vector3(0.45, 1.5, -0.2))
+			_limb(n, dark, Vector3(0.45, 1.44, 0.1), Vector3(0.5, 1.1, 0.24), 0.045, 0.045, 6)
+			_limb(n, dark, Vector3(0.5, 1.1, 0.24), Vector3(0.42, 0.86, 0.2), 0.045, 0.045, 6)
+			_part(n, _cyl(0.07, 0.03, 0.16, 8), steel, Vector3(0.42, 0.78, 0.2))
+			# vridskivan med tre kärl
+			_part(n, _cyl(0.56, 0.6, 0.06, 18), dark, Vector3(0.35, 0.27, 0.2))
+			_part(n, _cyl(0.5, 0.5, 0.05, 18), steel, Vector3(0.35, 0.32, 0.2))
+			for i in 3:
+				var vp := Vector3(0.35 + 0.28 * cos(i * 2.1), 0.0, 0.2 + 0.28 * sin(i * 2.1))
+				_part(n, _cyl(0.11, 0.11, 0.26, 10), brass, vp + Vector3(0, 0.48, 0))
+				_part(n, _ball(0.11, 0.1), brass, vp + Vector3(0, 0.61, 0))
+				_part(n, _cyl(0.035, 0.035, 0.07, 6), dark, vp + Vector3(0, 0.68, 0))
+				_part(n, _cyl(0.115, 0.115, 0.04, 10, false), _mat(Color("3fc46a"), 1.0, 0.2), vp + Vector3(0, 0.46, 0))
+			var bspin := Node3D.new()
+			bspin.name = "Spin"
+			bspin.position = Vector3(0.35, 0.36, 0.2)
+			n.add_child(bspin)
+			_part(bspin, _box(0.9, 0.025, 0.05), dark, Vector3.ZERO)
+			_part(bspin, _box(0.05, 0.025, 0.9), dark, Vector3.ZERO)
+		"power_biokraft":
+			# en motor med svänghjul, kylare och två avgasrör; Glow lyser grönt när den går
+			var green := _mat(Color("2f7d4a"), 0.0, 0.5)
+			_plinth(n, dark, deck, 1.8, 1.8)
+			_part(n, _box(1.3, 0.7, 0.9), green, Vector3(0.05, 0.6, 0.2))
+			_part(n, _box(1.36, 0.08, 0.96), dark, Vector3(0.05, 0.28, 0.2))
+			for i in 6:
+				_part(n, _box(0.12, 0.2, 0.84), dark, Vector3(-0.47 + 0.21 * i, 1.03, 0.2))
+			_part(n, _box(1.24, 0.12, 0.5), steel, Vector3(0.05, 1.18, 0.2))
+			_bolts(n, dark, Vector3(0.05, 1.25, 0.2), 0.2, 6, 0.05)
+			# kylaren framtill, med lameller
+			_part(n, _box(0.12, 0.6, 0.8), dark, Vector3(0.78, 0.62, 0.2))
+			for i in 6:
+				_part(n, _box(0.03, 0.56, 0.05), lite, Vector3(0.85, 0.62, -0.13 + 0.13 * i))
+			# svänghjulet på andra gaveln, bakom ett skydd
+			_part(n, _cyl(0.36, 0.36, 0.12, 18), yellow, Vector3(-0.7, 0.62, 0.2), Vector3(0, 0, PI / 2))
+			_part(n, _cyl(0.14, 0.14, 0.16, 10), dark, Vector3(-0.7, 0.62, 0.2), Vector3(0, 0, PI / 2))
+			_part(n, _cyl(0.4, 0.4, 0.05, 18, false), dark, Vector3(-0.78, 0.62, 0.2), Vector3(0, 0, PI / 2))
+			# avgasrören med krage och hatt
+			for sx in [-0.4, 0.5]:
+				_part(n, _cyl(0.09, 0.11, 1.2, 10), steel, Vector3(float(sx), 1.25, -0.5))
+				_part(n, _cyl(0.13, 0.13, 0.08, 10), dark, Vector3(float(sx), 1.0, -0.5))
+				_part(n, _cyl(0.16, 0.09, 0.1, 10), dark, Vector3(float(sx), 1.9, -0.5))
+				_limb(n, steel, Vector3(float(sx), 0.75, -0.2), Vector3(float(sx), 0.75, -0.5), 0.09, 0.1, 8)
+			# bränslekärlet och röret in
+			_part(n, _cyl(0.26, 0.26, 0.6, 14), yellow, Vector3(0.05, 0.55, -0.6), Vector3(0, 0, PI / 2))
+			for sx in [-0.26, 0.36]:
+				_part(n, _cyl(0.28, 0.28, 0.05, 14, false), dark, Vector3(float(sx), 0.55, -0.6), Vector3(0, 0, PI / 2))
+			_limb(n, copper, Vector3(0.05, 0.8, -0.6), Vector3(0.05, 0.95, -0.2), 0.04, 0.04, 6)
+			_gauge(n, dark, white, red, Vector3(-0.3, 0.7, 0.66), 0.0)
+			var bglow := Node3D.new()
+			bglow.name = "Glow"
+			n.add_child(bglow)
+			_part(bglow, _box(0.8, 0.1, 0.05), _mat(Color("5dff8a"), 2.5, 0.3), Vector3(0.2, 0.75, 0.66))
+
 static func build(name: String) -> Node3D:
+	if name in FLUID_SHAPES:
+		return _fluid_build(name)
 	var n := Node3D.new()
 	var violet := _mat(Color("b47cff"), 0.55, 0.25)
 	var violet2 := _mat(Color("8a5cf0"), 0.4, 0.25)
@@ -694,22 +1203,6 @@ static func build(name: String) -> Node3D:
 			_part(n, _cyl(0.09, 0.09, 0.07, 10), _mat(Color("3fc46a"), 1.2, 0.2), Vector3(0, 0.11, 0))
 			_part(n, _ball(0.085, 0.08), _mat(Color("d8b04a"), 0.0, 0.35, 0.5), Vector3(0, 0.21, 0))
 			_part(n, _cyl(0.03, 0.03, 0.06, 6), dark, Vector3(0, 0.27, 0))
-		"tappverk":
-			# en fyllstation: kärlen står på en platta under en arm med slang, och en liten glaskupa visar drivmedlet
-			_part(n, _box(1.8, 0.24, 1.8), dark, Vector3(0, 0.12, 0))
-			_part(n, _box(0.5, 1.5, 0.5), steel, Vector3(-0.55, 0.99, -0.55))
-			_part(n, _box(1.1, 0.16, 0.3), yellow, Vector3(-0.05, 1.66, -0.55))
-			_part(n, _cyl(0.05, 0.05, 0.6, 6), dark, Vector3(0.4, 1.3, -0.55))
-			_part(n, _cyl(0.5, 0.5, 0.08, 14), steel, Vector3(0.35, 0.28, 0.2))
-			for i in 3:
-				_part(n, _cyl(0.11, 0.11, 0.3, 8), _mat(Color("d8b04a"), 0.0, 0.35, 0.5), Vector3(0.35 + 0.28 * cos(i * 2.1), 0.47, 0.2 + 0.28 * sin(i * 2.1)))
-			var bfl := _part(n, _ball(0.24, 0.48), _mat(Color("3fc46a"), 0.8, 0.15), Vector3(-0.55, 1.9, -0.55))
-			bfl.name = "Tank"
-			var bspin := Node3D.new()
-			bspin.name = "Spin"
-			bspin.position = Vector3(0.35, 0.34, 0.2)
-			n.add_child(bspin)
-			_part(bspin, _box(0.7, 0.03, 0.06), dark, Vector3.ZERO)
 		"item_harts":
 			# en gjuten klump harts, halvt genomskinlig
 			_part(n, _box(0.2, 0.11, 0.15), _mat(Color("f2b233"), 0.45, 0.15), Vector3(0, 0.06, 0), Vector3(0, 0.3, 0))
@@ -754,158 +1247,6 @@ static func build(name: String) -> Node3D:
 			_part(n, _box(0.84, 0.36, 1.54), lid, Vector3(0, 0.7, 0.1))
 			_part(n, _box(0.88, 0.05, 1.58), steel, Vector3(0, 0.9, 0.1))
 			_part(n, _box(0.6, 0.3, 0.06), yellow, Vector3(0, 0.3, -0.93))
-		"ror", "rorbro":
-			# en knut i mitten och en arm åt varje håll (Arm0..3: norr, öst, syd, väst). Armarna visas av
-			# grid_view där det finns något att koppla till. Fluid är ett glas som får vätskans färg.
-			var bro: bool = name == "rorbro"
-			if bro:
-				_part(n, _cyl(0.24, 0.26, 0.9, 10), yellow, Vector3(0, 0.45, 0))
-				_part(n, _cyl(0.28, 0.28, 0.08, 10), steel, Vector3(0, 0.92, 0))
-			else:
-				_part(n, _ball(0.21, 0.42), steel, Vector3(0, 0.3, 0))
-			var band := _part(n, _cyl(0.225, 0.225, 0.14, 12), glass, Vector3(0, 0.62 if bro else 0.3, 0))
-			band.name = "Fluid"
-			for i in 4:
-				var arm := Node3D.new()
-				arm.name = "Arm%d" % i
-				n.add_child(arm)
-				var ad := Vector3([0, 1, 0, -1][i], 0, [-1, 0, 1, 0][i])
-				var ar := Vector3(0, 0, PI / 2) if i % 2 == 1 else Vector3(PI / 2, 0, 0)
-				_part(arm, _cyl(0.13, 0.13, 0.5, 10), steel, ad * 0.25 + Vector3(0, 0.3, 0), ar)
-				_part(arm, _cyl(0.17, 0.17, 0.06, 10), dark, ad * 0.47 + Vector3(0, 0.3, 0), ar)
-		"tank":
-			# två gånger två rutor: en glascylinder där vätskan syns stiga och sjunka
-			_part(n, _cyl(0.92, 0.96, 0.2, 20), dark, Vector3(0, 0.1, 0))
-			var tfl := _part(n, _cyl(0.72, 0.72, 1.4, 20), glass, Vector3(0, 0.95, 0))
-			tfl.name = "Fluid"
-			var tg := _mat(Color("cfefff"), 0.1, 0.05)
-			tg.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-			tg.albedo_color.a = 0.28
-			_part(n, _cyl(0.8, 0.8, 1.5, 20), tg, Vector3(0, 0.95, 0))
-			_part(n, _cyl(0.86, 0.86, 0.12, 20), steel, Vector3(0, 1.76, 0))
-			for i in 4:
-				_part(n, _box(0.08, 1.6, 0.08), steel, Vector3(0.6 * (1 if i % 2 == 0 else -1), 0.95, 0.6 * (1 if i < 2 else -1)))
-		"pump":
-			_part(n, _box(1.8, 0.24, 1.8), dark, Vector3(0, 0.12, 0))
-			_part(n, _box(1.0, 0.8, 1.1), yellow, Vector3(-0.3, 0.64, 0))
-			_part(n, _cyl(0.16, 0.16, 1.2, 10), steel, Vector3(0.5, 0.42, 0), Vector3(0, 0, PI / 2))
-			_part(n, _cyl(0.2, 0.2, 0.5, 10), steel, Vector3(0.62, 0.55, 0.5))
-			var pfl := _part(n, _ball(0.28, 0.56), glass, Vector3(0.62, 0.98, 0.5))
-			pfl.name = "Fluid"
-			var wheel := Node3D.new()
-			wheel.name = "Spin"
-			wheel.position = Vector3(-0.3, 1.1, 0)
-			n.add_child(wheel)
-			_part(wheel, _cyl(0.42, 0.42, 0.1, 14), dark, Vector3.ZERO)
-			_part(wheel, _box(0.7, 0.06, 0.12), steel, Vector3(0, 0.07, 0))
-		"post":
-			_part(n, _cyl(0.24, 0.3, 0.16, 10), dark, Vector3(0, 0.08, 0))
-			_part(n, _cyl(0.07, 0.07, 1.4, 8), steel, Vector3(0, 0.8, 0))
-			var pofl := _part(n, _cyl(0.13, 0.13, 0.3, 10), glass, Vector3(0, 0.55, 0))
-			pofl.name = "Fluid"
-			_part(n, _cyl(0.32, 0.06, 0.12, 12), _mat(Color("4aa8e8"), 0.2, 0.3), Vector3(0, 1.5, 0))
-			# samma armar som rören har, så att röret intill går ända in i posten i stället för att sluta i luften
-			for i in 4:
-				var parm := Node3D.new()
-				parm.name = "Arm%d" % i
-				n.add_child(parm)
-				var pad := Vector3([0, 1, 0, -1][i], 0, [-1, 0, 1, 0][i])
-				var par := Vector3(0, 0, PI / 2) if i % 2 == 1 else Vector3(PI / 2, 0, 0)
-				_part(parm, _cyl(0.13, 0.13, 0.5, 10), steel, pad * 0.25 + Vector3(0, 0.3, 0), par)
-				_part(parm, _cyl(0.17, 0.17, 0.06, 10), dark, pad * 0.47 + Vector3(0, 0.3, 0), par)
-		"extraktor":
-			# en tratt för bark upptill, en press i mitten och ett glasrör där saven syns
-			_part(n, _box(1.8, 0.24, 1.8), dark, Vector3(0, 0.12, 0))
-			_part(n, _box(1.4, 0.9, 1.4), steel, Vector3(0, 0.69, 0))
-			_part(n, _cyl(0.75, 0.38, 0.6, 4), yellow, Vector3(0, 1.44, 0), Vector3(0, PI / 4, 0))
-			var efl := _part(n, _cyl(0.17, 0.17, 1.1, 10), glass, Vector3(0.78, 0.75, 0.78))
-			efl.name = "Fluid"
-			var screw := Node3D.new()
-			screw.name = "Spin"
-			screw.position = Vector3(0, 1.8, 0)
-			n.add_child(screw)
-			_part(screw, _box(0.8, 0.08, 0.14), dark, Vector3.ZERO)
-			_part(screw, _box(0.14, 0.08, 0.8), dark, Vector3.ZERO)
-		"destillator":
-			# en kopparpanna och en hög kolonn med ett rör emellan
-			var copper := _mat(Color("c9793a"), 0.0, 0.35, 0.6)
-			_part(n, _box(1.8, 0.24, 1.8), dark, Vector3(0, 0.12, 0))
-			_part(n, _cyl(0.5, 0.62, 1.0, 14), copper, Vector3(-0.3, 0.74, -0.2))
-			_part(n, _ball(0.5, 0.6), copper, Vector3(-0.3, 1.24, -0.2))
-			_part(n, _cyl(0.24, 0.24, 2.0, 12), steel, Vector3(0.5, 1.24, 0.4))
-			_limb(n, copper, Vector3(-0.3, 1.5, -0.2), Vector3(0.5, 2.1, 0.4), 0.07, 0.07)
-			var dfl := _part(n, _cyl(0.27, 0.27, 0.5, 12), glass, Vector3(0.5, 1.2, 0.4))
-			dfl.name = "Fluid"
-			var dspin := Node3D.new()
-			dspin.name = "Spin"
-			dspin.position = Vector3(0.5, 2.3, 0.4)
-			n.add_child(dspin)
-			_part(dspin, _box(0.5, 0.06, 0.1), dark, Vector3.ZERO)
-		"smaltare":
-			# en öppen gryta med glöd under, där is blir vatten
-			_part(n, _box(1.8, 0.24, 1.8), dark, Vector3(0, 0.12, 0))
-			_part(n, _cyl(0.78, 0.86, 0.9, 16), steel, Vector3(0, 0.75, 0))
-			_part(n, _box(0.9, 0.16, 0.1), _mat(Color("ff7a2a"), 2.2, 0.3), Vector3(0, 0.36, 0.84))
-			var sfl := _part(n, _cyl(0.68, 0.68, 0.08, 16), glass, Vector3(0, 1.18, 0))
-			sfl.name = "Fluid"
-		"fraktionator":
-			# tre gånger två rutor: en panna och tre kolonner i fallande höjd, en för varje vätska som kommer ut
-			var fcop := _mat(Color("c9793a"), 0.0, 0.35, 0.6)
-			_part(n, _box(2.8, 0.24, 1.8), dark, Vector3(0, 0.12, 0))
-			_part(n, _box(2.4, 0.6, 0.7), fcop, Vector3(0, 0.54, 0.45))
-			var fcols := [Color("9a4a22"), Color("3fc46a"), Color("b9f25a")]
-			for i in 3:
-				var fh: float = 2.6 - 0.6 * i
-				var fx: float = -0.9 + 0.9 * i
-				_part(n, _cyl(0.3, 0.3, fh, 12), steel, Vector3(fx, 0.24 + fh / 2.0, -0.35))
-				_part(n, _cyl(0.33, 0.33, 0.18, 12), _mat(fcols[i], 0.6, 0.3), Vector3(fx, 0.24 + fh - 0.3, -0.35))
-				_limb(n, fcop, Vector3(fx, 0.8, 0.3), Vector3(fx, 1.0, -0.2), 0.07, 0.07)
-			var ffl := _part(n, _ball(0.26, 0.52), glass, Vector3(1.15, 0.6, 0.55))
-			ffl.name = "Fluid"
-			var fspin := Node3D.new()
-			fspin.name = "Spin"
-			fspin.position = Vector3(-0.9, 2.95, -0.35)
-			n.add_child(fspin)
-			_part(fspin, _box(0.6, 0.06, 0.1), dark, Vector3.ZERO)
-		"spjalkare":
-			# ett klot med en gul ring: här slås en vätska sönder till en annan
-			_part(n, _box(1.8, 0.24, 1.8), dark, Vector3(0, 0.12, 0))
-			_part(n, _ball(0.72, 1.3), steel, Vector3(0, 0.95, 0))
-			_part(n, _cyl(0.76, 0.76, 0.14, 16), yellow, Vector3(0, 0.95, 0))
-			for sx in [-0.6, 0.6]:
-				_part(n, _box(0.12, 0.8, 0.12), dark, Vector3(sx, 0.5, 0.6))
-			var cfl := _part(n, _cyl(0.2, 0.2, 0.6, 10), glass, Vector3(0.72, 0.6, 0.72))
-			cfl.name = "Fluid"
-			var cspin := Node3D.new()
-			cspin.name = "Spin"
-			cspin.position = Vector3(0, 1.68, 0)
-			n.add_child(cspin)
-			_part(cspin, _cyl(0.28, 0.28, 0.06, 10), _mat(Color("d8433a")), Vector3.ZERO)
-			_part(cspin, _box(0.6, 0.05, 0.08), dark, Vector3(0, 0.04, 0))
-		"ventil":
-			# ett rörstycke med ventilhus, ratt och en pil som visar åt vilket håll vätskan släpps (mot -Z)
-			_part(n, _cyl(0.14, 0.14, 1.0, 10), steel, Vector3(0, 0.3, 0), Vector3(PI / 2, 0, 0))
-			_part(n, _box(0.42, 0.42, 0.42), yellow, Vector3(0, 0.3, 0))
-			_part(n, _box(0.1, 0.04, 0.3), dark, Vector3(0, 0.53, 0.02))
-			_part(n, _cyl(0.0, 0.16, 0.2, 3), dark, Vector3(0, 0.53, -0.22), Vector3(-PI / 2, 0, 0))
-			var vspin := Node3D.new()
-			vspin.name = "Spin"
-			vspin.position = Vector3(0.26, 0.3, 0)
-			n.add_child(vspin)
-			_part(vspin, _cyl(0.17, 0.17, 0.05, 10), _mat(Color("d8433a")), Vector3.ZERO, Vector3(0, 0, PI / 2))
-		"power_biokraft":
-			# ett motorblock med två avgasrör; Glow lyser grönt när den går
-			var green := _mat(Color("2f7d4a"), 0.0, 0.5)
-			_part(n, _box(1.8, 0.24, 1.8), dark, Vector3(0, 0.12, 0))
-			_part(n, _box(1.4, 0.8, 1.0), green, Vector3(0, 0.64, 0.2))
-			_part(n, _box(1.2, 0.3, 0.5), steel, Vector3(0, 1.19, 0.2))
-			for sx in [-0.45, 0.45]:
-				_part(n, _cyl(0.1, 0.12, 1.1, 8), steel, Vector3(sx, 1.2, -0.55))
-			_part(n, _cyl(0.3, 0.3, 0.6, 12), yellow, Vector3(0, 0.55, -0.55), Vector3(0, 0, PI / 2))
-			var bglow := Node3D.new()
-			bglow.name = "Glow"
-			n.add_child(bglow)
-			_part(bglow, _box(1.0, 0.12, 0.06), _mat(Color("5dff8a"), 2.5, 0.3), Vector3(0, 0.75, 0.72))
 		"funnel":
 			_part(n, _cyl(0.42, 0.2, 0.36, 4), violet2, Vector3(0, 0.78, 0), Vector3(0, PI / 4, 0))
 			_part(n, _box(0.62, 0.05, 0.62), yellow, Vector3(0, 0.97, 0))

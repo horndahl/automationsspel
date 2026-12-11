@@ -369,6 +369,7 @@ func _save_join() -> void:
 
 func _exit_tree() -> void:
 	_save_join()
+	preload("res://scripts/shapes.gd").free_templates()
 
 ## Byter språk direkt: rutorna byggs om och skyltarna i världen ritas om. Spelet självt rörs inte.
 func set_language(l: String, store := true) -> void:
