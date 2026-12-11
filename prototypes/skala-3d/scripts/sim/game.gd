@@ -145,11 +145,20 @@ func bag_blocks(item: String) -> bool:
 	return phase == "bench" and bag_room(item) < 1
 
 ## Lager inom räckhåll. Byggen och köp får betalas ur dem, efter ryggsäcken.
+## Svaret minns till nästa tick eller steg: gränssnittet frågar efter det för varje vara på varje knapp.
+var _near_key := []
+var _near_list: Array = []
 func near_depots() -> Array:
+	var key := [tick_n, player, world.get_instance_id(), world.rev]
+	if key == _near_key:
+		return _near_list
+	_near_key = key
 	var out := []
+	var far := reach()
 	for e in depots():
-		if in_reach(e.x, e.y, e.w, e.h):
+		if Vector2(e.x + e.w / 2.0, e.y + e.h / 2.0).distance_to(player) <= far:
 			out.append(e)
+	_near_list = out
 	return out
 
 ## Det som finns att betala med: ryggsäcken, lager inom räckhåll och flaket om man sitter i lastbilen.
@@ -764,8 +773,14 @@ func in_reach(x: int, y: int, w := 1, h := 1) -> bool:
 
 # ---------- fältreläer (fjärrstyrning plats för plats) ----------
 
+var _relay_key := []
+var _relay_list: Array = []
 func relays() -> Array:
-	return world.entities.filter(func(e): return e.kind == "rela")
+	var key := [world.get_instance_id(), world.rev]
+	if key != _relay_key:
+		_relay_key = key
+		_relay_list = world.entities.filter(func(e): return e.kind == "rela")
+	return _relay_list
 
 func relay_online(e: Dictionary) -> bool:
 	if not power_required():
@@ -1265,7 +1280,17 @@ func _tick_side_orders() -> void:
 ## Det i världen som står still just nu, och varför: {"id", "what", "kind", "item", "x", "y"}.
 ## `kind` är "starve" (väntar på en vara), "noel" (ingen el), "empty" (borr på tomt fält) eller "lost" (bärare utan lager).
 ## En container som är full ut räknas inte: det betyder oftast bara att nästa led inte hinner med.
+## Svaret minns en halv sekund: felöversikten, kartan och minikartan frågar alla, och varje svar går igenom hela världen.
+var _trouble_key := []
+var _trouble_list: Array = []
 func troubles() -> Array:
+	var key := [tick_n / 10, world.get_instance_id(), world.rev]
+	if key != _trouble_key:
+		_trouble_key = key
+		_trouble_list = _troubles_now()
+	return _trouble_list
+
+func _troubles_now() -> Array:
 	var out := []
 	var need_el := power_required()
 	for e in world.entities:
@@ -1846,13 +1871,22 @@ func _tick_power() -> void:
 				c.pw = net.sat
 
 ## Summan över alla nät, för panelen.
+var _dark_key := []
+var _dark := [0, 0.0]
 func power_summary() -> Dictionary:
 	var out := {"supply": 0.0, "demand": 0.0, "nodes": 0, "cons": 0, "dark": 0, "dark_kw": 0.0}
 	if power_required():
-		for e in world.entities:
-			if Grid.power_user(e) and e.get("net", -1) < 0:
-				out.dark += 1
-				out.dark_kw += power_demand_of(e)
+		# vilka som står utan nät ändras bara när elnätet byggs om: räkna inte om hela världen varje gång
+		var dkey := [_power_key, world.rev]
+		if dkey != _dark_key:
+			_dark_key = dkey
+			_dark = [0, 0.0]
+			for e in world.entities:
+				if Grid.power_user(e) and e.get("net", -1) < 0:
+					_dark[0] += 1
+					_dark[1] += power_demand_of(e)
+		out.dark = _dark[0]
+		out.dark_kw = _dark[1]
 	for net in power_nets:
 		out.supply += net.supply
 		out.demand += net.demand
@@ -2644,6 +2678,33 @@ func haul_short(e: Dictionary, item: String) -> int:
 		if h != null and h.to == at and h.it == item:
 			out -= int(h.n)
 	return mini(out, Grid.inv_room(e, item))
+
+## Vad som händer med ett önskemål: hur många lärlingar som är på väg med varan och hur mycket de bär,
+## och annars varför ingen kommer ("ok" fullt upp, "full" ingen plats, "nosource" inget lager inom räckvidd
+## har över, "noidle" ingen lärling utan syssla, "wait" de lediga har annat för sig).
+func haul_status(e: Dictionary, item: String) -> Dictionary:
+	var at := Vector2i(e.x, e.y)
+	var coming := 0
+	var amount := 0
+	for r in robots:
+		var h = r.get("haul")
+		if h != null and h.to == at and h.it == item:
+			coming += 1
+			amount += int(h.n)
+	var why := ""
+	if coming == 0:
+		var dp := Vector2(e.x + 0.5, e.y + 0.5)
+		if int(e.get("inv", {}).get(item, 0)) >= int(e.get("want", {}).get(item, 0)):
+			why = "ok"
+		elif Grid.inv_room(e, item) <= 0:
+			why = "full"
+		elif not depots().any(func(o): return not is_same(o, e) and Vector2(o.x + 0.5, o.y + 0.5).distance_to(dp) <= B.HAUL_RANGE and haul_spare(o, item) > 0):
+			why = "nosource"
+		elif not robots.any(func(r): return str(r.get("chore", "")) == ""):
+			why = "noidle"
+		else:
+			why = "wait"
+	return {"coming": coming, "amount": amount, "why": why}
 
 ## Den flytt som ger kortast väg för lärlingen, eller null om inget lager saknar något som ett annat har över.
 func _find_haul(r: Dictionary):

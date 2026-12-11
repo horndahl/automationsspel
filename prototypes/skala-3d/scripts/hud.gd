@@ -1627,6 +1627,7 @@ func _build_map() -> void:
 	map_rect.mouse_filter = Control.MOUSE_FILTER_STOP
 	map_rect.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 	map_rect.gui_input.connect(_on_map_input)
+	map_rect.draw.connect(_draw_map_icons)
 	vb.add_child(map_rect)
 	var legend := _rich(MAP_PX)
 	var parts := []
@@ -1702,9 +1703,7 @@ func _update_minimap(dt: float) -> void:
 	mini_n += 1
 	if not _map_base_ready(s, mini_n % 10 == 0):
 		return
-	var img := _map_image(s, 1)
-	var reg := _mini_region()
-	img = img.get_region(Rect2i(reg.position.x - B.WORLD_X0, reg.position.y - B.WORLD_Y0, reg.size.x, reg.size.y))
+	var img := _map_image(s, 1, "", _mini_region())
 	mini_rect.texture = ImageTexture.create_from_image(img)
 
 ## Var kartbilden faktiskt ritas i rutan: den håller formen, så det kan bli kanter runtom.
@@ -1865,19 +1864,49 @@ func _map_base_ready(s, refresh: bool) -> bool:
 			_map_land = _map_thread.wait_to_finish()
 			_map_thread = null
 			_map_base = null
-	if _map_base == null or refresh:
+	if _map_base == null:
 		_map_base = _map_ground(s)
+		_map_ore_keys = []
+	else:
+		_map_ground_step(s)
 	return _map_base != null
+
+var _map_ore_keys: Array = []
+var _map_ore_i := 0
+
+## Håller markbilden aktuell en bit i taget: några hundra malmrutor per gång i stället för alla femton tusen
+## på en gång, som gav ett hack var femte sekund. Ett fält som tar slut syns på kartan inom några sekunder.
+func _map_ground_step(s) -> void:
+	if _map_ore_keys.size() != s.ore.size():
+		_map_ore_keys = s.ore.keys()
+		_map_ore_i = 0
+	var n: int = mini(600, _map_ore_keys.size())
+	for k in n:
+		_map_ore_i = (_map_ore_i + 1) % _map_ore_keys.size()
+		var c: Vector2i = _map_ore_keys[_map_ore_i]
+		var px: int = c.x - B.WORLD_X0
+		var py: int = c.y - B.WORLD_Y0
+		if px < 0 or py < 0 or px >= B.WORLD_W or py >= B.WORLD_H:
+			continue
+		_map_base.set_pixel(px, py, _map_color(s.ore[c]) if s.ore_left(c.x, c.y) > 0 else Color(0.33, 0.29, 0.22))
 
 ## Hela världen med byggnader, reläringar, fel, bil och gubbe. `small` är markörstorleken:
 ## 1 på den inzoomade kartan och minikartan, 3 på kartan över hela världen.
-func _map_image(s, small: int, item := "") -> Image:
-	var img: Image = _map_base.duplicate()
-	var x0: int = B.WORLD_X0
-	var y0: int = B.WORLD_Y0
+## Kartbilden över `reg` (hela världen om inget sägs). Bara den delen byggs: minikartan ritas om två gånger
+## i sekunden, och hela världen i varje omritning gav ett hack i bilden.
+func _map_image(s, small: int, item := "", reg := Rect2i()) -> Image:
+	if reg.size.x <= 0:
+		reg = Rect2i(B.WORLD_X0, B.WORLD_Y0, B.WORLD_W, B.WORLD_H)
+	var x0: int = reg.position.x
+	var y0: int = reg.position.y
+	var mw: int = reg.size.x
+	var mh: int = reg.size.y
+	var img: Image = _map_base.get_region(Rect2i(x0 - B.WORLD_X0, y0 - B.WORLD_Y0, mw, mh))
 	var wide: bool = small > 1
 	var big := small
 	for e in s.world.entities:
+		if e.x >= x0 + mw or e.y >= y0 + mh or e.x + e.w <= x0 or e.y + e.h <= y0:
+			continue
 		var col := Color(0.16, 0.17, 0.2)
 		match e.kind:
 			"instance": col = Color("4aa0e8")
@@ -1892,7 +1921,7 @@ func _map_image(s, small: int, item := "") -> Image:
 			for dx in int(e.w):
 				var px: int = e.x + dx - x0
 				var py: int = e.y + dy - y0
-				if px >= 0 and py >= 0 and px < B.WORLD_W and py < B.WORLD_H:
+				if px >= 0 and py >= 0 and px < mw and py < mh:
 					img.set_pixel(px, py, col)
 	# fältreläer: tydlig 40-rutors täckningsring
 	for e in s.relays():
@@ -1911,13 +1940,13 @@ func _map_image(s, small: int, item := "") -> Image:
 				for ox in ([-1, 0, 1] if wide else [0]):
 					var qx: int = rx + int(ox)
 					var qy: int = ry + int(oy)
-					if qx >= 0 and qy >= 0 and qx < B.WORLD_W and qy < B.WORLD_H:
+					if qx >= 0 and qy >= 0 and qx < mw and qy < mh:
 						img.set_pixel(qx, qy, rcol)
 		var rb := 4 if wide else 2
 		for dy in range(-rb, rb + 1):
 			for dx in range(-rb, rb + 1):
 				var q := Vector2i(roundi(cx) + dx, roundi(cy) + dy)
-				if q.x >= 0 and q.y >= 0 and q.x < B.WORLD_W and q.y < B.WORLD_H:
+				if q.x >= 0 and q.y >= 0 and q.x < mw and q.y < mh:
 					img.set_pixel(q.x, q.y, Color.WHITE if (absi(dx) == rb or absi(dy) == rb) else rcol)
 	# lagren som har den utpekade varan: vit ram i varans färg
 	if item != "":
@@ -1927,7 +1956,7 @@ func _map_image(s, small: int, item := "") -> Image:
 			for dy in range(-mb, mb + 1):
 				for dx in range(-mb, mb + 1):
 					var q := Vector2i(int(d.x) - x0 + dx, int(d.y) - y0 + dy)
-					if q.x >= 0 and q.y >= 0 and q.x < B.WORLD_W and q.y < B.WORLD_H:
+					if q.x >= 0 and q.y >= 0 and q.x < mw and q.y < mh:
 						img.set_pixel(q.x, q.y, Color.WHITE if (absi(dx) == mb or absi(dy) == mb) else mcol)
 	# det som står still: en fyrkant med vit kant, så att den syns också på kartan över hela världen
 	var tb := 4 if wide else 2
@@ -1936,7 +1965,7 @@ func _map_image(s, small: int, item := "") -> Image:
 		for dy in range(-tb, tb + 1):
 			for dx in range(-tb, tb + 1):
 				var q := Vector2i(floori(t.x) - x0 + dx, floori(t.y) - y0 + dy)
-				if q.x >= 0 and q.y >= 0 and q.x < B.WORLD_W and q.y < B.WORLD_H:
+				if q.x >= 0 and q.y >= 0 and q.x < mw and q.y < mh:
 					img.set_pixel(q.x, q.y, Color.WHITE if (absi(dx) == tb or absi(dy) == tb) else tc)
 	if s.car != null:
 		# vit ram runt bilen, så att den inte drunknar bland kopparfält och varningar
@@ -1944,13 +1973,13 @@ func _map_image(s, small: int, item := "") -> Image:
 		for dy in range(-cb, cb + 1):
 			for dx in range(-cb, cb + 1):
 				var q := Vector2i(floori(s.car.x) - x0 + dx, floori(s.car.y) - y0 + dy)
-				if q.x >= 0 and q.y >= 0 and q.x < B.WORLD_W and q.y < B.WORLD_H:
+				if q.x >= 0 and q.y >= 0 and q.x < mw and q.y < mh:
 					img.set_pixel(q.x, q.y, Color.WHITE if (absi(dx) == cb or absi(dy) == cb) else Color("ff9a2e"))
 	var pp := Vector2i(floori(s.player.x) - x0, floori(s.player.y) - y0)
 	for dy in range(-big, big + 1):
 		for dx in range(-big, big + 1):
 			var q := pp + Vector2i(dx, dy)
-			if q.x >= 0 and q.y >= 0 and q.x < B.WORLD_W and q.y < B.WORLD_H:
+			if q.x >= 0 and q.y >= 0 and q.x < mw and q.y < mh:
 				img.set_pixel(q.x, q.y, Color.WHITE if (dx == 0 or dy == 0) else Color(0.9, 0.2, 0.2))
 	return img
 
@@ -1958,7 +1987,7 @@ func _update_map() -> void:
 	var s = main.s
 	_map_base_ready(s, _map_base_n % 10 == 0)
 	_map_base_n += 1
-	var img := _map_image(s, 1 if map_zoom else 3, map_item)
+	var img := _map_image(s, 1 if map_zoom else 3, map_item, map_region(s))
 	# snabbknappar för reläerna i kartfönstret
 	var rlist: Array = s.relays()
 	var rparts := []
@@ -1995,6 +2024,8 @@ func _update_map() -> void:
 				map_item = "" if map_item == item else item
 				map_t = 0.0
 			var sb := _button("%s %d" % [B.item_name(it), int(totals[it])], pick, B.t("Show on the map which storages have %s") % B.item_name(it).to_lower())
+			sb.icon = item_icon(it)
+			sb.add_theme_constant_override("icon_max_width", 22)
 			if it == map_item:
 				sb.modulate = Color(1.0, 0.85, 0.5)
 			map_stock_box.add_child(sb)
@@ -2004,13 +2035,83 @@ func _update_map() -> void:
 			for d in s.depots_with(map_item):
 				var where: String = Game.trouble_where([{"x": d.x + 0.5, "y": d.y + 0.5}], s.player)
 				places.append("[b]%d[/b] %s" % [int(d.inv[map_item]), where if where != "" else B.t("right here")])
-			where_txt = B.t("%s %s: [b]%d[/b] in all, in %d places (white frame on the map)") % [dot(map_item), B.item_name(map_item), int(totals[map_item]), places.size()] + "   " + " · ".join(places)
+			where_txt = B.t("%s %s: [b]%d[/b] in all, in %d places (white ring on the map)") % [dot(map_item), B.item_name(map_item), int(totals[map_item]), places.size()] + "   " + " · ".join(places)
 		map_stock_label.text = where_txt
 		map_stock_label.visible = where_txt != ""
-	var reg := map_region(s)
-	if map_zoom:
-		img = img.get_region(Rect2i(reg.position.x - B.WORLD_X0, reg.position.y - B.WORLD_Y0, reg.size.x, reg.size.y))
 	map_rect.texture = ImageTexture.create_from_image(img)
+	map_rect.queue_redraw()
+
+## Om någon lärling är på väg till lagret med varan, och annars varför ingen kommer.
+static func haul_status_text(hs: Dictionary) -> String:
+	if int(hs.coming) > 0:
+		return "[color=#8fe08f]" + (B.t("1 apprentice is on its way with %d") % int(hs.amount) if int(hs.coming) == 1 else B.t("%d apprentices are on their way with %d") % [int(hs.coming), int(hs.amount)]) + "[/color]"
+	match hs.why:
+		"full": return "[color=#ffb347]" + B.t("Nobody delivers: the storage is full") + "[/color]"
+		"nosource": return "[color=#ffb347]" + B.t("Nobody delivers: no storage within %d tiles has any to spare") % int(B.HAUL_RANGE) + "[/color]"
+		"noidle": return "[color=#ffb347]" + B.t("Nobody delivers: every apprentice has a chore. Only those without one carry between storages") + "[/color]"
+	return "[color=#aaaaaa]" + B.t("Nobody is on the way yet: the idle apprentices are busy or too far away") + "[/color]"
+
+var _map_fields: Array = []
+var _map_fields_key := ""
+
+## Malmfälten som kartan märker ut: varje sammanhängande fält med sin vara och sin mittpunkt.
+func map_fields(s) -> Array:
+	var key := "%d:%d" % [s.ore.size(), _map_base_n / 10]
+	if key == _map_fields_key:
+		return _map_fields
+	_map_fields_key = key
+	_map_fields = []
+	var seen := {}
+	for c0 in s.ore:
+		if seen.has(c0):
+			continue
+		var it: String = s.ore[c0]
+		var sum := Vector2.ZERO
+		var n := 0
+		var left := false
+		var queue := [c0]
+		seen[c0] = true
+		while not queue.is_empty():
+			var c: Vector2i = queue.pop_back()
+			sum += Vector2(c.x + 0.5, c.y + 0.5)
+			n += 1
+			left = left or s.ore_left(c.x, c.y) > 0
+			for d in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
+				var q: Vector2i = c + d
+				if not seen.has(q) and s.ore.get(q, "") == it:
+					seen[q] = true
+					queue.append(q)
+		if left and n >= 4:
+			_map_fields.append({"item": it, "at": sum / n, "n": n})
+	return _map_fields
+
+## Ikonerna ovanpå kartbilden: vad varje malmfält är, och var den valda varan ligger i lagren.
+func _draw_map_icons() -> void:
+	if map_rect.texture == null:
+		return
+	var s = main.s
+	var dr := _map_draw_rect()
+	var reg := map_region(s)
+	var at := func(w: Vector2) -> Vector2:
+		return dr.position + (w - Vector2(reg.position)) / Vector2(reg.size) * dr.size
+	var inside := Rect2(Vector2(reg.position), Vector2(reg.size))
+	for f in map_fields(s):
+		if not inside.has_point(f.at):
+			continue
+		var sz := 26.0 if map_zoom else 20.0
+		var p: Vector2 = at.call(f.at)
+		map_rect.draw_circle(p, sz * 0.62, Color(0.05, 0.06, 0.08, 0.6))
+		map_rect.draw_texture_rect(item_icon(f.item), Rect2(p - Vector2(sz, sz) / 2.0, Vector2(sz, sz)), false)
+	if map_item != "":
+		var tex := item_icon(map_item)
+		for d in s.depots_with(map_item):
+			var w := Vector2(d.x + 0.5, d.y + 0.5)
+			if not inside.has_point(w):
+				continue
+			var p: Vector2 = at.call(w)
+			map_rect.draw_circle(p, 17.0, Color.WHITE)
+			map_rect.draw_circle(p, 15.0, Color(0.08, 0.09, 0.12))
+			map_rect.draw_texture_rect(tex, Rect2(p - Vector2(13, 13), Vector2(26, 26)), false)
 
 ## Läget i en odlingsbädd: träden och jorden.
 static func _bed_text(e: Dictionary) -> String:
@@ -2925,6 +3026,8 @@ func refresh_context() -> void:
 	key += "|%s|%s|%s|%d|%d|%s|%s" % [str(s.sites_missing()) if not s.sites.is_empty() else "", lib_open, main.robot_key(), s.templates.size(), s.sites.size(), str(main.tool.get("tid", "")) + str(main.tool.get("module_id", "")), ",".join(main.bench_mates())]
 	if sel != null and sel.kind == "sink" and sel.get("role", "") == "depot":
 		key += "|%d|%d" % [hash(sel.get("inv", {})), hash(s.store)]
+		for it in sel.get("want", {}):
+			key += "|" + str(s.haul_status(sel, it))
 	for m in s.library:
 		key += "|%s%d" % [m.name, m.versions.size()]
 	key += "|%d|%d" % [s.free_copies, s.world.entities.filter(func(e): return e.kind == "instance").size()]
@@ -3419,6 +3522,9 @@ func _lager_wants(sel: Dictionary) -> void:
 		row.add_child(_button("+20", func(): main.act("lager_want", [x, y, item, mini(B.LAGER_CAP, w + B.STACK)]), B.t("Wish for 20 more")))
 		row.add_child(_button("×", func(): main.act("lager_want", [x, y, item, -1]), B.t("Remove the wish")))
 		wb.add_child(row)
+		var hs: Dictionary = s.haul_status(sel, it)
+		if hs.why != "ok":
+			wb.add_child(_p("      " + haul_status_text(hs)))
 	# nya önskemål läggs till med varurutor (samma rutor som i lagret), inte med textknappar
 	var totals: Dictionary = s.stock_totals()
 	var ag := _slot_grid()
@@ -3889,16 +3995,22 @@ func _update_trouble(dt: float) -> void:
 func update(dt: float) -> void:
 	_make_bb_icons()
 	_update_tool_costs(dt)
+	main._pf("h:toolcost")
 	var now0 := Time.get_ticks_msec()
 	for m in messages: # den sista sekunden tonar meddelandet bort
 		var nd = m.get("node")
 		if nd != null and is_instance_valid(nd):
 			nd.modulate.a = clampf((m.until - now0) / 1200.0, 0.0, 1.0)
 	_fit_context()
+	main._pf("h:fit")
 	_update_research_btn(dt)
+	main._pf("h:resbtn")
 	_update_trouble(dt)
+	main._pf("h:trouble")
 	_update_watch()
+	main._pf("h:watch")
 	_update_minimap(dt)
+	main._pf("h:minimap")
 	if robots_visible():
 		_update_robots_window(dt)
 	if library_visible():
@@ -3921,9 +4033,11 @@ func update(dt: float) -> void:
 		return
 	t_acc = 0.0
 	_update_texts()
+	main._pf("h:texts")
 	if log_visible():
 		_update_log()
 	refresh_context()
+	main._pf("h:context")
 	var now := Time.get_ticks_msec()
 	var n := messages.size()
 	messages = messages.filter(func(m): return m.until > now)

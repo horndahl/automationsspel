@@ -804,6 +804,15 @@ static func build(name: String) -> Node3D:
 			var pofl := _part(n, _cyl(0.13, 0.13, 0.3, 10), glass, Vector3(0, 0.55, 0))
 			pofl.name = "Fluid"
 			_part(n, _cyl(0.32, 0.06, 0.12, 12), _mat(Color("4aa8e8"), 0.2, 0.3), Vector3(0, 1.5, 0))
+			# samma armar som rören har, så att röret intill går ända in i posten i stället för att sluta i luften
+			for i in 4:
+				var parm := Node3D.new()
+				parm.name = "Arm%d" % i
+				n.add_child(parm)
+				var pad := Vector3([0, 1, 0, -1][i], 0, [-1, 0, 1, 0][i])
+				var par := Vector3(0, 0, PI / 2) if i % 2 == 1 else Vector3(PI / 2, 0, 0)
+				_part(parm, _cyl(0.13, 0.13, 0.5, 10), steel, pad * 0.25 + Vector3(0, 0.3, 0), par)
+				_part(parm, _cyl(0.17, 0.17, 0.06, 10), dark, pad * 0.47 + Vector3(0, 0.3, 0), par)
 		"extraktor":
 			# en tratt för bark upptill, en press i mitten och ett glasrör där saven syns
 			_part(n, _box(1.8, 0.24, 1.8), dark, Vector3(0, 0.12, 0))

@@ -89,6 +89,7 @@ func _init() -> void:
 	_fraktion_tests()
 	_drivcell_tests()
 	_tend_full_tests()
+	_haul_status_tests()
 	_lang_tests()
 	print("%d ok, %d fel" % [passed, failed])
 	quit(1 if failed > 0 else 0)
@@ -2854,3 +2855,36 @@ func _tend_full_tests() -> void:
 	ticks(s, 700)
 	check("med nio bark i famnen går den till lagret i stället för att stå kvar", int(lg.inv.get("savbark", 0)) >= bark0 + 9, [r, lg.inv])
 	check("och sedan skördar den bädden", bed.plots.count(B.GROW_TICKS) < 4, [bed.plots, r])
+
+## Andreas 2026-12-11: lagerrutan ska säga om någon levererar dit.
+func _haul_status_tests() -> void:
+	print("vem levererar till lagret")
+	var Hud = load("res://scripts/hud.gd")
+	var s = Demo.build("lagernat")
+	var dst = null
+	var it := ""
+	for d in s.depots():
+		for w in d.get("want", {}):
+			if s.haul_short(d, w) > 0 and dst == null:
+				dst = d
+				it = w
+	check("demot har ett lager som saknar något det önskar sig", dst != null, s.depots().map(func(d): return d.get("want", {})))
+	if dst == null:
+		return
+	var hs: Dictionary = s.haul_status(dst, it)
+	check("läget är antingen att någon är på väg eller en orsak till att ingen kommer", (int(hs.coming) > 0 and hs.why == "") or hs.why in ["wait", "noidle", "nosource"], hs)
+	var seen := false
+	for i in 600:
+		s.tick()
+		if int(s.haul_status(dst, it).coming) > 0:
+			seen = true
+			break
+	hs = s.haul_status(dst, it)
+	check("när en ledig lärling tar flytten syns den och mängden", seen and int(hs.amount) > 0 and Hud.haul_status_text(hs).contains("på väg hit med %d" % int(hs.amount)), hs)
+	dst.want[it] = 0
+	check("ett uppfyllt önskemål säger ingenting", s.haul_status({"x": -99, "y": -99, "inv": {it: 5}, "want": {it: 5}}, it).why == "ok")
+	for r in s.robots:
+		r["haul"] = null
+		r.chore = "x"
+	dst.want[it] = B.LAGER_CAP
+	check("har alla lärlingar en syssla står det varför ingen kommer", s.haul_status(dst, it).why in ["noidle", "nosource", "full"] and Hud.haul_status_text(s.haul_status(dst, it)).begins_with("[color=#ffb347]Ingen levererar"), s.haul_status(dst, it))

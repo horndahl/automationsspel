@@ -3780,8 +3780,21 @@ func resolve_preview(choice: String) -> void:
 
 # ---------- loop ----------
 
+## Mätning med --prof: hur skripttiden i varje bild fördelar sig på delarna.
+var _pf_t := 0
+var _pf_sum := {}
+var _pf_max := {}
+func _pf(name: String) -> void:
+	if not args.has("prof") or frame_n <= 60:
+		return
+	var now := Time.get_ticks_usec()
+	_pf_sum[name] = int(_pf_sum.get(name, 0)) + now - _pf_t
+	_pf_max[name] = maxi(int(_pf_max.get(name, 0)), now - _pf_t)
+	_pf_t = now
+
 func _process(dt: float) -> void:
 	var proc_t0 := Time.get_ticks_usec()
+	_pf_t = proc_t0
 	frame_n += 1
 	if frame_n == 60:
 		sim_ticks0 = s.tick_n
@@ -3844,6 +3857,7 @@ func _process(dt: float) -> void:
 				steps += 1
 			if frame_n > 60:
 				sim_sum += (Time.get_ticks_usec() - sim_t0) / 1000000.0
+	_pf("sim")
 	hover = _cell_under_mouse() if preview == null else null
 	if args.has("hover"):
 		# för skärmbilder: håll muspekaren på en ruta, t.ex. --hover=24,18
@@ -3854,13 +3868,16 @@ func _process(dt: float) -> void:
 	if mouse_down and tool.kind == "select" and view == "floor" and hover != null and s.world.at(hover.x, hover.y) == null and (s.ore_at(hover.x, hover.y) != null or s.tree_at(hover.x, hover.y) != ""):
 		s.set_mining(hover)
 	_handle_events()
+	_pf("events")
 	_rebuild_bench_table()
 	_update_port_clash()
 	_rebuild_wb_markers()
+	_pf("bench")
 	world_view.show_arrows = tool.kind != "select" and view == "floor"
 	bench_view.show_arrows = view == "bench"
 	world_view.sync()
 	bench_view.sync()
+	_pf("sync")
 	for id in insyn:
 		_set_container_hidden(id, true)
 	var frac: float = clampf(acc * B.TPS, 0.0, 1.0) if not halted() else 0.0
@@ -3868,11 +3885,14 @@ func _process(dt: float) -> void:
 	world_view.far_view = zoom >= GridView.FAR_ZOOM and view == "floor"
 	world_view.animate(dt, frac)
 	bench_view.animate(dt, frac)
+	_pf("animate")
 	for id in insyn:
 		insyn[id].view.sync()
 		insyn[id].view.animate(dt, frac)
 	_update_grass()
+	_pf("grass")
 	_update_wear(dt)
+	_pf("wear")
 	daylight.update(s.tick_n)
 	for nl in night_lights:
 		if is_instance_valid(nl[0]):
@@ -3880,17 +3900,25 @@ func _process(dt: float) -> void:
 			nl[0].light_energy = nl[1] * daylight.night
 	_animate_landmarks(dt)
 	audio.update(dt)
+	_pf("light+audio")
 	anim_frac = frac
 	_update_player(dt, Vector2.ZERO if s.in_car else dir)
 	_update_car(dt)
+	_pf("player+car")
 	_update_wires()
+	_pf("wires")
 	_update_robots(dt)
+	_pf("robots")
 	_update_carriers(dt)
+	_pf("carriers")
 	_update_ghost()
 	_update_mall()
 	_update_relay_rings()
+	_pf("ghost+rings")
 	_update_camera(dt)
+	_pf("camera")
 	hud.update(dt)
+	_pf("hud")
 	net.update(dt)
 	if frame_n > 60:
 		var pt: float = (Time.get_ticks_usec() - proc_t0) / 1000000.0
@@ -3914,6 +3942,8 @@ func _process(dt: float) -> void:
 		print("BILDTID: längsta %.1f ms, %d av %d bilder över 20 ms" % [slow_max * 1000.0, slow_n, frame_n - 60])
 		print("FART: %.1f steg per bild, budgeten tog slut i %d bilder" % [float(s.tick_n - sim_ticks0) / maxi(1, frame_n - 60), sim_cut])
 		print("SKRIPTTID: snitt %.1f ms per bild (därav simulering %.1f ms), längst %.1f ms" % [proc_sum * 1000.0 / maxi(1, frame_n - 60), sim_sum * 1000.0 / maxi(1, frame_n - 60), proc_max * 1000.0])
+		for k in _pf_sum:
+			print("DEL %-12s snitt %.2f ms, längst %.1f ms" % [k, _pf_sum[k] / 1000.0 / maxi(1, frame_n - 60), _pf_max[k] / 1000.0])
 		var img := get_viewport().get_texture().get_image()
 		img.save_png(args.shot)
 		print("skärmbild: ", args.shot)
