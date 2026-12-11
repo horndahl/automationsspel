@@ -2680,7 +2680,14 @@ func palette() -> Array:
 			out.append({"label": B.t("Out port"), "tool": {"kind": "outport"}})
 	return out
 
+## Rörknappen öppnar menyn med alla vätskedelar. Delar med egen knapp (skördaren) väljs direkt.
+static func tool_opens_menu(t: Dictionary) -> bool:
+	return t.kind == "vatska" and not B.FLUID_PARTS[t.vt].get("own", false)
+
 func _same_tool(a: Dictionary, b: Dictionary) -> bool:
+	if a.kind == "vatska" and b.kind == "vatska":
+		# rörknappen står för alla delar i menyn; en del med egen knapp är bara sig själv
+		return tool_opens_menu(a) == tool_opens_menu(b) and (tool_opens_menu(a) or a.vt == b.vt)
 	return a.kind == b.kind and a.get("mtype", "") == b.get("mtype", "") and a.get("ptype", "") == b.get("ptype", "") and a.get("module_id", "") == b.get("module_id", "")
 
 var _tool_styles := {}
@@ -2975,7 +2982,7 @@ func refresh_tools() -> void:
 		var t: Dictionary = p.tool
 		b.pressed.connect(func():
 			main.play("click", -14.0)
-			if t.kind == "vatska":
+			if tool_opens_menu(t):
 				_show_fluid_menu(b) # tank, pump och maskinerna göms inte: klicket visar alla delarna
 			else:
 				main.set_tool(t))
@@ -3240,7 +3247,9 @@ func _context_bench(sel) -> void:
 			main.set_tool({"kind": "machine", "mtype": "montering", "recipe": v})))
 		context_box.add_child(r)
 		_recipe_block(main.recipe)
-	if main.tool.kind == "vatska":
+	if main.tool.kind == "vatska" and not tool_opens_menu(main.tool):
+		context_box.add_child(_p("[color=#aaaaaa]" + fluid_about(main.tool.vt) + "[/color]"))
+	if tool_opens_menu(main.tool):
 		context_box.add_child(_fluid_row())
 		context_box.add_child(_p("[color=#aaaaaa]" + fluid_about(main.tool.vt) + "[/color]"))
 	if main.tool.kind == "sorter":
@@ -3969,7 +3978,9 @@ func _context_floor(sel) -> void:
 				context_box.add_child(_library_card(m))
 				if main.tool.get("site", false):
 					context_box.add_child(_p(B.t("[color=#8fd8ff]Click where it should stand. It becomes a build site that an idle apprentice builds from the storages.[/color]")))
-	if main.tool.kind == "vatska":
+	if main.tool.kind == "vatska" and not tool_opens_menu(main.tool):
+		context_box.add_child(_p("[color=#aaaaaa]" + fluid_about(main.tool.vt) + "[/color]"))
+	if tool_opens_menu(main.tool):
 		context_box.add_child(_fluid_row())
 		context_box.add_child(_p("[color=#aaaaaa]" + fluid_about(main.tool.vt) + "[/color]"))
 	if main.tool.kind == "sorter":

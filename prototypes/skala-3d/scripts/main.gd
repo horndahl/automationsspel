@@ -3929,6 +3929,13 @@ func _process(dt: float) -> void:
 	if save_timer > 10.0:
 		save_timer = 0.0
 		_save_async()
+	if args.has("klicka") and frame_n == 30:
+		# för skärmbilder och kontroll: tryck på verktygsknappen vars namn börjar så här, t.ex. --klicka=Skördare
+		for tb in hud.tools_box.get_children():
+			if tb is Button and tb.tooltip_text.begins_with(str(args.klicka)):
+				tb.pressed.emit()
+				print("KLICK: ", tb.tooltip_text.get_slice("\n", 0), " -> verktyg ", tool)
+				break
 	if args.has("insyn") and frame_n == 5:
 		# för skärmbilder: öppna insynen i den första hallen, eller i den första containern
 		var pick = null

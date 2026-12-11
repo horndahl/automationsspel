@@ -2931,6 +2931,7 @@ func _skordare_tests() -> void:
 	ticks(back, 100)
 	check("spelet går likadant vidare efter en laddning", back.checksum() == s.checksum())
 	var Hud = load("res://scripts/hud.gd")
+	check("skördarens knapp väljer skördaren, rörknappen öppnar menyn", not Hud.tool_opens_menu({"kind": "vatska", "vt": "skordare"}) and Hud.tool_opens_menu({"kind": "vatska", "vt": "ror"}) and not Hud.tool_opens_menu({"kind": "belt"}))
 	check("verktygstexten säger vad den gör", Hud.fluid_about("skordare").contains("inom 4 rutor"), Hud.fluid_about("skordare"))
 
 ## Andreas 2026-12-11: lärlingar stod och väntade vid ett fullt lager fast det fanns lager med plats bredvid.
