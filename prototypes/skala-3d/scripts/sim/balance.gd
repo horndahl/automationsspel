@@ -45,8 +45,15 @@ const BELT_STEP := 10 # ticks per ruta -> 120/min
 
 const ITEMS := ["metall", "koppar", "kisel", "kol", "plat", "trad", "wafer", "folie", "grafit", "kolfiber", "stal",
 	"motor", "ram", "kretskort", "tryckkarl", "sensor", "servo", "sondmodul",
-	"kristall", "lins", "laser", "navigator", "ved", "manlandare", "is", "savskott", "savbark", "harts"]
+	"kristall", "lins", "laser", "navigator", "ved", "manlandare", "is", "savskott", "savbark", "harts", "drivcell"]
 const RAW := ["metall", "koppar", "kisel", "kol", "kristall", "is"]
+## Grupper som ryggsäcks- och lagerpanelerna visas i, så att en full ryggsäck går att läsa.
+## Samma indelning i Q-panelen och i lager- och flakrutorna.
+const ITEM_GROUPS := [
+	["Raw materials", ["metall", "koppar", "kisel", "kol", "kristall", "is", "ved", "savskott", "savbark"]],
+	["Materials", ["plat", "trad", "wafer", "stal", "kolfiber", "grafit", "folie", "lins", "harts"]],
+	["Components", ["motor", "ram", "kretskort", "tryckkarl", "sensor", "servo", "sondmodul", "laser", "navigator", "manlandare", "drivcell"]],
+]
 ## Det som inte går att borra. Det bryts för hand eller av en lärling.
 const HAND_ONLY := ["kristall"]
 
@@ -79,6 +86,7 @@ const ITEM_INFO := {
 	"savskott": {"name": "Sapling", "color": Color("7ed957")},
 	"savbark": {"name": "Sap bark", "color": Color("c98a3c")},
 	"harts": {"name": "Resin", "color": Color("f2b233")},
+	"drivcell": {"name": "Fuel cell", "color": Color("3fc46a")},
 }
 
 # vätskor. De går i rör, inte på band, och mäts i liter. Rör, tankar, pumpar och poster som hänger ihop
@@ -100,6 +108,9 @@ const FLUID_PARTS := {
 		"solid": {"savbark": 4}, "ins": {}, "outs": {"rasav": 4}, "seconds": 4},
 	"destillator": {"name": "Distiller", "w": 2, "h": 2, "kw": 10, "machine": true, "cost": {"plat": 12, "stal": 6},
 		"solid": {}, "ins": {"rasav": 6}, "outs": {"biodrivmedel": 3}, "seconds": 6},
+	# tappverket fyller tryckkärl med biodrivmedel: drivcellen är det Frostviken köper
+	"tappverk": {"name": "Bottling plant", "w": 2, "h": 2, "kw": 10, "machine": true, "cost": {"plat": 12, "stal": 8, "motor": 2},
+		"solid": {"tryckkarl": 1}, "ins": {"biodrivmedel": 6}, "outs": {}, "items": {"drivcell": 1}, "seconds": 6},
 	"smaltare": {"name": "Ice melter", "w": 2, "h": 2, "kw": 10, "machine": true, "cost": {"plat": 10, "stal": 4},
 		"solid": {"is": 1}, "ins": {}, "outs": {"vatten": 4}, "seconds": 2},
 	# fraktionatorn ger tre vätskor på en gång, och står när någon av dem inte får plats
@@ -586,6 +597,12 @@ const ICE_ORDERS := [
 	{"id": 2, "text": "Ice 30/min for 3 min", "kind": "flow", "item": "is", "amount": 30, "minutes": 3,
 		"unlocks": [], "reward": {"stal": 120, "motor": 40}, "short": "Drills with their own power at the ice field, and belts or carriers home.",
 		"flavor": "Now the ice should come by itself. The drills up there need their own power: a pole doesn't reach that far. Then a belt all the way, or carriers on a route around mountain and water."},
+	{"id": 3, "text": "Deliver 30 fuel cells", "kind": "count", "item": "drivcell", "amount": 30,
+		"unlocks": [], "reward": {"stal": 150, "kretskort": 40}, "short": "A bottling plant fills pressure vessels with biofuel.",
+		"flavor": "Frostviken wants fuel, not ice: fuel cells. A fuel cell is a pressure vessel filled with 6 litres of biofuel in a bottling plant. Grow sap trees, research Liquids, press the bark to raw sap and distil it. The bottling plant stands next to the pipe with the biofuel, and the cells go by belt to the loading dock."},
+	{"id": 4, "text": "Fuel cells 6/min for 3 min", "kind": "flow", "item": "drivcell", "amount": 6, "minutes": 3,
+		"unlocks": [], "reward": {"stal": 300, "kretskort": 80, "motor": 60}, "short": "36 litres of biofuel a minute: more than one distiller gives.",
+		"flavor": "Now the cells should come by themselves, six a minute. That takes 36 litres of biofuel a minute, more than one distiller gives. Build more of them, or research Fractionation and crack the tar resin into fuel. And the pressure vessels have to keep coming too."},
 ]
 
 static func recipe_name(rid) -> String:

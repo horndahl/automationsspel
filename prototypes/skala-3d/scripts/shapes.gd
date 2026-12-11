@@ -493,7 +493,7 @@ static func _ore(n: Node3D, kind: String, b: bool) -> void:
 const NAMES := ["item_is", "item_manlandare", "slutmontering", "item_ved", "ore_kristall", "item_kristall", "item_lins", "item_laser", "item_navigator", "slipverk", "power_sol", "power_vedpanna", "funnel",
 	"item_savskott", "item_savbark", "item_harts", "plantskola", "odling", "savtrad",
 	"ror", "rorbro", "tank", "pump", "post", "extraktor", "destillator", "power_biokraft",
-	"smaltare", "fraktionator", "spjalkare", "ventil"]
+	"smaltare", "fraktionator", "spjalkare", "ventil", "tappverk", "item_drivcell"]
 
 static func has(name: String) -> bool:
 	return name in NAMES or name.begins_with("malm_") or name in PLANTS
@@ -688,6 +688,28 @@ static func build(name: String) -> Node3D:
 			for l in [[Vector3(-0.04, 0.05, 0.0), 0.3], [Vector3(0.05, 0.1, 0.02), -0.25]]:
 				_part(n, _box(0.12, 0.035, 0.26), bbark, l[0], Vector3(0, l[1], 0.15))
 				_part(n, _box(0.09, 0.012, 0.22), bsap, l[0] + Vector3(0, 0.022, 0), Vector3(0, l[1], 0.15))
+		"item_drivcell":
+			# ett litet tryckkärl med grön fyllning och en svart ventil
+			_part(n, _cyl(0.085, 0.085, 0.2, 10), _mat(Color("d8b04a"), 0.0, 0.35, 0.5), Vector3(0, 0.11, 0))
+			_part(n, _cyl(0.09, 0.09, 0.07, 10), _mat(Color("3fc46a"), 1.2, 0.2), Vector3(0, 0.11, 0))
+			_part(n, _ball(0.085, 0.08), _mat(Color("d8b04a"), 0.0, 0.35, 0.5), Vector3(0, 0.21, 0))
+			_part(n, _cyl(0.03, 0.03, 0.06, 6), dark, Vector3(0, 0.27, 0))
+		"tappverk":
+			# en fyllstation: kärlen står på en platta under en arm med slang, och en liten glaskupa visar drivmedlet
+			_part(n, _box(1.8, 0.24, 1.8), dark, Vector3(0, 0.12, 0))
+			_part(n, _box(0.5, 1.5, 0.5), steel, Vector3(-0.55, 0.99, -0.55))
+			_part(n, _box(1.1, 0.16, 0.3), yellow, Vector3(-0.05, 1.66, -0.55))
+			_part(n, _cyl(0.05, 0.05, 0.6, 6), dark, Vector3(0.4, 1.3, -0.55))
+			_part(n, _cyl(0.5, 0.5, 0.08, 14), steel, Vector3(0.35, 0.28, 0.2))
+			for i in 3:
+				_part(n, _cyl(0.11, 0.11, 0.3, 8), _mat(Color("d8b04a"), 0.0, 0.35, 0.5), Vector3(0.35 + 0.28 * cos(i * 2.1), 0.47, 0.2 + 0.28 * sin(i * 2.1)))
+			var bfl := _part(n, _ball(0.24, 0.48), _mat(Color("3fc46a"), 0.8, 0.15), Vector3(-0.55, 1.9, -0.55))
+			bfl.name = "Tank"
+			var bspin := Node3D.new()
+			bspin.name = "Spin"
+			bspin.position = Vector3(0.35, 0.34, 0.2)
+			n.add_child(bspin)
+			_part(bspin, _box(0.7, 0.03, 0.06), dark, Vector3.ZERO)
 		"item_harts":
 			# en gjuten klump harts, halvt genomskinlig
 			_part(n, _box(0.2, 0.11, 0.15), _mat(Color("f2b233"), 0.45, 0.15), Vector3(0, 0.06, 0), Vector3(0, 0.3, 0))

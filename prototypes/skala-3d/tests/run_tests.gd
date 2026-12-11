@@ -87,6 +87,7 @@ func _init() -> void:
 	_robot_chop_tests()
 	_vatska_tests()
 	_fraktion_tests()
+	_drivcell_tests()
 	_lang_tests()
 	print("%d ok, %d fel" % [passed, failed])
 	quit(1 if failed > 0 else 0)
@@ -934,7 +935,7 @@ func _map_tests() -> void:
 	check("lärlingen byggs", kg.buy_robot(kc.x, kc.y + 3) == null)
 	var ksteps := [{"k": "mine", "c": kc, "p": Vector2(kc.x + 0.5, kc.y + 1.6), "n": 4}, {"k": "feed", "c": fpos, "p": Vector2(fpos.x - 0.5, fpos.y + 0.5)}]
 	check("en syssla kan sluta vid mataren", Game.valid_cmd({"op": "teach_robot", "a": [1, ksteps], "pos": kg.player, "car": false}) and kg.teach_robot(1, ksteps) == null
-		and kg.steps_text(kg.chores[0].steps) == "bryter 4 kristall → bär till mataren", kg.steps_text(kg.chores[0].steps))
+		and kg.steps_text(kg.chores[0].steps) == "1 bryter 4 kristall → 2 bär till mataren", kg.steps_text(kg.chores[0].steps))
 	var kcopy = Game.from_bytes(kg.to_bytes())
 	var carried_max := 0
 	var fed := false
@@ -951,7 +952,7 @@ func _map_tests() -> void:
 	var ksteps2 := [{"k": "mine", "c": kc, "p": Vector2(kc.x + 0.5, kc.y + 1.6), "n": 3}, {"k": "feed", "c": Vector2i(fpos.x + 5, fpos.y), "p": Vector2(fpos.x + 5.5, fpos.y + 1.4)}]
 	var before_dep: int = int(kdep.inv.get("kristall", 0))
 	kg.teach_robot(1, ksteps2)
-	check("sysslan kan sluta vid ett utpekat lager", kg.steps_text(kg.chores[0].steps) == "bryter 3 kristall → lastar av i lagret", kg.steps_text(kg.chores[0].steps))
+	check("sysslan kan sluta vid ett utpekat lager", kg.steps_text(kg.chores[0].steps) == "1 bryter 3 kristall → 2 lastar av i lagret", kg.steps_text(kg.chores[0].steps))
 	ticks(kg, 600)
 	check("lärlingen lastar av i det utpekade lagret", int(kdep.inv.get("kristall", 0)) >= before_dep + 3, kdep.inv)
 	kg.robots[0].carry = {"kristall": 3}
@@ -1833,7 +1834,7 @@ func _ice_tests() -> void:
 		if i % 30 == 0:
 			s.on_deliver({"role": "store"}, "is")
 		s.tick()
-	check("is 30/min i tre minuter klarar den andra", s.ice_idx == 2 and s.current_ice_order() == null, [s.ice_idx, s.ice_hold])
+	check("is 30/min i tre minuter klarar den andra, och då vill Frostviken ha drivceller", s.ice_idx == 2 and s.current_ice_order().item == "drivcell" and s.current_ice_order().kind == "count", [s.ice_idx, s.ice_hold])
 	var back = Game.from_bytes(s.to_bytes())
 	check("Frostvikens läge följer med i sparningen", back != null and back.ice_idx == 2 and back.has_unlock("frostviken"))
 	check("isen har modeller", Shapes.has("item_is") and Shapes.has("malm_is_a"))
@@ -2503,7 +2504,7 @@ func _odling_tests() -> void:
 	Grid.inv_add(lg, "savskott", 12)
 	check("ett steg vid något som inte är en bädd räknas inte", s.teach_robot(1, [{"k": "tend", "c": Vector2i(lg.x, lg.y), "p": Vector2(lg.x, lg.y + 1.5)}]) != null)
 	check("lärlingen får sysslan att sköta bädden och lasta av", s.teach_robot(1, [{"k": "tend", "c": Vector2i(bed.x + 1, bed.y + 1), "p": Vector2(bed.x + 1.5, bed.y + 3.6)}, {"k": "feed", "c": Vector2i(lg.x, lg.y), "p": Vector2(lg.x + 0.5, lg.y + 1.6)}]) == null
-		and s.chores[0].steps[0].c == Vector2i(bed.x, bed.y) and s.steps_text(s.chores[0].steps) == "sköter odlingsbädden → lastar av i lagret", s.chores)
+		and s.chores[0].steps[0].c == Vector2i(bed.x, bed.y) and s.steps_text(s.chores[0].steps) == "1 sköter odlingsbädden → 2 lastar av i lagret", s.chores)
 	var r: Dictionary = s.robots[0]
 	ticks(s, 300)
 	check("lärlingen hämtar skott i lagret och planterar", bed.plots.min() >= 0 and int(lg.inv.get("savskott", 0)) == 8 and r.state == "grow", [bed, lg.inv, r])
@@ -2547,7 +2548,7 @@ func _robot_chop_tests() -> void:
 	check("kommandot för att visa hugget kontrolleras", Game.valid_cmd({"op": "teach_robot", "a": [1, [{"k": "chop", "c": a, "p": Vector2(a.x + 0.5, a.y + 1.4), "n": 2}]], "pos": Vector2.ZERO, "car": false})
 		and not Game.valid_cmd({"op": "teach_robot", "a": [1, [{"k": "chop", "c": a, "p": Vector2(a.x + 0.5, a.y + 1.4)}]], "pos": Vector2.ZERO, "car": false}))
 	check("lärlingen får sysslan att fälla träd", s.teach_robot(1, [{"k": "chop", "c": a, "p": Vector2(a.x + 0.5, a.y + 1.4), "n": 2}, {"k": "feed", "c": Vector2i(lg.x, lg.y), "p": Vector2(lg.x + 1.5, lg.y + 0.5)}]) == null
-		and s.steps_text(s.chores[0].steps) == "fäller 2 träd → lastar av i lagret", s.chores)
+		and s.steps_text(s.chores[0].steps) == "1 fäller 2 träd → 2 lastar av i lagret", s.chores)
 	var r: Dictionary = s.robots[0]
 	var bag: Dictionary = s.store.duplicate()
 	ticks(s, B.ROBOT_MINE_TICKS * 2 + 40)
@@ -2777,3 +2778,58 @@ func _fraktion_tests() -> void:
 	ticks(s, 40)
 	check("en maskin från en äldre sparning går vidare", ext.has("out") and Grid.fluid_recipe(ext).outs.has("rasav"))
 	check("svenskan har namnen", B.fluid_name("tjarharts") == "Tjärharts" and B.fluid_name("naring") == "Näring" and B.t(B.FLUID_PARTS.ventil.name) == "Överflödesventil" and Hud.valve_mode_text(0) == "Överflöde: släpper fram det som ligger över 80 %" and Hud.valve_mode_text(2) == "Backventil: släpper fram allt")
+
+## Kund för vätskorna: tappverket gör drivceller, och Frostviken beställer dem efter isen.
+func _drivcell_tests() -> void:
+	print("drivceller åt Frostviken")
+	check("Frostviken har fyra beställningar: två på is och två på drivceller", B.ICE_ORDERS.size() == 4 and B.ICE_ORDERS[2].item == "drivcell" and B.ICE_ORDERS[2].kind == "count" and B.ICE_ORDERS[3].kind == "flow" and B.ICE_ORDERS[3].amount == 6)
+	check("drivcellen är en vara med namn och plats i ryggsäcken", "drivcell" in B.ITEMS and B.item_name("drivcell") == "Drivcell" and B.ITEM_GROUPS[2][1].has("drivcell"))
+	var fs: Array = Demo.fluid_setup()
+	var s = fs[0]
+	if fs[1] == null:
+		check("det finns en plats vid en sjö", false)
+		return
+	var o: Vector2i = fs[1]
+	check("tappverket följer med vätskorna och byggs intill drivmedelsröret", s.tool_unlocked({"kind": "vatska", "vt": "tappverk"}) and s.build("floor", {"kind": "vatska", "vt": "tappverk"}, o.x + 6, o.y + 6, 0, false) == null
+		and s.build("floor", {"kind": "belt"}, o.x + 8, o.y + 7, 1, false) == null and s.build("floor", {"kind": "lager"}, o.x + 9, o.y + 7, 0, false) == null)
+	var tap = s.world.at(o.x + 6, o.y + 6)
+	var lager = s.world.at(o.x + 9, o.y + 7)
+	var ext = s.world.at(o.x, o.y + 5)
+	var bio = s.world.at(o.x + 10, o.y + 5)
+	check("det tar tryckkärl från band, två åt gången, och inget annat", s.world.offer(s, tap.x, tap.y, "tryckkarl", 1) and s.world.offer(s, tap.x, tap.y, "tryckkarl", 1) and not s.world.offer(s, tap.x, tap.y, "tryckkarl", 1) and not s.world.offer(s, tap.x, tap.y, "savbark", 1))
+	ticks(s, 200)
+	check("utan drivmedel väntar det", tap.st == "wait" and int(tap.made) == 0 and int(tap.buf.tryckkarl) == 2, tap)
+	ext.buf = {"savbark": 600}
+	bio.fuel = B.BIO_CAP # annars tar kraftverket de första litrarna
+	ticks(s, 900)
+	check("ett tryckkärl och sex liter biodrivmedel blir en drivcell", int(tap.made) == 2 and tap.buf.is_empty(), [tap, s.nets_at(tap).map(func(n): return [n.kind, n.amount])])
+	check("cellerna går ut på bandet och hamnar i lagret", int(lager.inv.get("drivcell", 0)) == 2 and tap.out.is_empty(), [lager.inv, tap.out])
+	s.store["tryckkarl"] = 5
+	s.player = Vector2(tap.x + 1.0, tap.y - 0.6)
+	check("tryckkärl läggs i för hand", s.fluid_load(tap.x, tap.y) == null and int(tap.buf.tryckkarl) == 2 and int(s.store.tryckkarl) == 3, [tap.buf, s.store])
+	var Hud = load("res://scripts/hud.gd")
+	check("receptet står i klartext", Hud.fluid_recipe_text(Grid.fluid_recipe(tap)) == "1 tryckkärl + 6 L biodrivmedel → 1 drivcell (6 s)", Hud.fluid_recipe_text(Grid.fluid_recipe(tap)))
+	# beställningarna
+	s.unlocks.append_array(["bil", "frostviken"])
+	s.ice_idx = 2
+	check("efter isen beställer Frostviken 30 drivceller", s.current_ice_order().id == 3 and B.t(s.current_ice_order().text) == "Leverera 30 drivceller")
+	var stal0: int = int(s.store.get("stal", 0))
+	for i in 29:
+		s.on_deliver({"role": "store"}, "drivcell")
+	s.tick()
+	check("29 celler räcker inte", s.ice_idx == 2 and s.ice_count == 29)
+	s.on_deliver({"role": "store"}, "drivcell")
+	s.tick()
+	check("30 celler vid lastkajen klarar beställningen och ger belöningen", s.ice_idx == 3 and s.current_ice_order().kind == "flow" and int(s.store.get("stal", 0)) == stal0 + 150 and int(s.store.get("kretskort", 0)) >= 40, [s.ice_idx, s.store])
+	for i in 2 * B.TICKS_PER_MIN:
+		if i % 200 == 0:
+			s.on_deliver({"role": "store"}, "drivcell")
+		s.tick()
+	check("sex i minuten måste hållas i tre minuter", s.ice_idx == 3 and s.ice_hold > 0, s.ice_hold)
+	for i in 3 * B.TICKS_PER_MIN:
+		if i % 200 == 0:
+			s.on_deliver({"role": "store"}, "drivcell")
+		s.tick()
+	check("drivceller 6/min i tre minuter klarar den sista, och sedan har Frostviken inget mer", s.ice_idx == 4 and s.current_ice_order() == null, [s.ice_idx, s.ice_hold])
+	var back = Game.from_bytes(s.to_bytes())
+	check("läget följer med i sparningen", back != null and back.ice_idx == 4 and back.checksum() == s.checksum())

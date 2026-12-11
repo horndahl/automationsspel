@@ -502,6 +502,23 @@ static func build(name: String):
 				s.teach_robot(1, [{"k": "chop", "c": spot, "p": Vector2(spot.x + 0.5, spot.y + 1.4), "n": 3}, {"k": "feed", "c": Vector2i(spot.x, spot.y + 3), "p": Vector2(spot.x + 1.5, spot.y + 3.5)}])
 			s.store = {"plat": 60}
 			return s
+		"drivcell":
+			# den enkla kedjan med ett tappverk: bark blir drivmedel, och tryckkärl blir drivceller som går på band till ett lager
+			var dc := fluid_setup()
+			var s = dc[0]
+			if dc[1] != null:
+				var o: Vector2i = dc[1]
+				s.unlocks.append_array(["bil", "frostviken"])
+				s.ice_idx = 2
+				s.build("floor", {"kind": "vatska", "vt": "tappverk"}, o.x + 6, o.y + 6, 0, false)
+				s.build("floor", {"kind": "belt"}, o.x + 8, o.y + 7, 1, false)
+				s.build("floor", {"kind": "lager"}, o.x + 9, o.y + 7, 0, false)
+				s.world.at(o.x, o.y + 5).buf = {"savbark": 600}
+				s.world.at(o.x + 6, o.y + 6).buf = {"tryckkarl": 60}
+				for i in 2400:
+					s.tick()
+			s.store = {"plat": 60, "stal": 20, "tryckkarl": 6}
+			return s
 		"fraktion":
 			var fr := fraction_setup()
 			var s = fr[0]

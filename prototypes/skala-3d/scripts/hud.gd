@@ -50,6 +50,7 @@ func _ready() -> void:
 	_build_robots()
 	_build_log()
 	_build_map()
+	_build_minimap()
 	_build_book()
 	_build_net()
 	_build_menu()
@@ -344,11 +345,8 @@ func _build_pack() -> void:
 	pack_label = _rich(260)
 	v.add_child(pack_label)
 	var hb := HBoxContainer.new()
+	# att förädla för hand bor i ryggsäcksfönstret (Q), tillsammans med allt annat som görs för hand
 	hb.add_child(_button(B.t("Open (Q)"), func(): show_bag(not bag_visible()), B.t("Show everything in the backpack")))
-	hb.add_child(_button(B.t("Press plate"), func(): main.act("queue_craft", ["plat", 5]),
-		B.t("Make 5 plate from 5 metal in the backpack, by hand (2 s each)")))
-	hb.add_child(_button(B.t("Draw wire"), func(): main.act("queue_craft", ["trad", 5]),
-		B.t("Make 10 wire from 5 copper in the backpack, by hand (2 s per 2 wire)")))
 	v.add_child(hb)
 	car_btn = _button(B.t("Build car"), func(): main.car_button(), B.t("The car is almost three times as fast as you. G gets in and out."))
 	car_btn.icon = Models.icons.model_icon("car", "car", 35.0, 44)
@@ -802,6 +800,7 @@ func _build_preview() -> void:
 const Models = preload("res://scripts/models.gd")
 var bag_panel: PanelContainer
 var bag_slots := {} # vara -> {"panel", "count", "icon"}
+var bag_groups := [] # {"label", "grid", "items"}: gruppens rubrik och rutnät, för att dölja tomma grupper
 var bag_craft := {} # recept -> {"bar", "label"}
 var bag_foot: Label
 var _icons := {}
@@ -839,12 +838,9 @@ func _build_bag() -> void:
 	head.add_child(title)
 	head.add_child(_button(B.t("Close (Q)"), func(): show_bag(false)))
 	vb.add_child(head)
-	var groups := [[B.t("Raw materials"), ["metall", "koppar", "kisel", "kol", "kristall", "is", "ved", "savskott", "savbark"]],
-		[B.t("Materials"), ["plat", "trad", "wafer", "stal", "kolfiber", "grafit", "folie", "lins", "harts"]],
-		[B.t("Components"), ["motor", "ram", "kretskort", "tryckkarl", "sensor", "servo", "sondmodul", "laser", "navigator", "manlandare"]]]
-	for g in groups:
+	for g in B.ITEM_GROUPS:
 		var gl := Label.new()
-		gl.text = g[0].to_upper()
+		gl.text = B.t(g[0]).to_upper()
 		gl.add_theme_color_override("font_color", Color(0.65, 0.68, 0.72))
 		gl.add_theme_font_size_override("font_size", 13)
 		vb.add_child(gl)
@@ -852,11 +848,23 @@ func _build_bag() -> void:
 		grid.columns = 7
 		grid.add_theme_constant_override("h_separation", 8)
 		grid.add_theme_constant_override("v_separation", 8)
+		bag_groups.append({"label": gl, "grid": grid, "items": g[1]})
 		for it in g[1]:
+			var item: String = it
 			var slot := _panel(Color(0.14, 0.17, 0.21, 1.0))
 			slot.custom_minimum_size = Vector2(96, 112)
 			var u := uses_of(it)
 			slot.tooltip_text = B.item_name(it) + ((B.t("\nUsed for: ") + ", ".join(u)) if u.size() > 0 else B.t("\nDelivered to Norrsken Rymdteknik"))
+			if B.HAND_RECIPES.has(it):
+				# klick på varan förädlar den för hand, när upplåsningen finns
+				slot.tooltip_text += B.t("\nClick: put 5 in the by-hand queue.")
+				slot.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+				slot.gui_input.connect(func(ev):
+					if ev is InputEventMouseButton and ev.pressed and ev.button_index == MOUSE_BUTTON_LEFT:
+						if main.s.hand_unlocked(item):
+							main.play("click", -14.0)
+							main.act("queue_craft", [item, 5])
+							_update_bag())
 			var sv := VBoxContainer.new()
 			sv.mouse_filter = Control.MOUSE_FILTER_IGNORE
 			sv.add_theme_constant_override("separation", 0)
@@ -961,7 +969,13 @@ func _update_bag() -> void:
 		var sl: Dictionary = bag_slots[it]
 		sl.count.text = str(n)
 		sl.count.add_theme_color_override("font_color", Color(1.0, 0.72, 0.4) if n >= B.BAG_CAP else Color(1, 1, 1))
+		# bara det man har (eller just förädlar) visas: färre symboler att leta bland
+		sl.panel.visible = n > 0 or int(s.craft.get(it, 0)) > 0
 		sl.panel.modulate = Color(1, 1, 1, 1) if n > 0 else Color(1, 1, 1, 0.38)
+	for grp in bag_groups:
+		var has_any: bool = grp.items.any(func(it2): return int(s.store.get(it2, 0)) > 0 or int(s.craft.get(it2, 0)) > 0)
+		grp.label.visible = has_any
+		grp.grid.visible = has_any
 	var active := ""
 	for k in s.HAND_RECIPES:
 		if int(s.craft.get(k, 0)) > 0:
@@ -1566,7 +1580,15 @@ var map_t := 0.0
 
 func _build_map() -> void:
 	map_panel = _panel(Color(0.06, 0.08, 0.1, 0.99))
-	_center(map_panel)
+	# kartan får nästan hela skärmen; kartbilden tar ytan som blir över mellan rubrik och teckenförklaring
+	map_panel.anchor_left = 0.0
+	map_panel.anchor_right = 1.0
+	map_panel.anchor_top = 0.0
+	map_panel.anchor_bottom = 1.0
+	map_panel.offset_left = 12
+	map_panel.offset_right = -12
+	map_panel.offset_top = 10
+	map_panel.offset_bottom = -10
 	var vb := VBoxContainer.new()
 	vb.add_theme_constant_override("separation", 8)
 	var head := HBoxContainer.new()
@@ -1582,8 +1604,10 @@ func _build_map() -> void:
 	head.add_child(map_relays_box)
 	map_zoom_btn = _button(B.t("Zoom in"), func():
 		map_zoom = not map_zoom
+		map_focus = null
 		map_zoom_btn.text = B.t("Whole world") if map_zoom else B.t("Zoom in")
 		map_t = 0.0)
+	map_zoom_btn.tooltip_text = B.t("The scroll wheel also zooms, in on the spot you point at")
 	head.add_child(map_zoom_btn)
 	head.add_child(_button(B.t("Close (M)"), func(): show_map(false)))
 	vb.add_child(head)
@@ -1595,9 +1619,10 @@ func _build_map() -> void:
 	map_stock_label.visible = false
 	vb.add_child(map_stock_label)
 	map_rect = TextureRect.new()
-	map_rect.custom_minimum_size = Vector2(MAP_PX, MAP_PX * B.WORLD_H / B.WORLD_W)
+	map_rect.custom_minimum_size = Vector2(MAP_PX, MAP_PX * B.WORLD_H / B.WORLD_W / 2.0)
+	map_rect.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	map_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	map_rect.stretch_mode = TextureRect.STRETCH_SCALE
+	map_rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	map_rect.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	map_rect.mouse_filter = Control.MOUSE_FILTER_STOP
 	map_rect.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
@@ -1623,16 +1648,106 @@ func _build_map() -> void:
 	map_panel.visible = false
 	root.add_child(map_panel)
 
-func _on_map_input(ev: InputEvent) -> void:
-	if not (ev is InputEventMouseButton and ev.pressed and ev.button_index == MOUSE_BUTTON_LEFT):
+## Minikartan: trakten runt kameran, alltid framme i världen. Ett klick öppnar kartan.
+func _build_minimap() -> void:
+	mini_panel = _panel(Color(0.05, 0.07, 0.09, 0.85))
+	mini_panel.anchor_left = 0.0
+	mini_panel.anchor_right = 0.0
+	mini_panel.anchor_top = 1.0
+	mini_panel.anchor_bottom = 1.0
+	mini_panel.offset_left = 12
+	mini_panel.offset_bottom = -162 # ovanför verktygsraden
+	mini_panel.grow_horizontal = Control.GROW_DIRECTION_END
+	mini_panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	mini_rect = TextureRect.new()
+	mini_rect.custom_minimum_size = Vector2(MINI_W, MINI_W * MINI_TILES.y / MINI_TILES.x)
+	mini_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	mini_rect.stretch_mode = TextureRect.STRETCH_SCALE
+	mini_rect.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	mini_rect.mouse_filter = Control.MOUSE_FILTER_STOP
+	mini_rect.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	mini_rect.tooltip_text = B.t("The area around you. Click to open the map (M).")
+	mini_rect.gui_input.connect(func(ev):
+		if ev is InputEventMouseButton and ev.pressed and ev.button_index == MOUSE_BUTTON_LEFT:
+			main.play("click", -12.0)
+			show_map(true))
+	mini_panel.add_child(mini_rect)
+	mini_panel.visible = false
+	root.add_child(mini_panel)
+
+## Rutorna minikartan visar: trakten runt kameran (gubben, eller platsen man fjärrstyr).
+func _mini_region() -> Rect2i:
+	var cen := Vector2(main.focus.x, main.focus.z)
+	var x: int = clampi(floori(cen.x) - MINI_TILES.x / 2, B.WORLD_X0, B.WORLD_X1 - MINI_TILES.x)
+	var y: int = clampi(floori(cen.y) - MINI_TILES.y / 2, B.WORLD_Y0, B.WORLD_Y1 - MINI_TILES.y)
+	return Rect2i(x, y, MINI_TILES.x, MINI_TILES.y)
+
+func _update_minimap(dt: float) -> void:
+	if mini_panel == null:
 		return
-	var sz := map_rect.size
-	if sz.x <= 1.0 or sz.y <= 1.0:
+	var s = main.s
+	var show: bool = main.view == "floor" and s.phase == "floor" and not map_visible()
+	if mini_panel.visible != show:
+		mini_panel.visible = show
+		# granskaren delar hörn med minikartan: den flyttar upp ovanför så att inget täcks
+		var lift: float = (MINI_W * MINI_TILES.y / MINI_TILES.x + 26.0) if show else 0.0
+		inspector_panel.offset_top = -162 - lift
+		inspector_panel.offset_bottom = -162 - lift
+	if not show:
+		return
+	mini_t -= dt
+	if mini_t > 0.0:
+		return
+	mini_t = 0.5
+	mini_n += 1
+	if not _map_base_ready(s, mini_n % 10 == 0):
+		return
+	var img := _map_image(s, 1)
+	var reg := _mini_region()
+	img = img.get_region(Rect2i(reg.position.x - B.WORLD_X0, reg.position.y - B.WORLD_Y0, reg.size.x, reg.size.y))
+	mini_rect.texture = ImageTexture.create_from_image(img)
+
+## Var kartbilden faktiskt ritas i rutan: den håller formen, så det kan bli kanter runtom.
+func _map_draw_rect() -> Rect2:
+	var sz: Vector2 = map_rect.size
+	var tex := map_rect.texture
+	if tex == null or tex.get_width() <= 0 or tex.get_height() <= 0:
+		return Rect2(Vector2.ZERO, sz)
+	var ts := Vector2(tex.get_width(), tex.get_height())
+	var k: float = minf(sz.x / ts.x, sz.y / ts.y)
+	var ds: Vector2 = ts * k
+	return Rect2((sz - ds) / 2.0, ds)
+
+func _on_map_input(ev: InputEvent) -> void:
+	if not (ev is InputEventMouseButton and ev.pressed):
+		return
+	var dr := _map_draw_rect()
+	if dr.size.x <= 1.0 or dr.size.y <= 1.0:
 		return
 	var s = main.s
 	var reg := map_region(s)
-	var wx: int = reg.position.x + floori(clampf(ev.position.x / sz.x, 0.0, 0.9999) * reg.size.x)
-	var wy: int = reg.position.y + floori(clampf(ev.position.y / sz.y, 0.0, 0.9999) * reg.size.y)
+	var u: Vector2 = (ev.position - dr.position) / dr.size
+	var wx: int = reg.position.x + floori(clampf(u.x, 0.0, 0.9999) * reg.size.x)
+	var wy: int = reg.position.y + floori(clampf(u.y, 0.0, 0.9999) * reg.size.y)
+	# scrollhjulet zoomar in där pekaren är, och ut igen
+	if ev.button_index == MOUSE_BUTTON_WHEEL_UP:
+		if not map_zoom:
+			map_zoom = true
+			map_focus = Vector2(wx + 0.5, wy + 0.5)
+			map_zoom_btn.text = B.t("Whole world")
+			map_t = 0.0
+		return
+	if ev.button_index == MOUSE_BUTTON_WHEEL_DOWN:
+		if map_zoom:
+			map_zoom = false
+			map_focus = null
+			map_zoom_btn.text = B.t("Zoom in")
+			map_t = 0.0
+		return
+	if ev.button_index != MOUSE_BUTTON_LEFT:
+		return
+	if not dr.has_point(ev.position): # klick i kanten bredvid kartbilden
+		return
 	if s.relay_covering(wx, wy) != null or s.relay_dark_covering(wx, wy) != null:
 		main.play("click", -10.0)
 		main.enter_remote(Vector2(wx + 0.5, wy + 0.5))
@@ -1673,7 +1788,14 @@ var _map_land: Image = null # skog, äng, berg och sjöar: ändras aldrig, så d
 var _map_thread: Thread = null
 const MAP_NEAR := Vector2i(160, 132) # så många rutor visar den inzoomade kartan
 var map_zoom := false
+var map_focus = null # Vector2: dit scrollhjulet zoomade; null = runt gubben
 var map_zoom_btn: Button
+var mini_panel: PanelContainer # minikartan i nedre vänstra hörnet
+var mini_rect: TextureRect
+var mini_t := 0.0
+var mini_n := 0
+const MINI_TILES := Vector2i(96, 76) # rutor minikartan visar
+const MINI_W := 230.0 # bredd på skärmen
 var _map_base: Image = null # marken, malmen, garaget och lastkajen: ritas om var femte sekund
 var _map_base_n := 0
 
@@ -1722,16 +1844,17 @@ func _map_ground(s) -> Image:
 				img.set_pixel(x - x0, y - y0, Color(0.6, 0.6, 0.57))
 	return img
 
-## Rutorna som kartan visar: hela världen, eller trakten runt gubben.
+## Rutorna som kartan visar: hela världen, eller trakten runt gubben (eller runt det man scrollzoomade på).
 func map_region(s) -> Rect2i:
 	if not map_zoom:
 		return Rect2i(B.WORLD_X0, B.WORLD_Y0, B.WORLD_W, B.WORLD_H)
-	var x: int = clampi(floori(s.player.x) - MAP_NEAR.x / 2, B.WORLD_X0, B.WORLD_X1 - MAP_NEAR.x)
-	var y: int = clampi(floori(s.player.y) - MAP_NEAR.y / 2, B.WORLD_Y0, B.WORLD_Y1 - MAP_NEAR.y)
+	var cen: Vector2 = map_focus if map_focus != null else s.player
+	var x: int = clampi(floori(cen.x) - MAP_NEAR.x / 2, B.WORLD_X0, B.WORLD_X1 - MAP_NEAR.x)
+	var y: int = clampi(floori(cen.y) - MAP_NEAR.y / 2, B.WORLD_Y0, B.WORLD_Y1 - MAP_NEAR.y)
 	return Rect2i(x, y, MAP_NEAR.x, MAP_NEAR.y)
 
-func _update_map() -> void:
-	var s = main.s
+## Markbilden som kartan och minikartan ritar på. Landskapet byggs i en tråd första gången.
+func _map_base_ready(s, refresh: bool) -> bool:
 	if _map_land == null:
 		# landskapet ritas i en egen tråd (det tar en knapp sekund). Tills det är klart visas bara gräsmark.
 		if _map_thread == null:
@@ -1742,13 +1865,18 @@ func _update_map() -> void:
 			_map_land = _map_thread.wait_to_finish()
 			_map_thread = null
 			_map_base = null
-	if _map_base == null or _map_base_n % 10 == 0:
+	if _map_base == null or refresh:
 		_map_base = _map_ground(s)
-	_map_base_n += 1
+	return _map_base != null
+
+## Hela världen med byggnader, reläringar, fel, bil och gubbe. `small` är markörstorleken:
+## 1 på den inzoomade kartan och minikartan, 3 på kartan över hela världen.
+func _map_image(s, small: int, item := "") -> Image:
 	var img: Image = _map_base.duplicate()
 	var x0: int = B.WORLD_X0
 	var y0: int = B.WORLD_Y0
-	var big := 1 if map_zoom else 3 # på kartan över hela världen ritas gubben och bilen större, så att de syns
+	var wide: bool = small > 1
+	var big := small
 	for e in s.world.entities:
 		var col := Color(0.16, 0.17, 0.2)
 		match e.kind:
@@ -1766,12 +1894,9 @@ func _update_map() -> void:
 				var py: int = e.y + dy - y0
 				if px >= 0 and py >= 0 and px < B.WORLD_W and py < B.WORLD_H:
 					img.set_pixel(px, py, col)
-	# fältreläer: tydlig 40-rutors täckningsring + snabbknappar i kartfönstret
-	var rlist: Array = s.relays()
-	var rparts := []
-	for e in rlist:
+	# fältreläer: tydlig 40-rutors täckningsring
+	for e in s.relays():
 		var on: bool = s.relay_online(e)
-		rparts.append("%d:%d" % [e.id, 1 if on else 0])
 		var cx: float = e.x + e.w / 2.0 - x0
 		var cy: float = e.y + e.h / 2.0 - y0
 		var rcol := Color("4ce8ff") if on else Color("ff6a4a")
@@ -1782,18 +1907,63 @@ func _update_map() -> void:
 			var a := TAU * float(si) / float(steps)
 			var rx := roundi(cx + cos(a) * B.RELAY_RADIUS)
 			var ry := roundi(cy + sin(a) * B.RELAY_RADIUS)
-			for oy in ([-1, 0, 1] if not map_zoom else [0]):
-				for ox in ([-1, 0, 1] if not map_zoom else [0]):
+			for oy in ([-1, 0, 1] if wide else [0]):
+				for ox in ([-1, 0, 1] if wide else [0]):
 					var qx: int = rx + int(ox)
 					var qy: int = ry + int(oy)
 					if qx >= 0 and qy >= 0 and qx < B.WORLD_W and qy < B.WORLD_H:
 						img.set_pixel(qx, qy, rcol)
-		var rb := 2 if map_zoom else 4
+		var rb := 4 if wide else 2
 		for dy in range(-rb, rb + 1):
 			for dx in range(-rb, rb + 1):
 				var q := Vector2i(roundi(cx) + dx, roundi(cy) + dy)
 				if q.x >= 0 and q.y >= 0 and q.x < B.WORLD_W and q.y < B.WORLD_H:
 					img.set_pixel(q.x, q.y, Color.WHITE if (absi(dx) == rb or absi(dy) == rb) else rcol)
+	# lagren som har den utpekade varan: vit ram i varans färg
+	if item != "":
+		var mb := 5 if wide else 2
+		var mcol: Color = B.item_color(item)
+		for d in s.depots_with(item):
+			for dy in range(-mb, mb + 1):
+				for dx in range(-mb, mb + 1):
+					var q := Vector2i(int(d.x) - x0 + dx, int(d.y) - y0 + dy)
+					if q.x >= 0 and q.y >= 0 and q.x < B.WORLD_W and q.y < B.WORLD_H:
+						img.set_pixel(q.x, q.y, Color.WHITE if (absi(dx) == mb or absi(dy) == mb) else mcol)
+	# det som står still: en fyrkant med vit kant, så att den syns också på kartan över hela världen
+	var tb := 4 if wide else 2
+	for t in s.troubles():
+		var tc: Color = GridView.trouble_color(t.kind)
+		for dy in range(-tb, tb + 1):
+			for dx in range(-tb, tb + 1):
+				var q := Vector2i(floori(t.x) - x0 + dx, floori(t.y) - y0 + dy)
+				if q.x >= 0 and q.y >= 0 and q.x < B.WORLD_W and q.y < B.WORLD_H:
+					img.set_pixel(q.x, q.y, Color.WHITE if (absi(dx) == tb or absi(dy) == tb) else tc)
+	if s.car != null:
+		# vit ram runt bilen, så att den inte drunknar bland kopparfält och varningar
+		var cb := big + 1
+		for dy in range(-cb, cb + 1):
+			for dx in range(-cb, cb + 1):
+				var q := Vector2i(floori(s.car.x) - x0 + dx, floori(s.car.y) - y0 + dy)
+				if q.x >= 0 and q.y >= 0 and q.x < B.WORLD_W and q.y < B.WORLD_H:
+					img.set_pixel(q.x, q.y, Color.WHITE if (absi(dx) == cb or absi(dy) == cb) else Color("ff9a2e"))
+	var pp := Vector2i(floori(s.player.x) - x0, floori(s.player.y) - y0)
+	for dy in range(-big, big + 1):
+		for dx in range(-big, big + 1):
+			var q := pp + Vector2i(dx, dy)
+			if q.x >= 0 and q.y >= 0 and q.x < B.WORLD_W and q.y < B.WORLD_H:
+				img.set_pixel(q.x, q.y, Color.WHITE if (dx == 0 or dy == 0) else Color(0.9, 0.2, 0.2))
+	return img
+
+func _update_map() -> void:
+	var s = main.s
+	_map_base_ready(s, _map_base_n % 10 == 0)
+	_map_base_n += 1
+	var img := _map_image(s, 1 if map_zoom else 3, map_item)
+	# snabbknappar för reläerna i kartfönstret
+	var rlist: Array = s.relays()
+	var rparts := []
+	for e in rlist:
+		rparts.append("%d:%d" % [e.id, 1 if s.relay_online(e) else 0])
 	var rkey := "|".join(rparts)
 	if rkey != map_relays_key:
 		map_relays_key = rkey
@@ -1837,39 +2007,9 @@ func _update_map() -> void:
 			where_txt = B.t("%s %s: [b]%d[/b] in all, in %d places (white frame on the map)") % [dot(map_item), B.item_name(map_item), int(totals[map_item]), places.size()] + "   " + " · ".join(places)
 		map_stock_label.text = where_txt
 		map_stock_label.visible = where_txt != ""
-	if map_item != "":
-		var mb := 2 if map_zoom else 5
-		var mcol: Color = B.item_color(map_item)
-		for d in s.depots_with(map_item):
-			for dy in range(-mb, mb + 1):
-				for dx in range(-mb, mb + 1):
-					var q := Vector2i(int(d.x) - x0 + dx, int(d.y) - y0 + dy)
-					if q.x >= 0 and q.y >= 0 and q.x < B.WORLD_W and q.y < B.WORLD_H:
-						img.set_pixel(q.x, q.y, Color.WHITE if (absi(dx) == mb or absi(dy) == mb) else mcol)
-	# det som står still: en fyrkant med vit kant, så att den syns också på kartan över hela världen
-	var tb := 2 if map_zoom else 4
-	for t in s.troubles():
-		var tc: Color = GridView.trouble_color(t.kind)
-		for dy in range(-tb, tb + 1):
-			for dx in range(-tb, tb + 1):
-				var q := Vector2i(floori(t.x) - x0 + dx, floori(t.y) - y0 + dy)
-				if q.x >= 0 and q.y >= 0 and q.x < B.WORLD_W and q.y < B.WORLD_H:
-					img.set_pixel(q.x, q.y, Color.WHITE if (absi(dx) == tb or absi(dy) == tb) else tc)
-	if s.car != null:
-		for dy in range(-big, big + 1):
-			for dx in range(-big, big + 1):
-				var q := Vector2i(floori(s.car.x) - x0 + dx, floori(s.car.y) - y0 + dy)
-				if q.x >= 0 and q.y >= 0 and q.x < B.WORLD_W and q.y < B.WORLD_H:
-					img.set_pixel(q.x, q.y, Color("ff9a2e"))
-	var pp := Vector2i(floori(s.player.x) - x0, floori(s.player.y) - y0)
-	for dy in range(-big, big + 1):
-		for dx in range(-big, big + 1):
-			var q := pp + Vector2i(dx, dy)
-			if q.x >= 0 and q.y >= 0 and q.x < B.WORLD_W and q.y < B.WORLD_H:
-				img.set_pixel(q.x, q.y, Color.WHITE if (dx == 0 or dy == 0) else Color(0.9, 0.2, 0.2))
 	var reg := map_region(s)
 	if map_zoom:
-		img = img.get_region(Rect2i(reg.position.x - x0, reg.position.y - y0, reg.size.x, reg.size.y))
+		img = img.get_region(Rect2i(reg.position.x - B.WORLD_X0, reg.position.y - B.WORLD_Y0, reg.size.x, reg.size.y))
 	map_rect.texture = ImageTexture.create_from_image(img)
 
 ## Läget i en odlingsbädd: träden och jorden.
@@ -2074,7 +2214,7 @@ func _rebuild_book() -> void:
 	for c in book_right.get_children():
 		c.queue_free()
 	var groups := [[B.t("End products and assemblies"), ["sondmodul", "navigator", "servo", "sensor"]],
-		[B.t("Parts"), ["motor", "ram", "kretskort", "tryckkarl", "laser"]],
+		[B.t("Parts"), ["motor", "ram", "kretskort", "tryckkarl", "laser", "drivcell"]],
 		[B.t("Materials"), ["plat", "trad", "wafer", "stal", "kolfiber", "grafit", "folie", "lins", "harts", "savskott"]],
 		[B.t("Raw materials"), ["metall", "koppar", "kisel", "kol", "kristall", "is", "savbark"]]]
 	for g in groups:
@@ -2140,7 +2280,7 @@ func _rebuild_book() -> void:
 			uses.append(rr.output)
 	book_right.add_child(_group_label(B.t("Used for")))
 	if uses.is_empty():
-		book_right.add_child(_p(B.t("Delivered to Norrsken Rymdteknik.") if item == "sondmodul" else (B.t("Delivered to Bergslaget.") if item == "tryckkarl" else B.t("Nothing yet."))))
+		book_right.add_child(_p(B.t("Delivered to Norrsken Rymdteknik.") if item == "sondmodul" else (B.t("Delivered to Bergslaget.") if item == "tryckkarl" else (B.t("Delivered to Frostviken Drivmedel. Made in a bottling plant from 1 pressure vessel and 6 litres of biofuel.") if item == "drivcell" else B.t("Nothing yet.")))))
 	else:
 		var flow := HFlowContainer.new()
 		for u in uses:
@@ -2371,6 +2511,8 @@ func palette() -> Array:
 	var s = main.s
 	var out := []
 	if main.view == "floor":
+		# Grupperad ordning: välj · band och sortering · borr · kraft · lager och mark · lärling,
+		# och sist de egna containrarna ur biblioteket, så att de inte blandas in bland husen.
 		out.append({"label": B.t("Select / mine"), "tool": {"kind": "select"}})
 		out.append({"label": B.t("Belt"), "tool": {"kind": "belt"}})
 		out.append({"label": B.t("Belt bridge"), "tool": {"kind": "bridge"}})
@@ -2381,21 +2523,21 @@ func palette() -> Array:
 			out.append({"label": B.t(B.POWER[pt].name), "tool": {"kind": "power", "ptype": pt}})
 		if s.has_unlock("sol"):
 			out.append({"label": B.t("Solar panel"), "tool": {"kind": "power", "ptype": "sol"}})
-		for m in s.library:
-			if out.size() >= 12:
-				break
-			out.append({"label": B.tname(m.name), "tool": {"kind": "copy", "module_id": m.id}})
+		if s.has_unlock("biokraft"):
+			out.append({"label": B.t("Bio plant"), "tool": {"kind": "power", "ptype": "biokraft"}})
 		out.append({"label": B.t("Storage"), "tool": {"kind": "lager"}})
 		if s.has_unlock("odling"):
 			out.append({"label": B.t("Planter bed"), "tool": {"kind": "odling"}})
 		if s.has_unlock("vatska"):
-			# ett verktyg för alla vätskedelar; vilken del väljs i rutan till vänster
-			out.append({"label": B.t(B.FLUID_PARTS[main.fluid_part].name), "tool": {"kind": "vatska", "vt": main.fluid_part}})
-		if s.has_unlock("biokraft"):
-			out.append({"label": B.t("Bio plant"), "tool": {"kind": "power", "ptype": "biokraft"}})
+			# ett verktyg för alla vätskedelar; ▾ säger att ett klick öppnar menyn med alla delarna
+			out.append({"label": B.t(B.FLUID_PARTS[main.fluid_part].name) + " ▾", "tool": {"kind": "vatska", "vt": main.fluid_part}})
 		if s.has_unlock("rela"):
 			out.append({"label": B.t("Field relay"), "tool": {"kind": "rela"}})
 		out.append({"label": B.t("Apprentice"), "tool": {"kind": "robot"}})
+		for m in s.library:
+			if out.size() >= 18:
+				break
+			out.append({"label": B.tname(m.name), "tool": {"kind": "copy", "module_id": m.id}})
 	elif s.bench_level() >= 2:
 		# en hall: band och containrar, inga maskiner
 		out.append({"label": B.t("Select"), "tool": {"kind": "select"}})
@@ -2454,7 +2596,7 @@ static func tool_about(t: Dictionary) -> String:
 		"lager": return B.t("Holds %d stacks. Belts and apprentices leave items here, and builds are paid from storages within reach.") % B.LAGER_SLOTS
 		"rela": return B.t("Gives remote control within %d tiles when powered. Draws %d kW.") % [int(B.RELAY_RADIUS), B.RELAY_KW]
 		"odling": return B.t("Four saplings grow into sap trees here. Click to harvest and plant. Harvesting wears the soil.")
-		"vatska": return fluid_about(str(t.get("vt", "ror")))
+		"vatska": return B.t("A click opens the menu with every pipe part: pipe, bridge, tank, pump and the machines.") + "\n" + fluid_about(str(t.get("vt", "ror")))
 		"robot": return B.t("An apprentice that mines ore, refuels power plants or builds build sites for you.")
 		"copy": return B.t("A copy of the container in the library. Draws %d kW per machine in it.") % B.POWER_MACHINE_KW
 		"inport": return B.t("An item enters the box here.")
@@ -2479,6 +2621,7 @@ static func fluid_about(vt: String) -> String:
 		"tank": return B.t("Holds %d litres of one liquid.") % int(d.cap)
 		"pump": return B.t("Must stand at a lake. Pumps %d litres of water a minute into the pipe next to it. Draws %d kW.") % [B.PUMP_RATE * 60, int(d.kw)]
 		"post": return B.t("Waters planter beds within %d tiles with water from the pipe next to it, so the soil recovers faster.") % B.POST_RADIUS + " " + B.t("With nutrient in the pipe instead of water, the trees also grow twice as fast.")
+		"tappverk": return B.t("Fills a pressure vessel with %d litres of biofuel from the pipe next to it. The fuel cell goes out on a belt or into a storage next to it. Draws %d kW.") % [int(d.ins.biodrivmedel), int(d.kw)]
 		"smaltare": return B.t("Melts 1 ice into %d litres of water. Ice comes by belt or by hand. Draws %d kW.") % [int(d.outs.vatten), int(d.kw)]
 		"fraktionator": return B.t("Gets tar resin, biofuel and nutrient out of raw sap and water, all at once. It stands still when any of the three has no room. Give it one pipe for each liquid, and mark the empty ones so it knows what goes where. Draws %d kW.") % int(d.kw)
 		"spjalkare": return B.t("Turns one liquid into another, or tar resin into solid resin. Choose what in the panel. Draws %d kW.") % int(d.kw)
@@ -2701,6 +2844,10 @@ func refresh_tools() -> void:
 			_tool_rows.append({"button": b, "cost": cdict, "labels": labels, "tool": p.tool, "label": p.label})
 		for stn in _tool_styles: # smalare marginaler än andra knappar: tretton verktyg ska få plats på bredden
 			b.add_theme_stylebox_override(stn, _tool_styles[stn])
+		if p.tool.kind == "copy":
+			# egna containrar ur biblioteket: blå ram, så att de syns mot husen som spelet ger
+			b.add_theme_stylebox_override("normal", _flat(Color(0.35, 0.6, 1.0, 0.09), Color(0.5, 0.72, 1.0, 0.5), 3, 4))
+			b.add_theme_stylebox_override("hover", _flat(Color(0.35, 0.6, 1.0, 0.2), Color(0.6, 0.8, 1.0, 0.8), 3, 4))
 		b.icon = Models.icons.tool_icon(p.tool)
 		b.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		b.vertical_icon_alignment = VERTICAL_ALIGNMENT_TOP
@@ -2712,7 +2859,10 @@ func refresh_tools() -> void:
 		var t: Dictionary = p.tool
 		b.pressed.connect(func():
 			main.play("click", -14.0)
-			main.set_tool(t))
+			if t.kind == "vatska":
+				_show_fluid_menu(b) # tank, pump och maskinerna göms inte: klicket visar alla delarna
+			else:
+				main.set_tool(t))
 		tools_box.add_child(b)
 	var dirs := [B.t("north"), B.t("east"), B.t("south"), B.t("west")]
 	var where := B.t("Workbench") if main.view == "bench" and s.phase == "bench" else (B.t("Drawing board") if main.view == "bench" else B.t("World"))
@@ -2720,6 +2870,32 @@ func refresh_tools() -> void:
 	tools_info.text = B.t("%s · %s%s · H: all keys") % [
 		where, B.t("facing: %s · ") % dirs[main.rot] if kind != "select" and kind != "robot" else "",
 		tool_hint(kind, main.view == "floor", s.has_unlock("robot"))]
+
+## Menyn bakom rörknappen: alla vätskedelar med ikon, namn och pris. Valet blir verktyget i handen.
+func _show_fluid_menu(b: Button) -> void:
+	var pm := PopupMenu.new()
+	pm.add_theme_constant_override("icon_max_width", 26)
+	var vts := []
+	for vt in B.FLUID_PARTS:
+		if main.s.tool_unlocked({"kind": "vatska", "vt": vt}):
+			vts.append(vt)
+	for i in vts.size():
+		var vt: String = vts[i]
+		pm.add_item("%s · %s" % [B.t(B.FLUID_PARTS[vt].name), B.cost_label(B.FLUID_PARTS[vt].cost)], i)
+		pm.set_item_icon(i, Models.icons.tool_icon({"kind": "vatska", "vt": vt}))
+	pm.index_pressed.connect(func(i):
+		var vt2: String = vts[i]
+		main.fluid_part = vt2
+		main.play("click", -14.0)
+		main.set_tool({"kind": "vatska", "vt": vt2})
+		refresh_tools())
+	pm.popup_hide.connect(func():
+		refresh_tools() # knappen släpper trycket om man ångrar sig
+		pm.queue_free())
+	add_child(pm)
+	var gr := b.get_global_rect()
+	pm.popup(Rect2i(Vector2i(gr.position), Vector2i.ZERO))
+	pm.position = Vector2i(int(gr.position.x), int(gr.position.y) - pm.size.y - 4) # ovanför knappen
 
 ## Tipsraden under verktygen: bara det som gäller verktyget du håller. Resten står i hjälpen (H).
 static func tool_hint(kind: String, in_world: bool, robots: bool) -> String:
@@ -2763,6 +2939,20 @@ func refresh_context() -> void:
 	else:
 		_context_floor(sel)
 	context_panel.visible = context_box.get_child_count() > 0
+	_update_chore_markers()
+
+## Markeringarna i världen följer panelen: den valda lärlingens syssla, eller stegen som visas just nu.
+func _update_chore_markers() -> void:
+	var s = main.s
+	if main.view == "bench":
+		main.hide_chore_markers()
+		return
+	if main.teach != null:
+		main.show_chore_markers(main.teach.steps)
+		return
+	var rb = s.robot_by_id(main.selected_robot) if main.selected_robot >= 0 else null
+	var ch = s.chore_by_id(rb.chore) if rb != null and rb.chore != "" else null
+	main.show_chore_markers(ch.steps if ch != null else [])
 
 var lib_open := true # biblioteket i sammanhangspanelen: utfällt eller hopfällt
 
@@ -3125,14 +3315,42 @@ func _slot_grid() -> GridContainer:
 	g.add_theme_constant_override("v_separation", 5)
 	return g
 
+## Ett avgränsat block i sammanhangspanelen: egen ruta, så att lagret, önskemålen
+## och ryggsäcken inte flyter ihop.
+func _block() -> VBoxContainer:
+	var p := _panel(Color(1, 1, 1, 0.05))
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 6)
+	p.add_child(v)
+	context_box.add_child(p)
+	return v
+
+## Ryggsäcken i grupper (råvaror, material, delar), så att en full ryggsäck går att läsa.
+## `tip` och `cb` anropas med varan och antalet.
+func _backpack_groups(into: Container, tip: Callable, cb: Callable) -> void:
+	var s = main.s
+	for grp in B.ITEM_GROUPS:
+		var owned: Array = grp[1].filter(func(it): return int(s.store.get(it, 0)) > 0)
+		if owned.is_empty():
+			continue
+		into.add_child(_grey(B.t(grp[0])))
+		var g := _slot_grid()
+		for it in owned:
+			var item: String = it
+			var n: int = int(s.store.get(item, 0))
+			g.add_child(_slot(item, n, tip.call(item, n), func(): cb.call(item, n)))
+		into.add_child(g)
+
 ## Det öppnade lagret: tjugo platser med en bunt på varje, och ryggsäcken under, så att man flyttar åt båda håll.
 func _lager_block(sel: Dictionary) -> void:
 	var s = main.s
 	var x: int = sel.x
 	var y: int = sel.y
 	var stacks: Array = Grid.inv_stacks(sel)
-	context_box.add_child(_h(B.t("Storage · %d of %d slots") % [stacks.size(), B.LAGER_SLOTS]))
-	context_box.add_child(_grey(B.t("Click a stack to take it.")))
+	# tre tydligt skilda block: lagret, önskemålen och ryggsäcken
+	var lb := _block()
+	lb.add_child(_h(B.t("Storage · %d of %d slots") % [stacks.size(), B.LAGER_SLOTS]))
+	lb.add_child(_grey(B.t("Click a stack to take it.")))
 	var g := _slot_grid()
 	# bara så många rader som behövs (minst två), så att önskemålen får plats under
 	for i in clampi(ceili((stacks.size() + 1) / 5.0) * 5, 10, B.LAGER_SLOTS):
@@ -3142,7 +3360,7 @@ func _lager_block(sel: Dictionary) -> void:
 			g.add_child(_slot(it, n, B.t("Take %d %s") % [n, B.item_name(it).to_lower()], func(): main.act("lager_take", [x, y, it, n])))
 		else:
 			g.add_child(_slot(null, 0, ""))
-	context_box.add_child(g)
+	lb.add_child(g)
 	var r := HBoxContainer.new()
 	r.add_theme_constant_override("separation", 8)
 	r.add_child(_cta(B.t("Close"), func():
@@ -3150,20 +3368,15 @@ func _lager_block(sel: Dictionary) -> void:
 		refresh_context()))
 	r.add_child(_cta(B.t("Take all"), func(): main.act("lager_take", [x, y, "", 0]), B.t("Everything in the storage to the backpack"), true))
 	r.add_child(_cta(B.t("Put in all"), func(): main.act("lager_put", [x, y, "", 0]), B.t("Everything in the backpack that fits")))
-	context_box.add_child(r)
+	lb.add_child(r)
+	lb.add_child(_p(B.t("[color=#aaaaaa]The storage hands out onto a belt that leads away from its front (%s).[/color]") % [B.t("north"), B.t("east"), B.t("south"), B.t("west")][int(sel.rot) % 4]))
 	_lager_wants(sel)
-	var gap := MarginContainer.new()
-	gap.add_theme_constant_override("margin_top", 8)
-	gap.add_child(_grey(B.t("The backpack. Click to put in a stack.")))
-	context_box.add_child(gap)
-	var bg := _slot_grid()
-	for it in B.ITEMS:
-		var n: int = int(s.store.get(it, 0))
-		if n > 0:
-			var item: String = it
-			bg.add_child(_slot(it, n, B.t("Put in %d %s") % [mini(n, B.STACK), B.item_name(it).to_lower()], func(): main.act("lager_put", [x, y, item, B.STACK])))
-	context_box.add_child(bg)
-	context_box.add_child(_p(B.t("[color=#aaaaaa]The storage hands out onto a belt that leads away from its front (%s).[/color]") % [B.t("north"), B.t("east"), B.t("south"), B.t("west")][int(sel.rot) % 4]))
+	var bb := _block()
+	bb.add_child(_h(B.t("Backpack")))
+	bb.add_child(_grey(B.t("Click a stack to put it into the storage.")))
+	_backpack_groups(bb,
+		func(it, n): return B.t("Put in %d %s") % [mini(int(n), B.STACK), B.item_name(it).to_lower()],
+		func(it, _n): main.act("lager_put", [x, y, it, B.STACK]))
 
 ## Önskemålen i ett lager: så mycket vill det ha av varje vara. Lediga lärlingar fyller på från andra lager.
 func _lager_wants(sel: Dictionary) -> void:
@@ -3171,8 +3384,9 @@ func _lager_wants(sel: Dictionary) -> void:
 	var x: int = sel.x
 	var y: int = sel.y
 	var want: Dictionary = sel.get("want", {})
-	context_box.add_child(_h(B.t("Keep in this storage")))
-	context_box.add_child(_p("[color=#aaaaaa]" + B.t("Idle apprentices fill it up from other storages within %d tiles. Only what lies above the wish is given away.") % int(B.HAUL_RANGE) + "[/color]"))
+	var wb := _block()
+	wb.add_child(_h(B.t("Keep in this storage")))
+	wb.add_child(_p("[color=#aaaaaa]" + B.t("Idle apprentices fill it up from other storages within %d tiles. Only what lies above the wish is given away.") % int(B.HAUL_RANGE) + "[/color]"))
 	for it in B.ITEMS:
 		if not want.has(it):
 			continue
@@ -3180,25 +3394,32 @@ func _lager_wants(sel: Dictionary) -> void:
 		var w: int = int(want[it])
 		var row := HBoxContainer.new()
 		row.add_theme_constant_override("separation", 6)
+		var ic := TextureRect.new()
+		ic.texture = item_icon(it)
+		ic.custom_minimum_size = Vector2(20, 20)
+		ic.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		ic.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		row.add_child(ic)
 		var l := _small(B.t("%s  %d of %d") % [B.item_name(it), int(sel.get("inv", {}).get(it, 0)), w])
 		l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		row.add_child(l)
 		row.add_child(_button("−20", func(): main.act("lager_want", [x, y, item, maxi(0, w - B.STACK)]), B.t("Wish for 20 fewer")))
 		row.add_child(_button("+20", func(): main.act("lager_want", [x, y, item, mini(B.LAGER_CAP, w + B.STACK)]), B.t("Wish for 20 more")))
 		row.add_child(_button("×", func(): main.act("lager_want", [x, y, item, -1]), B.t("Remove the wish")))
-		context_box.add_child(row)
+		wb.add_child(row)
+	# nya önskemål läggs till med varurutor (samma rutor som i lagret), inte med textknappar
 	var totals: Dictionary = s.stock_totals()
-	var add := HFlowContainer.new()
-	add.add_theme_constant_override("h_separation", 5)
-	add.add_theme_constant_override("v_separation", 4)
-	add.add_child(_small(B.t("Add: ")))
-	for it in B.ITEMS:
-		if want.has(it) or (int(totals.get(it, 0)) <= 0 and int(s.store.get(it, 0)) <= 0):
-			continue
-		var item2: String = it
-		add.add_child(_button(B.item_name(it), func(): main.act("lager_want", [x, y, item2, B.STACK]), B.t("Keep %s here") % B.item_name(it).to_lower()))
-	if add.get_child_count() > 1:
-		context_box.add_child(add)
+	var ag := _slot_grid()
+	for grp in B.ITEM_GROUPS:
+		for it in grp[1]:
+			if want.has(it) or (int(totals.get(it, 0)) <= 0 and int(s.store.get(it, 0)) <= 0):
+				continue
+			var item2: String = it
+			ag.add_child(_slot(item2, int(totals.get(item2, 0)), B.t("Keep %s here. The number is what all storages hold together.") % B.item_name(item2).to_lower(),
+				func(): main.act("lager_want", [x, y, item2, B.STACK])))
+	if ag.get_child_count() > 0:
+		wb.add_child(_grey(B.t("Add: ")))
+		wb.add_child(ag)
 
 ## Från förarplatsen i lastbilen: flaket, lagret intill och ryggsäcken.
 func _truck_block() -> void:
@@ -3251,13 +3472,9 @@ func _truck_block() -> void:
 		gap2.add_theme_constant_override("margin_top", 8)
 		gap2.add_child(_grey(B.t("The backpack. Click to put a stack on the flatbed.")))
 		context_box.add_child(gap2)
-		var bg := _slot_grid()
-		for it3 in B.ITEMS:
-			var n3: int = int(s.store.get(it3, 0))
-			if n3 > 0:
-				var item: String = it3
-				bg.add_child(_slot(it3, n3, B.t("Put %d %s on the flatbed") % [mini(n3, B.STACK), B.item_name(it3).to_lower()], func(): main.act("truck_put", [item, B.STACK])))
-		context_box.add_child(bg)
+		_backpack_groups(context_box,
+			func(it, n): return B.t("Put %d %s on the flatbed") % [mini(int(n), B.STACK), B.item_name(it).to_lower()],
+			func(it, _n): main.act("truck_put", [it, B.STACK]))
 		var r2 := HBoxContainer.new()
 		r2.add_child(_cta(B.t("All to the backpack"), func(): main.act("truck_take", ["", 0]), B.t("Everything on the flatbed ends up in the backpack")))
 		context_box.add_child(r2)
@@ -3296,18 +3513,34 @@ func _context_robot() -> void:
 	else:
 		var n: int = s.chore_users(ch.id)
 		context_box.add_child(_p("[b]%s[/b] · %d %s\n%s" % [B.tname(ch.name), n, B.t("apprentice") if n == 1 else B.t("apprentices"), s.steps_text(ch.steps)]))
+		context_box.add_child(_p("[color=#ffd27a]" + B.t("The numbered places are marked out in the world.") + "[/color]"))
+		if ch.steps.any(func(st): return st.k == "tend"):
+			context_box.add_child(_p("[color=#aaaaaa]" + B.t("Tending one bed = planting saplings (fetched from a storage nearby), mulching the rest and harvesting sap bark. Unloading is its own step: click a storage while you show the chore.") + "[/color]"))
 		var r1 := HBoxContainer.new()
 		r1.add_child(_button(B.t("Show the chore again"), func(): main.start_teach(id),
 			B.t("Changes the chore for all %d that have it") % n if n > 1 else B.t("Replaces the steps with what you show now")))
 		r1.add_child(_button(B.t("Own chore") if n > 1 else B.t("Stop"), func(): main.act("assign_chore", [id, ""]),
 			B.t("The apprentice leaves the shared chore and waits for one of its own") if n > 1 else B.t("The apprentice stops working and forgets the chore")))
 		context_box.add_child(r1)
-	for other in s.chores:
-		if ch == null or other.id != ch.id:
-			var oid: String = other.id
-			var r2 := HBoxContainer.new()
-			r2.add_child(_button(B.t("Do as %s") % B.tname(other.name), func(): main.act("assign_chore", [id, oid]), s.steps_text(other.steps)))
-			context_box.add_child(r2)
+	var others: Array = s.chores.filter(func(o): return ch == null or o.id != ch.id)
+	if not others.is_empty():
+		context_box.add_child(_grey(B.t("Or give it a chore that already exists. Point at a row to see where in the world it happens.")))
+	for other in others:
+		var oid: String = other.id
+		var osteps: Array = other.steps
+		var n2: int = s.chore_users(other.id)
+		var r2 := HBoxContainer.new()
+		r2.add_theme_constant_override("separation", 8)
+		var b2 := _button(B.t("Do as %s") % B.tname(other.name), func(): main.act("assign_chore", [id, oid]))
+		b2.mouse_entered.connect(func(): main.show_chore_markers(osteps))
+		b2.mouse_exited.connect(func(): _update_chore_markers())
+		r2.add_child(b2)
+		var d := _grey("%d %s · %s" % [n2, B.t("apprentice") if n2 == 1 else B.t("apprentices"), s.steps_text(osteps)])
+		d.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		d.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		d.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		r2.add_child(d)
+		context_box.add_child(r2)
 	var r3 := HBoxContainer.new()
 	r3.add_child(_button(B.t("Scrap"), func(): main.act("scrap_robot", [id]), B.t("Gives back %s") % B.cost_label(B.ROBOT_COST)))
 	context_box.add_child(r3)
@@ -3652,6 +3885,7 @@ func update(dt: float) -> void:
 	_update_research_btn(dt)
 	_update_trouble(dt)
 	_update_watch()
+	_update_minimap(dt)
 	if robots_visible():
 		_update_robots_window(dt)
 	if library_visible():

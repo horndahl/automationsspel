@@ -1359,7 +1359,7 @@ func _complete_ice_order() -> void:
 	if nxt != null:
 		say(B.t("Frostviken: done, %s. %s") % [B.t(o.text).to_lower(), B.t(nxt.flavor)])
 	else:
-		say(B.t("Frostviken has an ice line that runs by itself. It will come in handy when the ice is to be refined."))
+		say(B.t("Frostviken gets its fuel cells by themselves now. The whole chain from sapling to cell runs without you."))
 
 func _tick_ice_orders() -> void:
 	if not has_unlock("frostviken"):
@@ -2543,6 +2543,20 @@ func _robot_tend(r: Dictionary, ch: Dictionary, c: Vector2i, stand: Vector2, spd
 		r.state = "empty" # bädden är riven: går vidare
 		_robot_next(r, ch)
 		return
+	# full famn och inget att plantera: till närmaste lager, som vid bryta och fälla
+	if carried(r) >= robot_carry_max() and int(r.carry.get("savskott", 0)) == 0:
+		r.state = "nolager"
+		if r.get("seek", 0) <= tick_n:
+			var dep0 = _nearest_depot(Vector2(r.x, r.y), r.carry.keys()[0] if not r.carry.is_empty() else "")
+			if dep0 == null:
+				r["seek"] = tick_n + 20
+			else:
+				var dcen := Vector2(dep0.x + 0.5, dep0.y + 0.5)
+				var off0 := Vector2(r.x, r.y) - dcen
+				r["dump"] = Vector2i(dep0.x, dep0.y)
+				r["dp"] = dcen + (off0.normalized() if off0.length() > 0.01 else Vector2(0, 1)) * 0.9
+				r.prog = 0
+		return
 	var here := Vector2(r.x, r.y)
 	var cap := robot_carry_max()
 	var want: int = mini(bed_wants(bed), cap - carried(r))
@@ -2843,19 +2857,22 @@ func assign_chore(id: int, chore: String):
 	_prune_chores()
 	return null
 
+## Ett stegs text. Vilket lager eller vilken bädd som menas pekas ut av sysslemarkeringarna i världen.
+func step_text(st: Dictionary) -> String:
+	if st.k == "mine":
+		return B.t("mines %d %s") % [st.n, B.item_name(st.get("it", ore.get(st.c, null))).to_lower()]
+	elif st.k == "chop":
+		return B.t("fells %d trees") % int(st.n) if int(st.n) != 1 else B.t("fells a tree")
+	elif st.k == "tend":
+		return B.t("tends the planter bed")
+	elif st.k == "feed":
+		return B.t("unloads into the storage") if _depot_at(st.c.x, st.c.y) != null else B.t("carries to the feeder")
+	return B.t("refuels the power plant")
+
 func steps_text(steps: Array) -> String:
 	var parts := []
-	for st in steps:
-		if st.k == "mine":
-			parts.append(B.t("mines %d %s") % [st.n, B.item_name(st.get("it", ore.get(st.c, null))).to_lower()])
-		elif st.k == "chop":
-			parts.append(B.t("fells %d trees") % int(st.n) if int(st.n) != 1 else B.t("fells a tree"))
-		elif st.k == "tend":
-			parts.append(B.t("tends the planter bed"))
-		elif st.k == "feed":
-			parts.append(B.t("unloads into the storage") if _depot_at(st.c.x, st.c.y) != null else B.t("carries to the feeder"))
-		else:
-			parts.append(B.t("refuels the power plant"))
+	for i in steps.size():
+		parts.append(("%d %s" % [i + 1, step_text(steps[i])]) if steps.size() > 1 else step_text(steps[i]))
 	return " → ".join(parts)
 
 func _robot_next(r: Dictionary, ch: Dictionary) -> void:

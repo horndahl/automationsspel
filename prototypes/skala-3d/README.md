@@ -18,7 +18,7 @@ Spelets regel: **en färdig fabrik blir en maskin.** Det du bygger i arbetsbänk
 | `spela.cmd -- --demo` | startar med en färdig fabrik: två Motorlinjer som ger 24 motorer/min (sparar inte) |
 | `spela.cmd -- --demo=bank` | öppnar arbetsbänken med motorlinjen byggd (sparar inte) |
 | `redigera.cmd` | öppnar projektet i Godot-editorn (F5 kör spelet) |
-| `testa.cmd` | kör testerna av spelreglerna utan fönster (727 stycken) |
+| `testa.cmd` | kör testerna av spelreglerna utan fönster (742 stycken) |
 | `modeller.cmd` | genererar om modellerna i `models/` från `blender/make_models.py` |
 
 Spelet sparas automatiskt var tionde sekund och när fönstret stängs. Filen heter `skala3d.sav` och ligger i Godots användarmapp. **Huvudmenyn** (Esc, eller *Meny* i menyraden) visas när spelet startar och har *Nytt spel*, *Ladda spel*, *Spara spel*, *Inställningar*, *Spela tillsammans*, *Hjälp* och *Avsluta*. Spelet står still medan den är framme. Sparade spel är kopior med namn i mappen `sparade` bredvid `skala3d.sav`. *Nytt spel* och *Ladda spel* lägger först undan spelet som är igång som `Auto <datum>`, så inget skrivs över.
@@ -230,6 +230,7 @@ Norr om garaget och långt i sydost finns **kol**, de svarta stenarna. Första g
 - **Odling.** Varje fällt träd ger ett skott. Det första öppnar forskningen *Odling*, som ger odlingsbädden (3×3) och plantskolan. Ett skott växer till ett savträd på 48 sekunder och ger 3 savbark. Klicka på bädden för att skörda och plantera; skott som blir över myllas ner. Skörden tär på jorden: under 50 % bördighet växer träden hälften så fort, och jorden bleknar. Pressen gör harts av bark, plantskolan gör 2 skott av 1 bark, så en del av skörden måste tillbaka. Visa en lärling bädden och ett lager, så hämtar den skott i lagren själv. Forskningen *Hartskort* ger kretskort av wafer och harts, utan koppar. Prova med `--demo=odling`.
 - **Vätskor.** Forska fram Vätskor (efter Odling). Rör, tankar och pumpar som rör vid varandra delar på en vätska, och två olika vätskor går inte att koppla ihop. Vattenpumpen står vid en sjö. Extraktorn pressar råsav ur savbark, destillatorn gör biodrivmedel av saven och biokraftverket eldar det (360 kW). Vattenposten vattnar bäddar så att jorden återhämtar sig fortare. Alla delar ligger under verktyget Rör, där delen väljs i rutan. Prova med `--demo=vatskor`.
 - **Fraktionering.** Forska fram Fraktionering (efter Vätskor). Fraktionatorn får ut tjärharts, biodrivmedel och näring ur råsav och vatten på en gång, men står när någon av de tre inte får plats. Överflödesventilen släpper fram det en tank inte rymmer, och spjälkaren gör om det: tjärharts till biodrivmedel eller fast harts, biodrivmedel till näring. Näring i vattenposten får träden att växa dubbelt så fort. Tomma rör märks för en vätska i rutan. Issmältaren gör vatten av is. Prova med `--demo=fraktion`.
+- **Drivceller åt Frostviken.** Efter isen beställer Frostviken drivceller: först 30 stycken, sedan 6 i minuten i tre minuter. Tappverket fyller ett tryckkärl med 6 liter biodrivmedel. Prova med `--demo=drivcell`.
 - **Lärlingar hugger träd.** Fäll ett träd medan lärlingen tittar, så blir det ett steg i sysslan. Den fäller det visade trädet och sedan närmaste som står kvar inom 12 rutor, och bär ved och skott till lagret. Träden växer upp igen efter ett dygn, så en dunge räcker inte hur länge som helst. Prova med `--demo=vedhuggare`.
 - **Ihopkopplade lager.** Öppna ett lager och välj under *Ha i det här lagret* hur mycket det ska ha av en vara (Lägg till, −20, +20, ×). Lediga lärlingar bär dit det som fattas från andra lager inom 60 rutor. Ett lager utan önskemål för varan lämnar ifrån sig allt, ett lager med önskemål bara det som ligger över. Byggplatser går före. Längre sträckor är bärarens jobb. Kartan (M) visar överst summan av varje vara i alla lager; klicka på en vara så märks lagren som har den ut med vit ram och antalen skrivs ut. Prova med `--demo=lagernat`.
 - **Lärlingsfönstret (L)** listar alla lärlingar: syssla, vad de gör just nu, vad de bär och hur långt bort de är. De som har problem står överst. *Visa* flyttar kameran till lärlingen och följer den, och lärlingen blir vald. Gå själv eller tryck Esc så kommer kameran tillbaka.
@@ -366,7 +367,7 @@ blender/models_bil.py    bilen (SKALA_SKIP=bil bygger bara den)
 blender/models_el.py     elstolpe, vindsnurra och kolkraftverk (SKALA_SKIP=el bygger bara dem)
 blender/models_v4.py     de detaljerade maskinerna och föremålen till världen (SKALA_SKIP=v4 bygger bara dem)
 tools/make_sounds.py     syntetiserar ljuden (.wav) med Pythons standardbibliotek
-tests/run_tests.gd       727 tester
+tests/run_tests.gd       742 tester
 ```
 
 Spelets argument skrivs efter `--`:

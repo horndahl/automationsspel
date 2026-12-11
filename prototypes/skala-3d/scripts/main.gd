@@ -93,6 +93,8 @@ var bench_root: Node3D
 var bench_table: Node3D
 var bench_key := ""
 var wb_markers: Node3D
+var chore_markers: Node3D # numrerade skyltar i världen: där den visade sysslans steg sker
+var chore_markers_key := ""
 var wb_key := ""
 var player_node: Node3D
 var player_parts := {}
@@ -214,6 +216,8 @@ func _ready() -> void:
 	bench_view.setup(s.bench.grid, s, false)
 	wb_markers = Node3D.new()
 	add_child(wb_markers)
+	chore_markers = Node3D.new()
+	add_child(chore_markers)
 	_setup_player()
 	_setup_ghost()
 	_setup_sounds()
@@ -1966,6 +1970,57 @@ func _rebuild_wb_markers() -> void:
 		l.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 		l.position = c + out * 1.3 + Vector3(0, 0.6, 0)
 		wb_markers.add_child(l)
+
+## Numrerade markeringar i världen för en sysslas steg: en platta och en skylt per plats,
+## så att panelen kan säga VILKET lager och VILKEN odlingsbädd som menas.
+func show_chore_markers(steps: Array) -> void:
+	var key := str(steps) + "|" + view
+	if key == chore_markers_key:
+		return
+	chore_markers_key = key
+	for c in chore_markers.get_children():
+		c.queue_free()
+	if view == "bench":
+		return
+	var per_tile := {}
+	for i in steps.size():
+		var st: Dictionary = steps[i]
+		var c2: Vector2i = st.c
+		var pos := Vector3(c2.x + 0.5, 0, c2.y + 0.5)
+		var tile := MeshInstance3D.new()
+		var bm := BoxMesh.new()
+		bm.size = Vector3(0.95, 0.06, 0.95)
+		tile.mesh = bm
+		var tm := StandardMaterial3D.new()
+		tm.albedo_color = Color(1.0, 0.82, 0.3, 0.5)
+		tm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		tm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		tm.no_depth_test = true
+		tm.render_priority = 4
+		tile.material_override = tm
+		tile.position = pos + Vector3(0, 0.06, 0)
+		chore_markers.add_child(tile)
+		var l := Label3D.new()
+		l.text = "%d · %s" % [i + 1, s.step_text(st)]
+		l.font_size = 40
+		l.fixed_size = true # lika stor på skärmen oavsett zoom
+		l.pixel_size = 0.00045
+		l.outline_size = 14
+		l.modulate = Color(1.0, 0.85, 0.3)
+		l.outline_modulate = Color(0.05, 0.06, 0.08)
+		l.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		l.no_depth_test = true
+		l.render_priority = 7
+		l.outline_render_priority = 6
+		# skyltar på samma ruta staplas på höjden så att de inte täcker varandra
+		var nth: int = per_tile.get(c2, 0)
+		per_tile[c2] = nth + 1
+		l.offset = Vector2(0, nth * 56)
+		l.position = pos + Vector3(0, 1.4, 0)
+		chore_markers.add_child(l)
+
+func hide_chore_markers() -> void:
+	show_chore_markers([])
 
 # ---------- gubben ----------
 
