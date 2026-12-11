@@ -95,6 +95,8 @@ var bench_key := ""
 var wb_markers: Node3D
 var chore_markers: Node3D # numrerade skyltar i världen: där den visade sysslans steg sker
 var chore_markers_key := ""
+const CHORE_LABELS := ["text", "nummer", "av"]
+var chore_labels := "text" # sysslans markeringar i världen: nummer med text, bara nummer, eller inga alls
 var wb_key := ""
 var player_node: Node3D
 var player_parts := {}
@@ -1974,13 +1976,13 @@ func _rebuild_wb_markers() -> void:
 ## Numrerade markeringar i världen för en sysslas steg: en platta och en skylt per plats,
 ## så att panelen kan säga VILKET lager och VILKEN odlingsbädd som menas.
 func show_chore_markers(steps: Array) -> void:
-	var key := str(steps) + "|" + view
+	var key := str(steps) + "|" + view + "|" + chore_labels
 	if key == chore_markers_key:
 		return
 	chore_markers_key = key
 	for c in chore_markers.get_children():
 		c.queue_free()
-	if view == "bench":
+	if view == "bench" or chore_labels == "av":
 		return
 	var per_tile := {}
 	for i in steps.size():
@@ -2001,7 +2003,7 @@ func show_chore_markers(steps: Array) -> void:
 		tile.position = pos + Vector3(0, 0.06, 0)
 		chore_markers.add_child(tile)
 		var l := Label3D.new()
-		l.text = "%d · %s" % [i + 1, s.step_text(st)]
+		l.text = "%d · %s" % [i + 1, s.step_text(st)] if chore_labels == "text" else str(i + 1)
 		l.font_size = 40
 		l.fixed_size = true # lika stor på skärmen oavsett zoom
 		l.pixel_size = 0.00045

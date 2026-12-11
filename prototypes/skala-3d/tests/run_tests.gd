@@ -88,6 +88,7 @@ func _init() -> void:
 	_vatska_tests()
 	_fraktion_tests()
 	_drivcell_tests()
+	_tend_full_tests()
 	_lang_tests()
 	print("%d ok, %d fel" % [passed, failed])
 	quit(1 if failed > 0 else 0)
@@ -2833,3 +2834,23 @@ func _drivcell_tests() -> void:
 	check("drivceller 6/min i tre minuter klarar den sista, och sedan har Frostviken inget mer", s.ice_idx == 4 and s.current_ice_order() == null, [s.ice_idx, s.ice_hold])
 	var back = Game.from_bytes(s.to_bytes())
 	check("läget följer med i sparningen", back != null and back.ice_idx == 4 and back.checksum() == s.checksum())
+
+## Andreas 2026-12-11: en lärling med nio bark i famnen stod still vid en mogen bädd, eftersom ett träd ger tre
+## bark och famnen rymmer tio. Då ska den gå till lagret först.
+func _tend_full_tests() -> void:
+	print("lärlingen med nästan full famn vid bädden")
+	var s = Demo.build("odling")
+	var bed = s.world.at(41, 33)
+	var lg = s.world.at(45, 37)
+	check("demot har bädd, lager och en lärling med skötselsyssla", bed != null and bed.kind == "odling" and lg != null and s.robots.size() >= 1 and s.chores[0].steps[0].k == "tend")
+	var r: Dictionary = s.robots[0]
+	# sysslan utan avlastningssteg, som när tio bäddar sköts i rad
+	s.chores[0].steps = [s.chores[0].steps[0]]
+	r.step = 0
+	r.carry = {"savbark": 9}
+	lg.inv.erase("savskott")
+	bed.plots = [B.GROW_TICKS, B.GROW_TICKS, B.GROW_TICKS, B.GROW_TICKS]
+	var bark0: int = int(lg.inv.get("savbark", 0))
+	ticks(s, 700)
+	check("med nio bark i famnen går den till lagret i stället för att stå kvar", int(lg.inv.get("savbark", 0)) >= bark0 + 9, [r, lg.inv])
+	check("och sedan skördar den bädden", bed.plots.count(B.GROW_TICKS) < 4, [bed.plots, r])

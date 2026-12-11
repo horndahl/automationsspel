@@ -2543,8 +2543,9 @@ func _robot_tend(r: Dictionary, ch: Dictionary, c: Vector2i, stand: Vector2, spd
 		r.state = "empty" # bädden är riven: går vidare
 		_robot_next(r, ch)
 		return
-	# full famn och inget att plantera: till närmaste lager, som vid bryta och fälla
-	if carried(r) >= robot_carry_max() and int(r.carry.get("savskott", 0)) == 0:
+	# när inte ens ett träds bark får plats i famnen, och inget finns att plantera: till närmaste lager,
+	# som vid bryta och fälla. (Nio bark av tio räknas alltså som fullt, eftersom ett träd ger tre.)
+	if carried(r) > 0 and robot_carry_max() - carried(r) < B.BARK_YIELD and int(r.carry.get("savskott", 0)) == 0:
 		r.state = "nolager"
 		if r.get("seek", 0) <= tick_n:
 			var dep0 = _nearest_depot(Vector2(r.x, r.y), r.carry.keys()[0] if not r.carry.is_empty() else "")

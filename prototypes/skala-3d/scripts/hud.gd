@@ -2941,6 +2941,18 @@ func refresh_context() -> void:
 	context_panel.visible = context_box.get_child_count() > 0
 	_update_chore_markers()
 
+const CHORE_LABEL_NAMES := {"text": "Marks in the world: number and text", "nummer": "Marks in the world: number only", "av": "Marks in the world: off"}
+
+## Växlar hur sysslans steg märks ut i världen: nummer med text, bara nummer, eller inte alls.
+func _chore_labels_button() -> Button:
+	var b := _button(B.t(CHORE_LABEL_NAMES[main.chore_labels]), func():
+		main.chore_labels = main.CHORE_LABELS[(main.CHORE_LABELS.find(main.chore_labels) + 1) % main.CHORE_LABELS.size()]
+		context_key = ""
+		refresh_context(), B.t("Switch how the steps of the chore are marked in the world: number and text, number only, or nothing"))
+	b.add_theme_font_size_override("font_size", 13)
+	b.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	return b
+
 ## Markeringarna i världen följer panelen: den valda lärlingens syssla, eller stegen som visas just nu.
 func _update_chore_markers() -> void:
 	var s = main.s
@@ -3490,6 +3502,7 @@ func _context_robot() -> void:
 		trow.add_child(_button(B.t("Done"), func(): main.finish_teach(), B.t("The apprentice starts working")))
 		trow.add_child(_button(B.t("Cancel"), func(): main.cancel_teach()))
 		context_box.add_child(trow)
+		context_box.add_child(_chore_labels_button())
 		return
 	var rb = s.robot_by_id(main.selected_robot) if main.selected_robot >= 0 else null
 	if rb == null:
@@ -3513,7 +3526,7 @@ func _context_robot() -> void:
 	else:
 		var n: int = s.chore_users(ch.id)
 		context_box.add_child(_p("[b]%s[/b] · %d %s\n%s" % [B.tname(ch.name), n, B.t("apprentice") if n == 1 else B.t("apprentices"), s.steps_text(ch.steps)]))
-		context_box.add_child(_p("[color=#ffd27a]" + B.t("The numbered places are marked out in the world.") + "[/color]"))
+		context_box.add_child(_chore_labels_button())
 		if ch.steps.any(func(st): return st.k == "tend"):
 			context_box.add_child(_p("[color=#aaaaaa]" + B.t("Tending one bed = planting saplings (fetched from a storage nearby), mulching the rest and harvesting sap bark. Unloading is its own step: click a storage while you show the chore.") + "[/color]"))
 		var r1 := HBoxContainer.new()
