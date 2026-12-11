@@ -478,6 +478,28 @@ static func build(name: String):
 				s.teach_robot(1, [{"k": "tend", "c": Vector2i(41, 33), "p": Vector2(42.5, 36.6)}, {"k": "feed", "c": Vector2i(45, 37), "p": Vector2(44.2, 37.5)}])
 			s.store = {"plat": 60, "ved": 20, "savskott": 6}
 			return s
+		"skordare":
+			# en skördare mellan två bäddar: skott in från ett lager, bark ut till samma lager
+			var s = floor_phase()
+			for u in ["robot", "lager", "savskott", "odling", "plantskola", "skordare"]:
+				if not s.has_unlock(u):
+					s.unlocks.append(u)
+			s.player = Vector2(45.5, 38.5)
+			s.store = {"plat": 400, "trad": 300, "motor": 40, "ved": 60, "stal": 60, "savskott": 12}
+			s.build("floor", {"kind": "odling"}, 40, 33, 0, false)
+			s.build("floor", {"kind": "odling"}, 47, 33, 0, false)
+			s.build("floor", {"kind": "vatska", "vt": "skordare"}, 44, 34, 0, false)
+			s.build("floor", {"kind": "lager"}, 44, 36, 0, false)
+			s.build("floor", {"kind": "power", "ptype": "vind"}, 44, 30, 0, false)
+			var hb1 = s.world.at(40, 33)
+			var hb2 = s.world.at(47, 33)
+			var hv = s.world.at(44, 34)
+			if hb1 != null and hb2 != null and hv != null:
+				hb1.plots = [B.GROW_TICKS, B.GROW_TICKS, 300, B.GROW_TICKS]
+				hb2.plots = [B.GROW_TICKS, -1, -1, B.GROW_TICKS]
+				hv.buf = {"savskott": 8}
+			s.store = {"plat": 60, "ved": 20, "savskott": 6}
+			return s
 		"vedhuggare":
 			# en lärling som fäller träd i en dunge och bär ved och skott till ett lager
 			var s = floor_phase()

@@ -104,6 +104,9 @@ const FLUID_PARTS := {
 	"tank": {"name": "Glass tank", "w": 2, "h": 2, "cap": 400, "cost": {"plat": 8, "stal": 4}},
 	"pump": {"name": "Water pump", "w": 2, "h": 2, "cap": 20, "kw": 20, "cost": {"plat": 8, "stal": 4, "motor": 2}},
 	"post": {"name": "Watering post", "w": 1, "h": 1, "cap": 10, "cost": {"plat": 4, "trad": 2}},
+	# skördaren sköter bäddarna runt sig: lärlingarna är sättet att komma igång, skördaren sättet att skala upp
+	"skordare": {"name": "Harvester", "w": 2, "h": 2, "kw": 10, "machine": true, "harvest": true, "own": true, "unlock": "skordare",
+		"cost": {"plat": 12, "stal": 4, "motor": 2}, "solid": {"savskott": 4}, "ins": {}, "outs": {}, "items": {"savbark": 3}, "seconds": 2},
 	"extraktor": {"name": "Extractor", "w": 2, "h": 2, "kw": 10, "machine": true, "cost": {"plat": 12, "motor": 2},
 		"solid": {"savbark": 4}, "ins": {}, "outs": {"rasav": 4}, "seconds": 4},
 	"destillator": {"name": "Distiller", "w": 2, "h": 2, "kw": 10, "machine": true, "cost": {"plat": 12, "stal": 6},
@@ -129,6 +132,9 @@ const VALVE_MODES := [80, 50, 0] # släpper igenom det som ligger över så mån
 const NUTRIENT_FERT := 45 # så mycket bördighet ger en liter näring
 const FLUID_OUT_CAP := 8 # så många färdiga varor ryms i en vätskemaskin
 const PUMP_RATE := 1 # liter per sekund: 60 L/min
+const HARVEST_RADIUS := 4 # så långt från skördaren sköts odlingsbäddar
+const HARVEST_SECONDS := 2 # en bädd i taget, så här ofta
+const HARVEST_OUT := 12 # så mycket bark ryms i skördaren innan den står
 const POST_RADIUS := 5 # så långt från vattenposten bevattnas odlingsbäddar
 const WATER_FERT := 18 # så mycket bördighet ger en liter vatten
 const POST_EVERY := 3 # vattenposten ger varje bädd en liter var tredje sekund, så att en pump räcker till tre bäddar
@@ -324,6 +330,7 @@ const FERT_HARVEST := 50 # så mycket tär en skörd av ett träd
 const FERT_REGEN := 2 # så mycket återhämtar sig jorden per sekund av sig själv
 const FERT_COMPOST := 50 # så mycket ger ett skott som myllas ner
 const FERT_SLOW := 500 # under det växer träden hälften så fort
+const OVERFLOW_RANGE := 15.0 # så långt går en lärling till ett annat lager när det den lärt sig är fullt
 const HAUL_RANGE := 60.0 # så långt mellan två lager bär en ledig lärling; längre än så är bärarens jobb
 const DRILL_RATE := 30
 
@@ -536,6 +543,8 @@ const RESEARCH := [
 	{"id": "fraktion", "name": "Fractionation", "icon": "vatska:fraktionator", "cost": {"harts": 40, "kretskort": 20}, "needs": "vatskor",
 		"text": "New buildings: the fractionator, which gets tar resin, biofuel and nutrient out of raw sap and water at once, the cracker that turns one liquid into another or into resin, and the overflow valve that lets through what a full tank cannot hold.", "fx": {},
 		"unlocks": ["fraktion"]},
+	{"id": "skordare", "name": "Harvester", "icon": "vatska:skordare", "cost": {"savbark": 30, "motor": 10}, "needs": "odling",
+		"text": "New building: the harvester. It tends the planter beds around it by itself: it harvests ripe trees and plants saplings that come by belt. The bark goes out on a belt or into a storage next to it.", "fx": {}, "unlocks": ["skordare"]},
 	{"id": "biokraft", "name": "Bio plant", "icon": "power:biokraft", "cost": {"stal": 40, "motor": 20}, "needs": "vatskor",
 		"text": "New building: the bio plant. It burns biofuel straight from a pipe and gives 360 kW.", "fx": {}, "unlocks": ["biokraft"]},
 	{"id": "hartskort", "name": "Resin boards", "icon": "item:kretskort", "cost": {"harts": 20}, "needs": "odling",
@@ -615,7 +624,7 @@ const UNLOCK_NAMES := {
 	"belt": "Belt", "drill": "Drill", "montering": "Assembler", "splitter": "Splitter", "floor": "Sealing",
 	"ugn": "Furnace", "sorter": "Sorter", "bridge": "Belt bridge", "el": "Power supply",
 	"bil": "The Car", "lager": "Storage", "kolkraft": "Coal plant", "robot": "Apprentice",
-	"kristall": "Crystal", "slipverk": "Grinder", "matare": "Feeder", "sol": "Solar panel", "hall": "The Hall", "mall": "Blueprint stamp", "rela": "Field relay", "odling": "Planter bed", "vatska": "Liquids", "fraktion": "Fractionation", "biokraft": "Bio plant", "plantskola": "Nursery", "savskott": "Sapling", "lastbil": "The Truck", "barare": "The Carrier", "slutmontering": "Final assembly", "frostviken": "Frostviken",
+	"kristall": "Crystal", "slipverk": "Grinder", "matare": "Feeder", "sol": "Solar panel", "hall": "The Hall", "mall": "Blueprint stamp", "rela": "Field relay", "odling": "Planter bed", "skordare": "Harvester", "vatska": "Liquids", "fraktion": "Fractionation", "biokraft": "Bio plant", "plantskola": "Nursery", "savskott": "Sapling", "lastbil": "The Truck", "barare": "The Carrier", "slutmontering": "Final assembly", "frostviken": "Frostviken",
 }
 
 static func item_name(it) -> String:

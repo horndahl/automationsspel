@@ -493,7 +493,7 @@ static func _ore(n: Node3D, kind: String, b: bool) -> void:
 const NAMES := ["item_is", "item_manlandare", "slutmontering", "item_ved", "ore_kristall", "item_kristall", "item_lins", "item_laser", "item_navigator", "slipverk", "power_sol", "power_vedpanna", "funnel",
 	"item_savskott", "item_savbark", "item_harts", "plantskola", "odling", "savtrad",
 	"ror", "rorbro", "tank", "pump", "post", "extraktor", "destillator", "power_biokraft",
-	"smaltare", "fraktionator", "spjalkare", "ventil", "tappverk", "item_drivcell"]
+	"smaltare", "fraktionator", "spjalkare", "ventil", "tappverk", "item_drivcell", "skordare"]
 
 static func has(name: String) -> bool:
 	return name in NAMES or name.begins_with("malm_") or name in PLANTS
@@ -506,7 +506,7 @@ const PLANTS := ["trad_gran_a", "trad_gran_b", "trad_tall", "trad_torr", "trad_b
 # (_bake), och varje form byggs bara en gång och kopieras sedan, så att detaljerna inte kostar ritanrop.
 
 const FLUID_SHAPES := ["ror", "rorbro", "tank", "pump", "post", "extraktor", "destillator", "smaltare",
-	"fraktionator", "spjalkare", "ventil", "tappverk", "power_biokraft"]
+	"fraktionator", "spjalkare", "ventil", "tappverk", "power_biokraft", "skordare"]
 static var _fluid_tpl := {}
 
 static func _fluid_build(name: String) -> Node3D:
@@ -936,6 +936,43 @@ static func _fluid_model(n: Node3D, name: String) -> void:
 			_part(vspin, _cyl(0.17, 0.17, 0.035, 12, false), red, Vector3.ZERO, Vector3(0, 0, PI / 2))
 			_part(vspin, _box(0.03, 0.32, 0.04), red, Vector3.ZERO)
 			_part(vspin, _box(0.03, 0.04, 0.32), red, Vector3.ZERO)
+		"skordare":
+			# en mast med en svängarm som bär en gripklo med sågklinga, en tratt för skott och en korg för barken
+			var leaf := _mat(Color("6fcf4f"), 0.0, 0.8)
+			var barkm := _mat(Color("e0a23c"), 0.0, 0.8)
+			_plinth(n, dark, deck, 1.8, 1.8)
+			_stripes(n, yellow, dark, Vector3(-0.83, 0.235, 0.86), Vector3(0.83, 0.235, 0.86), 10)
+			_part(n, _cyl(0.4, 0.46, 0.3, 14), dark, Vector3(0, 0.37, 0))
+			_part(n, _cyl(0.3, 0.34, 0.5, 14), yellow, Vector3(0, 0.77, 0))
+			_flange(n, lite, dark, Vector3(0, 1.04, 0), 0.36)
+			_part(n, _cyl(0.14, 0.16, 0.9, 12), steel, Vector3(0, 1.5, 0))
+			_gauge(n, dark, white, red, Vector3(0, 0.8, 0.33), 0.0, 0.09)
+			# barkkorgen: galler med bark i
+			_part(n, _box(0.6, 0.06, 0.6), dark, Vector3(0.52, 0.28, -0.52))
+			for i in 4:
+				var ca := i * PI / 2
+				_part(n, _box(0.6, 0.36, 0.03), steel, Vector3(0.52 + sin(ca) * 0.29, 0.47, -0.52 + cos(ca) * 0.29), Vector3(0, ca, 0))
+			for i in 4:
+				_part(n, _box(0.22, 0.07, 0.12), barkm, Vector3(0.44 + 0.07 * i, 0.36 + 0.06 * i, -0.6 + 0.06 * i), Vector3(0, 0.6 * i, 0.1))
+			# skottratten
+			_part(n, _cyl(0.3, 0.14, 0.34, 4), yellow, Vector3(-0.52, 0.62, -0.52), Vector3(0, PI / 4, 0))
+			_part(n, _cyl(0.33, 0.31, 0.05, 4), dark, Vector3(-0.52, 0.8, -0.52), Vector3(0, PI / 4, 0))
+			_part(n, _box(0.2, 0.26, 0.2), steel, Vector3(-0.52, 0.36, -0.52))
+			for i in 3:
+				_part(n, _ball(0.07, 0.12), leaf, Vector3(-0.58 + 0.07 * i, 0.84, -0.5 - 0.04 * i))
+			var harm := Node3D.new()
+			harm.name = "Spin"
+			harm.position = Vector3(0, 1.98, 0)
+			n.add_child(harm)
+			_part(harm, _cyl(0.2, 0.2, 0.14, 12), dark, Vector3.ZERO)
+			_part(harm, _box(1.5, 0.1, 0.14), yellow, Vector3(0.5, 0.02, 0))
+			_part(harm, _box(0.3, 0.2, 0.22), dark, Vector3(-0.36, 0.02, 0))
+			_limb(harm, steel, Vector3(0.3, 0.1, 0), Vector3(1.0, 0.3, 0), 0.03, 0.03, 6)
+			_part(harm, _cyl(0.05, 0.05, 0.5, 8), steel, Vector3(1.2, -0.25, 0))
+			_part(harm, _cyl(0.2, 0.2, 0.03, 14), lite, Vector3(1.2, -0.5, 0))
+			_part(harm, _cyl(0.06, 0.06, 0.06, 8), red, Vector3(1.2, -0.5, 0))
+			for sz in [-0.1, 0.1]:
+				_part(harm, _box(0.04, 0.22, 0.04), dark, Vector3(1.2, -0.38, float(sz)), Vector3(0.3 * signf(float(sz)), 0, 0))
 		"tappverk":
 			# en fyllstation: kärlen står på en vridskiva under en arm med slang, och en glaskupa visar drivmedlet
 			_plinth(n, dark, deck, 1.8, 1.8)

@@ -90,6 +90,8 @@ func _init() -> void:
 	_drivcell_tests()
 	_tend_full_tests()
 	_haul_status_tests()
+	_skordare_tests()
+	_overflow_tests()
 	_lang_tests()
 	print("%d ok, %d fel" % [passed, failed])
 	quit(1 if failed > 0 else 0)
@@ -2888,3 +2890,63 @@ func _haul_status_tests() -> void:
 		r.chore = "x"
 	dst.want[it] = B.LAGER_CAP
 	check("har alla lärlingar en syssla står det varför ingen kommer", s.haul_status(dst, it).why in ["noidle", "nosource", "full"] and Hud.haul_status_text(s.haul_status(dst, it)).begins_with("[color=#ffb347]Ingen levererar"), s.haul_status(dst, it))
+
+## Andreas 2026-12-11: odlingen gick inte att skala med bara tolv lärlingar. Skördaren sköter bäddarna runt sig.
+func _skordare_tests() -> void:
+	print("skördaren")
+	var s0 = Demo.floor_phase()
+	check("skördaren är låst tills den forskats fram, och forskningen kommer efter odlingen", not s0.tool_unlocked({"kind": "vatska", "vt": "skordare"})
+		and B.RESEARCH.any(func(r): return r.id == "skordare" and r.needs == "odling"))
+	var s = Demo.build("skordare")
+	var hv = s.world.at(44, 34)
+	var b1 = s.world.at(40, 33)
+	var b2 = s.world.at(47, 33)
+	var lg = s.world.at(44, 36)
+	check("demot har skördare, två bäddar och ett lager", hv != null and hv.get("vt") == "skordare" and b1 != null and b2 != null and lg != null and s.harvester_beds(hv).size() == 2, hv)
+	if hv == null or b1 == null or b2 == null or lg == null:
+		return
+	var s2 = Game.from_bytes(s.to_bytes())
+	ticks(s, 400)
+	check("den skördar de mogna träden i båda bäddarna", Game.bed_ripe(b1) == 0 and Game.bed_ripe(b2) == 0, [b1.plots, b2.plots, hv])
+	check("barken hamnar i lagret intill: tre per träd", int(lg.inv.get("savbark", 0)) + int(hv.out.get("savbark", 0)) == 5 * B.BARK_YIELD and int(lg.inv.get("savbark", 0)) >= 12, [lg.inv, hv.out])
+	check("och den planterar skott i de tomma platserna", Game.bed_empty(b1) == 0 and Game.bed_empty(b2) == 0 and int(hv.buf.get("savskott", 0)) == 1, [b1.plots, b2.plots, hv.buf])
+	ticks(s, 100)
+	check("utan mogna träd och utan tomma platser väntar den", hv.st == "wait", hv.st)
+	check("ett band tar skott till den, men inte annat", s.world.offer(s, 44, 34, "savskott", 0) and not s.world.offer(s, 44, 34, "metall", 0) and int(hv.buf.get("savskott", 0)) == 2)
+	# full korg: utan lager intill står den när barken inte får plats
+	var hv2 = s2.world.at(44, 34)
+	s2.remove_at("floor", 44, 36, false)
+	for b in s2.odlingar():
+		b.plots = [B.GROW_TICKS, B.GROW_TICKS, B.GROW_TICKS, B.GROW_TICKS]
+	ticks(s2, 600)
+	check("utan lager eller band fylls korgen och sedan står den", int(hv2.out.get("savbark", 0)) == B.HARVEST_OUT and hv2.st == "full", [hv2.out, hv2.st])
+	check("det som är kvar i bäddarna står orört", s2.odlingar().reduce(func(a, b): return a + Game.bed_ripe(b), 0) == 4, s2.odlingar().map(func(b): return b.plots))
+	# utan el gör den ingenting
+	var s3 = Demo.build("skordare")
+	s3.remove_at("floor", 44, 30, false)
+	ticks(s3, 200)
+	check("utan el står den still", s3.world.at(44, 34).st == "nopower" and Game.bed_ripe(s3.world.at(40, 33)) == 3, s3.world.at(44, 34))
+	var back = Game.from_bytes(s.to_bytes())
+	ticks(s, 100)
+	ticks(back, 100)
+	check("spelet går likadant vidare efter en laddning", back.checksum() == s.checksum())
+	var Hud = load("res://scripts/hud.gd")
+	check("verktygstexten säger vad den gör", Hud.fluid_about("skordare").contains("inom 4 rutor"), Hud.fluid_about("skordare"))
+
+## Andreas 2026-12-11: lärlingar stod och väntade vid ett fullt lager fast det fanns lager med plats bredvid.
+func _overflow_tests() -> void:
+	print("fullt lager: lärlingen går till ett annat")
+	var s = Demo.build("odling")
+	var lg = s.world.at(45, 37)
+	var r: Dictionary = s.robots[0]
+	lg.inv = {"savbark": B.LAGER_CAP}
+	r.carry = {"savbark": 6}
+	r.step = 1
+	ticks(s, 200)
+	check("utan annat lager väntar den vid det fulla", r.state in ["wait", "feed"] and int(r.step) == 1 and Game.carried(r) == 6, r)
+	s.store = {"plat": 400, "trad": 300}
+	check("ett andra lager byggs en bit bort", s.build("floor", {"kind": "lager"}, 50, 38, 0, false) == null)
+	ticks(s, 300)
+	var l2 = s.world.at(50, 38)
+	check("med ett lager med plats i närheten lastar den av där i stället", int(l2.inv.get("savbark", 0)) >= 6 and int(lg.inv.get("savbark", 0)) == B.LAGER_CAP, [l2.inv, r])
+	check("och sedan går sysslan vidare", int(r.step) % 2 == 0 or r.state != "wait", r)

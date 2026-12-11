@@ -2629,6 +2629,8 @@ func palette() -> Array:
 		out.append({"label": B.t("Storage"), "tool": {"kind": "lager"}})
 		if s.has_unlock("odling"):
 			out.append({"label": B.t("Planter bed"), "tool": {"kind": "odling"}})
+		if s.has_unlock("skordare"):
+			out.append({"label": B.t("Harvester"), "tool": {"kind": "vatska", "vt": "skordare"}})
 		if s.has_unlock("vatska"):
 			# ett verktyg för alla vätskedelar; ▾ säger att ett klick öppnar menyn med alla delarna
 			out.append({"label": B.t(B.FLUID_PARTS[main.fluid_part].name) + " ▾", "tool": {"kind": "vatska", "vt": main.fluid_part}})
@@ -2722,6 +2724,7 @@ static func fluid_about(vt: String) -> String:
 		"tank": return B.t("Holds %d litres of one liquid.") % int(d.cap)
 		"pump": return B.t("Must stand at a lake. Pumps %d litres of water a minute into the pipe next to it. Draws %d kW.") % [B.PUMP_RATE * 60, int(d.kw)]
 		"post": return B.t("Waters planter beds within %d tiles with water from the pipe next to it, so the soil recovers faster.") % B.POST_RADIUS + " " + B.t("With nutrient in the pipe instead of water, the trees also grow twice as fast.")
+		"skordare": return B.t("Tends the planter beds within %d tiles by itself: harvests ripe trees and plants saplings. Saplings come by belt or by hand, and the bark goes out on a belt or into a storage next to it. Draws %d kW.") % [B.HARVEST_RADIUS, int(d.kw)]
 		"tappverk": return B.t("Fills a pressure vessel with %d litres of biofuel from the pipe next to it. The fuel cell goes out on a belt or into a storage next to it. Draws %d kW.") % [int(d.ins.biodrivmedel), int(d.kw)]
 		"smaltare": return B.t("Melts 1 ice into %d litres of water. Ice comes by belt or by hand. Draws %d kW.") % [int(d.outs.vatten), int(d.kw)]
 		"fraktionator": return B.t("Gets tar resin, biofuel and nutrient out of raw sap and water, all at once. It stands still when any of the three has no room. Give it one pipe for each liquid, and mark the empty ones so it knows what goes where. Draws %d kW.") % int(d.kw)
@@ -2736,6 +2739,18 @@ func _fluid_text(e: Dictionary) -> String:
 	var s = main.s
 	var d: Dictionary = B.FLUID_PARTS[e.vt]
 	var lines := ["[b]%s[/b]" % B.t(d.name), fluid_about(e.vt)]
+	if d.get("harvest", false):
+		# skördaren har inga rör: den säger hur många bäddar den når, vad den har i sig och varför den står
+		var hb: Array = s.harvester_beds(e)
+		lines.append(B.t("Reaches %d planter beds, %d ripe trees right now.") % [hb.size(), hb.reduce(func(a, b): return a + Game.bed_ripe(b), 0)] if not hb.is_empty() else B.t("[color=#ffb060]No planter bed within reach. Move it closer.[/color]"))
+		for it in e.get("out", {}):
+			lines.append(B.t("%s Ready: %d %s") % [dot(it), int(e.out[it]), B.item_name(it).to_lower()])
+		lines.append("%s %s: %d" % [dot("savskott"), B.item_name("savskott"), int(e.buf.get("savskott", 0))])
+		match str(e.get("st", "")):
+			"work": lines.append(B.t("[color=#8fe36b]Working.[/color]"))
+			"wait": lines.append(B.t("[color=#aaaaaa]Nothing to do right now: no ripe trees, and no saplings to plant.[/color]") if not hb.is_empty() else "")
+			"full": lines.append(B.t("[color=#ffb060]Full of bark. Put a belt or a storage next to it.[/color]"))
+		return "\n".join(lines.filter(func(l): return l != "")) + _power_text(e)
 	if d.get("machine", false):
 		lines.append(fluid_recipe_text(Grid.fluid_recipe(e)))
 		for it in e.get("out", {}):
@@ -2783,7 +2798,7 @@ func _fluid_row() -> HBoxContainer:
 	r.add_child(l)
 	var opts := []
 	for vt in B.FLUID_PARTS:
-		if not main.s.tool_unlocked({"kind": "vatska", "vt": vt}):
+		if not main.s.tool_unlocked({"kind": "vatska", "vt": vt}) or B.FLUID_PARTS[vt].get("own", false):
 			continue
 		opts.append([vt, "%s · %s" % [B.t(B.FLUID_PARTS[vt].name), B.cost_label(B.FLUID_PARTS[vt].cost)]])
 	r.add_child(_options(opts, main.fluid_part, func(v):
@@ -2978,7 +2993,7 @@ func _show_fluid_menu(b: Button) -> void:
 	pm.add_theme_constant_override("icon_max_width", 26)
 	var vts := []
 	for vt in B.FLUID_PARTS:
-		if main.s.tool_unlocked({"kind": "vatska", "vt": vt}):
+		if main.s.tool_unlocked({"kind": "vatska", "vt": vt}) and not B.FLUID_PARTS[vt].get("own", false):
 			vts.append(vt)
 	for i in vts.size():
 		var vt: String = vts[i]

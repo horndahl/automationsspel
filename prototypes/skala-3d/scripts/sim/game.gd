@@ -2294,6 +2294,56 @@ func _fluid_store() -> void:
 			m.fl = int(m.fl) + add
 			left -= add
 
+## Bäddarna som skördaren når.
+func harvester_beds(e: Dictionary) -> Array:
+	return odlingar().filter(func(b): return Grid.gap(e, b) <= B.HARVEST_RADIUS)
+
+## Skördaren sköter en bädd i taget, i tur och ordning: skördar det som är moget och planterar skott i tomma
+## platser. Är jorden utarmad myllar den ner ett skott. Barken lämnas på band och i lager intill.
+func _tick_harvester(e: Dictionary) -> void:
+	if not e.has("out"):
+		e["out"] = {}
+	_fluid_push(e)
+	if (e.get("net", -1) < 0 and power_required()) or Grid.power_steps(e) <= 0:
+		e.st = "nopower"
+		return
+	var held := 0
+	for it in e.out:
+		held += int(e.out[it])
+	var room: int = B.HARVEST_OUT - held
+	var have: int = int(e.buf.get("savskott", 0))
+	var beds: Array = harvester_beds(e)
+	var todo := []
+	var ripe := false
+	for b in beds:
+		ripe = ripe or bed_ripe(b) > 0
+		if (bed_ripe(b) > 0 and room >= B.BARK_YIELD) or (have > 0 and (bed_empty(b) > 0 or int(b.fert) < B.FERT_SLOW)):
+			todo.append(b)
+	if todo.is_empty():
+		e.st = "full" if ripe and room < B.BARK_YIELD else "wait"
+		e.prog = -1
+		return
+	e.st = "work"
+	e.prog = int(e.prog) + 1
+	if int(e.prog) < B.HARVEST_SECONDS:
+		return
+	e.prog = 0
+	e["rr"] = int(e.get("rr", 0)) + 1
+	var bed: Dictionary = todo[int(e.rr) % todo.size()]
+	var cut := _bed_harvest(bed, e.out, room)
+	var give: int = mini(have, bed_empty(bed) + (1 if int(bed.fert) < B.FERT_SLOW else 0))
+	var hand := {"savskott": give} if give > 0 else {}
+	var put: Array = _bed_plant(bed, hand)
+	var used: int = give - int(hand.get("savskott", 0))
+	if used > 0:
+		e.buf["savskott"] = have - used
+		if int(e.buf["savskott"]) <= 0:
+			e.buf.erase("savskott")
+	e.made = int(e.made) + cut
+	if cut + int(put[0]) + int(put[1]) > 0:
+		events.append({"kind": "bed_tended", "cell": Vector2i(bed.x, bed.y), "cut": cut, "planted": put[0], "mulch": put[1], "robot": true})
+	_fluid_push(e)
+
 func _tick_fluids() -> void:
 	_fluid_sync()
 	if fluid_nets.is_empty() and _fluid_active.is_empty():
@@ -2355,6 +2405,8 @@ func _tick_fluids() -> void:
 					dst.amount += k
 					dst.kind = src.kind
 					e.st = "work"
+		elif d.get("harvest", false):
+			_tick_harvester(e)
 		else:
 			var rc: Dictionary = Grid.fluid_recipe(e)
 			if not e.has("out"):
@@ -2994,7 +3046,19 @@ func _robot_unload(r: Dictionary, c: Vector2i, stand: Vector2, spd: float, quick
 			if int(r.carry[it]) <= 0:
 				r.carry.erase(it)
 		if carried(r) > 0:
-			r.state = "wait" # fullt: väntar tills det får plats
+			# fullt: ett annat lager i närheten som har plats går lika bra. Finns inget väntar den här.
+			r.state = "wait"
+			if r.get("seek", 0) <= tick_n:
+				r["seek"] = tick_n + 20
+				var here := Vector2(r.x, r.y)
+				var alt = _nearest_depot(here, r.carry.keys()[0])
+				if alt != null and not is_same(alt, e) and here.distance_to(Vector2(alt.x + 0.5, alt.y + 0.5)) <= B.OVERFLOW_RANGE:
+					var acen := Vector2(alt.x + 0.5, alt.y + 0.5)
+					var aoff := here - acen
+					r["dump"] = Vector2i(alt.x, alt.y)
+					r["dp"] = acen + (aoff.normalized() if aoff.length() > 0.01 else Vector2(0, 1)) * 0.9
+					r.prog = 0
+					r.state = "dump"
 			return false
 	elif e != null and e.kind == "vatska" and B.FLUID_PARTS[e.vt].get("machine", false):
 		_fluid_load(e, r.carry)
