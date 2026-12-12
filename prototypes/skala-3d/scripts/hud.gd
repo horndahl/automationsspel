@@ -4,7 +4,337 @@ extends CanvasLayer
 const B = preload("res://scripts/sim/balance.gd")
 const Grid = preload("res://scripts/sim/grid.gd")
 
+const Graph = preload("res://scripts/supply_graph.gd")
+const RoutingOverlay = preload("res://scripts/routing_overlay.gd")
+var routing: RoutingOverlay
+var compact := false
+var flow_id := -1
+var flow_focus = null
+var _flow_zoom := 1.0
+var _flow_text: RichTextLabel
+var _flow_notice: RichTextLabel
+var _flow_meter: ProgressBar
+var _short_layout := false
+var _compact_stop: Button
+
+func streamlined() -> bool:
+	return main.view == "floor" and (compact or flow_id >= 0)
+
+func toggle_compact() -> void:
+	if main.view != "floor":
+		return
+	if flow_id >= 0:
+		end_flow()
+		return
+	else:
+		compact = not compact
+	_refresh_layout()
+
+func _refresh_layout() -> void:
+	var short := streamlined()
+	pack_label.get_parent().get_parent().visible = not short
+	order_scroll.get_parent().visible = not short
+	_short_layout = short
+	tools_info.visible = not short
+	tools_panel.offset_top = -88 if short else -150
+	tools_panel.offset_bottom = -12
+	context_key = ""
+	refresh_top()
+	refresh_tools()
+	refresh_context()
+	_update_trouble(1.0)
+	_update_texts()
+	_update_minimap(1.0)
+
+func end_flow() -> void:
+	if flow_id < 0:
+		return
+	flow_id = -1
+	flow_focus = null
+	main.zoom_target = _flow_zoom
+	_refresh_layout()
+
+func toggle_flow() -> void:
+	if main.view != "floor":
+		return
+	if flow_id >= 0:
+		end_flow()
+		return
+	var unit = main.s.world.find_id(main.selected_id) if main.selected_id >= 0 else null
+	if not Graph.supports(unit) and main.hover != null:
+		unit = main.s.world.at(main.hover.x, main.hover.y)
+	if not Graph.supports(unit):
+		main.err(B.t("Select a container or a pipe connection first."))
+		return
+	main.cancel_pointer()
+	main.stop_watch()
+	if main.is_remote():
+		main.stop_remote()
+	main.set_tool({"kind": "select"})
+	main.selected_id = unit.id
+	main.selected_robot = -1
+	main.selected_carrier = -1
+	flow_id = unit.id
+	_flow_zoom = main.zoom_target
+	routing.refresh(flow_id)
+	var area: Rect2 = routing.graph.area
+	var center := area.get_center()
+	var extent := maxf(area.size.x / 15.0, area.size.y / 9.0)
+	main.zoom_target = clampf(maxf(_flow_zoom, extent + 0.26), 0.65, 3.6)
+	var shift: Vector2 = Vector2(2.65 * 1600.0 / maxf(root.size.x, 1200), 0).rotated(-main.yaw) * main.zoom_target
+	flow_focus = Vector3(center.x + shift.x, 0, center.y + shift.y)
+	_refresh_layout()
+
+func _flow_button() -> Button:
+	var btn := _top(B.t("Trace flow (V)"), "flode", toggle_flow, B.t("Show connections and production in the factory."))
+	btn.add_theme_color_override("font_color", MINT)
+	return btn
+
+# Insyn. Varje rad motsvarar en fysisk port och, vid blandad utmatning,
+# en vara. Bygg reglagen en gång och ändra enbart värdena under drift.
+var _inside_rows := []
+var _inside_status: RichTextLabel
+var _inside_time: Label
+
+func _inside_panel(e: Dictionary) -> void:
+	var s = main.s
+	var ver = s.get_version(e.module_id, e.version)
+	var name := "%s v%d" % [B.tname(s.get_module(e.module_id).name), e.version]
+	var title := HBoxContainer.new()
+	var heading := _h(B.t("Inside · %s") % name)
+	heading.clip_text = true
+	heading.tooltip_text = name
+	heading.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	title.add_child(heading)
+	title.add_child(_top(B.t("Close") + "  I", "stang", func(): main.toggle_insyn(e), B.t("Close") + "  (Esc)"))
+	context_box.add_child(title)
+	var card := _surface(Color("0b1828"), 10, 8)
+	_inside_status = _rich(332)
+	_inside_status.add_theme_constant_override("line_separation", 3)
+	card.add_child(_inside_status)
+	context_box.add_child(card)
+	var table := GridContainer.new()
+	table.columns = 4
+	table.add_theme_constant_override("h_separation", 7)
+	table.add_theme_constant_override("v_separation", 6)
+	context_box.add_child(table)
+	for label in [B.t("Port"), B.t("Item"), B.t("Buffer"), B.t("Count")]:
+		var h := _group_label(label)
+		if table.get_child_count() == 3:
+			h.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		table.add_child(h)
+	var ports := {}
+	for p in Grid.instance_ports(e, s):
+		ports[p.id] = p
+	for incoming in [true, false]:
+		var ix := {}
+		for row in (ver.card.inputs if incoming else ver.card.outputs):
+			if not ix.has(row.port):
+				ix[row.port] = ix.size() + 1
+			var p: Dictionary = ports[row.port]
+			var tag := _small("%s %d" % [B.t("in").capitalize() if incoming else B.t("out").capitalize(), ix[row.port]])
+			tag.tooltip_text = B.t("Port at %d, %d") % [p.ax, p.ay]
+			tag.mouse_filter = Control.MOUSE_FILTER_PASS
+			tag.custom_minimum_size.x = 45
+			table.add_child(tag)
+			var product := HBoxContainer.new()
+			product.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			var icon := TextureRect.new()
+			icon.texture = item_icon(row.item)
+			icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+			icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+			icon.custom_minimum_size = Vector2(24, 24)
+			product.add_child(icon)
+			var it := _small(B.item_name(row.item))
+			it.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+			it.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			it.tooltip_text = it.text
+			it.mouse_filter = Control.MOUSE_FILTER_PASS
+			product.add_child(it)
+			table.add_child(product)
+			var col := _column(2)
+			col.custom_minimum_size.x = 90
+			var amount := _small("")
+			col.add_child(amount)
+			var bar := ProgressBar.new()
+			bar.max_value = Grid.in_cap(row.rate) if incoming else Grid.out_cap(row.rate)
+			bar.step = 0.001
+			bar.show_percentage = false
+			bar.custom_minimum_size.y = 5
+			bar.add_theme_stylebox_override("background", _flat(EDGE, Color.TRANSPARENT, 0, 0))
+			var fill := _flat(MINT, Color.TRANSPARENT, 0, 0)
+			bar.add_theme_stylebox_override("fill", fill)
+			col.add_child(bar)
+			table.add_child(col)
+			var count := _h("0")
+			count.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+			table.add_child(count)
+			_inside_rows.append({"input": incoming, "key": row.port if incoming else row.port + "|" + row.item,
+				"rate": row.rate, "tag": tag, "amount": amount, "bar": bar, "fill": fill, "count": count})
+	context_box.add_child(HSeparator.new())
+	_inside_time = _small("")
+	_inside_time.add_theme_color_override("font_color", Color("b5cede"))
+	context_box.add_child(_inside_time)
+	context_box.add_child(_p("[color=#a0b7c9]" + B.t("Counts are measured at the ports. The animation shows how the line works.") + "[/color]"))
+	var actions := HBoxContainer.new()
+	actions.add_child(_flow_button())
+	actions.add_child(_top(B.t("Drawing board"), "bibliotek", func(): open_module(e.module_id), B.t("Open on the drawing board")))
+	context_box.add_child(actions)
+	if e.stale:
+		context_box.add_child(_button(B.t("Try to upgrade"), func(): main.act("retry_upgrade", [e.id])))
+	_update_inside(e)
+
+func _update_inside(e: Dictionary) -> void:
+	var inside = main.insyn.get(e.id)
+	if inside == null:
+		return
+	var f: Dictionary = e.flow
+	var state := B.t("Running")
+	var color := MINT
+	var advice := ""
+	match f.status:
+		"noel":
+			state = B.t("The grid has no power.")
+			advice = B.t("Connect a pole or a generator.") if e.get("net", -1) < 0 else B.t("Check fuel and generation.")
+			color = Color("ff947f")
+		"block":
+			state = B.t("Output full")
+			if f.reason in B.ITEMS:
+				state += " · " + B.item_name(f.reason)
+			advice = B.t("Make room on the belt or in storage.")
+			color = Color("ff947f")
+		"starve":
+			color = Color("ffbf58")
+			state = B.t("Waiting for materials")
+			if f.reason in B.ITEMS:
+				state = B.t("Waiting for %s") % B.item_name(f.reason).to_lower()
+				var gap: Dictionary = main.s.world.input_gap(e, f.reason, main.s)
+				if not gap.is_empty():
+					advice = B.t("Belt missing at %d, %d.") % [gap.cell.x, gap.cell.y]
+	var caption := "[color=#%s]●  [b]%s[/b][/color]" % [color.to_html(false), state]
+	if main.halted():
+		caption += "   " + B.t("Paused")
+	caption += "\n[color=#b4cfe4]" + B.t("Copy at %d, %d   ·   Power %d%%") % [e.x, e.y, roundi(e.get("pw", 1.0) * 100.0)] + "[/color]"
+	if advice != "":
+		caption += "\n" + advice
+	if _inside_status.text != caption:
+		_inside_status.text = caption
+	var t: int = inside.elapsed_ticks() / B.TPS
+	_inside_time.text = B.t("Count since opening  ·  %d:%02d") % [t / 60, t % 60]
+	for r in _inside_rows:
+		var n: float = maxf(0.0, (f.inbuf if r.input else f.outacc).get(r.key, 0.0))
+		var low: bool = r.input and n < r.rate / B.TICKS_PER_MIN - 1e-9
+		var full: bool = not r.input and n >= r.bar.max_value
+		var shade := MINT if r.input else Color("81caff")
+		if low or full:
+			shade = Color("ffbf58") if low else Color("ff947f")
+		if r.fill.bg_color != shade:
+			r.fill.bg_color = shade
+		if r.tag.get_theme_color("font_color") != shade:
+			r.tag.add_theme_color_override("font_color", shade)
+		r.amount.text = "%.1f / %.1f" % [n, r.bar.max_value]
+		r.bar.value = n
+		r.count.text = str((inside.meter.received if r.input else inside.meter.shipped).get(r.key, 0))
+
+func _flow_panel(e: Dictionary) -> void:
+	var title := HBoxContainer.new()
+	var name := B.tname(main.s.get_module(e.module_id).name) if e.kind == "instance" else B.t(B.FLUID_PARTS[e.vt].name if e.kind == "vatska" else B.POWER[e.ptype].name)
+	var heading := _h(name)
+	heading.clip_text = true
+	heading.tooltip_text = name
+	heading.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	title.add_child(heading)
+	title.add_child(_top(B.t("Close") + "  V", "stang", end_flow, B.t("Return to the factory (Esc)")))
+	context_box.add_child(title)
+	context_box.add_child(_group_label(B.t("Production flow") if e.kind == "instance" else B.t("Pipe network")))
+	_flow_meter = ProgressBar.new()
+	_flow_meter.show_percentage = false
+	_flow_meter.max_value = 1.0
+	_flow_meter.custom_minimum_size.y = 7
+	_flow_meter.add_theme_stylebox_override("fill", _flat(MINT, Color.TRANSPARENT, 0, 0))
+	_flow_meter.add_theme_stylebox_override("background", _flat(EDGE, Color.TRANSPARENT, 0, 0))
+	context_box.add_child(_flow_meter)
+	_flow_text = _rich(348)
+	_flow_text.add_theme_constant_override("line_separation", 5)
+	context_box.add_child(_flow_text)
+	var footer := _surface(Color("0b1828"), 9, 8)
+	_flow_notice = _rich(325)
+	_flow_notice.add_theme_font_size_override("normal_font_size", 14)
+	footer.add_child(_flow_notice)
+	context_box.add_child(footer)
+	_update_flow_text(e)
+
+func _update_flow_text(e: Dictionary) -> void:
+	if not is_instance_valid(_flow_text) or routing.graph.is_empty():
+		return
+	var s = main.s
+	var lines := []
+	var hints := []
+	if e.kind == "instance":
+		var v = s.get_version(e.module_id, e.version)
+		if v == null:
+			return
+		var f: Dictionary = e.flow
+		var factor := Graph.estimate(e, 1.0)
+		_flow_meter.value = factor
+		lines.append("[color=#7ac9ff]●  [b]%s[/b][/color]" % B.t("Output · estimated / capacity"))
+		for o in v.card.outputs:
+			lines.append("%s %s   [b]≈ %.1f[/b] / %.1f %s" % [dot(o.item), B.item_name(o.item), Graph.estimate(e, o.rate), o.rate, B.t("per min")])
+		lines.append("\n[color=#58e3bd]●  [b]%s[/b][/color]" % B.t("Inputs · required at full speed"))
+		for row in v.card.inputs:
+			var amount: float = f.inbuf.get(row.port, 0.0)
+			var waiting: bool = f.status == "starve" and f.reason == row.item
+			var label := B.item_name(row.item)
+			var col := "ffbf58" if waiting else "e5f0fa"
+			lines.append("%s [color=#%s]%s   [b]%.1f/min[/b][/color]" % [dot(row.item), col, label, row.rate])
+			lines.append("[color=#abc3d5]      %s[/color]" % (B.t("Buffer  %.1f / %.1f") % [amount, Grid.in_cap(row.rate)]))
+		match f.status:
+			"noel": hints.append(B.t("The grid has no power."))
+			"block": hints.append(B.t("Output full · add a belt or storage."))
+			"starve":
+				if f.reason in B.ITEMS:
+					hints.append(B.t("Waiting for %s") % B.item_name(f.reason).to_lower())
+		for route in routing.graph.branches:
+			if not route.gap.is_empty():
+				hints.append(B.t("Belt missing at %d, %d.") % [route.gap.cell.x, route.gap.cell.y])
+			elif route.open:
+				hints.append(B.t("Check the belt for %s.") % B.item_name(route.item).to_lower())
+			elif route.input:
+				for id in route.ends:
+					var src = s.world.find_id(id)
+					if src != null and src.kind == "drill" and src.get("empty", false):
+						hints.append(B.t("Empty field at %d, %d.") % [src.x, src.y])
+						break
+		if hints.is_empty():
+			hints.append(B.t("Recent utilisation  %d%%") % roundi(factor * 100))
+	else:
+		var total := 0
+		var cap := 0
+		for net in s.nets_at(e):
+			total += int(net.amount)
+			cap += int(net.cap)
+			var label := B.t(B.FLUIDS[net.kind].name) if net.kind != "" else B.t("Empty pipe")
+			lines.append("[color=#7ac9ff]●[/color] [b]%s[/b]   %d / %d L" % [label, net.amount, net.cap])
+			lines.append("[color=#abc3d5]    %s[/color]" % (B.t("%d connected parts") % net.members.size()))
+		_flow_meter.value = float(total) / maxf(cap, 1)
+		if e.kind == "vatska":
+			lines.append(_fluid_status(e, s.nets_at(e)))
+		if cap == 0:
+			hints.append(B.t("No pipe connected"))
+		else:
+			hints.append(B.t("Blue lines show connected pipes."))
+	if routing.graph.truncated:
+		hints.append(B.t("Only the nearest connections are shown."))
+	var txt := "\n".join(lines)
+	if txt != _flow_text.text:
+		_flow_text.text = txt
+	var notice := "[color=#ffc375]" + "\n".join(hints) + "[/color]"
+	if notice != _flow_notice.text:
+		_flow_notice.text = notice
+
 var main # main.gd
+const FlowOverlay = preload("res://scripts/flow_overlay.gd")
+var flow_overlay: FlowOverlay
 var root: Control
 var top_bar: HBoxContainer
 var pack_label: RichTextLabel
@@ -20,6 +350,8 @@ var tools_panel: Control
 var tools_info: Label
 var msg_box: VBoxContainer
 var help_panel: PanelContainer
+const ProductionPanel = preload("res://scripts/production_panel.gd")
+var production_panel: ProductionPanel
 var preview_panel: PanelContainer
 var preview_label: RichTextLabel
 var confirm: ConfirmationDialog
@@ -35,6 +367,16 @@ func _ready() -> void:
 	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.theme = make_theme()
 	add_child(root)
+	routing = RoutingOverlay.new()
+	routing.main = main
+	routing.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	routing.set_anchors_preset(Control.PRESET_FULL_RECT)
+	root.add_child(routing)
+	flow_overlay = FlowOverlay.new()
+	flow_overlay.main = main
+	flow_overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	flow_overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
+	root.add_child(flow_overlay)
 	_build_top()
 	_build_pack()
 	_build_order()
@@ -42,6 +384,7 @@ func _ready() -> void:
 	_build_inspector()
 	_build_tools()
 	_build_messages()
+	_build_hint()
 	_build_help()
 	_build_preview()
 	_build_bag()
@@ -49,10 +392,13 @@ func _ready() -> void:
 	_build_library()
 	_build_robots()
 	_build_log()
+	production_panel = ProductionPanel.new()
+	production_panel.setup(self)
 	_build_map()
 	_build_minimap()
 	_build_book()
 	_build_net()
+	_build_windows()
 	_build_menu()
 	confirm = ConfirmationDialog.new()
 	confirm.cancel_button_text = B.t("Cancel")
@@ -61,11 +407,21 @@ func _ready() -> void:
 		if _confirm_cb.is_valid():
 			_confirm_cb.call())
 	add_child(confirm)
+	get_viewport().size_changed.connect(_resize_hud)
 	refresh_all()
+	if DisplayServer.get_name() != "headless":
+		# Modellikonerna renderas en gång under uppstarten. Första F-trycket slipper skapa vyportarna.
+		_update_research()
+		_book_buttons()
+		_map_base_ready(main.s)
 
 # ---------- utseendet: ett tema för alla knappar, fält och rutor ----------
 
-const ACCENT := Color("e08a2c")
+const ACCENT := Color("ffaf48")
+const MINT := Color("53dbbb")
+const INK := Color("101e2df5")
+const EDGE := Color("415469")
+const MUTED := Color("b4c6d6")
 const DANGER := Color("ff7a6a")
 const BUS_NAMES := {"Musik": "Music", "Effekter": "Effects", "Miljö": "Ambience"} # bussarna heter som i inställningsfilen
 const DANGER_WORDS := ["Scrap", "Remove", "Remove all"]
@@ -86,12 +442,12 @@ static func _flat(bg: Color, border := Color(0, 0, 0, 0), mx := 10, my := 5) -> 
 ## Vanlig knapp: svag ram. Vald (verktyg, fart): orange ram och ton. Huvudknappar görs med _cta.
 static func make_theme() -> Theme:
 	var t := Theme.new()
-	var line := Color(1, 1, 1, 0.16)
+	var line := Color("425568")
 	for type in ["Button", "OptionButton", "MenuButton"]:
-		t.set_stylebox("normal", type, _flat(Color(1, 1, 1, 0.05), line))
-		t.set_stylebox("hover", type, _flat(Color(1, 1, 1, 0.14), Color(1, 1, 1, 0.34)))
-		t.set_stylebox("pressed", type, _flat(Color(ACCENT, 0.3), ACCENT))
-		t.set_stylebox("hover_pressed", type, _flat(Color(ACCENT, 0.4), ACCENT))
+		t.set_stylebox("normal", type, _flat(Color("203346"), line))
+		t.set_stylebox("hover", type, _flat(Color("2d465c"), Color("7795ac")))
+		t.set_stylebox("pressed", type, _flat(Color("63452a"), ACCENT))
+		t.set_stylebox("hover_pressed", type, _flat(Color("815226"), ACCENT))
 		t.set_stylebox("disabled", type, _flat(Color(1, 1, 1, 0.02), Color(1, 1, 1, 0.07)))
 		t.set_stylebox("focus", type, StyleBoxEmpty.new())
 		t.set_color("font_color", type, Color(0.93, 0.95, 1.0))
@@ -126,14 +482,13 @@ func _danger(b: Button) -> void:
 
 # ---------- varuikoner i löpande text ----------
 
-static var _bb_icons := {} # vara -> sökväg som [img] kan läsa
-var _bb_keep := [] # håller ikonerna vid liv
+static var _bb_icons := {} # Behåll bilderna och deras sökvägar även när ett språkbyte ersätter HUD:en.
 var _bb_wait := 3
 
 ## Ikonerna ritas av grafikkortet och är klara först efter ett par bilder. Då kopieras de till bilder med
 ## en egen sökväg, så att de går att sätta in i löpande text. Tills dess, och utan fönster, visas färgrutor.
 func _make_bb_icons() -> void:
-	if _bb_wait < 0 or DisplayServer.get_name() == "headless":
+	if _bb_wait < 0 or _bb_icons.size() == B.ITEMS.size() or DisplayServer.get_name() == "headless":
 		return
 	if _bb_wait == 3:
 		for it in B.ITEMS:
@@ -149,20 +504,19 @@ func _make_bb_icons() -> void:
 		var tex := ImageTexture.create_from_image(img)
 		var path := "res://_ikon/%s.png" % it
 		tex.take_over_path(path)
-		_bb_keep.append(tex)
-		_bb_icons[it] = path
+		_bb_icons[it] = tex
+	context_key = "" # byt även prisrutorna mot de färdiga varuikonerna
+	book_key = "" # receptboken kan vara öppen redan när den första bilden ritas
 
 # ---------- byggstenar ----------
 
-func _panel(color := Color(0.08, 0.1, 0.13, 0.86)) -> PanelContainer:
+func _panel(color := INK) -> PanelContainer:
 	var p := PanelContainer.new()
-	var sb := StyleBoxFlat.new()
-	sb.bg_color = color
-	sb.set_corner_radius_all(8)
-	sb.content_margin_left = 12
-	sb.content_margin_right = 12
-	sb.content_margin_top = 8
-	sb.content_margin_bottom = 8
+	var sb := _flat(color, EDGE, 12, 9)
+	sb.set_corner_radius_all(10)
+	sb.shadow_color = Color(0.015, 0.035, 0.06, 0.32)
+	sb.shadow_size = 5
+	sb.shadow_offset = Vector2(0, 3)
 	p.add_theme_stylebox_override("panel", sb)
 	return p
 
@@ -209,14 +563,77 @@ static func ui_icon(name: String) -> ImageTexture:
 			dot.call(c + Vector2.from_angle(j * TAU / 120.0) * r, w * 0.5)
 	var clear := Color(1, 1, 1, 0)
 	match name:
+		"produktion":
+			line.call([Vector2(3, 3), Vector2(3, 21), Vector2(22, 21)], 2.0)
+			box.call(6, 12, 9.5, 18)
+			box.call(12, 5, 15.5, 18)
+			box.call(18, 8, 21.5, 18)
+		"droppe":
+			dot.call(Vector2(12, 14), 7.5)
+			for j in 12:
+				dot.call(Vector2(12, 2 + j), 0.6 + j * 0.62)
+			dot.call(Vector2(9, 15), 1.8, clear)
+		"kompakt", "normal":
+			for dir in [Vector2(-1, -1), Vector2(1, -1), Vector2(-1, 1), Vector2(1, 1)]:
+				var p: Vector2 = Vector2(12, 12) + dir * (3 if name == "kompakt" else 8)
+				var d: Vector2 = dir * (5 if name == "kompakt" else -5)
+				line.call([p + Vector2(d.x, 0), p, p + Vector2(0, d.y)], 2.2)
+		"flode":
+			line.call([Vector2(4, 17), Vector2(11, 17), Vector2(11, 7), Vector2(20, 7)], 2.4)
+			dot.call(Vector2(4, 17), 3)
+			line.call([Vector2(16, 3), Vector2(21, 7), Vector2(16, 11)], 2)
 		"meny":
 			for y in [6.0, 11.0, 16.0]:
 				box.call(4, y, 20, y + 2.4)
 		"recept":
-			box.call(2, 9, 8, 15)
-			box.call(16, 9, 22, 15)
-			line.call([Vector2(9.6, 12), Vector2(14.2, 12)], 1.6)
-			line.call([Vector2(12.2, 9.8), Vector2(14.4, 12), Vector2(12.2, 14.2)], 1.6)
+			line.call([Vector2(12, 7), Vector2(7, 5), Vector2(3, 5), Vector2(3, 18), Vector2(7, 18), Vector2(12, 20), Vector2(12, 7), Vector2(17, 5), Vector2(21, 5), Vector2(21, 18), Vector2(17, 18), Vector2(12, 20)], 1.8)
+		"las":
+			ring.call(Vector2(12, 9), 4.7, 2.4)
+			box.call(4, 10, 20, 21)
+			dot.call(Vector2(12, 14), 1.7, clear)
+			box.call(11, 14, 13, 18, clear)
+		"vaska":
+			ring.call(Vector2(12, 5.5), 3.2, 1.8)
+			box.call(5, 6, 19, 21)
+			box.call(3, 12, 5, 19)
+			box.call(19, 12, 21, 19)
+			box.call(7, 12, 17, 14, clear)
+			box.call(14, 14, 16, 16, clear)
+		"nat":
+			line.call([Vector2(4, 17), Vector2(12, 6), Vector2(20, 17), Vector2(4, 17)], 1.8)
+			for c in [Vector2(4, 17), Vector2(12, 6), Vector2(20, 17)]:
+				dot.call(c, 3.4)
+				dot.call(c, 1.3, clear)
+		"stang", "ny":
+			var d := Vector2(6, 6) if name == "stang" else Vector2(8, 0)
+			for v in [d, d.orthogonal()]:
+				line.call([Vector2(12, 12) - v, Vector2(12, 12) + v], 2.4)
+		"paus":
+			box.call(5, 4, 10, 20)
+			box.call(14, 4, 19, 20)
+		"spela":
+			line.call([Vector2(6, 4), Vector2(19, 12), Vector2(6, 20), Vector2(6, 4)], 2.5)
+		"vanster", "hoger":
+			var dx := 6 if name == "hoger" else -6
+			line.call([Vector2(12 - dx, 12), Vector2(12 + dx, 12)], 2.0)
+			line.call([Vector2(12, 6), Vector2(12 + dx, 12), Vector2(12, 18)], 2.0)
+		"sok":
+			ring.call(Vector2(10, 10), 6.5, 2.4)
+			line.call([Vector2(15, 15), Vector2(21, 21)], 2.5)
+		"spara", "ladda":
+			var y := 15.0 if name == "spara" else 4.0
+			var off := -5.0 if name == "spara" else 5.0
+			line.call([Vector2(4, 15), Vector2(4, 20), Vector2(20, 20), Vector2(20, 15)], 2.0)
+			line.call([Vector2(12, 4), Vector2(12, 15)], 2.0)
+			line.call([Vector2(7, y + off), Vector2(12, y), Vector2(17, y + off)], 2.0)
+		"reglage":
+			for y in [6, 12, 18]:
+				line.call([Vector2(4, y), Vector2(20, y)], 1.8)
+				dot.call(Vector2(16 if y == 12 else 8, y), 2.7)
+		"avsluta":
+			ring.call(Vector2(12, 13), 8, 2.2)
+			box.call(9, 2, 15, 8, clear)
+			line.call([Vector2(12, 3), Vector2(12, 12)], 2.2)
 		"bibliotek":
 			for c in [Vector2(4, 4), Vector2(13, 4), Vector2(4, 13), Vector2(13, 13)]:
 				box.call(c.x, c.y, c.x + 7, c.y + 7)
@@ -255,20 +672,21 @@ static func ui_icon(name: String) -> ImageTexture:
 ## En knapp i menyraden: ikon och text, med smalare marginaler så att raden får plats bredvid uppdragsrutan.
 func _top(text: String, icon: String, cb: Callable, tip := "") -> Button:
 	var b := _button(text, cb, tip)
+	b.set_meta("caption", text)
+	b.set_meta("icon_name", icon)
+	b.add_theme_font_size_override("font_size", 14)
 	b.icon = ui_icon(icon)
+	b.custom_minimum_size = Vector2(34, 32)
+	b.add_theme_color_override("icon_normal_color", Color("abd5e4"))
 	b.add_theme_constant_override("icon_max_width", 17)
 	b.add_theme_constant_override("h_separation", 5)
-	for stn in ["normal", "hover", "pressed", "hover_pressed", "disabled"]:
-		var sb = b.get_theme_stylebox(stn)
-		if sb is StyleBoxFlat:
-			var s2: StyleBoxFlat = sb.duplicate()
-			s2.content_margin_left = 7
-			s2.content_margin_right = 8
-			b.add_theme_stylebox_override(stn, s2)
+	b.add_theme_stylebox_override("normal", _flat(Color("1d3043"), Color.TRANSPARENT, 8, 5))
+	b.add_theme_stylebox_override("hover", _flat(Color("304c61"), EDGE, 8, 5))
 	return b
 
 func _button(text: String, cb: Callable, tip := "") -> Button:
 	var b := Button.new()
+	b.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 	b.text = text
 	b.tooltip_text = tip
 	b.focus_mode = Control.FOCUS_NONE
@@ -293,7 +711,7 @@ func _options(items: Array, current, cb: Callable) -> OptionButton:
 ## Varans märke i löpande text: dess ikon, eller en färgad ruta innan ikonerna är ritade.
 static func dot(it) -> String:
 	if _bb_icons.has(it):
-		return "[img=20x20]%s[/img]" % _bb_icons[it]
+		return "[img=20x20]%s[/img]" % _bb_icons[it].resource_path
 	return "[color=#%s]■[/color]" % B.item_color(it).to_html(false)
 
 static func cost_bb(c: Dictionary) -> String:
@@ -307,19 +725,57 @@ func _build_top() -> void:
 	var p := _panel()
 	p.position = Vector2(16, 12)
 	top_bar = HBoxContainer.new()
-	top_bar.add_theme_constant_override("separation", 6)
+	top_bar.add_theme_constant_override("separation", 4)
 	p.add_child(top_bar)
 	root.add_child(p)
 
+func _resize_hud() -> void:
+	_fit_windows()
+	_fit_top()
+	refresh_tools()
+	_render_messages()
+
+## Behåll meny, hastighet och forskning längst. Mindre vanliga val fälls ihop till
+## sina ikoner ett i taget. Hela texten finns på pekaren även på smala skärmar.
+func _fit_top() -> void:
+	var space := 0.0 if streamlined() else get_viewport().get_visible_rect().size.x - 460.0
+	var actions := {}
+	var width := -4.0
+	for b in top_bar.get_children():
+		if b == _compact_stop:
+			b.visible = not main.s.troubles().is_empty()
+		else:
+			b.visible = b != robots_btn or main.s.has_unlock("robot")
+		if not b.visible:
+			continue
+		if b.has_meta("caption"):
+			actions[b.get_meta("icon_name")] = b
+			b.text = b.get_meta("caption")
+			if b.text != "" and not b.tooltip_text.begins_with(b.text):
+				b.tooltip_text = b.text + "\n" + b.tooltip_text
+		width += b.get_combined_minimum_size().x + 4
+	for action in ["hjalp", "logg", "bil", "karta", "larlingar", "bibliotek", "produktion", "recept", "meny", "forskning"]:
+		if width <= space or not actions.has(action):
+			continue
+		var b: Button = actions[action]
+		var old := b.get_combined_minimum_size().x
+		b.text = "%d %%" % int(main.s.research_progress() * 100) if action == "forskning" and main.s.research_active != "" else ""
+		width -= old - b.get_combined_minimum_size().x
+	top_bar.get_child(0).visible = width <= space
+	top_bar.get_parent().reset_size()
+
 func refresh_top() -> void:
+	_compact_stop = null
 	for c in top_bar.get_children():
+		top_bar.remove_child(c)
 		c.queue_free()
 	var title := Label.new()
-	title.text = "Skala 3D  "
-	title.add_theme_font_size_override("font_size", 18)
+	title.text = "SKALA  3D   "
+	title.add_theme_font_size_override("font_size", 16)
+	title.add_theme_color_override("font_color", ACCENT)
 	top_bar.add_child(title)
 	top_bar.add_child(_top(B.t("Menu"), "meny", func(): show_menu(true), B.t("Esc: new game, load, save, settings, play together")))
-	var pb := _button("▶" if main.paused else "❚❚", func(): main.toggle_pause(), B.t("Pause (space)"))
+	var pb := _top("", "spela" if main.paused else "paus", func(): main.toggle_pause(), B.t("Pause (space)"))
 	top_bar.add_child(pb)
 	for sp in [1, 2, 4]:
 		var b := _button("×%d" % sp, func(): main.set_speed(sp))
@@ -333,31 +789,46 @@ func refresh_top() -> void:
 	top_bar.add_child(robots_btn)
 	research_btn = _top(_research_short(), "forskning", func(): show_research(not research_visible()), B.t("F: the research tree and the queue"))
 	top_bar.add_child(research_btn)
+	top_bar.add_child(_top(B.t("Production"), "produktion", func(): show_production(not production_panel.visible), B.t("T  ·  Production, consumption and shortages")))
 	top_bar.add_child(_top(B.t("Map"), "karta", func(): show_map(not map_visible()), B.t("M: the whole world, with what has stopped")))
 	top_bar.add_child(_top(B.t("Car"), "bil", func(): main.car_button(), B.t("Build a car, or get in and out of it (G)")))
 	top_bar.add_child(_top(B.t("Log"), "logg", func(): show_log(not log_visible()), B.t("J: the messages that have faded away")))
 	top_bar.add_child(_top(B.t("Help"), "hjalp", func(): show_help(not help_visible()), B.t("H: all keys")))
+	if main.view == "floor":
+		if streamlined():
+			top_bar.add_child(_top("", "vaska", func(): show_bag(true), B.t("Open (Q)")))
+		top_bar.add_child(_top("", "normal" if streamlined() else "kompakt", toggle_compact,
+			B.t("Full interface (F2)") if streamlined() else B.t("Compact interface (F2)")))
+		if compact and flow_id < 0:
+			_compact_stop = _button(B.t("Show stop"), func(): main.watch_trouble())
+			_compact_stop.add_theme_color_override("font_color", ACCENT)
+			top_bar.add_child(_compact_stop)
+	_fit_top()
 
 func _build_pack() -> void:
 	var p := _panel()
-	p.position = Vector2(16, 62)
+	p.position = Vector2(16, 72)
 	var v := VBoxContainer.new()
-	pack_label = _rich(260)
-	v.add_child(pack_label)
 	var hb := HBoxContainer.new()
+	var title := _h(B.t("Backpack"))
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	hb.add_child(title)
 	# att förädla för hand bor i ryggsäcksfönstret (Q), tillsammans med allt annat som görs för hand
-	hb.add_child(_button(B.t("Open (Q)"), func(): show_bag(not bag_visible()), B.t("Show everything in the backpack")))
+	hb.add_child(_top(B.t("Open (Q)"), "vaska", func(): show_bag(not bag_visible()), B.t("Show everything in the backpack")))
 	v.add_child(hb)
+	pack_label = _rich(274)
+	v.add_child(pack_label)
 	car_btn = _button(B.t("Build car"), func(): main.car_button(), B.t("The car is almost three times as fast as you. G gets in and out."))
-	car_btn.icon = Models.icons.model_icon("car", "car", 35.0, 44)
+	car_btn.icon = Models.icons.model_icon("car", "car", 35.0, 28)
+	car_btn.add_theme_font_size_override("font_size", 14)
 	car_btn.expand_icon = false
 	var cs := StyleBoxFlat.new()
-	cs.bg_color = Color("c9701f")
+	cs.bg_color = Color("334558")
 	cs.set_corner_radius_all(6)
 	cs.set_content_margin_all(6)
 	car_btn.add_theme_stylebox_override("normal", cs)
 	var ch := cs.duplicate()
-	ch.bg_color = Color("e58a2f")
+	ch.bg_color = Color("42617c")
 	car_btn.add_theme_stylebox_override("hover", ch)
 	v.add_child(car_btn)
 	truck_btn = _button(B.t("Build flatbed"), func(): main.act("buy_truck", []), B.t("The car becomes a truck with a flatbed for %d stacks. Load and unload at a storage, from the driver's seat.") % B.TRUCK_SLOTS)
@@ -369,6 +840,7 @@ func _build_pack() -> void:
 	root.add_child(p)
 
 var right_col: VBoxContainer
+var order_scroll: ScrollContainer
 var order_open := false # uppdragstexterna utfällda
 var order_btn: Button
 var _order_init := false
@@ -420,7 +892,16 @@ func _build_order() -> void:
 	alert_btn.add_theme_font_size_override("font_size", 13)
 	alert_btn.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	alert_btn.visible = false
-	ovb.add_child(alert_btn)
+	var actions := HBoxContainer.new()
+	ovb.add_child(actions)
+	issue_btn = _button("", func():
+		main.watch_trouble()
+		_trouble_t = 0.0, B.t("Move the camera to the cause. Walk or press Esc to return."))
+	issue_btn.add_theme_font_size_override("font_size", 13)
+	issue_btn.add_theme_color_override("font_color", MINT)
+	issue_btn.visible = false
+	actions.add_child(issue_btn)
+	actions.add_child(alert_btn)
 	# kameran följer en lärling: ett klick (eller Esc, eller att gå) tar den tillbaka
 	watch_btn = _cta("", func():
 		if main.is_remote():
@@ -433,8 +914,18 @@ func _build_order() -> void:
 	watch_btn.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	watch_btn.visible = false
 	root.add_child(watch_btn)
-	p.add_child(ovb)
+	order_scroll = ScrollContainer.new()
+	order_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	order_scroll.add_child(ovb)
+	p.add_child(order_scroll)
 	right_col.add_child(p)
+
+## Ge arbetsbänken plats mellan sidopanelerna, men behåll zoom med hjulet.
+func bench_space() -> Rect2:
+	var vp := get_viewport().get_visible_rect().size
+	var left := 270.0
+	var right := vp.x - maxf(412, right_col.size.x + 16) - 10
+	return Rect2(left, 74, maxf(240, right - left), maxf(200, vp.y - 236))
 
 func _build_context() -> void:
 	context_panel = _panel()
@@ -463,11 +954,19 @@ func _fit_context() -> void:
 	if main.args.has("bredd") and main.frame_n == 30:
 		_wide(right_col, 0)
 	var want: float = context_box.get_combined_minimum_size().y
-	var avail: float = root.size.y - 176.0 - context_panel.global_position.y - 20.0
-	context_scroll.custom_minimum_size = Vector2(372, minf(want, maxf(140.0, avail)))
+	# Lägg sidopanelen under verktygsknapparna när båda inte ryms i bredd.
+	var top: Rect2 = top_bar.get_parent().get_global_rect()
+	var y := top.end.y + 8.0 if top.end.x + 8 > right_col.position.x else 12.0
+	if right_col.offset_top != y:
+		right_col.offset_top = y
+	var total := maxf(100.0, root.size.y - (135.0 if streamlined() else 208.0) - (y - 12.0))
+	var reserve := minf(want + 26.0, total * 0.54) if context_panel.visible else 0.0
+	var orders := 0.0 if streamlined() else minf(order_scroll.get_child(0).get_combined_minimum_size().y, total - reserve)
+	order_scroll.custom_minimum_size = Vector2(372, orders)
+	context_scroll.custom_minimum_size = Vector2(372, minf(want, maxf(0, total - orders - 26)))
 
 func _build_inspector() -> void:
-	inspector_panel = _panel(Color(0.08, 0.1, 0.13, 0.75))
+	inspector_panel = _panel()
 	inspector_panel.anchor_top = 1.0
 	inspector_panel.anchor_bottom = 1.0
 	inspector_panel.offset_left = 16
@@ -484,8 +983,19 @@ func _fit_tools() -> void:
 	await get_tree().process_frame
 	if tools_panel == null or not is_instance_valid(tools_panel):
 		return
+	# Först nu har behållarna fått sina slutliga mått och sina teckensnitt.
+	for r in _tool_rows:
+		var row: HBoxContainer = r.labels.values()[0].get_parent()
+		row.pivot_offset = row.size * 0.5
+		row.scale = Vector2.ONE * minf(1, (r.button.size.x - 6) / maxf(1, row.size.x))
+	_place_tools()
+
+func _place_tools() -> void:
 	var avail: float = get_viewport().get_visible_rect().size.x - 12.0
-	var w: float = tools_panel.size.x
+	var w: float = tools_panel.get_combined_minimum_size().x
+	var h := maxf(76.0 if streamlined() else 138.0, tools_panel.get_combined_minimum_size().y)
+	tools_panel.size = Vector2(w, h)
+	tools_panel.position = Vector2((root.size.x - w) * 0.5, root.size.y - 12.0 - h)
 	tools_panel.pivot_offset = Vector2(w / 2.0, tools_panel.size.y)
 	var k := minf(1.0, avail / maxf(w, 1.0))
 	tools_panel.scale = Vector2(k, k)
@@ -512,6 +1022,7 @@ func _build_tools() -> void:
 	vb.add_child(tools_info)
 	p.add_child(vb)
 	root.add_child(p)
+	p.minimum_size_changed.connect(_place_tools, CONNECT_DEFERRED)
 
 func _build_messages() -> void:
 	msg_box = VBoxContainer.new()
@@ -527,40 +1038,388 @@ func _build_messages() -> void:
 	msg_box.alignment = BoxContainer.ALIGNMENT_END
 	root.add_child(msg_box)
 
+var hint_panel: PanelContainer
+var joint_dots: Control
+var hint_text: Label
+
+func _build_hint() -> void:
+	joint_dots = Control.new()
+	joint_dots.set_anchors_preset(Control.PRESET_FULL_RECT)
+	joint_dots.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	joint_dots.draw.connect(_draw_contacts)
+	root.add_child(joint_dots)
+	hint_panel = _panel()
+	hint_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hint_text = Label.new()
+	hint_text.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hint_text.add_theme_font_size_override("font_size", 14)
+	hint_panel.add_child(hint_text)
+	hint_panel.visible = false
+	root.add_child(hint_panel)
+
+## Samma markering för varje verklig anslutning, också bakom höga maskiner.
+func _draw_contacts() -> void:
+	for p in main.build_contacts:
+		var pt: Vector2 = main.camera.unproject_position(p)
+		joint_dots.draw_circle(pt, 6, INK, true, -1, true)
+		joint_dots.draw_circle(pt, 4, MINT, true, -1, true)
+		joint_dots.draw_circle(pt, 1.7, Color.WHITE, true, -1, true)
+
+func _update_hint() -> void:
+	joint_dots.visible = not main.build_contacts.is_empty()
+	if joint_dots.visible:
+		joint_dots.queue_redraw()
+	var planning: bool = main.drag != null and main.drag.kind == "plan"
+	if planning and main.hover != null:
+		var plan: Dictionary = main.drag.plan
+		main.build_error = plan.error != ""
+		var cost := B.cost_label(plan.cost) if not plan.cost.is_empty() else B.t("free")
+		if main.build_error:
+			main.build_hint = plan.error
+		elif plan.cells.size() == 1:
+			main.build_hint = B.t("1 tile  ·  %s  ·  Release to build") % cost
+		else:
+			main.build_hint = B.t("%d tiles  ·  %s  ·  Release to build") % [plan.cells.size(), cost]
+	hint_panel.visible = main.build_hint != "" and main.hover != null and (not main.mouse_down or planning)
+	if not hint_panel.visible:
+		return
+	var available := maxf(175.0, root.size.x - (48.0 if streamlined() else 770.0))
+	if hint_text.text != main.build_hint or hint_text.get_meta("width", -1.0) != available:
+		hint_text.set_meta("width", available)
+		hint_text.text = main.build_hint
+		hint_text.autowrap_mode = TextServer.AUTOWRAP_OFF
+		hint_text.custom_minimum_size.x = 0
+		if hint_text.get_minimum_size().x > available:
+			hint_text.custom_minimum_size.x = available
+			hint_text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		hint_panel.reset_size()
+	hint_text.modulate = Color("ff9989") if main.build_error else MINT
+	var cell: Vector2i = main.hover
+	var sz := Game.tool_size(main.tool, main.rot, main.s)
+	var pos: Vector2 = main.camera.unproject_position(main._view_origin() + Vector3(cell.x + sz.x * 0.5, 0, cell.y + sz.y * 0.5))
+	var w := hint_panel.size.x
+	var h := hint_panel.size.y
+	var y := pos.y + 42
+	if planning and main.drag.plan.cells.size() > 1:
+		var prev: Vector2i = main.drag.plan.cells[-2]
+		if prev.y > cell.y:
+			y = pos.y - h - 54
+	if y + h > root.size.y - (100 if streamlined() else 164):
+		y = pos.y - h - 54
+	var right := root.size.x - 12 if streamlined() and not context_panel.visible else right_col.position.x
+	hint_panel.position = Vector2(clampf(pos.x - w * 0.5, 16, maxf(16, right - w - 10)), maxf(72, y))
+
+# ---------- Gemensam ram för fabriksfönstren ----------
+
+var shade: ColorRect
+var frame: PanelContainer
+var nav_scroll: ScrollContainer
+var nav: VBoxContainer
+var pages: ScrollContainer
+var page_title: Label
+var page_icon: TextureRect
+var page_speed: Button
+var page_tabs := {}
+var page_keys := {}
+var active_page: Control
+var page_notice: Button
+
+func _surface(bg: Color, x := 12, y := 10, border := Color.TRANSPARENT) -> PanelContainer:
+	var p := PanelContainer.new()
+	p.add_theme_stylebox_override("panel", _flat(bg, border, x, y))
+	return p
+
+func _scroll(w := 0, h := 0) -> ScrollContainer:
+	var sc := ScrollContainer.new()
+	sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	sc.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	sc.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	sc.custom_minimum_size = Vector2(w, h)
+	return sc
+
+func _column(gap := 8) -> VBoxContainer:
+	var col := VBoxContainer.new()
+	col.add_theme_constant_override("separation", gap)
+	col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	return col
+
+func _keycap(key: String) -> Label:
+	var l := _small(key)
+	l.add_theme_font_size_override("font_size", 13)
+	l.add_theme_stylebox_override("normal", _flat(Color("0b1827"), Color("3c5166"), 6, 2))
+	l.add_theme_color_override("font_color", Color("dbeaf6"))
+	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	l.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	return l
+
+func _build_windows() -> void:
+	shade = ColorRect.new()
+	shade.color = Color("061321ad")
+	shade.set_anchors_preset(Control.PRESET_FULL_RECT)
+	shade.mouse_force_pass_scroll_events = false
+	shade.gui_input.connect(func(ev):
+		if ev is InputEventMouseButton and ev.pressed and ev.button_index == MOUSE_BUTTON_LEFT:
+			shade.accept_event()
+			close_window())
+	root.add_child(shade)
+	frame = _panel(Color("0c1928"))
+	frame.mouse_filter = Control.MOUSE_FILTER_STOP
+	frame.mouse_force_pass_scroll_events = false
+	shade.add_child(frame)
+	var layout := HBoxContainer.new()
+	layout.add_theme_constant_override("separation", 12)
+	frame.add_child(layout)
+	nav_scroll = _scroll(192)
+	nav_scroll.size_flags_horizontal = Control.SIZE_FILL
+	nav = _column(5)
+	nav_scroll.add_child(nav)
+	layout.add_child(nav_scroll)
+	var brand := _h("  SKALA  3D")
+	brand.add_theme_color_override("font_color", ACCENT)
+	brand.custom_minimum_size.y = 46
+	nav.add_child(brand)
+	var area := _surface(Color("142537"), 18, 14)
+	area.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	layout.add_child(area)
+	var body := _column(12)
+	area.add_child(body)
+	var head := HBoxContainer.new()
+	head.add_theme_constant_override("separation", 12)
+	page_icon = TextureRect.new()
+	page_icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	page_icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	page_icon.custom_minimum_size = Vector2(30, 30)
+	page_icon.modulate = ACCENT
+	head.add_child(page_icon)
+	page_title = _h("")
+	page_title.add_theme_font_size_override("font_size", 24)
+	head.add_child(page_title)
+	page_notice = _top("", "logg", func(): show_log(true))
+	page_notice.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	page_notice.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	page_notice.add_theme_color_override("font_color", Color("ffb098"))
+	page_notice.hide()
+	head.add_child(page_notice)
+	var gap := Control.new()
+	gap.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	head.add_child(gap)
+	page_notice.visibility_changed.connect(func(): gap.visible = not page_notice.visible)
+	page_speed = _top("", "paus", func(): main.toggle_pause(), B.t("Pause (space)"))
+	head.add_child(page_speed)
+	var close := _top(B.t("Close") + "   Esc", "stang", close_window, B.t("Close") + "  (Esc)")
+	close.custom_minimum_size.y = 36
+	close.icon_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	head.add_child(close)
+	body.add_child(head)
+	var rule := ColorRect.new()
+	rule.color = EDGE
+	rule.custom_minimum_size.y = 1
+	body.add_child(rule)
+	pages = _scroll()
+	# Den yttre rullningen behövs bara på mycket små skärmar. Rubriken ligger alltid kvar.
+	pages.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+	body.add_child(pages)
+	var entries := [
+		[bag_panel, "vaska", B.t("Backpack"), "Q", show_bag, B.t("Factory")],
+		[book_panel, "recept", B.t("Recipes"), "K", show_book],
+		[research_panel, "forskning", B.t("Research"), "F", show_research],
+		[lib_panel, "bibliotek", B.t("Library"), "B", show_library],
+		[rob_panel, "larlingar", B.t("Apprentices"), "L", show_robots],
+		[production_panel, "produktion", B.t("Production"), "T", show_production, B.t("Overview")],
+		[map_panel, "karta", B.t("Map"), "M", show_map],
+		[log_panel, "logg", B.t("Messages"), "J", show_log],
+		[net_panel, "nat", B.t("Multiplayer"), "P", show_net],
+		[help_panel, "hjalp", B.t("Help"), "H", show_help],
+	]
+	var tabs := ButtonGroup.new()
+	for e in entries:
+		if e.size() > 5:
+			var group := _group_label("  " + e[5])
+			group.custom_minimum_size.y = 32
+			nav.add_child(group)
+		var panel: Control = e[0]
+		panel.hide()
+		panel.add_theme_stylebox_override("panel", StyleBoxEmpty.new())
+		panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		panel.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		pages.add_child(panel)
+		var open: Callable = e[4]
+		page_keys[OS.find_keycode_from_string(e[3])] = {"panel": panel, "open": open}
+		var tab := _top(e[2], e[1], func(): open.call(true), "%s  (%s)" % [e[2], e[3]])
+		tab.toggle_mode = true
+		tab.button_group = tabs
+		tab.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		tab.custom_minimum_size = Vector2(42, 42)
+		tab.add_theme_font_size_override("font_size", 15)
+		tab.add_theme_constant_override("icon_max_width", 22)
+		tab.add_theme_constant_override("h_separation", 9)
+		tab.add_theme_stylebox_override("normal", _flat(Color.TRANSPARENT))
+		tab.add_theme_stylebox_override("pressed", _flat(Color("604428"), ACCENT))
+		tab.add_theme_color_override("icon_pressed_color", ACCENT)
+		var key := _keycap(e[3])
+		tab.add_child(key)
+		key.set_anchors_and_offsets_preset(Control.PRESET_CENTER_RIGHT)
+		key.offset_left = -34
+		key.offset_right = -8
+		nav.add_child(tab)
+		page_tabs[panel] = tab
+	_fit_windows()
+	_set_window(help_panel, true)
+
+func _fit_windows() -> void:
+	if frame == null:
+		return
+	var vp := get_viewport().get_visible_rect().size
+	var compact := vp.x < 1240
+	for c in nav.get_children():
+		if c is Button:
+			c.text = "" if compact else c.get_meta("caption")
+			c.alignment = HORIZONTAL_ALIGNMENT_CENTER if compact else HORIZONTAL_ALIGNMENT_LEFT
+			c.get_child(0).visible = not compact
+		else:
+			c.visible = not compact
+	nav_scroll.custom_minimum_size.x = 52 if compact else 192
+	var columns := 4 if vp.x < 1090 else 5
+	bag_items.custom_minimum_size.x = columns * 94 + 6
+	for group in bag_groups:
+		group.grid.columns = columns
+	frame.size = (vp - Vector2(48, 48)).min(Vector2(1330, 808))
+	frame.position = ((vp - frame.size) / 2.0).floor()
+
+func window_visible() -> bool:
+	return active_page != null
+
+func page_shortcut(k: Key) -> bool:
+	var entry = page_keys.get(KEY_H if k == KEY_F1 else k)
+	if entry == null:
+		return false
+	if entry.panel != rob_panel or main.s.has_unlock("robot"):
+		entry.open.call(active_page != entry.panel)
+		main.play("click", -14.0)
+	return true
+
+var _page_fade: Tween
+
+func _set_window(panel: Control, v: bool) -> void:
+	if not v:
+		if panel == active_page:
+			close_window()
+		return
+	if menu_visible():
+		show_menu(false)
+	if panel != active_page:
+		get_viewport().gui_release_focus()
+		main.cancel_pointer()
+		if active_page != null:
+			active_page.hide()
+		active_page = panel
+		page_notice.hide()
+		pages.scroll_vertical = 0
+		pages.scroll_horizontal = 0
+		panel.show()
+		shade.show()
+		if _page_fade:
+			_page_fade.kill()
+		# Alla knappar är aktiva direkt, även vid snabba flikbyten.
+		_page_fade = create_tween().set_pause_mode(Tween.TWEEN_PAUSE_PROCESS)
+		_page_fade.tween_property(panel, "modulate:a", 1.0, 0.11).from(0.78).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	for p in page_tabs:
+		page_tabs[p].set_pressed_no_signal(p == panel)
+	page_tabs[rob_panel].visible = main.s.has_unlock("robot") or panel == rob_panel
+	page_title.text = B.t("Production overview") if panel == production_panel else page_tabs[panel].get_meta("caption")
+	page_icon.texture = page_tabs[panel].icon
+	_update_window_speed()
+
+func _update_window_speed() -> void:
+	page_speed.text = B.t("Paused") if main.paused else "×%d" % main.speed
+	page_speed.icon = ui_icon("spela" if main.paused else "paus")
+	page_speed.modulate = ACCENT if main.paused else Color.WHITE
+
+func close_window() -> void:
+	if active_page == null:
+		return
+	get_viewport().gui_release_focus()
+	active_page.hide()
+	active_page = null
+	shade.hide()
+
+func _help_section(col: VBoxContainer, title: String, entries: Array) -> void:
+	var card := _surface(Color("0e1e2e"), 16, 12)
+	col.add_child(card)
+	var vb := _column(7)
+	card.add_child(vb)
+	vb.add_child(_group_label(title))
+	for entry in entries:
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 12)
+		var cap := _keycap(entry[0])
+		cap.custom_minimum_size.x = 94
+		row.add_child(cap)
+		var lbl := _small(entry[1])
+		lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		row.add_child(lbl)
+		vb.add_child(row)
+
 func _build_help() -> void:
-	help_panel = _panel(Color(0.06, 0.08, 0.1, 0.94))
-	help_panel.anchor_left = 0.5
-	help_panel.anchor_right = 0.5
-	help_panel.anchor_top = 0.3
-	help_panel.anchor_bottom = 0.3
-	help_panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
-	help_panel.grow_vertical = Control.GROW_DIRECTION_BOTH
-	var t := _rich(600)
-	t.add_theme_font_size_override("normal_font_size", 16)
-	t.add_theme_font_size_override("bold_font_size", 16)
-	t.text = B.t("[font_size=24][b]Skala 3D[/b][/font_size]\n") \
-		+ B.t("A finished factory becomes a machine. What you build in the workbench is sealed into a container that you place in the world – and when you improve the original, every copy follows.\n\n") \
-		+ B.t("[b]WASD[/b] walk · hold the [b]left mouse button[/b] on ore to mine, or on a tree to chop wood · [b]E[/b] enter the workbench\n") \
-		+ B.t("[b]1–9, 0[/b] tools · [b]R[/b] rotate · [b]right-click[/b] demolish (hold and drag) · [b]wheel[/b] zoom\n") \
-		+ B.t("[b]Z / X[/b] or the [b]middle button[/b] turns the camera · [b]N[/b] north up\n") \
-		+ B.t("[b]Q[/b] backpack (make plate and wire by hand) · [b]F[/b] research · [b]M[/b] map · [b]G[/b] get in and out of the car\n") \
-		+ B.t("In the car: [b]W[/b] throttle · [b]A / D[/b] steer · [b]S[/b] brake and reverse\n") \
-		+ B.t("Power: place a wind turbine, a wood boiler or a coal plant and run power poles to drills and containers. Without power they stand still.\n") \
-		+ B.t("[b]Tab[/b] drawing board (after the first sealing) · [b]I[/b] look inside a container · [b]space[/b] pause\n") \
-		+ B.t("[b]B[/b] library · [b]L[/b] apprentices · [b]K[/b] recipes · [b]J[/b] earlier messages\n") \
-		+ B.t("[b]Ctrl+Z[/b] puts back what you last demolished · [b]Shift+click[/b] lets an apprentice build\n") \
-		+ B.t("The backpack holds %d of each item. The rest belongs in storages (researched), and builds are also paid from storages within reach.\n") % B.BAG_CAP \
-		+ B.t("[b]Esc[/b] the main menu: new game, load, save, settings, play together\n\n") \
-		+ B.t("Yellow arrows show which way belts and machines run while you have a build tool selected.\n\n") \
-		+ B.t("[i]Click to begin. H shows the help again.[/i]")
-	help_panel.add_child(t)
-	root.add_child(help_panel)
+	help_panel = PanelContainer.new()
+	var vb := _column(12)
+	vb.custom_minimum_size.x = 770
+	help_panel.add_child(vb)
+	var banner := _surface(Color("1d3848"))
+	var intro := HBoxContainer.new()
+	intro.add_theme_constant_override("separation", 16)
+	var msg := _p(B.t("Build a factory on the workbench, seal it and place it in the world. Improve the original to upgrade every copy."))
+	msg.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	intro.add_child(msg)
+	intro.add_child(_cta(B.t("To the factory"), close_window, "Esc", true))
+	banner.add_child(intro)
+	vb.add_child(banner)
+	var cols := HBoxContainer.new()
+	cols.add_theme_constant_override("separation", 12)
+	vb.add_child(cols)
+	var left := _column(12)
+	var right := _column(12)
+	cols.add_child(left)
+	cols.add_child(right)
+	_help_section(left, B.t("Move and look"), [
+		["W A S D", B.t("Walk. In the car, steer with A and D and reverse with S.")],
+		[B.t("Hold left"), B.t("Mine ore or chop down a tree")],
+		[B.t("Wheel"), B.t("Zoom in or out")],
+		["Z / X", B.t("Turn the camera or drag with the middle button")],
+		["N", B.t("Face north")], ["G", B.t("Get in or out of the car")]])
+	_help_section(left, B.t("Build and edit"), [
+		["1 – 9, 0", B.t("Select a tool")], ["R / Shift+R", B.t("Rotate clockwise or back")],
+		[B.t("Right click"), B.t("Demolish. Hold and drag for a row.")], ["Ctrl+Z / Y", B.t("Undo or redo a local build or demolition")],
+		["C", B.t("Copy the tool and direction under the pointer")],
+		[B.t("Ctrl+drag"), B.t("Plan a belt or pipe around obstacles. Esc cancels.")],
+		[B.t("Shift+click"), B.t("Have an apprentice build")]])
+	_help_section(right, B.t("Workbench and factory"), [
+		["E", B.t("Enter or leave the workbench")],
+		["Tab", B.t("Drawing board after the first sealing")],
+		["I", B.t("Look inside a container")],
+		["V", B.t("Trace a container or pipe network")],
+		["T", B.t("Production, use and deliveries per minute")],
+		["F2", B.t("Toggle compact interface")],
+		["Q / K", B.t("Make items by hand or look up a recipe")],
+		["F / B", B.t("Research or open your library")],
+		["L / M", B.t("Find apprentices or open the map")]])
+	_help_section(right, B.t("Game and menus"), [
+		[B.t("Space"), B.t("Pause or resume the factory")],
+		["J / P", B.t("Read messages or play together")],
+		["H / F1", B.t("Show these shortcuts")],
+		["Esc", B.t("Close a window, put away a tool or open the main menu")]])
+	var note := _p(B.t("Yellow arrows show the direction of flow. Connect drills and containers to a wind turbine, boiler or power plant with power poles."))
+	note.modulate = MUTED
+	vb.add_child(note)
 
 # ---------- huvudmenyn ----------
 
 var menu_layer: ColorRect
 var menu_page: VBoxContainer
 var menu_now := ""
+var menu_status: Label
 var menu_buttons: VBoxContainer
 var _confirm_cb := Callable()
 
@@ -570,32 +1429,32 @@ func ask(text: String, ok_text: String, cb: Callable) -> void:
 	_confirm_cb = cb
 	confirm.popup_centered()
 
-func _menu_button(text: String, cb: Callable, tip := "") -> Button:
-	var b := _button(text, cb, tip)
-	b.custom_minimum_size = Vector2(230, 40)
-	b.add_theme_font_size_override("font_size", 18)
-	b.alignment = HORIZONTAL_ALIGNMENT_LEFT
-	return b
-
 func _build_menu() -> void:
 	menu_layer = ColorRect.new()
-	menu_layer.color = Color(0.02, 0.03, 0.05, 0.62)
+	menu_layer.color = Color("061321ad")
 	menu_layer.set_anchors_preset(Control.PRESET_FULL_RECT)
-	menu_layer.mouse_filter = Control.MOUSE_FILTER_STOP # klick går inte igenom till spelet
-	var p := _panel(Color(0.06, 0.08, 0.1, 0.98))
-	_center(p)
+	menu_layer.mouse_force_pass_scroll_events = false
+	menu_layer.gui_input.connect(func(ev):
+		if ev is InputEventMouseButton and ev.pressed and ev.button_index == MOUSE_BUTTON_LEFT:
+			menu_layer.accept_event()
+			show_menu(false))
+	var p := _panel(Color("0c1928"))
+	p.mouse_filter = Control.MOUSE_FILTER_STOP
+	p.mouse_force_pass_scroll_events = false
+	_center(p, 0.5)
 	var hb := HBoxContainer.new()
-	hb.add_theme_constant_override("separation", 22)
-	menu_buttons = VBoxContainer.new()
-	menu_buttons.add_theme_constant_override("separation", 6)
+	hb.add_theme_constant_override("separation", 14)
+	menu_buttons = _column(6)
+	menu_buttons.custom_minimum_size.x = 244
 	hb.add_child(menu_buttons)
-	menu_page = VBoxContainer.new()
-	menu_page.custom_minimum_size = Vector2(460, 380)
-	menu_page.add_theme_constant_override("separation", 8)
-	hb.add_child(menu_page)
+	var area := _surface(Color("142537"), 18, 14)
+	menu_page = _column(12)
+	menu_page.custom_minimum_size = Vector2(488, 404)
+	area.add_child(menu_page)
+	hb.add_child(area)
 	p.add_child(hb)
 	menu_layer.add_child(p)
-	menu_layer.visible = false
+	menu_layer.hide()
 	root.add_child(menu_layer)
 
 func menu_visible() -> bool:
@@ -603,42 +1462,57 @@ func menu_visible() -> bool:
 
 func show_menu(v: bool, page := "") -> void:
 	menu_layer.visible = v
+	get_viewport().gui_release_focus()
 	if v:
-		show_bag(false)
-		show_research(false)
-		show_map(false)
-		show_net(false)
-		book_panel.visible = false
+		close_window()
+		main.cancel_pointer()
 		_menu_page(page)
-	else:
-		get_viewport().gui_release_focus()
 
 func _menu_page(page: String) -> void:
 	menu_now = page
-	for c in menu_buttons.get_children():
-		c.queue_free()
-	var title := Label.new()
-	title.text = "Skala 3D"
-	title.add_theme_font_size_override("font_size", 34)
+	for parent in [menu_buttons, menu_page]:
+		for child in parent.get_children():
+			parent.remove_child(child)
+			child.queue_free()
+	var title := _h("  SKALA  3D")
+	title.add_theme_font_size_override("font_size", 22)
+	title.add_theme_color_override("font_color", ACCENT)
+	title.custom_minimum_size.y = 42
 	menu_buttons.add_child(title)
-	menu_buttons.add_child(_small(B.t("The game stands still while the menu is open.") if not main.net.active else B.t("You are playing together: the game goes on.")))
 	var items := [
-		[B.t("Continue"), "", func(): show_menu(false), "Esc"],
-		[B.t("New game"), "", func(): _menu_new(), ""],
-		[B.t("Load game"), "ladda", func(): _menu_page("ladda"), ""],
-		[B.t("Save game"), "spara", func(): _menu_page("spara"), ""],
-		[B.t("Settings"), "installningar", func(): _menu_page("installningar"), B.t("Sound, picture and language")],
-		[B.t("Play together"), "", func(): show_menu(false); show_net(true), "P"],
-		[B.t("Help"), "", func(): show_menu(false); show_help(true), "H"],
-		[B.t("Quit"), "", func(): main.quit_game(), B.t("The game is saved first")],
+		["spela", B.t("Continue"), func(): show_menu(false), "Esc"],
+		["ny", B.t("New game"), _menu_new, ""],
+		["ladda", B.t("Load game"), func(): _menu_page("ladda"), ""],
+		["spara", B.t("Save game"), func(): _menu_page("spara"), ""],
+		["reglage", B.t("Settings"), func(): _menu_page("installningar"), B.t("Sound, picture and language")],
+		["nat", B.t("Play together"), func(): show_net(true), "P"],
+		["hjalp", B.t("Help"), func(): show_help(true), "H"],
+		["avsluta", B.t("Quit"), func(): main.quit_game(), B.t("The game is saved first") if main.saving else ""],
 	]
 	for it in items:
-		var b := _menu_button(it[0], it[2], it[3])
-		if it[1] != "" and it[1] == page:
-			b.modulate = Color(1.0, 0.85, 0.5)
+		var b := _top(it[1], it[0], it[2], it[3])
+		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		b.custom_minimum_size.y = 40
+		b.add_theme_font_size_override("font_size", 16)
+		b.add_theme_constant_override("icon_max_width", 22)
+		b.add_theme_constant_override("h_separation", 10)
+		b.toggle_mode = it[0] in ["ladda", "spara", "reglage"]
+		b.button_pressed = it[0] == ("reglage" if page == "installningar" else page)
+		if it[0] == "spela":
+			b.add_theme_stylebox_override("normal", _flat(Color("1d4947"), Color("39776e")))
+		elif it[0] == "avsluta":
+			b.add_theme_color_override("icon_normal_color", DANGER)
 		menu_buttons.add_child(b)
-	for c in menu_page.get_children():
-		c.queue_free()
+	var head := HBoxContainer.new()
+	menu_status = _small(B.t("The game stands still while the menu is open.") if not main.net.active else B.t("You are playing together: the game goes on."))
+	menu_status.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	menu_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	menu_status.modulate = MUTED
+	head.add_child(menu_status)
+	var close := _top(B.t("Close") + "   Esc", "stang", func(): show_menu(false))
+	close.icon_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	head.add_child(close)
+	menu_page.add_child(head)
 	match page:
 		"ladda": _menu_load()
 		"spara": _menu_save()
@@ -647,14 +1521,38 @@ func _menu_page(page: String) -> void:
 
 func _menu_front() -> void:
 	var s = main.s
-	menu_page.add_child(_h(B.t("The game in progress")))
 	var mins := int(s.play_ms / 60000.0)
 	var ord: String = B.t("all orders done") if s.order_idx >= B.ORDERS.size() else B.t("order %d of %d") % [s.order_idx + 1, B.ORDERS.size()]
-	menu_page.add_child(_p(B.t("Play time %d h %02d min · %s\nIt saves by itself every ten seconds and when you close the game.") % [mins / 60, mins % 60, ord]))
-	menu_page.add_child(_p(B.t("[color=#9aa7b5]Esc opens and closes the menu. New game and Load game first put away what you are playing now under Load game, so nothing is lost.[/color]")))
+	var h := _h(B.t("Demo factory") if main.args.has("demo") else B.t("The game in progress"))
+	h.add_theme_font_size_override("font_size", 24)
+	menu_page.add_child(h)
+	menu_page.add_child(_small(B.t("Play time %d h %02d min · %s") % [mins / 60, mins % 60, ord]))
+	var o = s.current_order()
+	if o != null:
+		var card := _surface(Color("0e1e2e"), 14, 14)
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 14)
+		row.add_child(Models.icons._icon_rect(o.item, 56))
+		var goal := _column(4)
+		goal.add_child(_group_label("Norrsken Rymdteknik"))
+		var desc := _p("[b]%s[/b]" % B.t(o.text))
+		goal.add_child(desc)
+		row.add_child(goal)
+		card.add_child(row)
+		menu_page.add_child(card)
+	var note := _p(B.t("The game saves automatically every ten seconds and when you quit.") if main.saving else B.t("Autosave is off. Choose Save game to keep a copy before you leave."))
+	note.modulate = MUTED if main.saving else ACCENT
+	menu_page.add_child(note)
+	var links := HBoxContainer.new()
+	links.add_theme_constant_override("separation", 8)
+	links.add_child(_top(B.t("Recipes") + "  K", "recept", func(): show_book(true, o.item if o != null else "")))
+	links.add_child(_top(B.t("Map") + "  M", "karta", func(): show_map(true)))
+	links.add_child(_top(B.t("Messages") + "  J", "logg", func(): show_log(true)))
+	menu_page.add_child(links)
 
 func _menu_new() -> void:
-	ask(B.t("Start a new game?\nWhat you are playing now is put away under Load game."), B.t("New game"), func():
+	var prompt := B.t("Start a new game?\nWhat you are playing now is put away under Load game.") if main.saving and main.s.play_ms >= 60000 else B.t("Start a new game? Unsaved changes will be lost.")
+	ask(prompt, B.t("New game"), func():
 		main.new_game()
 		show_menu(false))
 
@@ -700,12 +1598,12 @@ func _save_rows(with_load: bool) -> void:
 
 func _menu_load() -> void:
 	menu_page.add_child(_h(B.t("Load game")))
-	menu_page.add_child(_small(B.t("What you are playing now is put away here before another game is loaded.")))
+	menu_page.add_child(_p(B.t("What you are playing now is put away here before another game is loaded.") if main.saving and main.s.play_ms >= 60000 else B.t("Loading another game will discard unsaved changes.")))
 	_save_rows(true)
 
 func _menu_save() -> void:
 	menu_page.add_child(_h(B.t("Save game")))
-	menu_page.add_child(_small(B.t("A copy of the game as it is now. The same name overwrites the old one.")))
+	menu_page.add_child(_p(B.t("A copy of the game as it is now. The same name overwrites the old one.")))
 	var row := HBoxContainer.new()
 	var ed := LineEdit.new()
 	ed.text = B.t("Factory ") + main.stamp()
@@ -720,6 +1618,8 @@ func _menu_save() -> void:
 		else:
 			push_message(B.t("Saved %s.") % main.save_name(ed.text))
 			_menu_page("spara")
+			menu_status.text = B.t("Saved %s.") % main.save_name(ed.text)
+			menu_status.modulate = MINT
 	ed.text_submitted.connect(func(_t): do_save.call())
 	row.add_child(_button(B.t("Save"), do_save))
 	menu_page.add_child(row)
@@ -742,11 +1642,17 @@ func _settings_box() -> VBoxContainer:
 		sl.max_value = 1.0
 		sl.step = 0.05
 		sl.value = au.vol.get(bus, 0.7)
-		sl.custom_minimum_size = Vector2(180, 0)
+		sl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		sl.focus_mode = Control.FOCUS_NONE
 		var b: String = bus
-		sl.value_changed.connect(func(v): au.set_volume(b, v))
+		var percent := _small("%d %%" % roundi(100 * sl.value))
+		percent.custom_minimum_size.x = 52
+		percent.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		sl.value_changed.connect(func(v):
+			au.set_volume(b, v)
+			percent.text = "%d %%" % roundi(100 * v))
 		row.add_child(sl)
+		row.add_child(percent)
 		vb.add_child(row)
 	var mute := CheckBox.new()
 	mute.text = B.t("Turn off all sound")
@@ -764,11 +1670,13 @@ func _settings_box() -> VBoxContainer:
 	vb.add_child(_h(B.t("Language")))
 	var lrow := HBoxContainer.new()
 	lrow.add_theme_constant_override("separation", 8)
+	var langs := ButtonGroup.new()
 	for l in B.LANG_NAMES:
 		var code: String = l
 		var lb := _button(B.LANG_NAMES[l], func(): main.set_language(code), "")
-		if l == B.lang:
-			lb.modulate = Color(1.0, 0.85, 0.5)
+		lb.toggle_mode = true
+		lb.button_group = langs
+		lb.button_pressed = l == B.lang
 		lrow.add_child(lb)
 	vb.add_child(lrow)
 	return vb
@@ -799,11 +1707,11 @@ func _build_preview() -> void:
 
 const Models = preload("res://scripts/models.gd")
 var bag_panel: PanelContainer
-var bag_slots := {} # vara -> {"panel", "count", "icon"}
+var bag_slots := {} # vara -> {"panel", "count", "tip"}
+var bag_items: ScrollContainer
 var bag_groups := [] # {"label", "grid", "items"}: gruppens rubrik och rutnät, för att dölja tomma grupper
 var bag_craft := {} # recept -> {"bar", "label"}
 var bag_foot: Label
-var _icons := {}
 
 ## Ikon för en vara (ritas av scripts/icons.gd).
 func item_icon(it: String) -> Texture2D:
@@ -820,157 +1728,155 @@ static func uses_of(it: String) -> Array:
 		out.append(B.t("building machines, belts and containers"))
 	return out
 
+var bag_empty: RichTextLabel
+var bag_summary: Label
+
 func _build_bag() -> void:
-	bag_panel = _panel(Color(0.06, 0.08, 0.1, 0.99))
-	bag_panel.anchor_left = 0.5
-	bag_panel.anchor_right = 0.5
-	bag_panel.anchor_top = 0.45
-	bag_panel.anchor_bottom = 0.45
-	bag_panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
-	bag_panel.grow_vertical = Control.GROW_DIRECTION_BOTH
-	var vb := VBoxContainer.new()
-	vb.add_theme_constant_override("separation", 10)
-	var head := HBoxContainer.new()
-	var title := Label.new()
-	title.text = B.t("Backpack")
-	title.add_theme_font_size_override("font_size", 22)
-	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	head.add_child(title)
-	head.add_child(_button(B.t("Close (Q)"), func(): show_bag(false)))
-	vb.add_child(head)
+	bag_panel = PanelContainer.new()
+	var vb := _column(10)
+	bag_panel.add_child(vb)
+	var cols := HBoxContainer.new()
+	cols.add_theme_constant_override("separation", 20)
+	cols.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	vb.add_child(cols)
+	var left := _column(10)
+	cols.add_child(left)
+	bag_summary = _h("")
+	left.add_child(bag_summary)
+	bag_items = _scroll(476, 300)
+	left.add_child(bag_items)
+	var shelf := _column(8)
+	bag_items.add_child(shelf)
+	bag_empty = _p(B.t("Your backpack is empty. Hold the left mouse button over ore or a tree to gather materials."))
+	shelf.add_child(bag_empty)
 	for g in B.ITEM_GROUPS:
-		var gl := Label.new()
-		gl.text = B.t(g[0]).to_upper()
-		gl.add_theme_color_override("font_color", Color(0.65, 0.68, 0.72))
-		gl.add_theme_font_size_override("font_size", 13)
-		vb.add_child(gl)
+		var gl := _group_label(B.t(g[0]))
+		shelf.add_child(gl)
 		var grid := GridContainer.new()
-		grid.columns = 7
-		grid.add_theme_constant_override("h_separation", 8)
-		grid.add_theme_constant_override("v_separation", 8)
+		grid.columns = 5
+		grid.add_theme_constant_override("h_separation", 6)
+		grid.add_theme_constant_override("v_separation", 6)
 		bag_groups.append({"label": gl, "grid": grid, "items": g[1]})
+		shelf.add_child(grid)
 		for it in g[1]:
 			var item: String = it
-			var slot := _panel(Color(0.14, 0.17, 0.21, 1.0))
-			slot.custom_minimum_size = Vector2(96, 112)
+			var slot := _surface(Color("20364a"), 4, 5, Color("344e63"))
+			slot.custom_minimum_size = Vector2(88, 98)
 			var u := uses_of(it)
 			slot.tooltip_text = B.item_name(it) + ((B.t("\nUsed for: ") + ", ".join(u)) if u.size() > 0 else B.t("\nDelivered to Norrsken Rymdteknik"))
-			if B.HAND_RECIPES.has(it):
-				# klick på varan förädlar den för hand, när upplåsningen finns
-				slot.tooltip_text += B.t("\nClick: put 5 in the by-hand queue.")
-				slot.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
-				slot.gui_input.connect(func(ev):
-					if ev is InputEventMouseButton and ev.pressed and ev.button_index == MOUSE_BUTTON_LEFT:
-						if main.s.hand_unlocked(item):
-							main.play("click", -14.0)
-							main.act("queue_craft", [item, 5])
-							_update_bag())
-			var sv := VBoxContainer.new()
+			slot.tooltip_text += B.t("\nRight click to look up this item.")
+			slot.gui_input.connect(func(ev):
+				if not (ev is InputEventMouseButton and ev.pressed):
+					return
+				if ev.button_index == MOUSE_BUTTON_RIGHT:
+					main.play("click", -14.0)
+					show_book(true, item)
+				elif ev.button_index == MOUSE_BUTTON_LEFT and B.HAND_RECIPES.has(item) and main.s.hand_unlocked(item):
+					main.play("click", -14.0)
+					main.act("queue_craft", [item, 5])
+					_update_bag())
+			var sv := _column(0)
 			sv.mouse_filter = Control.MOUSE_FILTER_IGNORE
-			sv.add_theme_constant_override("separation", 0)
-			var icon := TextureRect.new()
-			icon.texture = item_icon(it)
-			icon.custom_minimum_size = Vector2(72, 72)
-			icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-			icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+			var icon: TextureRect = Models.icons._icon_rect(it, 48)
 			icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
 			sv.add_child(icon)
-			var nl := Label.new()
-			nl.text = B.item_name(it)
+			var nl := _small(B.item_name(it))
 			nl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+			nl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 			nl.add_theme_font_size_override("font_size", 12)
-			nl.add_theme_color_override("font_color", B.item_color(it).lightened(0.25))
+			nl.add_theme_color_override("font_color", Color("c3d6e8"))
 			sv.add_child(nl)
-			var cl := Label.new()
+			var cl := _h("")
 			cl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-			cl.add_theme_font_size_override("font_size", 17)
 			sv.add_child(cl)
 			slot.add_child(sv)
 			grid.add_child(slot)
-			bag_slots[it] = {"panel": slot, "count": cl, "icon": icon}
-		vb.add_child(grid)
-	var cl2 := Label.new()
-	cl2.text = B.t("MAKE BY HAND")
-	cl2.add_theme_color_override("font_color", Color(0.65, 0.68, 0.72))
-	cl2.add_theme_font_size_override("font_size", 13)
-	vb.add_child(cl2)
-	var cg := GridContainer.new()
-	cg.columns = 2
-	cg.add_theme_constant_override("h_separation", 22)
-	cg.add_theme_constant_override("v_separation", 4)
+			bag_slots[it] = {"panel": slot, "count": cl, "tip": slot.tooltip_text}
+	var right := _column(10)
+	right.size_flags_horizontal = Control.SIZE_FILL
+	cols.add_child(right)
+	right.add_child(_h(B.t("Craft by hand")))
+	var craft := _scroll(418, 300)
+	right.add_child(craft)
+	var list := _column(6)
+	craft.add_child(list)
 	for r0 in B.HAND_RECIPES:
 		var rd: Dictionary = B.RECIPES[r0]
+		var card := _surface(Color("0e1e2e"), 10, 7)
+		var lines := _column(3)
+		card.add_child(lines)
+		var title := HBoxContainer.new()
+		title.add_child(_small(B.item_name(r0)))
+		var ql := _small("")
+		ql.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		ql.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		title.add_child(ql)
+		lines.add_child(title)
 		var row := HBoxContainer.new()
 		row.add_theme_constant_override("separation", 6)
-		var rr: HBoxContainer = Models.icons.recipe_row(r0, 28, 14)
-		rr.custom_minimum_size = Vector2(196, 0)
+		var rr: HBoxContainer = Models.icons.recipe_row(r0, 25, 14)
+		rr.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		row.add_child(rr)
 		var tip := B.t("%s: %s gives %d in %d s") % [B.item_name(r0), recipe_text(r0), rd.count, rd.seconds]
-		row.add_child(_button("+5", func(): main.act("queue_craft", [r0, 5]), tip))
-		row.add_child(_button(B.t("Max"), func(): main.act("queue_craft", [r0, 9999]), tip))
-		var stop: Button = _button("×", func(): main.act("clear_craft", [r0]), B.t("Cancel: empty the queue for %s. No material is lost.") % B.item_name(r0).to_lower())
-		stop.disabled = true
+		var five := _button("+5", func(): main.act("queue_craft", [r0, 5]), tip)
+		var all := _button(B.t("Max"), func(): main.act("queue_craft", [r0, 9999]), tip)
+		row.add_child(five)
+		row.add_child(all)
+		var stop := _top("", "stang", func(): main.act("clear_craft", [r0]), B.t("Cancel: empty the queue for %s. No material is lost.") % B.item_name(r0).to_lower())
 		row.add_child(stop)
+		lines.add_child(row)
 		var bar := ProgressBar.new()
-		bar.custom_minimum_size = Vector2(64, 14)
+		bar.custom_minimum_size.y = 5
 		bar.show_percentage = false
 		bar.max_value = 1.0
-		bar.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-		row.add_child(bar)
-		var ql := Label.new()
-		ql.custom_minimum_size = Vector2(62, 0)
-		ql.add_theme_font_size_override("font_size", 13)
-		row.add_child(ql)
-		cg.add_child(row)
-		bag_craft[r0] = {"bar": bar, "label": ql, "row": row, "stop": stop}
-	vb.add_child(cg)
-	bag_foot = Label.new()
-	bag_foot.add_theme_color_override("font_color", Color(0.6, 0.63, 0.68))
-	bag_foot.add_theme_font_size_override("font_size", 13)
+		lines.add_child(bar)
+		list.add_child(card)
+		bag_craft[r0] = {"bar": bar, "label": ql, "row": card, "stop": stop, "five": five, "all": all, "tip": tip}
+	bag_foot = _small("")
+	bag_foot.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	bag_foot.modulate = MUTED
 	vb.add_child(bag_foot)
-	bag_panel.add_child(vb)
-	bag_panel.visible = false
-	root.add_child(bag_panel)
-
-## Ett fönster åt gången: det som öppnas stänger de andra, så att inget hamnar ovanpå något annat.
-func _close_others(keep: Control) -> void:
-	for p in [bag_panel, research_panel, lib_panel, rob_panel, log_panel, map_panel, book_panel, net_panel, help_panel]:
-		if p == null or p == keep or not p.visible:
-			continue
-		p.visible = false
-		if p == net_panel:
-			get_viewport().gui_release_focus() # annars tror spelet att man fortfarande skriver
-		elif p == log_panel:
-			msg_box.visible = true
 
 ## Fönstret som är öppet, eller "".
 func open_window() -> String:
-	var names := {"ryggsäck": bag_panel, "forskning": research_panel, "bibliotek": lib_panel, "lärlingar": rob_panel, "logg": log_panel, "karta": map_panel, "recept": book_panel, "nät": net_panel, "hjälp": help_panel}
+	var names := {"ryggsäck": bag_panel, "forskning": research_panel, "bibliotek": lib_panel, "lärlingar": rob_panel, "logg": log_panel, "karta": map_panel, "recept": book_panel, "nät": net_panel, "hjälp": help_panel, "produktion": production_panel}
 	var out := []
 	for k in names:
 		if names[k] != null and names[k].visible:
 			out.append(k)
 	return ",".join(out)
 
-func show_bag(v: bool) -> void:
-	bag_panel.visible = v
+func show_production(v: bool) -> void:
+	_set_window(production_panel, v)
 	if v:
-		_close_others(bag_panel)
+		production_panel.refresh(true)
+
+func show_bag(v: bool) -> void:
+	_set_window(bag_panel, v)
+	if v:
 		_update_bag()
-	main.play("click", -12.0)
 
 func bag_visible() -> bool:
 	return bag_panel.visible
 
 func _update_bag() -> void:
 	var s = main.s
+	var count := 0
 	for it in bag_slots:
 		var n: int = int(s.store.get(it, 0))
 		var sl: Dictionary = bag_slots[it]
-		sl.count.text = str(n)
-		sl.count.add_theme_color_override("font_color", Color(1.0, 0.72, 0.4) if n >= B.BAG_CAP else Color(1, 1, 1))
+		if sl.get("n") != n:
+			sl.n = n
+			sl.count.text = str(n)
+			sl.count.add_theme_color_override("font_color", Color(1.0, 0.72, 0.4) if n >= B.BAG_CAP else Color(1, 1, 1))
 		# bara det man har (eller just förädlar) visas: färre symboler att leta bland
 		sl.panel.visible = n > 0 or int(s.craft.get(it, 0)) > 0
+		if not sl.panel.visible:
+			continue
+		count += 1
+		var can: bool = B.HAND_RECIPES.has(it) and s.hand_unlocked(it)
+		sl.panel.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND if can else Control.CURSOR_ARROW
+		sl.panel.tooltip_text = sl.tip + (B.t("\nClick: put 5 in the by-hand queue.") if can else "")
 		sl.panel.modulate = Color(1, 1, 1, 1) if n > 0 else Color(1, 1, 1, 0.38)
 	for grp in bag_groups:
 		var has_any: bool = grp.items.any(func(it2): return int(s.store.get(it2, 0)) > 0 or int(s.craft.get(it2, 0)) > 0)
@@ -983,18 +1889,43 @@ func _update_bag() -> void:
 			break
 	for k in bag_craft:
 		bag_craft[k].row.visible = s.hand_unlocked(k)
+		if not bag_craft[k].row.visible:
+			continue
 		var q: int = int(s.craft.get(k, 0))
 		bag_craft[k].bar.value = float(s.craft_prog) / float(s.craft_ticks(k)) if k == active else 0.0
-		bag_craft[k].label.text = (B.t("%d left") % (q * int(B.RECIPES[k].count))) if q > 0 else ""
-		bag_craft[k].stop.disabled = q <= 0
-	bag_foot.text = B.t("Holds %d of each item (yellow = full): put the rest in storage · builds are also paid from storages within reach · ") % B.BAG_CAP
-	bag_foot.text += B.t("Mined by hand: %d ore · plate and wire pay for builds · new hand recipes come when the machine or recipe is unlocked · Q opens and closes") % s.mined_total
+		var supply: Dictionary = s.hand_supply(k)
+		var available: int = supply.batches
+		var ui: Dictionary = bag_craft[k]
+		var missing := available <= 0
+		var hint: String = B.t("Needs %s") % B.item_name(supply.short).to_lower() if missing else ui.tip
+		for btn in [ui.five, ui.all]:
+			btn.disabled = missing
+			btn.tooltip_text = hint
+			btn.mouse_default_cursor_shape = Control.CURSOR_ARROW if missing else Control.CURSOR_POINTING_HAND
+		if q > 0:
+			ui.label.text = B.t("%d left") % (q * int(B.RECIPES[k].count))
+		elif missing:
+			ui.label.text = hint
+		else:
+			ui.label.text = B.t("One batch available") if available == 1 else B.t("%d batches available") % available
+		ui.label.modulate = MINT if q > 0 else MUTED
+		ui.stop.disabled = q <= 0
+		ui.stop.mouse_default_cursor_shape = Control.CURSOR_ARROW if q <= 0 else Control.CURSOR_POINTING_HAND
+		ui.bar.visible = q > 0
+	bag_empty.visible = count == 0
+	bag_summary.text = B.t("Inventory  ·  %d of %d types") % [count, bag_slots.size()]
+	bag_foot.text = B.t("Right click an item for recipes. Up to %d of each item. Orange means full. Buildings also use nearby storage.") % B.BAG_CAP
+	bag_foot.tooltip_text = B.t("Mined by hand: %d ore · plate and wire pay for builds · new hand recipes come when the machine or recipe is unlocked · Q opens and closes") % s.mined_total
 
 # ---------- forskning (F) ----------
 
 var research_panel: PanelContainer
 var research_box: VBoxContainer
 var research_key := ""
+var research_cards := {}
+var research_detail: PanelContainer
+var research_displayed := ""
+var research_start = null
 var research_bar: ProgressBar
 var research_paid_label: RichTextLabel
 
@@ -1007,13 +1938,10 @@ func _center(p: PanelContainer, top := 0.45) -> void:
 	p.grow_vertical = Control.GROW_DIRECTION_BOTH
 
 func _build_research() -> void:
-	research_panel = _panel(Color(0.06, 0.08, 0.1, 0.99))
-	_center(research_panel, 0.5)
+	research_panel = PanelContainer.new()
 	research_box = VBoxContainer.new()
 	research_box.add_theme_constant_override("separation", 10)
 	research_panel.add_child(research_box)
-	research_panel.visible = false
-	root.add_child(research_panel)
 
 # ---------- lärlingsfönstret: vad var och en gör och var den är ----------
 
@@ -1027,18 +1955,14 @@ var robots_btn: Button
 var watch_btn: Button
 
 func _build_robots() -> void:
-	rob_panel = _panel(Color(0.06, 0.08, 0.1, 0.99))
-	_center(rob_panel, 0.5)
+	rob_panel = PanelContainer.new()
 	rob_box = VBoxContainer.new()
 	rob_box.add_theme_constant_override("separation", 8)
 	rob_panel.add_child(rob_box)
-	rob_panel.visible = false
-	root.add_child(rob_panel)
 
 func show_robots(v: bool) -> void:
-	rob_panel.visible = v
+	_set_window(rob_panel, v)
 	if v:
-		_close_others(rob_panel)
 		rob_key = "-"
 		rob_t = 0.0
 		_update_robots_window(0.0)
@@ -1052,7 +1976,7 @@ static func robot_rows(s, from: Vector2, states: Dictionary) -> Array:
 	var out := []
 	for r in s.robots:
 		var ch = s.chore_by_id(r.chore) if r.chore != "" else null
-		var bad: bool = r.state in ["empty", "nolager", "nomat"]
+		var bad := Game.robot_stuck(r)
 		var doing: String = B.t(states.get(r.state, str(r.state)))
 		if ch == null and r.state == "idle":
 			doing = B.t("idle, waiting for a build site") if s.sites.is_empty() else B.t("idle, on its way to a build site")
@@ -1093,21 +2017,31 @@ func _update_robots_window(dt: float) -> void:
 		rob_rows = {}
 		for c in rob_box.get_children():
 			c.queue_free()
-		var top := HBoxContainer.new()
-		top.add_child(_h(B.t("Apprentices")))
-		var gap := Control.new()
-		gap.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		top.add_child(gap)
-		top.add_child(_button(B.t("Close (L)"), func(): show_robots(false)))
-		rob_box.add_child(top)
 		rob_head = _rich(620)
 		rob_box.add_child(rob_head)
 		if rows.is_empty():
-			rob_box.add_child(_p(B.t("[color=#aaaaaa]You have no apprentices yet. Place one from the toolbar.[/color]")))
-		var vp: Vector2 = root.get_viewport_rect().size if root.is_inside_tree() else Vector2(1600, 900)
-		var scroll := ScrollContainer.new()
-		scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-		scroll.custom_minimum_size = Vector2(650, minf(rows.size() * 62.0, clampf(vp.y - 260.0, 240.0, 620.0)))
+			var empty := _surface(Color("0e1e2e"), 16, 16)
+			var line := HBoxContainer.new()
+			line.add_theme_constant_override("separation", 14)
+			var robot := TextureRect.new()
+			robot.texture = Models.icons.tool_icon({"kind": "robot"})
+			robot.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+			robot.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+			robot.custom_minimum_size = Vector2(70, 70)
+			line.add_child(robot)
+			var text := _p(B.t("An apprentice can build from nearby storage and repeat a chore you teach it."))
+			text.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			text.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+			line.add_child(text)
+			if main.view == "floor" and main.s.has_unlock("robot"):
+				var place := _cta(B.t("Place apprentice"), func():
+					close_window()
+					main.set_tool({"kind": "robot"}), "", true)
+				place.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+				line.add_child(place)
+			empty.add_child(line)
+			rob_box.add_child(empty)
+		var scroll := _scroll(650, 140)
 		var list := VBoxContainer.new()
 		list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		list.add_theme_constant_override("separation", 4)
@@ -1131,6 +2065,7 @@ func _update_robots_window(dt: float) -> void:
 		foot.add_theme_color_override("font_color", Color(0.7, 0.7, 0.7))
 		foot.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		foot.custom_minimum_size = Vector2(620, 0)
+		foot.visible = not rows.is_empty()
 		rob_box.add_child(foot)
 	if rob_head.text != head:
 		rob_head.text = head
@@ -1157,6 +2092,10 @@ func _update_watch() -> void:
 		if watch_btn.text != t:
 			watch_btn.text = t
 		return
+	if not main.issue_focus.is_empty():
+		watch_btn.visible = true
+		watch_btn.text = B.t("Back to me (Esc)")
+		return
 	var on: bool = main.watch_robot >= 0
 	watch_btn.visible = on
 	if on:
@@ -1173,18 +2112,14 @@ var lib_key := "-"
 const LIB_TABS := [["alla", "All"], ["container", "Containers"], ["hall", "Halls"], ["mall", "Templates"]]
 
 func _build_library() -> void:
-	lib_panel = _panel(Color(0.06, 0.08, 0.1, 0.99))
-	_center(lib_panel, 0.5)
+	lib_panel = PanelContainer.new()
 	lib_box = VBoxContainer.new()
 	lib_box.add_theme_constant_override("separation", 10)
 	lib_panel.add_child(lib_box)
-	lib_panel.visible = false
-	root.add_child(lib_panel)
 
 func show_library(v: bool) -> void:
-	lib_panel.visible = v
+	_set_window(lib_panel, v)
 	if v:
-		_close_others(lib_panel)
 		lib_key = "-"
 		_update_library()
 
@@ -1207,26 +2142,28 @@ func _update_library() -> void:
 	var s = main.s
 	var vp: Vector2 = root.get_viewport_rect().size if root.is_inside_tree() else Vector2(1600, 900)
 	var key := "%s|%s|%d|%d|%d|%s|%s|%d|%d" % [lib_tab, str(s.library.map(func(m): return [m.id, m.name, m.versions.size()])), s.templates.size(), s.free_copies,
-		s.world.entities.filter(func(e): return e.kind == "instance").size(), main.view, str(main.tool.get("tid", "")) + str(main.tool.get("module_id", "")), s.unlocks.size(), int(vp.x)]
+		s.containers().size(), main.view, str(main.tool.get("tid", "")) + str(main.tool.get("module_id", "")), s.unlocks.size(), int(vp.x)]
 	if key == lib_key:
 		return
 	lib_key = key
 	for c in lib_box.get_children():
 		c.queue_free()
-	var cols := 3 if vp.x >= 1240.0 else 2
+	var cols := 2
 	var head := HBoxContainer.new()
 	head.add_theme_constant_override("separation", 8)
-	var hl := _h(B.t("Library"))
-	head.add_child(hl)
+	var tabs := ButtonGroup.new()
 	for tb0 in LIB_TABS:
 		var tb := [tb0[0], B.t(tb0[1])]
 		var id: String = tb[0]
 		var n: int = library_entries(s, id).size()
 		if id == "mall" and not s.has_unlock("mall"):
 			continue
-		var b := _cta("%s (%d)" % [tb[1], n], func():
+		var b := _button("%s (%d)" % [tb[1], n], func():
 			lib_tab = id
-			_update_library(), "", lib_tab == id)
+			_update_library())
+		b.toggle_mode = true
+		b.button_group = tabs
+		b.button_pressed = lib_tab == id
 		head.add_child(b)
 	var gap := Control.new()
 	gap.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -1235,7 +2172,6 @@ func _update_library() -> void:
 		head.add_child(_cta(B.t("New template: mark area"), func():
 			show_library(false)
 			main.set_tool({"kind": "mall"}), B.t("Drag over what you want to save as a template")))
-	head.add_child(_button(B.t("Close (B)"), func(): show_library(false)))
 	lib_box.add_child(head)
 	var info := _small(B.t("Place: you build it yourself from the backpack and nearby storages. Apprentice builds: you lay a build site, and an idle apprentice fetches the material from the storages. Shift+click does the same with what you hold in your hand. A template is always stamped as build sites."))
 	info.add_theme_color_override("font_color", Color(0.7, 0.7, 0.7))
@@ -1246,28 +2182,28 @@ func _update_library() -> void:
 	if entries.is_empty():
 		lib_box.add_child(_p(B.t("[color=#aaaaaa]Nothing here yet. Seal a bench to get a container, and mark an area in the world to get a template.[/color]")))
 		return
-	var scroll := ScrollContainer.new()
-	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	var rows: int = ceili(entries.size() / float(cols))
-	scroll.custom_minimum_size = Vector2(cols * 372 + 16, minf(rows * 215.0, clampf(vp.y - 250.0, 300.0, 640.0)))
+	var scroll := _scroll(cols * 372 + 16, 200)
 	var grid := GridContainer.new()
 	grid.columns = cols
+	grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	grid.add_theme_constant_override("h_separation", 8)
-	grid.add_theme_constant_override("v_separation", 0)
+	grid.add_theme_constant_override("v_separation", 8)
 	for en in entries:
 		var card: Control = _library_card(en[1], true) if en[0] == "modul" else _template_card(en[1], true)
 		card.custom_minimum_size = Vector2(364, 0)
 		card.size_flags_vertical = Control.SIZE_FILL
+		card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		grid.add_child(card)
 	scroll.add_child(grid)
 	lib_box.add_child(scroll)
 
 func show_research(v: bool) -> void:
-	research_panel.visible = v
+	_set_window(research_panel, v)
 	if v:
-		_close_others(research_panel)
-		research_key = ""
 		_update_research()
+		if research_start != null:
+			_restore_tree.call_deferred(research_scroll, Vector2i(-1, -1), research_start)
+			research_start = null
 
 func research_visible() -> bool:
 	return research_panel.visible
@@ -1280,7 +2216,8 @@ func _paid_text(r: Dictionary) -> String:
 	return "  ".join(parts)
 
 var research_sel := "" # projektet som visas i rutan under trädet
-const RES_W := 110.0
+var research_scroll: ScrollContainer
+const RES_W := 140.0
 const RES_H := 94.0
 const RES_GX := 6.0
 const RES_GY := 22.0
@@ -1307,16 +2244,29 @@ func _update_research_btn(dt: float) -> void:
 		return
 	_research_btn_t = 0.3
 	var t := _research_short()
-	if research_btn.text != t:
-		research_btn.text = t
+	if research_btn.get_meta("caption") != t or robots_btn.visible != main.s.has_unlock("robot"):
+		research_btn.set_meta("caption", t)
+		research_btn.tooltip_text = t + "\n" + B.t("F: the research tree and the queue")
+		_fit_top()
 		research_btn.add_theme_color_override("font_color", Color(1.0, 0.75, 0.45) if main.s.research_waiting() else Color(0.6, 0.85, 1.0) if main.s.research_active != "" else Color(0.88, 0.88, 0.88))
 
 func _update_research() -> void:
 	var s = main.s
-	var key := "%s|%s|%s|%d|%s|%s" % [str(s.research_done), s.research_active, s.phase, s.unlocks.size(), research_sel, str(s.research_queue)]
+	var key := "%d|%s|%s|%s|%d|%s" % [s.get_instance_id(), str(s.research_done), s.research_active, s.phase, s.unlocks.size(), str(s.research_queue)]
 	if key != research_key:
 		research_key = key
 		_rebuild_research()
+	elif research_displayed != research_sel:
+		# Bara markeringen och detaljrutan ändras när man bläddrar i trädet.
+		for id in [research_displayed, research_sel]:
+			if research_cards.has(id):
+				for state in ["normal", "hover", "pressed"]:
+					var sb: StyleBoxFlat = research_cards[id].get_theme_stylebox(state)
+					sb.set_border_width_all(3 if id == research_sel else 1)
+					sb.border_color = Color(1.0, 0.85, 0.3) if id == research_sel else Color(1, 1, 1, 0.18)
+		research_box.remove_child(research_detail)
+		research_detail.queue_free()
+		_research_details()
 	if research_bar != null and is_instance_valid(research_bar):
 		research_bar.value = s.research_progress()
 		var r = B.research_def(s.research_active)
@@ -1352,9 +2302,26 @@ func _research_place(id: String, depth: int, kids: Dictionary, pos: Dictionary, 
 	pos[id] = Vector2(x * (RES_W + RES_GX), depth * (RES_H + RES_GY))
 	return x
 
+func _locked_marker(b: Button, top: bool) -> void:
+	var lock := TextureRect.new()
+	lock.texture = ui_icon("las")
+	lock.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	lock.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	lock.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	lock.modulate = Color("9bb4c9")
+	b.add_child(lock)
+	lock.set_anchors_preset(Control.PRESET_TOP_RIGHT if top else Control.PRESET_CENTER_RIGHT)
+	lock.offset_left = -25
+	lock.offset_right = -8
+	lock.offset_top = 7 if top else -9
+	lock.offset_bottom = lock.offset_top + 17
+	b.add_theme_color_override("font_color", MUTED)
+	b.add_theme_color_override("icon_normal_color", Color("c2d2df"))
+
 func _research_card(title: String, sub: String, icon: Texture2D, bg: Color, selected: bool, dim: bool) -> Button:
 	var b := Button.new()
 	b.focus_mode = Control.FOCUS_NONE
+	b.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 	b.text = "%s\n%s" % [title, sub]
 	b.icon = icon
 	b.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -1373,39 +2340,70 @@ func _research_card(title: String, sub: String, icon: Texture2D, bg: Color, sele
 		sb.content_margin_bottom = 4
 		b.add_theme_stylebox_override(st, sb)
 	if dim:
-		b.modulate = Color(1, 1, 1, 0.5)
+		_locked_marker(b, true)
 	b.size = Vector2(RES_W, RES_H)
 	return b
 
+## Visa hela priset utan att kapa varunamn. Texten står även i kortets hjälptext.
+func _research_cost(card: Button, cost: Dictionary) -> void:
+	var row := HBoxContainer.new()
+	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.alignment = BoxContainer.ALIGNMENT_CENTER
+	row.add_theme_constant_override("separation", 3)
+	card.add_child(row)
+	row.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
+	row.offset_top = -24
+	row.offset_bottom = -4
+	for it in cost:
+		var icon: TextureRect = Models.icons._icon_rect(it, 18)
+		icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		row.add_child(icon)
+		var label := _small(str(cost[it]))
+		label.add_theme_font_size_override("font_size", 13)
+		label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		row.add_child(label)
+
+func _restore_tree(sc: ScrollContainer, old: Vector2i, start: Vector2) -> void:
+	# Sätt läget efter att fönstret har fått sin slutliga bredd.
+	await get_tree().process_frame
+	if not is_instance_valid(sc) or sc != research_scroll:
+		return
+	sc.scroll_horizontal = old.x if old.x >= 0 else int(start.x + (RES_W - sc.size.x) / 2)
+	sc.scroll_vertical = old.y if old.y >= 0 else int(start.y + (RES_H - sc.size.y) / 2)
+
 func _rebuild_research() -> void:
 	var s = main.s
+	var old_scroll := Vector2i(-1, -1)
+	if is_instance_valid(research_scroll):
+		old_scroll = Vector2i(research_scroll.scroll_horizontal, research_scroll.scroll_vertical)
 	for c in research_box.get_children():
+		research_box.remove_child(c)
 		c.queue_free()
-	research_bar = null
-	research_paid_label = null
+	research_cards.clear()
 	if B.research_def(research_sel) == null:
 		research_sel = s.research_active
-	var head := HBoxContainer.new()
-	var title := Label.new()
-	title.text = B.t("Research   ")
-	title.add_theme_font_size_override("font_size", 22)
-	head.add_child(title)
-	# det som pågår och kön, på samma rad som rubriken: klicka på ett namn för att se projektet
+	var qs := ScrollContainer.new()
+	qs.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	qs.custom_minimum_size.y = 48
+	qs.visible = s.research_active != "" or not s.research_queue.is_empty()
 	var qrow := HBoxContainer.new()
 	qrow.add_theme_constant_override("separation", 6)
-	qrow.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	qrow.clip_contents = true
-	head.add_child(qrow)
-	head.add_child(_button(B.t("Close (F)"), func(): show_research(false)))
-	research_box.add_child(head)
+	qs.add_child(qrow)
+	research_box.add_child(qs)
 	var info := Label.new()
-	info.add_theme_color_override("font_color", Color(0.7, 0.73, 0.78))
+	info.add_theme_color_override("font_color", MUTED)
+	info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	info.add_theme_font_size_override("font_size", 14)
 	if s.research_open():
-		info.text = B.t("Choose a project in the tree. One is researched at a time: the items are drawn from the backpack while it runs. Queue more, and they take over in turn.")
+		info.text = B.t("Select a project to see its cost. Research uses items from your backpack, one project at a time.")
 	else:
 		info.text = B.t("Research opens when you have sealed your first container.")
-	research_box.add_child(info)
+	var controls := HBoxContainer.new()
+	info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	controls.add_child(info)
+	controls.add_child(_top("", "vanster", func(): research_scroll.scroll_horizontal -= int(research_scroll.size.x * 0.75), B.t("Pan left")))
+	controls.add_child(_top("", "hoger", func(): research_scroll.scroll_horizontal += int(research_scroll.size.x * 0.75), B.t("Pan right")))
+	research_box.add_child(controls)
 	if s.research_active != "" or not s.research_queue.is_empty():
 		var ids: Array = ([s.research_active] if s.research_active != "" else []) + s.research_queue
 		for qi in ids.size():
@@ -1454,11 +2452,12 @@ func _rebuild_research() -> void:
 	var root_card := _research_card(B.t("Sealing"), B.t("Done") if open_now else B.t("Order 3"), Models.icons.tool_icon({"kind": "copy"}),
 		Color(0.12, 0.26, 0.17) if open_now else Color(0.14, 0.17, 0.21), false, not open_now)
 	root_card.position = pos[""]
+	root_card.mouse_default_cursor_shape = Control.CURSOR_ARROW
 	root_card.tooltip_text = B.t("Research opens when you have sealed your first container.")
 	tree.add_child(root_card)
 	for r in B.RESEARCH:
 		var st: String = s.research_state(r.id)
-		var sub := B.cost_label(r.cost)
+		var sub := ""
 		var bg := Color(0.16, 0.2, 0.26)
 		match st:
 			"done":
@@ -1472,28 +2471,45 @@ func _rebuild_research() -> void:
 				bg = Color(0.26, 0.21, 0.36)
 			"locked":
 				bg = Color(0.11, 0.13, 0.16)
-		var card := _research_card(B.t(r.name), sub, _research_icon(r.icon), bg, r.id == research_sel, st == "locked" or not open_now)
+		var card := _research_card(B.t(r.name), " " if sub.is_empty() else sub, _research_icon(r.icon), bg, r.id == research_sel, st == "locked" or not open_now)
+		if sub.is_empty():
+			_research_cost(card, r.cost)
 		card.position = pos[r.id]
-		card.tooltip_text = B.t(r.text)
+		card.tooltip_text = B.t(r.name) + "  ·  " + B.cost_label(r.cost) + "\n" + B.t(r.text)
 		var rid: String = r.id
 		card.pressed.connect(func():
 			research_sel = rid
 			main.play("click", -14.0)
 			_update_research())
+		research_cards[rid] = card
 		tree.add_child(card)
 	# trädet rullar om fönstret är för litet för hela, så att rubriken och rutan under alltid syns
 	var sc := ScrollContainer.new()
-	var vp: Vector2 = get_viewport().get_visible_rect().size
-	sc.custom_minimum_size = Vector2(minf(tree.custom_minimum_size.x + 4.0, vp.x - 90.0), minf(tree.custom_minimum_size.y + 16.0, vp.y - 330.0))
+	sc.custom_minimum_size = Vector2(700, 200)
+	sc.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	research_scroll = sc
+	# Behåll platsen i trädet när ett kort eller en köplats väljs.
+	research_start = pos.get(research_sel, pos[""])
+	if research_visible():
+		_restore_tree.call_deferred(sc, old_scroll, research_start)
+		research_start = null
 	sc.add_child(tree)
 	research_box.add_child(sc)
-	# det valda projektet
-	var det := _panel(Color(0.1, 0.13, 0.17, 1.0))
+	_research_details()
+
+func _research_details() -> void:
+	var s = main.s
+	var open_now: bool = s.research_open()
+	research_displayed = research_sel
+	research_bar = null
+	research_paid_label = null
+	var det := _surface(Color("0e1e2e"), 12, 10, EDGE)
+	research_detail = det
 	var dv := VBoxContainer.new()
 	dv.add_theme_constant_override("separation", 6)
 	var r = B.research_def(research_sel)
 	if r == null:
-		dv.add_child(_small(B.t("Click a project in the tree to see what it gives and what it costs.")))
+		dv.add_child(_small(B.t("Use the arrows above the tree to see more projects. Hold Shift and scroll to move sideways.")))
 	else:
 		var st: String = s.research_state(r.id)
 		var dh := HBoxContainer.new()
@@ -1579,42 +2595,29 @@ var map_item := ""
 var map_t := 0.0
 
 func _build_map() -> void:
-	map_panel = _panel(Color(0.06, 0.08, 0.1, 0.99))
-	# kartan får nästan hela skärmen; kartbilden tar ytan som blir över mellan rubrik och teckenförklaring
-	map_panel.anchor_left = 0.0
-	map_panel.anchor_right = 1.0
-	map_panel.anchor_top = 0.0
-	map_panel.anchor_bottom = 1.0
-	map_panel.offset_left = 12
-	map_panel.offset_right = -12
-	map_panel.offset_top = 10
-	map_panel.offset_bottom = -10
+	map_panel = PanelContainer.new()
 	var vb := VBoxContainer.new()
 	vb.add_theme_constant_override("separation", 8)
 	var head := HBoxContainer.new()
 	head.add_theme_constant_override("separation", 8)
-	var title := Label.new()
-	title.text = B.t("Map")
-	title.add_theme_font_size_override("font_size", 22)
-	head.add_child(title)
 	map_relays_box = HFlowContainer.new()
 	map_relays_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	map_relays_box.add_theme_constant_override("h_separation", 6)
 	map_relays_box.add_theme_constant_override("v_separation", 4)
-	head.add_child(map_relays_box)
+	vb.add_child(map_relays_box)
 	map_zoom_btn = _button(B.t("Zoom in"), func():
 		map_zoom = not map_zoom
 		map_focus = null
 		map_zoom_btn.text = B.t("Whole world") if map_zoom else B.t("Zoom in")
 		map_t = 0.0)
 	map_zoom_btn.tooltip_text = B.t("The scroll wheel also zooms, in on the spot you point at")
-	head.add_child(map_zoom_btn)
-	head.add_child(_button(B.t("Close (M)"), func(): show_map(false)))
-	vb.add_child(head)
 	map_stock_box = HFlowContainer.new()
+	map_stock_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	map_stock_box.add_theme_constant_override("h_separation", 5)
 	map_stock_box.add_theme_constant_override("v_separation", 4)
-	vb.add_child(map_stock_box)
+	head.add_child(map_stock_box)
+	head.add_child(map_zoom_btn)
+	vb.add_child(head)
 	map_stock_label = _rich(MAP_PX)
 	map_stock_label.visible = false
 	vb.add_child(map_stock_label)
@@ -1646,17 +2649,15 @@ func _build_map() -> void:
 	legend.text = "   ".join(parts) + B.t("\n[color=#aaaaaa]The fields near the garage are small. The farther away, the bigger and richer. Click inside a field relay circle to build there remotely.[/color]")
 	vb.add_child(legend)
 	map_panel.add_child(vb)
-	map_panel.visible = false
-	root.add_child(map_panel)
 
 ## Minikartan: trakten runt kameran, alltid framme i världen. Ett klick öppnar kartan.
 func _build_minimap() -> void:
-	mini_panel = _panel(Color(0.05, 0.07, 0.09, 0.85))
+	mini_panel = _panel()
 	mini_panel.anchor_left = 0.0
 	mini_panel.anchor_right = 0.0
 	mini_panel.anchor_top = 1.0
 	mini_panel.anchor_bottom = 1.0
-	mini_panel.offset_left = 12
+	mini_panel.offset_left = 16
 	mini_panel.offset_bottom = -162 # ovanför verktygsraden
 	mini_panel.grow_horizontal = Control.GROW_DIRECTION_END
 	mini_panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
@@ -1672,6 +2673,12 @@ func _build_minimap() -> void:
 		if ev is InputEventMouseButton and ev.pressed and ev.button_index == MOUSE_BUTTON_LEFT:
 			main.play("click", -12.0)
 			show_map(true))
+	mini_rect.clip_contents = true
+	mini_overlay = Control.new()
+	mini_overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
+	mini_overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	mini_overlay.draw.connect(_draw_minimap)
+	mini_rect.add_child(mini_overlay)
 	mini_panel.add_child(mini_rect)
 	mini_panel.visible = false
 	root.add_child(mini_panel)
@@ -1683,28 +2690,83 @@ func _mini_region() -> Rect2i:
 	var y: int = clampi(floori(cen.y) - MINI_TILES.y / 2, B.WORLD_Y0, B.WORLD_Y1 - MINI_TILES.y)
 	return Rect2i(x, y, MINI_TILES.x, MINI_TILES.y)
 
+## Rita kamerans fyra hörn och spelaren oftare än terrängen. Utgå från samma kartutsnitt
+## tills nästa bild är klar, även när spelaren kör bil eller flyttar kameran till ett relä.
+func _draw_minimap() -> void:
+	if mini_rect.texture == null or main.view != "floor":
+		return
+	var c := mini_overlay
+	var sz := c.size
+	var step := sz / Vector2(MINI_TILES)
+	var origin := Vector2(mini_origin)
+	var grid_col := Color(0.8, 0.98, 1, 0.09)
+	for x in range(posmod(-mini_origin.x, 16), MINI_TILES.x, 16):
+		c.draw_line(Vector2(x * step.x, 0), Vector2(x * step.x, sz.y), grid_col)
+	for y in range(posmod(-mini_origin.y, 16), MINI_TILES.y, 16):
+		c.draw_line(Vector2(0, y * step.y), Vector2(sz.x, y * step.y), grid_col)
+	if main.ground_corners.size() == 4:
+		var pts := PackedVector2Array()
+		for p in main.ground_corners:
+			pts.append((p - origin) * step)
+		c.draw_colored_polygon(pts, Color(0.84, 0.96, 1, 0.14))
+		pts.append(pts[0])
+		c.draw_polyline(pts, Color("101e2d99"), 3, true)
+		c.draw_polyline(pts, Color("d6f5ffd9"), 1.3, true)
+		c.draw_line(pts[0], pts[1], ACCENT, 2, true)
+	var dot: Vector2 = (main.s.player - origin) * step
+	c.draw_circle(dot, 5, INK, true, -1, true)
+	c.draw_circle(dot, 3.5, Color.WHITE, true, -1, true)
+	c.draw_circle(dot, 2.4, Color("ff7139"), true, -1, true)
+	c.draw_rect(Rect2(Vector2.ZERO, sz), Color("6587a284"), false, 1)
+	var north := Vector2(sz.x - 15, 16)
+	c.draw_circle(north, 11, Color("101e2dcc"), true, -1, true)
+	c.draw_colored_polygon(PackedVector2Array([north + Vector2(0, -8), north + Vector2(6, 5), north + Vector2(0, 2), north + Vector2(-6, 5)]), Color.WHITE)
+	c.draw_rect(Rect2(5, sz.y - 23, 19, 18), Color("101e2dcc"))
+	c.draw_string(c.get_theme_default_font(), Vector2(9, sz.y - 10), "M", HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color("e1f3ff"))
+
 func _update_minimap(dt: float) -> void:
 	if mini_panel == null:
 		return
 	var s = main.s
-	var show: bool = main.view == "floor" and s.phase == "floor" and not map_visible()
-	if mini_panel.visible != show:
-		mini_panel.visible = show
-		# granskaren delar hörn med minikartan: den flyttar upp ovanför så att inget täcks
-		var lift: float = (MINI_W * MINI_TILES.y / MINI_TILES.x + 26.0) if show else 0.0
-		inspector_panel.offset_top = -162 - lift
-		inspector_panel.offset_bottom = -162 - lift
+	var show: bool = main.view == "floor" and s.phase == "floor" and not map_visible() and not streamlined()
+	# Kartan krymper vid behov. Granskaren får plats även över en full ryggsäck.
+	var pack_end: float = pack_label.get_parent().get_parent().get_global_rect().end.y
+	var available := root.size.y - 180 - pack_end
+	var details := inspector_panel.size.y + 8 if inspector_panel.visible else 0.0
+	var scale_factor := minf(1.0, (available - details) / maxf(1, mini_panel.size.y))
+	show = show and scale_factor >= 0.48
+	mini_panel.visible = show
+	var lift := 0.0
+	if show:
+		mini_panel.pivot_offset = Vector2(0, mini_panel.size.y)
+		mini_panel.scale = Vector2.ONE * scale_factor
+		lift = mini_panel.size.y * scale_factor + 8
+	var bottom := (-98.0 if streamlined() else -162.0) - lift
+	if inspector_panel.offset_bottom != bottom:
+		inspector_panel.offset_top = bottom
+		inspector_panel.offset_bottom = bottom
 	if not show:
 		return
+	mini_overlay.queue_redraw()
 	mini_t -= dt
 	if mini_t > 0.0:
 		return
 	mini_t = 0.5
-	mini_n += 1
-	if not _map_base_ready(s, mini_n % 10 == 0):
+	if not _map_base_ready(s):
 		return
-	var img := _map_image(s, 1, "", _mini_region())
-	mini_rect.texture = ImageTexture.create_from_image(img)
+	var reg := _mini_region()
+	var car_cell = null if s.car == null else Vector2i(floori(s.car.x), floori(s.car.y))
+	var relays: Array = s.relays().map(func(e): return s.relay_online(e))
+	var key := [reg, s.world.get_instance_id(), s.world.rev, s.troubles(), car_cell, relays]
+	if key == _mini_key:
+		return
+	_mini_key = key
+	mini_origin = reg.position
+	var img := _map_image(s, 1, "", reg, false)
+	if mini_rect.texture == null:
+		mini_rect.texture = ImageTexture.create_from_image(img)
+	else:
+		(mini_rect.texture as ImageTexture).update(img)
 
 ## Var kartbilden faktiskt ritas i rutan: den håller formen, så det kan bli kanter runtom.
 func _map_draw_rect() -> Rect2:
@@ -1769,11 +2831,9 @@ static func _map_color(it: String) -> Color:
 	return B.item_color(it)
 
 func show_map(v: bool) -> void:
-	map_panel.visible = v
+	_set_window(map_panel, v)
 	if v:
-		_close_others(map_panel)
 		map_t = 0.0
-		_map_base = null
 		map_relays_key = ""
 
 func map_visible() -> bool:
@@ -1789,31 +2849,35 @@ const MAP_NEAR := Vector2i(160, 132) # så många rutor visar den inzoomade kart
 var map_zoom := false
 var map_focus = null # Vector2: dit scrollhjulet zoomade; null = runt gubben
 var map_zoom_btn: Button
+var _mini_key := []
 var mini_panel: PanelContainer # minikartan i nedre vänstra hörnet
 var mini_rect: TextureRect
+var mini_overlay: Control
+var mini_origin := Vector2i.ZERO
 var mini_t := 0.0
-var mini_n := 0
 const MINI_TILES := Vector2i(96, 76) # rutor minikartan visar
 const MINI_W := 230.0 # bredd på skärmen
-var _map_base: Image = null # marken, malmen, garaget och lastkajen: ritas om var femte sekund
+var _map_base: Image = null
+var _map_ore: Image
+var _map_game_id := 0
 var _map_base_n := 0
 
 ## Skog, äng, berg och sjöar över hela världen, två gånger två rutor i taget. Ändras aldrig.
 static func _map_land_image() -> Image:
-	var img := Image.create(B.WORLD_W, B.WORLD_H, false, Image.FORMAT_RGB8)
-	img.fill(Color(0.24, 0.37, 0.18))
+	var img := Image.create(B.WORLD_W, B.WORLD_H, false, Image.FORMAT_RGBA8)
+	img.fill(Color("385e51"))
 	var x0: int = B.WORLD_X0
 	var y0: int = B.WORLD_Y0
 	for by in range(0, B.WORLD_H, 4):
 		for bx in range(0, B.WORLD_W, 4):
 			var bio: String = Scenery.biome(x0 + bx + 2, y0 + by + 2)
 			if bio != "":
-				img.fill_rect(Rect2i(bx, by, 4, 4), Color(0.13, 0.27, 0.13) if bio == "skog" else Color(0.36, 0.47, 0.2))
+				img.fill_rect(Rect2i(bx, by, 4, 4), Color("234637") if bio == "skog" else Color("56775a"))
 	for by in range(0, B.WORLD_H, 2):
 		for bx in range(0, B.WORLD_W, 2):
 			var t: String = Game.terrain_at(x0 + bx, y0 + by)
 			if t != "":
-				img.fill_rect(Rect2i(bx, by, 2, 2), Color(0.47, 0.45, 0.42) if t == "berg" else Color(0.16, 0.4, 0.62))
+				img.fill_rect(Rect2i(bx, by, 2, 2), Color("77766e") if t == "berg" else Color("24618d"))
 	return img
 
 func _exit_tree() -> void:
@@ -1821,16 +2885,11 @@ func _exit_tree() -> void:
 		_map_thread.wait_to_finish()
 		_map_thread = null
 
-## Marken och malmen. Det ändras långsamt, så bilden återanvänds mellan uppdateringarna.
-func _map_ground(s) -> Image:
+## Behåll malmlagret när landskapstråden är klar och när spelaren öppnar kartan igen.
+func _ore_layer(s) -> Image:
 	var x0: int = B.WORLD_X0
 	var y0: int = B.WORLD_Y0
-	var img: Image
-	if _map_land != null:
-		img = _map_land.duplicate()
-	else:
-		img = Image.create(B.WORLD_W, B.WORLD_H, false, Image.FORMAT_RGB8)
-		img.fill(Color(0.24, 0.37, 0.18))
+	var img := Image.create(B.WORLD_W, B.WORLD_H, false, Image.FORMAT_RGBA8)
 	for c in s.ore:
 		var px: int = c.x - x0
 		var py: int = c.y - y0
@@ -1853,7 +2912,11 @@ func map_region(s) -> Rect2i:
 	return Rect2i(x, y, MAP_NEAR.x, MAP_NEAR.y)
 
 ## Markbilden som kartan och minikartan ritar på. Landskapet byggs i en tråd första gången.
-func _map_base_ready(s, refresh: bool) -> bool:
+func _map_base_ready(s) -> bool:
+	if _map_game_id != s.get_instance_id():
+		_map_game_id = s.get_instance_id()
+		_map_ore = _ore_layer(s)
+		_map_base = null
 	if _map_land == null:
 		# landskapet ritas i en egen tråd (det tar en knapp sekund). Tills det är klart visas bara gräsmark.
 		if _map_thread == null:
@@ -1865,42 +2928,35 @@ func _map_base_ready(s, refresh: bool) -> bool:
 			_map_thread = null
 			_map_base = null
 	if _map_base == null:
-		_map_base = _map_ground(s)
-		_map_ore_keys = []
-	else:
-		_map_ground_step(s)
-	return _map_base != null
+		_mini_key = []
+		if _map_land:
+			_map_base = _map_land.duplicate()
+		else:
+			_map_base = Image.create(B.WORLD_W, B.WORLD_H, false, Image.FORMAT_RGBA8)
+			_map_base.fill(Color("385e51"))
+		_map_base.blend_rect(_map_ore, Rect2i(Vector2i.ZERO, _map_ore.get_size()), Vector2i.ZERO)
+	return true
 
-var _map_ore_keys: Array = []
-var _map_ore_i := 0
-
-## Håller markbilden aktuell en bit i taget: några hundra malmrutor per gång i stället för alla femton tusen
-## på en gång, som gav ett hack var femte sekund. Ett fält som tar slut syns på kartan inom några sekunder.
-func _map_ground_step(s) -> void:
-	if _map_ore_keys.size() != s.ore.size():
-		_map_ore_keys = s.ore.keys()
-		_map_ore_i = 0
-	var n: int = mini(600, _map_ore_keys.size())
-	for k in n:
-		_map_ore_i = (_map_ore_i + 1) % _map_ore_keys.size()
-		var c: Vector2i = _map_ore_keys[_map_ore_i]
-		var px: int = c.x - B.WORLD_X0
-		var py: int = c.y - B.WORLD_Y0
-		if px < 0 or py < 0 or px >= B.WORLD_W or py >= B.WORLD_H:
-			continue
-		_map_base.set_pixel(px, py, _map_color(s.ore[c]) if s.ore_left(c.x, c.y) > 0 else Color(0.33, 0.29, 0.22))
+func ore_depleted(c: Vector2i) -> void:
+	_mini_key = []
+	var p := c - Vector2i(B.WORLD_X0, B.WORLD_Y0)
+	if _map_ore and Rect2i(Vector2i.ZERO, _map_ore.get_size()).has_point(p):
+		_map_ore.set_pixelv(p, Color(0.33, 0.29, 0.22))
+		if _map_base:
+			_map_base.set_pixelv(p, Color(0.33, 0.29, 0.22))
 
 ## Hela världen med byggnader, reläringar, fel, bil och gubbe. `small` är markörstorleken:
 ## 1 på den inzoomade kartan och minikartan, 3 på kartan över hela världen.
 ## Kartbilden över `reg` (hela världen om inget sägs). Bara den delen byggs: minikartan ritas om två gånger
 ## i sekunden, och hela världen i varje omritning gav ett hack i bilden.
-func _map_image(s, small: int, item := "", reg := Rect2i()) -> Image:
+func _map_image(s, small: int, item := "", reg := Rect2i(), draw_player := true) -> Image:
 	if reg.size.x <= 0:
 		reg = Rect2i(B.WORLD_X0, B.WORLD_Y0, B.WORLD_W, B.WORLD_H)
 	var x0: int = reg.position.x
 	var y0: int = reg.position.y
 	var mw: int = reg.size.x
 	var mh: int = reg.size.y
+	var bounds := Rect2i(0, 0, mw, mh)
 	var img: Image = _map_base.get_region(Rect2i(x0 - B.WORLD_X0, y0 - B.WORLD_Y0, mw, mh))
 	var wide: bool = small > 1
 	var big := small
@@ -1917,12 +2973,7 @@ func _map_image(s, small: int, item := "", reg := Rect2i()) -> Image:
 			"sink": col = Color(0.85, 0.85, 0.8)
 			"odling": col = Color("8fcf52")
 			"vatska": col = Color("4aa8e8")
-		for dy in int(e.h):
-			for dx in int(e.w):
-				var px: int = e.x + dx - x0
-				var py: int = e.y + dy - y0
-				if px >= 0 and py >= 0 and px < mw and py < mh:
-					img.set_pixel(px, py, col)
+		img.fill_rect(Rect2i(e.x - x0, e.y - y0, e.w, e.h).intersection(bounds), col)
 	# fältreläer: tydlig 40-rutors täckningsring
 	for e in s.relays():
 		var on: bool = s.relay_online(e)
@@ -1959,14 +3010,13 @@ func _map_image(s, small: int, item := "", reg := Rect2i()) -> Image:
 					if q.x >= 0 and q.y >= 0 and q.x < mw and q.y < mh:
 						img.set_pixel(q.x, q.y, Color.WHITE if (absi(dx) == mb or absi(dy) == mb) else mcol)
 	# det som står still: en fyrkant med vit kant, så att den syns också på kartan över hela världen
-	var tb := 4 if wide else 2
+	var tb := 4 if wide else (1 if s.troubles().size() > 40 else 2)
 	for t in s.troubles():
 		var tc: Color = GridView.trouble_color(t.kind)
-		for dy in range(-tb, tb + 1):
-			for dx in range(-tb, tb + 1):
-				var q := Vector2i(floori(t.x) - x0 + dx, floori(t.y) - y0 + dy)
-				if q.x >= 0 and q.y >= 0 and q.x < mw and q.y < mh:
-					img.set_pixel(q.x, q.y, Color.WHITE if (absi(dx) == tb or absi(dy) == tb) else tc)
+		var marker := Rect2i(floori(t.x) - x0 - tb, floori(t.y) - y0 - tb, 2 * tb + 1, 2 * tb + 1)
+		if bounds.intersects(marker):
+			img.fill_rect(marker.intersection(bounds), Color("272d38") if tb == 1 else Color.WHITE)
+			img.fill_rect(marker.grow(-1).intersection(bounds), tc)
 	if s.car != null:
 		# vit ram runt bilen, så att den inte drunknar bland kopparfält och varningar
 		var cb := big + 1
@@ -1975,6 +3025,8 @@ func _map_image(s, small: int, item := "", reg := Rect2i()) -> Image:
 				var q := Vector2i(floori(s.car.x) - x0 + dx, floori(s.car.y) - y0 + dy)
 				if q.x >= 0 and q.y >= 0 and q.x < mw and q.y < mh:
 					img.set_pixel(q.x, q.y, Color.WHITE if (absi(dx) == cb or absi(dy) == cb) else Color("ff9a2e"))
+	if not draw_player:
+		return img
 	var pp := Vector2i(floori(s.player.x) - x0, floori(s.player.y) - y0)
 	for dy in range(-big, big + 1):
 		for dx in range(-big, big + 1):
@@ -1985,7 +3037,7 @@ func _map_image(s, small: int, item := "", reg := Rect2i()) -> Image:
 
 func _update_map() -> void:
 	var s = main.s
-	_map_base_ready(s, _map_base_n % 10 == 0)
+	_map_base_ready(s)
 	_map_base_n += 1
 	var img := _map_image(s, 1 if map_zoom else 3, map_item, map_region(s))
 	# snabbknappar för reläerna i kartfönstret
@@ -2157,6 +3209,10 @@ var book_list: VBoxContainer
 var book_right: VBoxContainer
 var book_item := ""
 var book_key := ""
+var book_list_key := ""
+var book_groups := []
+var book_rows := {}
+var book_empty: VBoxContainer
 
 ## Grundreceptet för en vara (inte ritningarna), eller "" för råvaror.
 static func main_recipe(item: String) -> String:
@@ -2210,84 +3266,112 @@ static func raw_need(item: String, qty: float, totals: Dictionary) -> void:
 	for it in r.inputs:
 		raw_need(it, batches * float(r.inputs[it]), totals)
 
+var book_search: LineEdit
+var book_scroll: ScrollContainer
+var book_details: ScrollContainer
+
 func _build_book() -> void:
-	book_panel = _panel(Color(0.06, 0.08, 0.1, 0.99))
-	_center(book_panel)
-	var vb := VBoxContainer.new()
-	vb.add_theme_constant_override("separation", 8)
-	var head := HBoxContainer.new()
-	var title := Label.new()
-	title.text = B.t("Recipes: what leads to what")
-	title.add_theme_font_size_override("font_size", 22)
-	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	head.add_child(title)
-	head.add_child(_button(B.t("Close (K)"), func(): show_book(false)))
-	vb.add_child(head)
+	book_panel = PanelContainer.new()
 	var hb := HBoxContainer.new()
-	hb.add_theme_constant_override("separation", 14)
-	var sc := ScrollContainer.new()
-	sc.custom_minimum_size = Vector2(230, 600)
-	sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	book_list = VBoxContainer.new()
-	book_list.add_theme_constant_override("separation", 2)
-	book_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	sc.add_child(book_list)
-	hb.add_child(sc)
-	book_right = VBoxContainer.new()
-	book_right.custom_minimum_size = Vector2(640, 600)
-	book_right.add_theme_constant_override("separation", 8)
-	hb.add_child(book_right)
-	vb.add_child(hb)
-	book_panel.add_child(vb)
-	book_panel.visible = false
-	root.add_child(book_panel)
+	hb.add_theme_constant_override("separation", 20)
+	var left := _column(10)
+	left.size_flags_horizontal = Control.SIZE_FILL
+	left.custom_minimum_size.x = 244
+	hb.add_child(left)
+	var search_row := HBoxContainer.new()
+	search_row.add_theme_constant_override("separation", 6)
+	var glass := TextureRect.new()
+	glass.texture = ui_icon("sok")
+	glass.custom_minimum_size.x = 23
+	glass.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	glass.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	glass.modulate = MUTED
+	search_row.add_child(glass)
+	book_search = LineEdit.new()
+	book_search.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	book_search.placeholder_text = B.t("Find item  ·  Ctrl+F")
+	book_search.clear_button_enabled = true
+	book_search.custom_minimum_size.y = 36
+	book_search.add_theme_font_size_override("font_size", 15)
+	book_search.text_changed.connect(func(_t):
+		book_scroll.scroll_vertical = 0
+		_update_book())
+	book_search.text_submitted.connect(func(_t): book_search.release_focus())
+	search_row.add_child(book_search)
+	left.add_child(search_row)
+	book_scroll = _scroll(244, 250)
+	book_list = _column(2)
+	book_scroll.add_child(book_list)
+	left.add_child(book_scroll)
+	book_details = _scroll(580, 280)
+	book_right = _column(9)
+	book_right.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	book_details.add_child(book_right)
+	hb.add_child(book_details)
+	book_panel.add_child(hb)
+
+func focus_search() -> void:
+	if production_panel.visible:
+		production_panel.search.grab_focus()
+		production_panel.search.select_all()
+		return
+	if not book_visible():
+		show_book(true)
+	book_search.grab_focus()
+	book_search.select_all()
 
 func show_book(v: bool, item := "") -> void:
-	book_panel.visible = v
+	_set_window(book_panel, v)
 	if not v:
 		return
-	_close_others(book_panel)
 	if item != "" and B.ITEM_INFO.has(item):
+		if not B.item_name(item).to_lower().contains(book_search.text.strip_edges().to_lower()):
+			book_search.text = ""
 		book_item = item
 	elif book_item == "":
 		var o = main.s.current_order()
 		book_item = o.item if o != null else "sondmodul"
-	book_key = ""
 	_update_book()
 
 func book_visible() -> bool:
 	return book_panel.visible
 
 func _update_book() -> void:
-	var key := "%s|%d" % [book_item, main.s.unlocks.size()]
-	if key == book_key:
+	var key := "%d|%d|%s" % [main.s.get_instance_id(), main.s.unlocks.size(), book_search.text]
+	if book_item + "|" + key == book_key:
 		return
-	book_key = key
 	_rebuild_book()
+	book_key = book_item + "|" + key
 
 func _group_label(text: String) -> Label:
 	var l := Label.new()
 	l.text = text.to_upper()
-	l.add_theme_color_override("font_color", Color(0.65, 0.68, 0.72))
+	l.add_theme_color_override("font_color", Color("9dc5da"))
 	l.add_theme_font_size_override("font_size", 13)
 	return l
 
-func _item_button(it: String, selected := false) -> Button:
+func _item_button(it: String, selected := false, in_list := false) -> Button:
 	var b := Button.new()
+	b.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 	b.text = "  " + B.item_name(it)
 	b.icon = item_icon(it)
 	b.add_theme_constant_override("icon_max_width", 26)
 	b.alignment = HORIZONTAL_ALIGNMENT_LEFT
 	b.focus_mode = Control.FOCUS_NONE
 	b.flat = not selected
-	b.toggle_mode = true
+	b.toggle_mode = in_list
 	b.button_pressed = selected
 	var rid := main_recipe(it)
 	if rid != "" and not recipe_known(rid):
-		b.modulate = Color(1, 1, 1, 0.5)
+		if in_list:
+			_locked_marker(b, false)
+		else:
+			b.add_theme_color_override("font_color", MUTED)
 		b.tooltip_text = B.t("Not unlocked yet")
 	b.pressed.connect(func():
 		main.play("click", -14.0)
+		if in_list:
+			b.set_pressed_no_signal(true)
 		show_book(true, it))
 	return b
 
@@ -2309,19 +3393,68 @@ func _book_tree_add(tree: Tree, parent: TreeItem, item: String, count: int) -> v
 	for it in r.inputs:
 		_book_tree_add(tree, ti, it, int(r.inputs[it]))
 
-func _rebuild_book() -> void:
+func _reveal_item(btn: Button) -> void:
+	await get_tree().process_frame
+	if is_instance_valid(btn) and btn.is_inside_tree():
+		book_scroll.ensure_control_visible(btn)
+
+## Behåll varuknapparna under sökning och när man byter recept.
+func _book_buttons() -> void:
+	var key := "%d|%d" % [main.s.get_instance_id(), main.s.unlocks.size()]
+	if key == book_list_key:
+		return
+	book_list_key = key
 	for c in book_list.get_children():
+		book_list.remove_child(c)
 		c.queue_free()
-	for c in book_right.get_children():
-		c.queue_free()
-	var groups := [[B.t("End products and assemblies"), ["sondmodul", "navigator", "servo", "sensor"]],
-		[B.t("Parts"), ["motor", "ram", "kretskort", "tryckkarl", "laser", "drivcell"]],
-		[B.t("Materials"), ["plat", "trad", "wafer", "stal", "kolfiber", "grafit", "folie", "lins", "harts", "savskott"]],
-		[B.t("Raw materials"), ["metall", "koppar", "kisel", "kol", "kristall", "is", "savbark"]]]
+	book_rows.clear()
+	book_groups.clear()
+	var groups := B.ITEM_GROUPS.duplicate()
+	groups.reverse()
 	for g in groups:
-		book_list.add_child(_group_label(g[0]))
+		var heading := _group_label(B.t(g[0]))
+		book_list.add_child(heading)
+		book_groups.append([heading, g[1]])
 		for it in g[1]:
-			book_list.add_child(_item_button(it, it == book_item))
+			var btn := _item_button(it, false, true)
+			book_list.add_child(btn)
+			book_rows[it] = btn
+	book_empty = _column(6)
+	var empty := _small(B.t("No matching items."))
+	empty.modulate = MUTED
+	book_empty.add_child(empty)
+	book_empty.add_child(_button(B.t("Clear search"), func():
+		book_search.text = ""
+		_update_book()
+		focus_search()))
+	book_list.add_child(book_empty)
+
+func _rebuild_book() -> void:
+	_book_buttons()
+	for c in book_right.get_children():
+		book_right.remove_child(c)
+		c.queue_free()
+	var query := book_search.text.strip_edges().to_lower()
+	var hits := []
+	for g in book_groups:
+		var before := hits.size()
+		for it in g[1]:
+			var matches := query.is_empty() or B.item_name(it).to_lower().contains(query)
+			book_rows[it].visible = matches
+			if matches:
+				hits.append(it)
+		g[0].visible = hits.size() > before
+	book_empty.visible = hits.is_empty()
+	if hits.is_empty():
+		return
+	if book_item not in hits:
+		book_item = hits[0]
+	for it in hits:
+		var btn: Button = book_rows[it]
+		btn.flat = it != book_item
+		btn.set_pressed_no_signal(it == book_item)
+	_reveal_item.call_deferred(book_rows[book_item])
+	book_details.scroll_vertical = 0
 	var item := book_item
 	var rid := main_recipe(item)
 	# rubrik
@@ -2341,11 +3474,18 @@ func _rebuild_book() -> void:
 	var sub := Label.new()
 	sub.add_theme_color_override("font_color", Color(0.72, 0.75, 0.8))
 	if rid == "":
-		sub.text = B.t("Harvested from sap trees in a planter bed. A tree gives %d.") % B.BARK_YIELD if item == "savbark" else B.t("Raw material. Mined by hand or with a drill. The fields show on the map (M).")
+		match item:
+			"ved": sub.text = B.t("Hold the left mouse button on a tree to chop wood.")
+			"savbark": sub.text = B.t("Harvested from sap trees in a planter bed. A tree gives %d.") % B.BARK_YIELD
+			"drivcell": sub.text = B.t("Made in a bottling plant from one pressure vessel and six litres of biofuel.")
+			"kristall": sub.text = B.t("Mine by hand on a crystal field. Open the map with M.")
+			_: sub.text = B.t("Raw material. Mined by hand or with a drill. The fields show on the map (M).")
 	else:
 		var r: Dictionary = B.RECIPES[rid]
 		sub.text = B.t("Made in %s · %d s · %.0f/min per machine%s") % [B.t(B.MACHINES[machine_of(rid)].name).to_lower(), r.seconds,
 			60.0 / r.seconds * r.count, "" if recipe_known(rid) else B.t(" · not unlocked yet")]
+	sub.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	hv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	hv.add_child(sub)
 	head.add_child(hv)
 	book_right.add_child(head)
@@ -2355,7 +3495,9 @@ func _rebuild_book() -> void:
 		book_right.add_child(_group_label(B.t("The whole chain")))
 		var tree := Tree.new()
 		tree.hide_root = false
-		tree.custom_minimum_size = Vector2(640, 300)
+		tree.custom_minimum_size = Vector2(540, 160)
+		tree.add_theme_stylebox_override("panel", _flat(Color("0e1e2e"), EDGE, 10, 8))
+		tree.add_theme_constant_override("v_separation", 5)
 		tree.size_flags_vertical = Control.SIZE_EXPAND_FILL
 		tree.focus_mode = Control.FOCUS_NONE
 		tree.add_theme_font_size_override("font_size", 15)
@@ -2364,7 +3506,7 @@ func _rebuild_book() -> void:
 		var totals := {}
 		raw_need(item, 1.0, totals)
 		var parts := []
-		for it in B.RAW:
+		for it in B.ITEMS:
 			if totals.has(it):
 				var q: float = totals[it]
 				parts.append("%s %s %s" % [dot(it), ("%d" % int(q)) if is_equal_approx(q, round(q)) else ("%.1f" % q).replace(".", ","), B.item_name(it).to_lower()])
@@ -2381,7 +3523,13 @@ func _rebuild_book() -> void:
 			uses.append(rr.output)
 	book_right.add_child(_group_label(B.t("Used for")))
 	if uses.is_empty():
-		book_right.add_child(_p(B.t("Delivered to Norrsken Rymdteknik.") if item == "sondmodul" else (B.t("Delivered to Bergslaget.") if item == "tryckkarl" else (B.t("Delivered to Frostviken Drivmedel. Made in a bottling plant from 1 pressure vessel and 6 litres of biofuel.") if item == "drivcell" else B.t("Nothing yet.")))))
+		var use := B.t("Nothing yet.")
+		match item:
+			"manlandare", "sondmodul": use = B.t("Delivered to Norrsken Rymdteknik.")
+			"tryckkarl": use = B.t("Delivered to Bergslaget.")
+			"drivcell": use = B.t("Delivered to Frostviken Drivmedel.")
+			"ved": use = B.t("Fuel for boilers and material for planter beds and nurseries.")
+		book_right.add_child(_p(use))
 	else:
 		var flow := HFlowContainer.new()
 		for u in uses:
@@ -2389,7 +3537,7 @@ func _rebuild_book() -> void:
 		book_right.add_child(flow)
 	if item == "plat" or item == "trad" or item == "motor" or item == "stal" or item == "kretskort":
 		var extra := {"plat": B.t("builds: machines, belts, drills and containers"), "trad": B.t("builds: machines and drills"),
-			"motor": "forskning", "stal": "forskning", "kretskort": "sorterare"}
+			"motor": B.t("Research").to_lower(), "stal": B.t("Research").to_lower(), "kretskort": B.t("Sorter").to_lower()}
 		book_right.add_child(_p(B.t("[color=#bbbbbb]Also: %s.[/color]") % extra[item]))
 
 # ---------- publikt ----------
@@ -2401,34 +3549,16 @@ var net_box: VBoxContainer
 var net_key := "-"
 
 func _build_net() -> void:
-	net_panel = _panel(Color(0.06, 0.08, 0.1, 0.99))
-	_center(net_panel)
-	var vb := VBoxContainer.new()
-	vb.custom_minimum_size = Vector2(540, 0)
-	vb.add_theme_constant_override("separation", 8)
-	var head := HBoxContainer.new()
-	var title := Label.new()
-	title.text = B.t("Play together")
-	title.add_theme_font_size_override("font_size", 22)
-	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	head.add_child(title)
-	head.add_child(_button(B.t("Close (P)"), func(): show_net(false)))
-	vb.add_child(head)
-	net_box = VBoxContainer.new()
-	net_box.add_theme_constant_override("separation", 8)
-	vb.add_child(net_box)
-	net_panel.add_child(vb)
-	net_panel.visible = false
-	root.add_child(net_panel)
+	net_panel = PanelContainer.new()
+	net_box = _column(12)
+	net_box.custom_minimum_size.x = 540
+	net_panel.add_child(net_box)
 
 func show_net(v: bool) -> void:
-	net_panel.visible = v
+	_set_window(net_panel, v)
 	if v:
-		_close_others(net_panel)
 		net_key = "-"
 		_update_net()
-	else:
-		get_viewport().gui_release_focus() # annars tror spelet att man fortfarande skriver
 
 func net_visible() -> bool:
 	return net_panel.visible
@@ -2454,23 +3584,35 @@ func _update_net() -> void:
 		ne.text_changed.connect(func(tx): n.my_name = n.clean_name(tx, B.t("Player")))
 		nrow.add_child(ne)
 		net_box.add_child(nrow)
-		net_box.add_child(_h(B.t("Host")))
-		net_box.add_child(_p(B.t("The others join the world you are playing now. A copy of your save is put away first.")))
-		var hrow := HBoxContainer.new()
-		hrow.add_child(_button(B.t("Start as host"), func(): main.host_game()))
-		net_box.add_child(hrow)
-		net_box.add_child(_h(B.t("Join")))
-		net_box.add_child(_p(B.t("Type the address the host sees in this box. Your own game is saved and waits for you until you leave.")))
+		var options := HBoxContainer.new()
+		options.add_theme_constant_override("separation", 12)
+		net_box.add_child(options)
+		var host := _column(12)
+		var join := _column(12)
+		for col in [host, join]:
+			var card := _surface(Color("0e1e2e"), 16, 16)
+			card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			card.add_child(col)
+			options.add_child(card)
+		host.add_child(_h(B.t("Host")))
+		var details := _p(B.t("The other players join the world you are playing now."))
+		details.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		host.add_child(details)
+		var start := _button(B.t("Start as host"), func(): main.host_game())
+		start.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+		host.add_child(start)
+		join.add_child(_h(B.t("Join")))
+		join.add_child(_p(B.t("Type the address the host sees in this box. Your own game is saved and waits for you until you leave.")))
 		var arow := HBoxContainer.new()
 		var ae := LineEdit.new()
 		ae.text = n.last_addr
-		ae.placeholder_text = "t.ex. 192.168.1.20"
+		ae.placeholder_text = "192.168.1.20"
 		ae.max_length = 60
-		ae.custom_minimum_size = Vector2(260, 0)
+		ae.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		ae.text_submitted.connect(func(tx): main.join_game(tx))
 		arow.add_child(ae)
 		arow.add_child(_button(B.t("Connect"), func(): main.join_game(ae.text)))
-		net_box.add_child(arow)
+		join.add_child(arow)
 	elif n.is_host:
 		net_box.add_child(_h(B.t("You are the host")))
 		var addrs: Array = n.local_addresses()
@@ -2497,9 +3639,7 @@ func _update_net() -> void:
 		net_box.add_child(crow)
 
 func show_help(v: bool) -> void:
-	help_panel.visible = v
-	if v:
-		_close_others(help_panel)
+	_set_window(help_panel, v)
 
 func help_visible() -> bool:
 	return help_panel.visible
@@ -2541,6 +3681,13 @@ func push_message(t: String) -> void:
 	_render_messages()
 
 func push_error(t: String) -> void:
+	if menu_visible() and is_instance_valid(menu_status):
+		menu_status.text = t
+		menu_status.modulate = DANGER
+	elif window_visible() and not log_visible():
+		page_notice.text = t
+		page_notice.tooltip_text = t + "\n" + B.t("Messages") + "  (J)"
+		page_notice.show()
 	messages = messages.filter(func(m): return not (m.error and m.text == t))
 	_log_add(t, true)
 	messages.append({"text": t, "until": Time.get_ticks_msec() + 3500, "error": true})
@@ -2632,7 +3779,7 @@ func palette() -> Array:
 		if s.has_unlock("skordare"):
 			out.append({"label": B.t("Harvester"), "tool": {"kind": "vatska", "vt": "skordare"}})
 		if s.has_unlock("vatska"):
-			# ett verktyg för alla vätskedelar; ▾ säger att ett klick öppnar menyn med alla delarna
+		# ett verktyg för alla vätskedelar; ▾ säger att ett klick öppnar menyn med alla delarna
 			out.append({"label": B.t(B.FLUID_PARTS[main.fluid_part].name) + " ▾", "tool": {"kind": "vatska", "vt": main.fluid_part}})
 		if s.has_unlock("rela"):
 			out.append({"label": B.t("Field relay"), "tool": {"kind": "rela"}})
@@ -2658,7 +3805,7 @@ func palette() -> Array:
 		out.append({"label": B.t("In port"), "tool": {"kind": "inport"}})
 		out.append({"label": B.t("Out port"), "tool": {"kind": "outport"}})
 	else:
-		out.append({"label": B.t("Select / fill hatch"), "tool": {"kind": "select"}})
+		out.append({"label": B.t("Select / fill"), "tool": {"kind": "select"}})
 		out.append({"label": B.t("Belt"), "tool": {"kind": "belt"}})
 		out.append({"label": B.t("Splitter"), "tool": {"kind": "splitter"}})
 		out.append({"label": B.t("Sorter"), "tool": {"kind": "sorter", "filter": main.sorter_filter}})
@@ -2727,7 +3874,7 @@ static func fluid_about(vt: String) -> String:
 	var d: Dictionary = B.FLUID_PARTS[vt]
 	match vt:
 		"ror": return B.t("Carries one liquid. Pipes, tanks and pumps that touch share what is in them. Drag to lay a line.")
-		"rorbro": return B.t("A pipe that also reaches another pipe bridge two tiles away, straight across a belt or another pipe.")
+		"rorbro": return B.t("Leave one tile between two pipe bridges. Cross a belt with one pair. To keep two liquids separate, cross two pairs over the same empty tile.")
 		"tank": return B.t("Holds %d litres of one liquid.") % int(d.cap)
 		"pump": return B.t("Must stand at a lake. Pumps %d litres of water a minute into the pipe next to it. Draws %d kW.") % [B.PUMP_RATE * 60, int(d.kw)]
 		"post": return B.t("Waters planter beds within %d tiles with water from the pipe next to it, so the soil recovers faster.") % B.POST_RADIUS + " " + B.t("With nutrient in the pipe instead of water, the trees also grow twice as fast.")
@@ -2741,11 +3888,21 @@ static func fluid_about(vt: String) -> String:
 		"destillator": return B.t("Makes %d litres of biofuel from %d litres of raw sap. It needs two pipes: one with sap in, and an empty one for the fuel. Draws %d kW.") % [int(d.outs.biodrivmedel), int(d.ins.rasav), int(d.kw)]
 	return ""
 
-## Rutan för en del i vätskesystemet: vad den gör, vad som finns i rören intill och varför den står.
+## En enda tömning gäller alla sammankopplade tankar.
+func _confirm_flush(e: Dictionary) -> void:
+	var nets: Array = main.s.nets_at(e)
+	var flush := func(): main.act("fluid_flush", [e.x, e.y])
+	if nets.is_empty() or nets[0].amount <= 0:
+		flush.call()
+		return
+	var net: Dictionary = nets[0]
+	ask(B.t("Empty this whole pipe network?\nIt contains %d L of %s.") % [net.amount, B.fluid_name(net.kind).to_lower()], B.t("Empty the pipes"), flush)
+
+## Beskrivning av vätskemaskinen på kartan och i granskaren.
 func _fluid_text(e: Dictionary) -> String:
 	var s = main.s
 	var d: Dictionary = B.FLUID_PARTS[e.vt]
-	var lines := ["[b]%s[/b]" % B.t(d.name), fluid_about(e.vt)]
+	var lines := ["[b]%s[/b]" % B.t(d.name)]
 	if d.get("harvest", false):
 		# skördaren har inga rör: den säger hur många bäddar den når, vad den har i sig och varför den står
 		var hb: Array = s.harvester_beds(e)
@@ -2758,27 +3915,131 @@ func _fluid_text(e: Dictionary) -> String:
 			"wait": lines.append(B.t("[color=#aaaaaa]Nothing to do right now: no ripe trees, and no saplings to plant.[/color]") if not hb.is_empty() else "")
 			"full": lines.append(B.t("[color=#ffb060]Full of bark. Put a belt or a storage next to it.[/color]"))
 		return "\n".join(lines.filter(func(l): return l != "")) + _power_text(e)
-	if d.get("machine", false):
-		lines.append(fluid_recipe_text(Grid.fluid_recipe(e)))
-		for it in e.get("out", {}):
-			lines.append(B.t("%s Ready: %d %s") % [dot(it), int(e.out[it]), B.item_name(it).to_lower()])
-	if d.get("valve", false):
-		lines.append(valve_mode_text(int(e.get("mode", 0))))
-	for it in d.get("solid", {}):
-		lines.append("%s %s: %d" % [dot(it), B.item_name(it), int(e.buf.get(it, 0))])
 	var nets: Array = s.nets_at(e)
-	for net in nets:
-		if net.kind == "":
-			lines.append(B.t("Empty pipes: room for %d litres of any liquid.") % int(net.cap))
-		else:
-			lines.append(B.t("[color=#%s]■[/color] %s: %d of %d litres") % [B.FLUIDS[net.kind].color.to_html(false), B.fluid_name(net.kind), int(net.amount), int(net.cap)])
-	if nets.is_empty() and not s.fluid_member(e):
-		lines.append(B.t("[color=#ffb060]No pipe next to it.[/color]"))
+	lines.append(_fluid_status(e, nets))
+	if nets.size() == 1:
+		var net: Dictionary = nets[0]
+		lines.append("%s   %d / %d L" % [B.fluid_name(net.kind) if net.kind != "" else B.t("Any liquid"), net.amount, net.cap])
+	elif not nets.is_empty():
+		lines.append(B.t("Pipe networks: %d") % nets.size())
+	return "\n".join(lines.filter(func(l): return l != ""))
+
+func _fluid_status(e: Dictionary, nets: Array) -> String:
+	var s = main.s
+	var rc := Grid.fluid_recipe(e)
+	var warning := "[color=#ffc375]%s[/color]"
+	if e.vt == "rorbro" and not s.world.fluid_links(e).any(func(l): return l.span):
+		return warning % B.t("Place the other bridge two tiles away")
+	if e.vt == "ventil" and nets.size() < 2:
+		return warning % B.t("Use a separate pipe network at each end.")
+	if nets.is_empty() and not Grid.fluid_member(e):
+		return warning % B.t("No pipe connected")
 	match str(e.get("st", "")):
-		"work": lines.append(B.t("[color=#8fe36b]Working.[/color]"))
-		"wait": lines.append(B.t("[color=#ffb060]Waiting for something to work with.[/color]"))
-		"full": lines.append(B.t("[color=#ffb060]Nowhere to put the liquid. Connect an empty pipe or a tank, or use what is there.[/color]"))
-	return "\n".join(lines) + (_power_text(e) if d.has("kw") else "")
+		"work":
+			return "[color=#60e3bd]%s[/color]" % B.t("Running")
+		"nopower":
+			return "[color=#ff9386]%s[/color]" % B.t("no power").capitalize()
+		"wait":
+			var missing := []
+			for it in rc.solid:
+				var lack: int = int(rc.solid[it]) - int(e.buf.get(it, 0))
+				if lack > 0:
+					missing.append("%d %s" % [lack, B.item_name(it).to_lower()])
+			for f in rc.ins:
+				var available := 0
+				for net in nets:
+					if net.kind == f:
+						available = maxi(available, net.amount)
+				if available < int(rc.ins[f]):
+					missing.append("%d L %s" % [int(rc.ins[f]) - available, B.fluid_name(f).to_lower()])
+			if not missing.is_empty():
+				return warning % (B.t("Needs %s") % " + ".join(missing))
+		"full":
+			var blocked := []
+			if e.vt == "pump":
+				blocked.append("vatten")
+			else:
+				s._fluid_plan(e, rc.outs, blocked)
+			if not blocked.is_empty():
+				return warning % (B.t("Make room for %s in a pipe or tank.") % B.fluid_name(blocked[0]).to_lower())
+			return warning % B.t("Output full · add a belt or storage.")
+	return ""
+
+var _fluid_readout: RichTextLabel
+var _fluid_meters: VBoxContainer
+var _fluid_id := -1
+
+## Värden uppdateras utan att bygga om panelen eller stänga en öppen receptmeny.
+func _update_fluid_readout() -> void:
+	if _fluid_id < 0 or not is_instance_valid(_fluid_readout):
+		return
+	var e = main.s.world.find_id(_fluid_id)
+	if e == null or e.kind != "vatska":
+		return
+	var nets: Array = main.s.nets_at(e)
+	var rc := Grid.fluid_recipe(e)
+	var lines := [_fluid_status(e, nets)]
+	var d: Dictionary = B.FLUID_PARTS[e.vt]
+	if e.vt == "tank":
+		lines.append(B.t("In this tank   %d / %d L") % [e.fl, d.cap])
+	if Grid.fluid_member(e) and not nets.is_empty():
+		lines.append("[color=#b4c6d6]" + B.t("Whole pipe network") + "[/color]")
+	if d.get("machine", false) and not d.has("recipes"):
+		lines.append(fluid_recipe_text(rc))
+	for it in rc.get("solid", {}):
+		lines.append("%s %s   [b]%d[/b] / %d" % [dot(it), B.item_name(it), int(e.buf.get(it, 0)), int(rc.solid[it]) * 2])
+	for it in e.get("out", {}):
+		lines.append(B.t("%s Ready: %d %s") % [dot(it), int(e.out[it]), B.item_name(it).to_lower()])
+	var summary := "\n".join(lines.filter(func(l): return l != "")) + (_power_text(e) if d.has("kw") else "")
+	if _fluid_readout.text != summary.strip_edges():
+		_fluid_readout.text = summary.strip_edges()
+		_fluid_readout.visible = _fluid_readout.text != ""
+	if _fluid_meters.get_child_count() != nets.size():
+		for row in _fluid_meters.get_children():
+			_fluid_meters.remove_child(row)
+			row.queue_free()
+		for net in nets:
+			var row := HBoxContainer.new()
+			row.add_theme_constant_override("separation", 9)
+			var what := Label.new()
+			what.custom_minimum_size.x = 128
+			what.add_theme_font_size_override("font_size", 14)
+			row.add_child(what)
+			var meter := ProgressBar.new()
+			meter.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			meter.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+			meter.custom_minimum_size.y = 7
+			meter.show_percentage = false
+			meter.add_theme_stylebox_override("fill", _flat(MINT, Color.TRANSPARENT, 0, 0))
+			row.add_child(meter)
+			var count := Label.new()
+			count.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+			count.custom_minimum_size.x = 110
+			count.add_theme_font_size_override("font_size", 14)
+			row.add_child(count)
+			_fluid_meters.add_child(row)
+	for i in nets.size():
+		var net: Dictionary = nets[i]
+		var row := _fluid_meters.get_child(i)
+		var what: Label = row.get_child(0)
+		var meter: ProgressBar = row.get_child(1)
+		var count: Label = row.get_child(2)
+		var col: Color = B.FLUIDS[net.kind].color if net.kind != "" else MUTED
+		var dir := ""
+		if rc.get("ins", {}).has(net.kind):
+			dir = B.t("IN")
+		elif rc.get("outs", {}).has(net.kind):
+			dir = B.t("OUT")
+		elif e.vt == "ventil":
+			var src = main.s.world.at(e.x - Grid.DX[e.rot], e.y - Grid.DY[e.rot])
+			dir = B.t("IN") if src != null and Grid.fluid_member(src) and src.fnet == net.members[0].fnet else B.t("OUT")
+		what.text = (dir + "  " if dir != "" else "") + (B.fluid_name(net.kind) if net.kind != "" else B.t("Any liquid"))
+		what.modulate = col.lightened(0.42)
+		meter.max_value = net.cap
+		meter.value = net.amount
+		meter.get_theme_stylebox("fill").bg_color = col
+		count.text = "%d / %d L" % [net.amount, net.cap]
+		count.modulate = ACCENT if net.amount >= net.cap else Color.WHITE
 
 ## "6 L råsav + 4 L vatten → 2 L tjärharts + 3 L biodrivmedel (6 s)"
 static func fluid_recipe_text(rc: Dictionary) -> String:
@@ -2798,21 +4059,41 @@ static func valve_mode_text(mode: int) -> String:
 	var lim: int = B.VALVE_MODES[clampi(mode, 0, B.VALVE_MODES.size() - 1)]
 	return B.t("One-way valve: lets everything through") if lim == 0 else B.t("Overflow: lets through what is above %d %%") % lim
 
-func _fluid_row() -> HBoxContainer:
-	var r := HBoxContainer.new()
-	var l := Label.new()
-	l.text = B.t("Build:")
-	r.add_child(l)
-	var opts := []
-	for vt in B.FLUID_PARTS:
-		if not main.s.tool_unlocked({"kind": "vatska", "vt": vt}) or B.FLUID_PARTS[vt].get("own", false):
+## En fast meny gör det möjligt att växla mellan exempelvis tank, rör och ventil med ett klick.
+func _fluid_menu() -> void:
+	var vt: String = main.tool.vt
+	var data: Dictionary = B.FLUID_PARTS[vt]
+	var head := HBoxContainer.new()
+	var name_label := _h(B.t(data.name))
+	name_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	head.add_child(name_label)
+	var cost := _rich(0)
+	cost.text = "[right]" + cost_bb(data.cost) + "[/right]"
+	cost.custom_minimum_size.x = 140
+	head.add_child(cost)
+	context_box.add_child(head)
+	var choices := GridContainer.new()
+	choices.columns = 2
+	choices.add_theme_constant_override("h_separation", 6)
+	choices.add_theme_constant_override("v_separation", 4)
+	for k in B.FLUID_PARTS:
+		var t := {"kind": "vatska", "vt": k}
+		if not main.s.tool_unlocked(t) or not tool_opens_menu(t):
 			continue
-		opts.append([vt, "%s · %s" % [B.t(B.FLUID_PARTS[vt].name), B.cost_label(B.FLUID_PARTS[vt].cost)]])
-	r.add_child(_options(opts, main.fluid_part, func(v):
-		main.fluid_part = v
-		main.set_tool({"kind": "vatska", "vt": v})
-		refresh_tools()))
-	return r
+		var d: Dictionary = B.FLUID_PARTS[k]
+		var b := _button(B.t(d.name), func(): main.set_tool(t), fluid_about(k) + "\n" + B.t("Costs: %s") % B.cost_label(d.cost))
+		b.icon = Models.icons.tool_icon(t)
+		b.toggle_mode = true
+		b.button_pressed = k == vt
+		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		b.expand_icon = true
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		b.custom_minimum_size = Vector2(174, 36)
+		b.add_theme_constant_override("icon_max_width", 26)
+		b.add_theme_font_size_override("font_size", 13)
+		choices.add_child(b)
+	context_box.add_child(choices)
+	context_box.add_child(_p("[color=#bdd0de]" + fluid_about(vt) + "[/color]"))
 
 static func _and(parts: Array) -> String:
 	if parts.size() < 2:
@@ -2901,11 +4182,11 @@ func refresh_tools() -> void:
 		return
 	if _tool_styles.is_empty():
 		_tool_styles = {
-			"normal": _flat(Color(1, 1, 1, 0.05), Color(1, 1, 1, 0.16), 3, 4),
-			"hover": _flat(Color(1, 1, 1, 0.14), Color(1, 1, 1, 0.34), 3, 4),
-			"pressed": _flat(Color(ACCENT, 0.3), ACCENT, 3, 4),
-			"hover_pressed": _flat(Color(ACCENT, 0.4), ACCENT, 3, 4),
-			"disabled": _flat(Color(1, 1, 1, 0.02), Color(1, 1, 1, 0.07), 3, 4),
+			"normal": _flat(Color("1d3043"), Color("344b5e"), 2, 4),
+			"hover": _flat(Color("2e475b"), Color("83abc6"), 2, 4),
+			"pressed": _flat(Color("55412b"), ACCENT, 2, 4),
+			"hover_pressed": _flat(Color("695035"), Color("ffd692"), 2, 4),
+			"disabled": _flat(Color("172637"), Color("314357"), 2, 4),
 		}
 	for c in tools_box.get_children():
 		tools_box.remove_child(c)
@@ -2915,6 +4196,8 @@ func refresh_tools() -> void:
 	_tool_have_t = 0.0
 	var s = main.s
 	var pal := palette()
+	var mini := streamlined()
+	var slot := clampf(floorf((get_viewport().get_visible_rect().size.x - 80.0) / maxi(1, pal.size())) - 5, 68, 106)
 	for i in pal.size():
 		var p: Dictionary = pal[i]
 		var unlocked: bool = s.tool_unlocked(p.tool)
@@ -2933,19 +4216,36 @@ func refresh_tools() -> void:
 		var b := Button.new()
 		b.focus_mode = Control.FOCUS_NONE
 		var key := "" if i >= 10 else str((i + 1) % 10)
-		# priset står som ikoner i en egen rad längst ner i knappen; texten lämnar plats åt den
-		b.text = "%s  %s\n%s" % [key, p.label, " " if not cdict.is_empty() else (cost if unlocked else B.t("locked"))]
+		var title: String = p.label
+		if tool_opens_menu(p.tool) and title.length() * 7 > slot - 6:
+			title = B.t("Pipe") + " ▾"
+		b.text = "" if mini else "%s\n%s" % [title, " " if not cdict.is_empty() else (cost if unlocked else B.t("locked"))]
+		b.clip_text = true
 		b.disabled = not unlocked
 		b.toggle_mode = true
 		b.button_pressed = _same_tool(main.tool, p.tool)
-		b.add_theme_font_size_override("font_size", 13)
-		b.custom_minimum_size = Vector2(maxf(96.0, 12.0 + 33.0 * cdict.size()), 96)
-		if not cdict.is_empty():
+		b.add_theme_font_size_override("font_size", 12 if slot < 84 else 13)
+		# Låt en dyr maskin med fyra olika material ta lite mer plats än en vanlig del.
+		var extra := 28 if cdict.size() >= 4 else 0
+		b.custom_minimum_size = Vector2(58, 52) if mini else Vector2(slot + extra, 96)
+		if key != "":
+			var shortcut := Label.new()
+			shortcut.text = key
+			shortcut.position = Vector2(4, 3)
+			shortcut.custom_minimum_size = Vector2(16, 16)
+			shortcut.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+			shortcut.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			shortcut.add_theme_font_size_override("font_size", 11)
+			shortcut.add_theme_color_override("font_color", ACCENT if b.button_pressed else MUTED)
+			shortcut.add_theme_stylebox_override("normal", _flat(Color("0a1622d8"), Color.TRANSPARENT, 1, 0))
+			b.add_child(shortcut)
+		if not mini and not cdict.is_empty():
 			var row := HBoxContainer.new()
 			row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 			row.alignment = BoxContainer.ALIGNMENT_CENTER
 			row.add_theme_constant_override("separation", 1)
-			row.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
+			row.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
+			row.grow_horizontal = Control.GROW_DIRECTION_BOTH
 			row.offset_top = -23
 			row.offset_bottom = -5
 			var labels := {}
@@ -2954,12 +4254,13 @@ func refresh_tools() -> void:
 				ic.texture = item_icon(it)
 				ic.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 				ic.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-				ic.custom_minimum_size = Vector2(16, 16)
+				var icon_w := 12 if cdict.size() >= 3 else 14
+				ic.custom_minimum_size = Vector2(icon_w, icon_w)
 				ic.mouse_filter = Control.MOUSE_FILTER_IGNORE
 				row.add_child(ic)
 				var cl := Label.new()
-				cl.text = "%d " % cdict[it]
-				cl.add_theme_font_size_override("font_size", 12)
+				cl.text = str(cdict[it])
+				cl.add_theme_font_size_override("font_size", 11 if cdict.size() >= 3 else 12)
 				cl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 				row.add_child(cl)
 				labels[it] = cl
@@ -2975,50 +4276,31 @@ func refresh_tools() -> void:
 		b.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		b.vertical_icon_alignment = VERTICAL_ALIGNMENT_TOP
 		b.expand_icon = true
-		b.add_theme_constant_override("icon_max_width", 54)
+		b.add_theme_constant_override("icon_max_width", 39 if mini else 54)
 		if not unlocked:
-			b.modulate = Color(1, 1, 1, 0.55)
+			b.modulate = Color(0.84, 0.92, 1.0, 0.78)
+			b.add_theme_color_override("font_disabled_color", MUTED)
 		b.tooltip_text = tool_tip(p.label, tool_about(p.tool), full_cost if unlocked else "", {}, unlocked)
 		var t: Dictionary = p.tool
 		b.pressed.connect(func():
 			main.play("click", -14.0)
-			if tool_opens_menu(t):
-				_show_fluid_menu(b) # tank, pump och maskinerna göms inte: klicket visar alla delarna
-			else:
-				main.set_tool(t))
+			main.set_tool(t))
 		tools_box.add_child(b)
 	var dirs := [B.t("north"), B.t("east"), B.t("south"), B.t("west")]
 	var where := B.t("Workbench") if main.view == "bench" and s.phase == "bench" else (B.t("Drawing board") if main.view == "bench" else B.t("World"))
 	var kind: String = main.tool.kind
+	var hint := tool_hint(kind, main.view == "floor", s.has_unlock("robot") and kind in main.SITE_KINDS)
+	var turns: bool = kind in ["belt", "splitter", "sorter", "drill", "machine", "copy", "lager", "matare", "inport", "outport"] or main.tool.get("vt") == "ventil"
+	if kind == "vatska" and main.tool.vt == "ror":
+		hint = B.t("Drag to lay pipe · Ctrl+drag to plan · Right-click to remove")
+	elif kind == "belt":
+		hint = B.t("Ctrl+drag to plan · R to adjust · C to copy · Ctrl+Z to undo")
+	elif not turns and kind in ["power", "odling", "vatska", "bridge", "rela"]:
+		hint = B.t("Click to build · Right-click to remove · Esc to finish")
+		if s.has_unlock("robot") and kind in main.SITE_KINDS:
+			hint += B.t(" · Shift+click: let an apprentice build")
 	tools_info.text = B.t("%s · %s%s · H: all keys") % [
-		where, B.t("facing: %s · ") % dirs[main.rot] if kind != "select" and kind != "robot" else "",
-		tool_hint(kind, main.view == "floor", s.has_unlock("robot"))]
-
-## Menyn bakom rörknappen: alla vätskedelar med ikon, namn och pris. Valet blir verktyget i handen.
-func _show_fluid_menu(b: Button) -> void:
-	var pm := PopupMenu.new()
-	pm.add_theme_constant_override("icon_max_width", 26)
-	var vts := []
-	for vt in B.FLUID_PARTS:
-		if main.s.tool_unlocked({"kind": "vatska", "vt": vt}) and not B.FLUID_PARTS[vt].get("own", false):
-			vts.append(vt)
-	for i in vts.size():
-		var vt: String = vts[i]
-		pm.add_item("%s · %s" % [B.t(B.FLUID_PARTS[vt].name), B.cost_label(B.FLUID_PARTS[vt].cost)], i)
-		pm.set_item_icon(i, Models.icons.tool_icon({"kind": "vatska", "vt": vt}))
-	pm.index_pressed.connect(func(i):
-		var vt2: String = vts[i]
-		main.fluid_part = vt2
-		main.play("click", -14.0)
-		main.set_tool({"kind": "vatska", "vt": vt2})
-		refresh_tools())
-	pm.popup_hide.connect(func():
-		refresh_tools() # knappen släpper trycket om man ångrar sig
-		pm.queue_free())
-	add_child(pm)
-	var gr := b.get_global_rect()
-	pm.popup(Rect2i(Vector2i(gr.position), Vector2i.ZERO))
-	pm.position = Vector2i(int(gr.position.x), int(gr.position.y) - pm.size.y - 4) # ovanför knappen
+		where, B.t("facing: %s · ") % dirs[main.rot] if turns else "", hint]
 
 ## Tipsraden under verktygen: bara det som gäller verktyget du håller. Resten står i hjälpen (H).
 static func tool_hint(kind: String, in_world: bool, robots: bool) -> String:
@@ -3050,13 +4332,41 @@ func refresh_context() -> void:
 		key += "|%d|%d" % [hash(sel.get("inv", {})), hash(s.store)]
 		for it in sel.get("want", {}):
 			key += "|" + str(s.haul_status(sel, it))
+	if sel != null and sel.kind == "sorter":
+		key += "|" + sel.filter
 	for m in s.library:
 		key += "|%s%d" % [m.name, m.versions.size()]
-	key += "|%d|%d" % [s.free_copies, s.world.entities.filter(func(e): return e.kind == "instance").size()]
+	key += "|%d|%d" % [s.free_copies, s.containers().size()]
+	key += "|" + str(main.tool.get("vt", ""))
+	if sel != null and sel.kind == "vatska":
+		var empty := true
+		for net in s.nets_at(sel):
+			if net.amount > 0:
+				empty = false
+		key += "|%s:%s:%s:%s:%s" % [empty, sel.get("fk", ""), sel.get("out", {}).is_empty(), str(sel.get("rc", 0)), str(sel.get("mode", 0))]
+	key += "|%d|%s" % [flow_id, streamlined()]
+	if sel != null and sel.kind == "instance" and main.view == "floor":
+		key += "|%d|%s|%s" % [sel.version, sel.stale, main.insyn.has(sel.id)]
 	if key == context_key:
+		if flow_id >= 0 and sel != null:
+			_update_flow_text(sel)
+		if _robot_readout != null:
+			_update_robot_readout()
+		_update_fluid_readout()
+		if _junction_readout != null:
+			_update_junction(sel)
+		if _inside_status != null:
+			_update_inside(sel)
 		return
 	context_key = key
+	_fluid_id = -1
+	_robot_readout = null
+	_junction_readout = null
+	_junction_slots.clear()
+	_inside_rows.clear()
+	_inside_status = null
 	for c in context_box.get_children():
+		context_box.remove_child(c)
 		c.queue_free()
 	name_edit = null
 	if main.view == "bench":
@@ -3103,6 +4413,7 @@ func _h(text: String) -> Label:
 	var l := Label.new()
 	l.text = text
 	l.add_theme_font_size_override("font_size", 17)
+	l.add_theme_color_override("font_color", Color("dbeaf6"))
 	return l
 
 func _p(text: String) -> RichTextLabel:
@@ -3247,11 +4558,6 @@ func _context_bench(sel) -> void:
 			main.set_tool({"kind": "machine", "mtype": "montering", "recipe": v})))
 		context_box.add_child(r)
 		_recipe_block(main.recipe)
-	if main.tool.kind == "vatska" and not tool_opens_menu(main.tool):
-		context_box.add_child(_p("[color=#aaaaaa]" + fluid_about(main.tool.vt) + "[/color]"))
-	if tool_opens_menu(main.tool):
-		context_box.add_child(_fluid_row())
-		context_box.add_child(_p("[color=#aaaaaa]" + fluid_about(main.tool.vt) + "[/color]"))
 	if main.tool.kind == "sorter":
 		context_box.add_child(_sorter_row(null))
 	if sel != null:
@@ -3271,6 +4577,84 @@ func _sorter_row(sel) -> HBoxContainer:
 			main.set_tool({"kind": "sorter", "filter": v})))
 	return r
 
+var _junction_readout: RichTextLabel
+var _junction_slots: Array[RichTextLabel] = []
+
+func _junction_stop(e: Dictionary) -> String:
+	var view = main.bench_view if main.view == "bench" else main.world_view
+	if not view.junction_waiting(e):
+		return ""
+	var reason := B.t("All exits are blocked.")
+	if e.kind == "sorter":
+		reason = B.t("Left exit blocked.") if e.item == e.filter else B.t("Straight exit blocked.")
+	return "\n[color=#ffab77]%s %s · %s[/color]" % [dot(e.item), B.item_name(e.item), reason]
+
+func _outlet(g, e: Dictionary, dir: int) -> String:
+	var n = g.at(e.x + Grid.DX[dir], e.y + Grid.DY[dir])
+	if n == null:
+		return "[color=#ffc374]" + B.t("No connection") + "[/color]"
+	var busy := false
+	match n.kind:
+		"belt", "splitter", "sorter":
+			if (n.kind == "belt" and n.rot == Grid.opposite(dir)) or (n.kind != "belt" and n.rot != dir):
+				return "[color=#ffc374]" + B.t("Wrong direction") + "[/color]"
+			busy = n.item != null
+			if busy and n.kind == "belt":
+				if g.belt_prog(n) >= Grid.belt_step:
+					return "[color=#ffab77]" + B.t("Queue") + "[/color]"
+				return "[color=#9ddcff]" + B.t("Moving") + "[/color]"
+		"bridge":
+			busy = n.lanes[dir % 2] != null
+		"sink":
+			if n.role == "depot":
+				var it = e.filter if e.kind == "sorter" and dir != e.rot else e.item
+				if Grid.inv_total(n) >= B.LAGER_CAP or (it != null and Grid.inv_room(n, it) < 1):
+					return "[color=#ffab77]" + B.t("Storage full") + "[/color]"
+				return "[color=#a6c5dc]" + B.t("Storage") + "[/color]"
+		"machine":
+			return "[color=#a6c5dc]" + B.t(B.MACHINES[n.mtype].name) + "[/color]"
+		"instance", "workbench", "power", "vatska":
+			return "[color=#a6c5dc]" + B.t("Connected") + "[/color]"
+		_:
+			return "[color=#ffc374]" + B.t("No connection") + "[/color]"
+	return "[color=#9ddcff]" + B.t("In use") + "[/color]" if busy else "[color=#91e6b2]" + B.t("Clear") + "[/color]"
+
+func _junction_panel(sel: Dictionary) -> void:
+	var table := GridContainer.new()
+	table.columns = 3
+	table.add_theme_constant_override("h_separation", 8)
+	table.add_theme_constant_override("v_separation", 5)
+	var labels := [B.t("Straight ahead"), B.t("Left"), B.t("Right")]
+	for i in (2 if sel.kind == "sorter" else 3):
+		var title := _rich(94)
+		title.text = "[b]%s[/b]" % labels[i]
+		table.add_child(title)
+		var cargo := _rich(130)
+		cargo.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		if sel.kind == "sorter":
+			cargo.text = B.t("Other items") if i == 0 else dot(sel.filter) + " " + B.item_name(sel.filter)
+		table.add_child(cargo)
+		var state := _rich(113)
+		table.add_child(state)
+		_junction_slots.append(state)
+	context_box.add_child(HSeparator.new())
+	context_box.add_child(table)
+	_junction_readout = _p("")
+	context_box.add_child(_junction_readout)
+	_update_junction(sel)
+
+func _update_junction(sel: Dictionary) -> void:
+	var g = main.s.grid_of(main.view)
+	var dirs := [sel.rot, Grid.left(sel.rot), Grid.right(sel.rot)]
+	for i in _junction_slots.size():
+		var status := "[right]" + _outlet(g, sel, dirs[i]) + "[/right]"
+		if _junction_slots[i].text != status:
+			_junction_slots[i].text = status
+	var waiting := _junction_stop(sel).strip_edges()
+	if _junction_readout.text != waiting:
+		_junction_readout.text = waiting
+	_junction_readout.visible = waiting != ""
+
 func _selected_block(sel: Dictionary) -> void:
 	var s = main.s
 	match sel.kind:
@@ -3285,9 +4669,14 @@ func _selected_block(sel: Dictionary) -> void:
 					main.act("set_recipe", [sel.id, v])))
 				context_box.add_child(r)
 			_recipe_block(sel.recipe)
-		"sorter":
-			context_box.add_child(_h(B.t("Selected: Sorter")))
-			context_box.add_child(_sorter_row(sel))
+		"sorter", "splitter":
+			if sel.kind == "sorter":
+				context_box.add_child(_h(B.t("Selected: Sorter")))
+				context_box.add_child(_sorter_row(sel))
+			else:
+				context_box.add_child(_h(B.t("Splitter")))
+				context_box.add_child(_p(B.t("Takes turns and skips blocked exits.")))
+			_junction_panel(sel)
 		"source", "sink":
 			if sel.kind == "sink" and sel.role == "depot":
 				_lager_block(sel)
@@ -3341,14 +4730,37 @@ func _selected_block(sel: Dictionary) -> void:
 				row.add_child(_button(B.t("Remove"), func(): main.do_remove("bench", sx, sy)))
 				context_box.add_child(row)
 				return
-			row.add_child(_button(B.t("Look inside (I)"), func(): main.toggle_insyn(sel)))
+			context_box.add_child(_flow_button())
+			var look := B.t("Close") + "  I" if main.insyn.has(sel.id) else B.t("Look inside (I)")
+			row.add_child(_button(look, func(): main.toggle_insyn(sel)))
 			row.add_child(_button(B.t("Open on the drawing board"), func(): open_module(sel.module_id)))
 			if sel.stale:
 				row.add_child(_button(B.t("Try to upgrade"), func(): main.act("retry_upgrade", [sel.id])))
 			context_box.add_child(row)
 		"vatska":
-			context_box.add_child(_h(B.t("Selected: ") + B.t(B.FLUID_PARTS[sel.vt].name)))
-			context_box.add_child(_p(_fluid_text(sel)))
+			var head := HBoxContainer.new()
+			var icon := TextureRect.new()
+			icon.texture = Models.icons.tool_icon(sel)
+			icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+			icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+			icon.custom_minimum_size = Vector2(40, 40)
+			head.add_child(icon)
+			var title := _h(B.t(B.FLUID_PARTS[sel.vt].name))
+			title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			head.add_child(title)
+			if Grid.has_pipe_port(sel):
+				head.add_child(_button(B.t("Lay pipe"), func(): main.set_tool({"kind": "vatska", "vt": "ror"})))
+			context_box.add_child(head)
+			if Grid.has_pipe_port(sel):
+				context_box.add_child(_flow_button())
+				_fluid_id = sel.id
+				_fluid_readout = _p("")
+				context_box.add_child(_fluid_readout)
+				_fluid_meters = VBoxContainer.new()
+				context_box.add_child(_fluid_meters)
+				_update_fluid_readout()
+			else:
+				context_box.add_child(_p(_fluid_text(sel)))
 			var fx: int = sel.x
 			var fy: int = sel.y
 			var frow := HBoxContainer.new()
@@ -3359,7 +4771,7 @@ func _selected_block(sel: Dictionary) -> void:
 			if not fd.get("solid", {}).is_empty():
 				frow.add_child(_cta(B.t("Put in %s") % B.item_name(fd.solid.keys()[0]).to_lower(), func(): main.act("fluid_load", [fx, fy]), B.t("Puts it in from the backpack."), sel.get("out", {}).is_empty()))
 			if s.fluid_member(sel):
-				frow.add_child(_button(B.t("Empty the pipes"), func(): main.act("fluid_flush", [fx, fy]), B.t("Pours out everything in these pipes and tanks, so that they can carry another liquid.")))
+				frow.add_child(_button(B.t("Empty the pipes"), func(): _confirm_flush(sel), B.t("Pours out everything in these pipes and tanks, so that they can carry another liquid.")))
 			context_box.add_child(frow)
 			if fd.has("recipes"):
 				var ropts := []
@@ -3371,7 +4783,7 @@ func _selected_block(sel: Dictionary) -> void:
 				for i in B.VALVE_MODES.size():
 					mopts.append([i, valve_mode_text(i)])
 				context_box.add_child(_options(mopts, int(sel.get("mode", 0)), func(v): main.act("fluid_mode", [fx, fy, int(v)])))
-			if s.fluid_member(sel) and int(sel.get("fl", 0)) == 0:
+			if s.fluid_member(sel) and s.nets_at(sel).all(func(net): return net.amount == 0):
 				# tomma rör kan märkas, så att en maskin med flera utflöden vet vart vad ska
 				var kopts := [["", B.t("Any liquid")]]
 				for f in B.FLUIDS:
@@ -3382,6 +4794,8 @@ func _selected_block(sel: Dictionary) -> void:
 				krow.add_child(kl)
 				krow.add_child(_options(kopts, str(sel.get("fk", "")), func(v): main.act("fluid_mark", [fx, fy, str(v)])))
 				context_box.add_child(krow)
+			if sel.vt != "tank":
+				context_box.add_child(_p("[color=#aec4d5]" + fluid_about(sel.vt) + "[/color]"))
 		"odling":
 			context_box.add_child(_h(B.t("Selected: Planter bed")))
 			context_box.add_child(_p(_bed_text(sel)))
@@ -3621,6 +5035,48 @@ func _truck_block() -> void:
 		r2.add_child(_cta(B.t("All to the backpack"), func(): main.act("truck_take", ["", 0]), B.t("Everything on the flatbed ends up in the backpack")))
 		context_box.add_child(r2)
 
+var _robot_readout: RichTextLabel
+
+static func robot_hint(r: Dictionary) -> String:
+	match r.state:
+		"no_path": return B.t("Open a path to the red mark. The apprentice will try again.")
+		"empty": return B.t("Show a new ore patch of the same kind.")
+		"notree": return B.t("Show another grove or wait for a free tree.")
+		"nolager": return B.t("Make space in a storage or build another one.")
+		"nomat": return B.t("Put the missing building materials in storage.")
+		"wait": return B.t("Free up space at the drop-off point.")
+	return ""
+
+func _update_robot_readout() -> void:
+	var s = main.s
+	var r = s.robot_by_id(main.selected_robot)
+	if r == null:
+		return
+	var ch = s.chore_by_id(r.chore) if r.chore != "" else null
+	var color := "#ff9c75" if Game.robot_stuck(r) else "#73efd1"
+	var status := B.t(main.ROBOT_STATE.get(r.state, ""))
+	var route = r.get("route")
+	if r.state == "walk" and ch != null:
+		status = B.t("walking to %s") % B.item_name(ch.steps[r.step].it).to_lower() if ch.steps[r.step].k == "mine" else status
+	var caption := "[color=%s][b]%s[/b][/color]" % [color, status.left(1).to_upper() + status.substr(1)]
+	if ch != null and ch.steps.size() > 1 and r.get("dump") == null:
+		caption += "   ·   " + B.t("Step %d of %d") % [r.step + 1, ch.steps.size()]
+	if route != null and (Game.robot_stuck(r) or route.i < route.points.size() - 1):
+		caption += "   [color=#bed0df]→  %d, %d[/color]" % [route.work.x, route.work.y]
+	var cargo := []
+	for it in r.carry:
+		cargo.append("%d %s" % [r.carry[it], B.item_name(it).to_lower()])
+	caption += "\n" + B.t("Load %d/%d") % [Game.carried(r), s.robot_carry_max()]
+	if not cargo.is_empty():
+		caption += "   ·   " + ", ".join(cargo)
+	elif r.get("haul") != null:
+		caption += "   ·   " + B.t("Picking up %d %s") % [r.haul.n, B.item_name(r.haul.it).to_lower()]
+	var hint := robot_hint(r)
+	if hint != "":
+		caption += "\n[color=#ffd19b]" + hint + "[/color]"
+	if _robot_readout.text != caption:
+		_robot_readout.text = caption
+
 func _context_robot() -> void:
 	var s = main.s
 	if main.teach != null:
@@ -3638,16 +5094,25 @@ func _context_robot() -> void:
 	if rb == null:
 		return
 	var id: int = int(rb.id)
-	context_box.add_child(_h(B.t("Apprentice %d") % id))
+	var top := HBoxContainer.new()
+	var title := _h(B.t("Apprentice %d") % id)
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	top.add_child(title)
+	top.add_child(_button(B.t("Follow"), func(): main.watch(id), B.t("The camera goes to the apprentice and follows it. Walk or press Esc to come back.")))
+	context_box.add_child(top)
+	var card := _panel(Color("163440"))
+	_robot_readout = _rich(324)
+	_robot_readout.add_theme_constant_override("line_separation", 3)
+	card.add_child(_robot_readout)
+	context_box.add_child(card)
+	_update_robot_readout()
 	var ch = s.chore_by_id(rb.chore) if rb.chore != "" else null
 	# lärlingar utan syssla bygger byggplatser: härifrån når man biblioteket
-	if not s.library.is_empty() or not s.templates.is_empty():
+	if ch == null and (not s.library.is_empty() or not s.templates.is_empty()):
 		var rb0 := HBoxContainer.new()
 		rb0.add_child(_cta(B.t("Let it build from the library"), func(): show_library(true),
 			B.t("Choose a container (Apprentice builds) or a template (Stamp). They become build sites that idle apprentices build from the storages."), ch == null))
 		context_box.add_child(rb0)
-		if ch != null:
-			context_box.add_child(_p(B.t("[color=#ffd27a]This apprentice has a chore and does not build. Only apprentices without a chore build build sites.[/color]")))
 	if ch == null:
 		context_box.add_child(_p(B.t("Has no chore. Show it one: you do the work once, then it repeats it.")))
 		var r0 := HBoxContainer.new()
@@ -3751,10 +5216,10 @@ func _library_card(m: Dictionary, in_window := false) -> Control:
 	var s = main.s
 	var v: Dictionary = m.versions[-1]
 	var mid: String = m.id
-	var copies: int = s.world.entities.filter(func(e): return e.kind == "instance" and e.module_id == mid).size()
+	var copies: int = s.containers().filter(func(e): return e.module_id == mid).size()
 	var wrap := MarginContainer.new()
 	wrap.add_theme_constant_override("margin_top", 8)
-	var card := _panel(Color(1, 1, 1, 0.07))
+	var card := _surface(Color("1d3348"), 14, 12, EDGE) if in_window else _panel(Color(1, 1, 1, 0.07))
 	wrap.add_child(card)
 	var box := VBoxContainer.new()
 	box.add_theme_constant_override("separation", 5)
@@ -3953,19 +5418,33 @@ func _context_carrier() -> void:
 
 func _context_floor(sel) -> void:
 	var s = main.s
+	if flow_id >= 0 and sel != null and sel.id == flow_id:
+		_flow_panel(sel)
+		return
+	if sel != null and main.insyn.has(sel.id) and main.tool.kind == "select" and main.teach == null:
+		_inside_panel(sel)
+		return
 	_route_block()
 	_context_carrier()
 	# i lastbilen visar panelen flaket och lagret intill
 	if s.in_car and s.beds.has(s.me) and main.teach == null:
 		_truck_block()
 		return
+	if tool_opens_menu(main.tool):
+		_fluid_menu()
+		return
+	if sel != null and sel.kind in ["vatska", "sorter", "splitter"] and main.tool.kind == "select" and main.teach == null:
+		_selected_block(sel)
+		return
 	# ett öppnat lager får hela panelen, så att alla platser syns utan att rulla
 	if sel != null and sel.kind == "sink" and sel.get("role", "") == "depot" and main.teach == null:
 		_lager_block(sel)
 		return
 	_context_robot()
+	if main.selected_robot >= 0 or main.teach != null:
+		return
 	_templates_block()
-	if s.library.size() > 0:
+	if s.library.size() > 0 and (not streamlined() or main.tool.kind == "copy"):
 		var head := HBoxContainer.new()
 		var hl := _h(B.t("Library (%d)") % s.library.size())
 		hl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -3980,9 +5459,6 @@ func _context_floor(sel) -> void:
 					context_box.add_child(_p(B.t("[color=#8fd8ff]Click where it should stand. It becomes a build site that an idle apprentice builds from the storages.[/color]")))
 	if main.tool.kind == "vatska" and not tool_opens_menu(main.tool):
 		context_box.add_child(_p("[color=#aaaaaa]" + fluid_about(main.tool.vt) + "[/color]"))
-	if tool_opens_menu(main.tool):
-		context_box.add_child(_fluid_row())
-		context_box.add_child(_p("[color=#aaaaaa]" + fluid_about(main.tool.vt) + "[/color]"))
 	if main.tool.kind == "sorter":
 		context_box.add_child(_sorter_row(null))
 	if sel != null:
@@ -3990,9 +5466,13 @@ func _context_floor(sel) -> void:
 
 # ---------- texter som uppdateras löpande ----------
 
+var issue_btn: Button
 var trouble_btn: Button
 var alert_btn: Button
 var _trouble_t := 0.0
+var _last_summary := []
+var _last_summary_pos := Vector2.INF
+var _nearest_stop := ""
 const ALERT_NAMES := {"symbol": "Signs in the world: symbol", "text": "Signs in the world: text", "av": "Signs in the world: off"}
 
 ## Raden under beställningarna: vad som står still och var det närmaste felet ligger.
@@ -4002,7 +5482,12 @@ func _update_trouble(dt: float) -> void:
 		return
 	_trouble_t = 0.5
 	var s = main.s
-	var list: Array = s.troubles() if s.phase == "floor" else []
+	var list: Array = s.troubles() if s.phase == "floor" and main.view == "floor" else []
+	if _compact_stop != null:
+		_compact_stop.visible = not list.is_empty()
+		_compact_stop.text = B.t("Stops (%d)") % list.size()
+	issue_btn.visible = not list.is_empty()
+	issue_btn.text = B.t("Show stop") if main.issue_focus.is_empty() else B.t("Next stop")
 	trouble_btn.visible = not list.is_empty()
 	alert_btn.visible = not list.is_empty()
 	if list.is_empty():
@@ -4010,16 +5495,24 @@ func _update_trouble(dt: float) -> void:
 	var an: String = B.t(ALERT_NAMES[main.world_view.alert_mode])
 	if alert_btn.text != an:
 		alert_btn.text = an
-	var where: String = Game.trouble_where(list, s.player)
-	# högst fyra slag av fel i rutan: en lång lista trycker ner det som ligger under bakom verktygsraden
-	var kinds: PackedStringArray = Game.trouble_summary(list).split(" · ")
-	var sum_txt: String = " · ".join(kinds.slice(0, 4)) + (B.t(" · and %d more kinds (the map, M)") % (kinds.size() - 4) if kinds.size() > 4 else "")
-	var t: String = B.t("Stopped: ") + sum_txt + (B.t("\nNearest: ") + where if where != "" else "")
+	if not is_same(list, _last_summary) or _last_summary_pos != s.player:
+		_last_summary_pos = s.player
+		_nearest_stop = Game.trouble_where(list, s.player)
+	var t: String = B.t("Stops (%d)") % list.size() + ("  ·  " + _nearest_stop if _nearest_stop != "" else "") + "   (M)"
+	if not is_same(list, _last_summary):
+		_last_summary = list
+		trouble_btn.tooltip_text = Game.trouble_summary(list) + "\n" + B.t("Show on the map (M): what has stopped is marked in red and orange")
 	if trouble_btn.text != t:
 		trouble_btn.text = t
 
 func update(dt: float) -> void:
+	if flow_id >= 0 and (main.view != "floor" or main.tool.kind != "select" or main.selected_id != flow_id or routing._unit == null or not is_same(main.s.world.at(routing._unit.x, routing._unit.y), routing._unit)):
+		end_flow()
+	if streamlined() != _short_layout:
+		_refresh_layout()
+	routing.refresh(flow_id)
 	_make_bb_icons()
+	_update_hint()
 	_update_tool_costs(dt)
 	main._pf("h:toolcost")
 	var now0 := Time.get_ticks_msec()
@@ -4032,6 +5525,7 @@ func update(dt: float) -> void:
 	_update_research_btn(dt)
 	main._pf("h:resbtn")
 	_update_trouble(dt)
+	flow_overlay.refresh(dt)
 	main._pf("h:trouble")
 	_update_watch()
 	main._pf("h:watch")
@@ -4057,6 +5551,11 @@ func update(dt: float) -> void:
 	t_acc += dt
 	if t_acc < 0.15:
 		return
+	if window_visible():
+		_update_window_speed()
+		if production_panel.visible:
+			production_panel.refresh()
+		page_tabs[rob_panel].visible = main.s.has_unlock("robot") or robots_visible()
 	t_acc = 0.0
 	_update_texts()
 	main._pf("h:texts")
@@ -4065,6 +5564,8 @@ func update(dt: float) -> void:
 	refresh_context()
 	main._pf("h:context")
 	var now := Time.get_ticks_msec()
+	if page_notice.visible and not messages.any(func(m): return m.error and m.until > now):
+		page_notice.hide()
 	var n := messages.size()
 	messages = messages.filter(func(m): return m.until > now)
 	if messages.size() != n:
@@ -4072,11 +5573,21 @@ func update(dt: float) -> void:
 
 func _render_messages() -> void:
 	for c in msg_box.get_children():
+		msg_box.remove_child(c)
 		c.queue_free()
-	for m in messages:
-		var p := _panel(Color(0.35, 0.08, 0.06, 0.88) if m.error else Color(0.08, 0.1, 0.13, 0.82))
-		var l := _rich(700)
-		l.text = ("[color=#ffd27a]%s[/color]" if m.error else "%s") % m.text
+	# Lägg texten mellan kolumnerna. Långa uppdrag finns i sin helhet i loggen.
+	var width := minf(660, maxf(160, get_viewport().get_visible_rect().size.x - 840))
+	msg_box.offset_left = -width * 0.5 - 36
+	msg_box.offset_right = width * 0.5 - 36
+	for m in messages.slice(-1):
+		var p := _panel(Color("632e32f7") if m.error else INK)
+		var l := _rich(0)
+		var body: String = m.text
+		if not m.error and body.length() > 148 and not body.contains("["):
+			var cut := body.find(". ")
+			body = body.left(cut + 1) if cut > 24 and cut < 148 else body.left(134).rsplit(" ", true, 1)[0] + "…"
+			body += "   [color=#91cde9]" + B.t("Log") + " (J)[/color]"
+		l.text = ("[color=#ffdfce]%s[/color]" if m.error else "%s") % body
 		l.add_theme_font_size_override("normal_font_size", 15)
 		p.add_child(l)
 		p.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -4090,36 +5601,41 @@ var log_panel: PanelContainer
 var log_text: RichTextLabel
 var _log_shown := ""
 
+var log_errors_only := false
+var log_all: Button
+var log_errors: Button
+var log_scroll: ScrollContainer
+
 func _build_log() -> void:
-	log_panel = _panel(Color(0.06, 0.08, 0.1, 0.99))
-	_center(log_panel, 0.5)
-	var vb := VBoxContainer.new()
-	vb.add_theme_constant_override("separation", 8)
-	var head := HBoxContainer.new()
-	var title := Label.new()
-	title.text = B.t("Messages")
-	title.add_theme_font_size_override("font_size", 20)
-	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	head.add_child(title)
-	head.add_child(_button(B.t("Close (J)"), func(): show_log(false)))
-	vb.add_child(head)
-	var sc := ScrollContainer.new()
-	sc.custom_minimum_size = Vector2(740, 420)
-	sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	log_text = _rich(700)
+	log_panel = PanelContainer.new()
+	var vb := _column(12)
+	var filters := HBoxContainer.new()
+	log_all = _button("", func(): _filter_log(false))
+	log_errors = _button("", func(): _filter_log(true))
+	for btn in [log_all, log_errors]:
+		btn.toggle_mode = true
+		filters.add_child(btn)
+	vb.add_child(filters)
+	log_scroll = _scroll(560, 260)
+	log_text = _rich(520)
 	log_text.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	sc.add_child(log_text)
-	vb.add_child(sc)
+	var bg := _surface(Color("0e1e2e"), 14, 12)
+	bg.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	bg.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	bg.add_child(log_text)
+	log_scroll.add_child(bg)
+	vb.add_child(log_scroll)
 	log_panel.add_child(vb)
-	log_panel.visible = false
-	root.add_child(log_panel)
+
+func _filter_log(errors: bool) -> void:
+	log_errors_only = errors
+	log_scroll.scroll_vertical = 0
+	_update_log()
 
 func show_log(v: bool) -> void:
-	log_panel.visible = v
-	msg_box.visible = not v # samma text står i loggen
+	_set_window(log_panel, v)
 	if v:
-		_close_others(log_panel)
-		_update_log()
+		_filter_log(false)
 
 func log_visible() -> bool:
 	return log_panel != null and log_panel.visible
@@ -4134,7 +5650,14 @@ static func log_text_of(entries: Array, now_ms: int) -> String:
 	return "\n\n".join(rows)
 
 func _update_log() -> void:
-	var t := log_text_of(msg_log, Time.get_ticks_msec())
+	var errors := msg_log.filter(func(m): return m.error)
+	log_all.text = "%s (%d)" % [B.t("All"), msg_log.size()]
+	log_errors.text = "%s (%d)" % [B.t("Warnings"), errors.size()]
+	log_all.set_pressed_no_signal(not log_errors_only)
+	log_errors.set_pressed_no_signal(log_errors_only)
+	var t := log_text_of(errors if log_errors_only else msg_log, Time.get_ticks_msec())
+	if log_errors_only and errors.is_empty():
+		t = B.t("No warnings this session.")
 	if t != _log_shown:
 		_log_shown = t
 		log_text.text = t
@@ -4145,8 +5668,13 @@ func _update_texts() -> void:
 	var parts := []
 	for it in B.ITEMS:
 		var n: int = int(s.store.get(it, 0))
-		if n > 0 or it in ["metall", "koppar", "plat"]:
+		if n > 0 or (s.phase != "floor" and it in ["metall", "koppar", "plat"]):
 			parts.append("%s %s [b]%d[/b]%s" % [dot(it), B.item_name(it), n, " [color=#ffb866]full[/color]" if n >= B.BAG_CAP else ""])
+	var max_rows := clampi(int((root.size.y - 590) / 22), 3, 7)
+	if parts.size() > max_rows:
+		var more := parts.size() - max_rows
+		parts.resize(max_rows)
+		parts.append("[color=#a5bfd4]" + B.t("+ %d more in the backpack (Q)") % more + "[/color]")
 	for k in s.HAND_RECIPES:
 		var q: int = int(s.craft.get(k, 0))
 		if q > 0:
@@ -4157,8 +5685,10 @@ func _update_texts() -> void:
 			+ (B.t("\n[color=#ff9a6a]Not enough power: %d kW needed[/color]") % pw.demand if pw.demand > pw.supply else ""))
 	if pw.dark > 0:
 		parts.append(B.t("[color=#ff7a6a][b]%d without power[/b] (drills and containers, %d kW) standing still[/color]") % [pw.dark, pw.dark_kw])
-	pack_label.text = B.t("[b]Backpack[/b]\n") + "\n".join(parts)
+	pack_label.text = "\n".join(parts)
+	pack_label.visible = not parts.is_empty()
 	if car_btn:
+		car_btn.visible = main.view == "floor" and (s.car != null or s.has_unlock("bil"))
 		if s.car == null:
 			car_btn.text = B.t("Build car · ") + s.cost_text(B.CAR_COST)
 			car_btn.disabled = false # går alltid att trycka på; saknas varor säger spelet vad som fattas
@@ -4169,11 +5699,17 @@ func _update_texts() -> void:
 			car_btn.disabled = false
 			car_btn.modulate = Color.WHITE
 	if truck_btn:
-		truck_btn.visible = s.car != null and s.has_unlock("lastbil") and not s.beds.has(s.me)
+		truck_btn.visible = main.view == "floor" and s.car != null and s.has_unlock("lastbil") and not s.beds.has(s.me)
 		truck_btn.text = B.t("Build flatbed · ") + s.cost_text(B.TRUCK_COST)
 		truck_btn.modulate = Color.WHITE if s.can_pay(B.TRUCK_COST) else Color(1, 1, 1, 0.75)
+	var pack_width := 212 if main.view == "bench" else 274
+	if pack_label.custom_minimum_size.x != pack_width:
+		pack_label.custom_minimum_size.x = pack_width
+		pack_label.get_parent().get_parent().reset_size()
+		inspector.custom_minimum_size.x = mini(260, pack_width)
+		inspector_panel.reset_size()
 	# beställningen. Är något valt behövs platsen under till dess ruta: då visas bara det korta.
-	var tight: bool = main.selected_robot >= 0 or main.selected_carrier >= 0
+	var tight: bool = main.selected_robot >= 0 or main.selected_carrier >= 0 or main.tool.kind == "vatska" or main.view == "bench"
 	var o = s.current_order()
 	if not _order_init:
 		_order_init = true
@@ -4243,13 +5779,24 @@ func _update_texts() -> void:
 			order_label.text += "\n[color=#bbbbbb]%s[/color]" % B.t(io.short if both else io.flavor)
 	elif s.has_unlock("frostviken"):
 		order_label.text += B.t("\n\n[color=#aaaaaa]FROSTVIKEN DRIVMEDEL · all orders done[/color]")
+	order_label.text = order_label.text.replace("\n\n[color=#aaaaaa]", "\n[color=#aaaaaa]").replace("#aaaaaa", "#95b8ce").replace("#bbbbbb", "#b8cbd9")
 	# granskaren: det musen pekar på
 	inspector.text = _inspect()
-	inspector_panel.visible = inspector.text != ""
+	inspector_panel.visible = flow_id < 0 and inspector.text != "" and main.build_hint == ""
+
+var _bars := {}
 
 func _bar(f: float) -> String:
-	var n := int(clamp(f, 0.0, 1.0) * 24)
-	return "[color=#5cc489]%s[/color][color=#3a3f47]%s[/color]" % ["█".repeat(n), "█".repeat(24 - n)]
+	var n := roundi(clampf(f, 0.0, 1.0) * 100)
+	if not _bars.has(n):
+		var bar := Image.create(336, 6, false, Image.FORMAT_RGBA8)
+		bar.fill(Color("33495c"))
+		if n > 0:
+			bar.fill_rect(Rect2i(0, 0, roundi(3.36 * n), 6), MINT)
+		var tex := ImageTexture.create_from_image(bar)
+		tex.take_over_path("res://_ikon/progress_%d.png" % n)
+		_bars[n] = tex
+	return "[img=336x6]%s[/img]" % _bars[n].resource_path
 
 ## Byggplatsen under musen: vad den är, vad den kostar, vad som fattas i lagren och vem som bygger.
 func _inspect_site(q: Dictionary) -> String:
@@ -4308,9 +5855,9 @@ func _inspect() -> String:
 		"bridge":
 			return B.t("[b]Belt bridge[/b]\nTwo belts cross without mixing.")
 		"splitter":
-			return B.t("[b]Splitter[/b]\nDistributes straight ahead, left and right in turn.")
+			return "" if main.selected_id == e.id and main.tool.kind == "select" else B.t("[b]Splitter[/b]\nDistributes straight ahead, left and right in turn.") + _junction_stop(e)
 		"sorter":
-			return B.t("[b]Sorter[/b]\n%s %s goes left, everything else straight ahead.") % [dot(e.filter), B.item_name(e.filter)]
+			return "" if main.selected_id == e.id and main.tool.kind == "select" else B.t("[b]Sorter[/b]\n%s %s goes left, everything else straight ahead.") % [dot(e.filter), B.item_name(e.filter)] + _junction_stop(e)
 		"drill":
 			var left := 0
 			for dy in int(e.h):
@@ -4357,6 +5904,8 @@ func _inspect() -> String:
 		"instance":
 			var m = s.get_module(e.module_id)
 			var v = s.get_version(e.module_id, e.version)
+			if main.view == "floor" and main.insyn.has(e.id) and main.selected_id == e.id:
+				return ""
 			var lines := ["[b]%s[/b] v%d" % [B.tname(m.name), e.version]]
 			for o in v.card.outputs:
 				lines.append(B.t("out %s %s %.1f/min") % [dot(o.item), B.item_name(o.item), o.rate])
@@ -4369,7 +5918,7 @@ func _inspect() -> String:
 				lines.append(B.t("[color=#ff7a6a]no room for the new version[/color]"))
 			return "\n".join(lines) + _power_text(e)
 		"vatska":
-			return _fluid_text(e)
+			return "" if main.selected_id == e.id and main.tool.kind == "select" else _fluid_text(e)
 		"odling":
 			return B.t("[b]Planter bed[/b]") + "\n" + _bed_text(e)
 		"rela":

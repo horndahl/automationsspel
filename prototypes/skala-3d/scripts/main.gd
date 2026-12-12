@@ -8,6 +8,7 @@ const Game = preload("res://scripts/sim/game.gd")
 const Demo = preload("res://scripts/demo.gd")
 const Models = preload("res://scripts/models.gd")
 const GridView = preload("res://scripts/grid_view.gd")
+const InstanceView = preload("res://scripts/instance_view.gd")
 const Scenery = preload("res://scripts/scenery.gd")
 const Daylight = preload("res://scripts/daylight.gd")
 const Icons = preload("res://scripts/icons.gd")
@@ -47,6 +48,10 @@ const SIM_BUDGET_USEC := 5000
 
 # vy och verktyg
 var view := "floor" # floor | bench
+const Planner = preload("res://scripts/path_planner.gd")
+var _manual_cell = null
+var _snap_key := []
+var _snap_dir := 0
 var tool := {"kind": "select"}
 var rot := 1
 var recipe := "motor"
@@ -56,6 +61,7 @@ var inport_item := "metall"
 var selected_id := -1
 var drag = null # {"kind": "build"|"remove", "last": Vector2i}
 var selected_robot := -1 # lärlingen som är vald i världen
+var issue_focus := {} # separat kameramål, ger aldrig rätt att bygga på distans
 var watch_robot := -1 # lärlingen som kameran följer i stället för gubben (från lärlingsfönstret)
 var remote_cam = null # Vector2 när kameran tittar på en utpost via fältrelä (gubben står kvar)
 var relay_rings_root: Node3D = null
@@ -69,7 +75,8 @@ var route_rec = null # {"carrier": id eller -1 för en ny, "steps": [], "last": 
 var carrier_nodes := {} # id -> {"n": Node3D, "key": int}
 var route_root: Node3D = null # rutten utritad på marken
 var route_key := ""
-var undo := [] # det jag har rivit och kan ställa tillbaka: {"g": gest, "cmd": {"op", "a"}}
+var undo := [] # kommandon grupperade efter musdrag
+var redo := []
 var undo_pending := {} # "vy|x|y" -> {"id", "cmd"} tills rivningen har gått igenom
 var undo_gesture := 0 # ett högerdrag är en gest: Ctrl+Z ställer tillbaka hela draget
 var undo_hint := false
@@ -83,7 +90,10 @@ var yaw := 0.0
 var yaw_target := 0.0
 var zoom := 1.0
 var zoom_target := 1.0
+var floor_zoom := 1.0
+var bench_zoom := 1.0
 var focus := Vector3.ZERO
+var ground_corners := PackedVector2Array() # den synliga markytan på minikartan
 var mid_drag := false
 
 # noder
@@ -111,6 +121,12 @@ var site_root: Node3D # byggplatserna i världen
 var site_key := ""
 var site_mat: StandardMaterial3D
 var ghost_key := ""
+var build_hint := ""
+var build_contacts := PackedVector3Array()
+var build_error := false
+var build_frame: MeshInstance3D
+var selected_frame: MeshInstance3D
+var _selection_key := Vector3i.ZERO
 var ghost_arrow: Node3D
 # bilen
 var car_node: Node3D
@@ -132,7 +148,7 @@ var wires_key := ""
 var ghost_ok: StandardMaterial3D
 var ghost_bad: StandardMaterial3D
 var hover_box: MeshInstance3D
-var insyn := {} # inst_id -> {"root", "view", "grid", "version"}
+var insyn := {} # inst_id -> InstanceView
 var hud
 var sounds := {}
 var sound_players := []
@@ -144,6 +160,7 @@ var daylight: Daylight # dygnet: solens gång, himlens färger och natten
 var sun: DirectionalLight3D
 var night_lights := [] # [ljus, styrka]: lyktstolpar, strålkastare och pannlampa, tända i takt med natten
 var ore_rocks := {} # Vector2i -> [mm, index, transform]
+var _covered_ore := {} # malm under band, containrar och hallar
 var prop_cells := {} # Vector2i -> [Node3D]: föremål som göms när något byggs på rutan
 var grass_rev := -1
 var truck: Node3D
@@ -169,6 +186,8 @@ func _ready() -> void:
 	var lcf := ConfigFile.new()
 	if lcf.load(LANG_CFG) == OK:
 		B.set_lang(str(lcf.get_value("sprak", "sprak", "en")))
+	elif args.has("default-lang"):
+		B.set_lang(args["default-lang"]) # distributionens förval gäller bara till första egna valet
 	if args.has("lang"):
 		B.set_lang(args.lang) # för skärmbilder och prov: --lang=sv eller --lang=en, sparas inte
 	saving = not (args.has("demo") or args.has("selftest") or args.has("shot") or args.has("load") or args.has("host") or args.has("join"))
@@ -183,6 +202,8 @@ func _ready() -> void:
 			s = Game.new_game()
 	elif args.has("demo"):
 		s = Demo.build(args.demo if args.demo != "1" else "golv")
+		# Demot startar i en färdig fabrik. Visa bara händelser som sker medan man spelar.
+		s.events.clear()
 	elif args.has("save"):
 		s = _load()
 		if s == null:
@@ -197,6 +218,11 @@ func _ready() -> void:
 		# för skärmbilder: ställ gubben på en plats, t.ex. --at=55,18
 		var xy: PackedStringArray = str(args.at).split(",")
 		s.player = Vector2(float(xy[0]), float(xy[1]))
+	if args.get("demo") == "rorbro":
+		zoom = 1.32
+		zoom_target = zoom
+		yaw = deg_to_rad(-12.0)
+		yaw_target = yaw
 	if args.has("zoom"):
 		zoom = float(args.zoom); zoom_target = zoom
 	if args.has("yaw"):
@@ -243,8 +269,8 @@ func _ready() -> void:
 	if args.get("demo", "") == "barare" and not s.carriers.is_empty():
 		selected_carrier = int(s.carriers[0].id) # för skärmbilder: bäraren är vald och rutten syns
 	if args.get("demo", "") in ["bank", "stal"] or args.has("ritbord"):
+		bench_zoom = zoom
 		_enter_bench(true)
-		focus = BENCH_ORIGIN + Vector3(5, 0, 4)
 	if args.has("demo") or args.has("selftest") or args.has("shot") or s.tick_n > 0:
 		hud.show_help(false)
 	if args.has("bag"):
@@ -258,10 +284,14 @@ func _ready() -> void:
 		hud.show_library(true)
 	if args.has("larlingar"):
 		hud.show_robots(true)
+	if args.get("demo") == "produktion" or args.has("produktion"):
+		hud.show_production(true)
 	if args.has("logg"):
 		hud.show_log(true)
 	if args.has("fart"):
 		speed = int(args.fart) # för mätning: --fart=4
+	if args.has("stopp") and args.has("demo"):
+		watch_trouble()
 	if args.has("titta"):
 		watch(int(args.titta))
 	if args.has("fjar"):
@@ -291,19 +321,33 @@ func _ready() -> void:
 			tool = {"kind": "rela"}
 		elif B.POWER.has(args.ghost):
 			tool = {"kind": "power", "ptype": args.ghost}
+		elif B.FLUID_PARTS.has(args.ghost):
+			tool = {"kind": "vatska", "vt": args.ghost}
+			if not B.FLUID_PARTS[args.ghost].get("own", false):
+				fluid_part = args.ghost
 		else:
 			tool = {"kind": "machine", "mtype": args.ghost}
 		rot = int(args.get("rot", 1))
+		hud.refresh_tools()
+		hud.refresh_context()
 	if args.has("select"):
 		# för skärmbilder: markera första maskinen av den typen i aktiv vy
 		var sel_list: Array = s.grid_of(view).entities.duplicate()
 		if args.select == "lager":
 			sel_list.reverse() # det senast byggda lagret
 		for e in sel_list:
-			if (e.kind == "machine" and e.mtype == args.select) or (e.kind == "source" and args.select == "inport") or (e.kind == "sink" and e.role == "depot" and args.select == "lager") or (e.kind == "odling" and args.select == "odling") or (e.kind == "vatska" and e.vt == args.select):
+			if (e.kind in ["instance", "drill", "belt", "sorter", "splitter"] and e.kind == args.select) or (e.kind == "machine" and e.mtype == args.select) or (e.kind == "source" and args.select == "inport") or (e.kind == "sink" and e.role == "depot" and args.select == "lager") or (e.kind == "odling" and args.select == "odling") or (e.kind == "vatska" and e.vt == args.select):
 				selected_id = e.id
 				break
 		hud.refresh_context()
+	if args.has("compact"):
+		hud.toggle_compact()
+	if args.get("demo") == "lagarbete":
+		selected_robot = 1
+		chore_labels = "nummer"
+		hud.refresh_context()
+	if args.has("flow") and args.has("demo"):
+		hud.toggle_flow()
 	net = Net.new()
 	net.name = "Net"
 	net.main = self
@@ -478,11 +522,16 @@ func halted() -> bool:
 ## Byter till en annan värld: den som värden skickade, eller min egen igen när jag lämnar.
 ## `keep` behåller vyn och verktyget (när världen bara hämtas om).
 func adopt(g, keep := false) -> void:
+	hud.end_flow()
 	s = g
 	world_view.setup(s.world, s, true)
 	bench_view.setup(s.bench.grid, s, false)
 	_clear_insyn()
 	if not keep:
+		if view == "bench":
+			bench_zoom = zoom_target
+			zoom = floor_zoom
+			zoom_target = zoom
 		view = "floor"
 		tool = {"kind": "select"}
 		focus = _player_pos()
@@ -490,19 +539,22 @@ func adopt(g, keep := false) -> void:
 	hud.hide_preview()
 	drag = null
 	selected_robot = -1
-	watch_robot = -1
+	cancel_pointer()
+	stop_watch()
 	remote_cam = null
 	relay_rings_key = ""
 	selected_carrier = -1
 	route_rec = null
 	teach = null
 	undo.clear()
+	redo.clear()
 	undo_pending.clear()
 	selected_id = -1
 	bench_key = ""
 	wb_key = ""
 	wires_key = ""
 	grass_rev = -1
+	_covered_ore.clear()
 	scenery.reset(s)
 	for c in ore_rocks:
 		# stenarna på tömda rutor
@@ -844,6 +896,7 @@ func watch(id: int) -> void:
 	if s.robot_by_id(id) == null or view != "floor":
 		return
 	remote_cam = null
+	issue_focus = {}
 	watch_robot = id
 	selected_robot = id
 	selected_id = -1
@@ -852,8 +905,42 @@ func watch(id: int) -> void:
 	hud.show_robots(false)
 	hud.refresh_context()
 
+## Gå till nästa aktiva stopp. Följ flödet till luckan om den är entydig.
+func watch_trouble() -> void:
+	var issues: Array = s.troubles()
+	if view != "floor" or issues.is_empty():
+		return
+	var idx := 0
+	if not issue_focus.is_empty():
+		for i in issues.size():
+			if issues[i].id == issue_focus.id:
+				idx = (i + 1) % issues.size()
+				break
+	focus_issue(issues[idx])
+
+func focus_issue(t: Dictionary) -> void:
+	var pos := Vector2(t.x, t.y)
+	if t.kind == "starve":
+		var inst = s.world.find_id(t.id)
+		if inst != null:
+			var gap: Dictionary = s.world.input_gap(inst, t.item, s)
+			if not gap.is_empty():
+				pos = Vector2(gap.cell) + Vector2(0.5, 0.5)
+	remote_cam = null
+	watch_robot = -1
+	issue_focus = {"id": t.id, "pos": Vector3(pos.x, 0, pos.y)}
+	if t.kind == "starve":
+		issue_focus["input"] = t.item
+	if focus.distance_to(issue_focus.pos) > 35.0:
+		focus = issue_focus.pos
+	hud.refresh_context()
+
 func stop_watch() -> void:
 	watch_robot = -1
+	if not issue_focus.is_empty():
+		issue_focus = {}
+		if focus.distance_to(_player_pos()) > 35.0:
+			focus = _player_pos()
 
 func is_remote() -> bool:
 	return remote_cam != null
@@ -862,7 +949,7 @@ func is_remote() -> bool:
 func enter_remote(pos: Vector2) -> void:
 	if view != "floor":
 		_leave_bench()
-	watch_robot = -1
+	stop_watch()
 	remote_cam = Vector2(clampf(pos.x, B.WORLD_X0 + 2.0, B.WORLD_X1 - 2.0), clampf(pos.y, B.WORLD_Y0 + 2.0, B.WORLD_Y1 - 2.0))
 	focus = Vector3(remote_cam.x, 0.0, remote_cam.y)
 	hud.show_map(false)
@@ -883,7 +970,7 @@ func robot_key() -> String:
 		+ "|" + ",".join(s.robots.map(func(r): return r.chore)) + "|" + carrier_key()
 
 const ROBOT_STATE := {"idle": "waiting for a chore", "walk": "walking", "mine": "mining", "coal": "refuelling", "empty": "can't find any ore", "chop": "chopping", "notree": "can't find any trees", "feed": "dropping off", "wait": "waiting, it is full", "tend": "tending the bed", "grow": "waiting for the trees", "dump": "carrying to the storage", "haul": "carrying between storages", "nolager": "is full and can't find a storage",
-	"fetch": "fetching material", "tobuild": "carrying to the build", "build": "building", "nomat": "can't find a storage with the material"}
+	"fetch": "fetching material", "tobuild": "carrying to the build", "build": "building", "nomat": "can't find a storage with the material", "no_path": "path blocked"}
 
 func _update_robots(dt: float) -> void:
 	var seen := {}
@@ -924,7 +1011,7 @@ func _update_robots(dt: float) -> void:
 				n.rotation.y = lerp_angle(n.rotation.y, atan2(-move.x, -move.z), minf(1.0, dt * 10.0))
 			n.position = n.position.lerp(target, minf(1.0, dt * 12.0))
 		var t := Time.get_ticks_msec() / 1000.0 + id
-		var working: bool = r.state == "mine" or r.state == "chop" or r.state == "coal" or r.state == "feed" or r.state == "build"
+		var working: bool = r.state in ["mine", "chop", "coal", "feed", "build", "tend"]
 		if working:
 			# vänd dig mot det du arbetar med
 			var ch = s.chore_by_id(r.chore)
@@ -940,25 +1027,24 @@ func _update_robots(dt: float) -> void:
 			if int(carry[it]) > 0 and (best == "" or int(carry[it]) > int(carry[best])):
 				best = it
 		var mood := "idle"
-		if r.state == "empty" or r.state == "nolager" or r.state == "nomat":
+		if Game.robot_stuck(r):
 			mood = "sad"
 		elif best != "" or working:
 			mood = "happy"
 		# att hacka och fylla på görs med händerna fria; annars bärs lasten i famnen
-		Robot.animate(n, t, dt, {"walk": move.length() > 0.02 and not working, "work": r.state == "mine" or r.state == "chop" or r.state == "coal" or r.state == "build",
+		Robot.animate(n, t, dt, {"walk": move.length() > 0.02 and not working, "work": working and r.state != "feed",
 			"carry": best != "", "mood": mood, "item": B.item_color(best) if best != "" else Color.WHITE})
-		var ch2 = s.chore_by_id(r.chore) if r.chore != "" else null
 		var tag: Label3D = n.get_node("Tag")
-		var txt := B.t("Apprentice %d · %s") % [id, B.t(ROBOT_STATE.get(r.state, ""))]
-		if Game.carried(r) > 0:
-			txt += B.t(" · carrying %d") % Game.carried(r)
+		var txt := "#%d" % id
 		if teach != null and int(teach.robot) == id:
 			txt = B.t("Apprentice %d · watching") % id
-		elif ch2 != null and r.state != "idle":
-			txt = "%s · %s" % [B.tname(ch2.name), B.t(ROBOT_STATE.get(r.state, ""))]
+		elif (id == selected_robot and not working) or s.robots.size() == 1:
+			txt += "  " + B.t(ROBOT_STATE.get(r.state, ""))
+		elif Game.robot_stuck(r):
+			txt += " !"
 		if tag.text != txt:
 			tag.text = txt
-		tag.modulate = Color(1.0, 0.85, 0.3) if id == selected_robot else Color.WHITE
+		tag.modulate = Color("ff9c75") if Game.robot_stuck(r) else (Color("73ffd8") if id == selected_robot else Color.WHITE)
 		tag.visible = zoom < GridView.FAR_ZOOM or id == selected_robot # på håll bara den valda
 	for id in robot_nodes.keys():
 		if not seen.has(id):
@@ -967,9 +1053,25 @@ func _update_robots(dt: float) -> void:
 
 ## Bygga, riva och vrida (från musen).
 func do_build(v: String, t: Dictionary, x: int, y: int, r: int) -> void:
+	var grid = s.grid_of(v)
+	var previous = grid.at(x, y)
+	var free_copy: bool = t.kind == "copy" and s.free_copies > 0 and v == "floor"
 	act("build", [v, t.duplicate(), x, y, r])
+	if net.active:
+		return
+	var placed = grid.at(x, y)
+	if placed == null or is_same(placed, previous):
+		return
+	_remember(_reverse_build(v, placed, previous, free_copy))
+
+func _reverse_build(v: String, placed: Dictionary, previous, free_copy: bool) -> Dictionary:
+	if previous != null:
+		return {"op": "restore_belt", "a": [v, placed.x, placed.y, previous.rot], "id": placed.id, "old_id": previous.id}
+	return {"op": "undo_free_copy" if free_copy else "remove_at", "a": [v, placed.x, placed.y], "id": placed.id}
 
 func do_remove(v: String, x: int, y: int) -> void:
+	if drag == null or drag.kind != "remove":
+		undo_gesture += 1
 	var e = s.grid_of(v).at(x, y)
 	var back = _restore_cmd(v, e)
 	if back != null and not undo_pending.values().any(func(u): return u.id == e.id and u.view == v):
@@ -1004,23 +1106,99 @@ func _restore_cmd(v: String, e):
 		return {"op": "place_site", "a": [t, int(e.x), int(e.y), int(e.rot)]}
 	return {"op": "build", "a": [v, t, int(e.x), int(e.y), int(e.rot)]}
 
-## Ctrl+Z: ställ tillbaka det som revs i den senaste gesten. Rivningen gav materialet tillbaka och
-## bygget betalar det igen, så det går jämnt ut.
-func undo_remove() -> void:
-	if undo.is_empty():
-		err(B.t("There is nothing demolished to put back."))
+func _remember(cmd: Dictionary) -> void:
+	redo.clear()
+	undo.append({"g": undo_gesture, "cmd": cmd})
+	if undo.size() > 500:
+		var oldest: int = undo[0].g
+		while not undo.is_empty() and undo[0].g == oldest:
+			undo.pop_front()
+
+## Bara egna lokala kommandon får ta bort en byggdel via historiken.
+## Kontrollera identiteten före rivning så att en ersättare inte försvinner.
+func undo_remove(forward := false) -> void:
+	var source := redo if forward else undo
+	var target := undo if forward else redo
+	if source.is_empty():
+		err(B.t("Nothing to redo.") if forward else B.t("Nothing to undo."))
 		return
-	var g: int = undo[-1].g
+	var gesture: int = source[-1].g
 	var n := 0
-	while not undo.is_empty() and undo[-1].g == g:
-		var c: Dictionary = undo.pop_back().cmd
-		act(c.op, c.a)
+	while not source.is_empty() and source[-1].g == gesture:
+		var c: Dictionary = source[-1].cmd
+		if net.active:
+			if c.op not in ["build", "place_port", "place_site"]:
+				err(B.t("This action is only available in single player."))
+				return
+			act(c.op, c.a)
+			source.pop_back()
+			n += 1
+			continue
+		var opposite = null
+		var a: Array = c.a
+		var grid = s.grid_of(a[0]) if c.op in ["remove_at", "set_rot", "build", "restore_belt", "undo_free_copy"] else null
+		var previous = null
+		var free_copy := false
+		if c.op in ["remove_at", "set_rot", "restore_belt", "undo_free_copy"]:
+			var part = grid.at(a[1], a[2])
+			if part == null or part.id != c.id or (a[0] == "floor" and not s.in_reach(part.x, part.y, part.w, part.h)):
+				err(B.t("The building has changed or is out of reach."))
+				return
+			if c.op == "set_rot":
+				opposite = {"op": "set_rot", "a": [a[0], a[1], a[2], part.rot], "id": part.id}
+			else:
+				opposite = _restore_cmd(a[0], part)
+				if opposite != null:
+					opposite.old_id = part.id
+		elif c.op == "build":
+			previous = grid.at(a[2], a[3])
+			if c.has("id"):
+				if previous == null or previous.id != c.id or previous.kind != "belt":
+					err(B.t("The building has changed or is out of reach."))
+					return
+			elif previous != null:
+				err(B.t("Occupied."))
+				return
+			free_copy = a[1].kind == "copy" and s.free_copies > 0 and a[0] == "floor"
+		var actual := {"op": c.op, "a": a, "pos": s.player, "car": s.in_car}
+		var result = s.exec_cmd(actual)
+		_done(actual, result)
+		if result is String and result != "":
+			return # behåll återstående kommandon tills spelaren har material och plats
+		source.pop_back()
+		if c.op in ["build", "restore_belt"]:
+			var placed = grid.at(a[2], a[3]) if c.op == "build" else grid.at(a[1], a[2])
+			if placed != null:
+				if c.op == "build":
+					opposite = _reverse_build(a[0], placed, previous, free_copy)
+				else:
+					opposite.id = placed.id # gör om bron bara på just detta band
+				for stack in [source, target]:
+					for entry in stack:
+						var prev: Dictionary = entry.cmd
+						if prev.get("id", -1) == c.get("old_id", -2) and prev.a[0] == a[0]:
+							prev.id = placed.id
+		if opposite != null:
+			target.append({"g": gesture, "cmd": opposite})
 		n += 1
-	hud.push_message(B.t("Put back what you demolished (%d).") % n)
+	undo_gesture += 1
+	if n == 1:
+		hud.push_message(B.t("Redone") if forward else B.t("Undone"))
+	else:
+		hud.push_message((B.t("Redone · %d changes") if forward else B.t("Undone · %d changes")) % n)
 	play("click", -10.0)
 
 func do_rot(v: String, x: int, y: int, r: int) -> void:
+	if net.active:
+		act("set_rot", [v, x, y, r])
+		return
+	var part = s.grid_of(v).at(x, y)
+	if part == null or part.kind not in ["belt", "splitter", "sorter"] or part.rot == r:
+		return
+	var old: int = part.rot
 	act("set_rot", [v, x, y, r])
+	if not net.active and part.rot == r:
+		_remember({"op": "set_rot", "a": [v, x, y, old], "id": part.id})
 
 func _run_cmds(cmds: Array) -> void:
 	for c in cmds:
@@ -1037,15 +1215,14 @@ func _done(c: Dictionary, r) -> void:
 		var uk := "%s|%d|%d" % c.a
 		if undo_pending.has(uk):
 			if r == null:
-				undo.append({"g": undo_gesture, "cmd": undo_pending[uk].cmd})
-				if undo.size() > 500:
-					undo.pop_front()
+				undo_pending[uk].cmd.old_id = undo_pending[uk].id
+				_remember(undo_pending[uk].cmd)
 				if not undo_hint:
 					undo_hint = true
 					hud.push_message(B.t("Demolished. Ctrl+Z puts back what you last demolished."))
 			undo_pending.erase(uk)
 	match c.op:
-		"build", "remove_at", "set_rot", "mine", "chop", "load_hatch", "take_output", "queue_craft", "set_sorter_filter":
+		"build", "remove_at", "restore_belt", "undo_free_copy", "set_rot", "mine", "chop", "load_hatch", "take_output", "queue_craft", "set_sorter_filter":
 			if own:
 				err(msg)
 				if msg != null and c.op == "build" and drag != null and drag.kind in ["build", "pipe"]:
@@ -1237,12 +1414,12 @@ func _setup_environment() -> void:
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
 	env.ambient_light_energy = 0.42
 	env.tonemap_mode = Environment.TONE_MAPPER_ACES
-	env.tonemap_exposure = 0.92
+	env.tonemap_exposure = 0.86
 	env.ssil_enabled = true
 	env.ssil_intensity = 0.8
 	env.adjustment_enabled = true
-	env.adjustment_saturation = 1.18
-	env.adjustment_contrast = 1.12
+	env.adjustment_saturation = 1.10
+	env.adjustment_contrast = 1.07
 	env.ssao_enabled = true
 	env.ssao_radius = 1.2
 	env.ssao_intensity = 1.6
@@ -1625,29 +1802,29 @@ func _build_props() -> void:
 	fmi.multimesh = fence
 	add_child(fmi)
 
-## Verkstaden runt bänkens insida: golv, väggar och varmt ljus ovanför bordet.
+## Verkstaden runt bänkens insida, med golv och varmt ljus ovanför bordet.
 func _build_workshop() -> void:
 	var floor_mi := MeshInstance3D.new()
 	var pm := PlaneMesh.new()
-	pm.size = Vector2(90, 90)
+	pm.size = Vector2(380, 380)
 	floor_mi.mesh = pm
 	var fm := StandardMaterial3D.new()
-	fm.albedo_color = Color("4a4f57")
+	fm.albedo_color = Color("1c2736")
 	fm.roughness = 0.9
 	floor_mi.material_override = fm
 	floor_mi.position = Vector3(5, -0.42, 4)
 	bench_root.add_child(floor_mi)
-	var wm := StandardMaterial3D.new()
-	wm.albedo_color = Color("5d6672")
-	wm.roughness = 0.85
-	for w in [[Vector3(5, 3, -14), Vector3(40, 7, 0.4)], [Vector3(-14, 3, 4), Vector3(0.4, 7, 40)], [Vector3(24, 3, 4), Vector3(0.4, 7, 40)]]:
-		var mi := MeshInstance3D.new()
-		var bm := BoxMesh.new()
-		bm.size = w[1]
-		mi.mesh = bm
-		mi.material_override = wm
-		mi.position = w[0]
-		bench_root.add_child(mi)
+	# Fogar i verkstadsgolvet. Inga väggar mellan kameran och bordet vid rotation.
+	var seams := Node3D.new()
+	var seam := Models.Shapes._mat(Color("101923"))
+	var strip := Models.Shapes._box(196, 0.008, 0.034)
+	for i in range(-24, 25):
+		Models.Shapes._part(seams, strip, seam, Vector3(5, -0.417, 4 + 4 * i))
+		Models.Shapes._part(seams, strip, seam, Vector3(5 + 4 * i, -0.417, 4), Vector3(0, PI / 2, 0))
+	var lines := MeshInstance3D.new()
+	lines.mesh = Models.Shapes.merged(seams)
+	seams.free()
+	bench_root.add_child(lines)
 	var lamp := OmniLight3D.new()
 	lamp.position = Vector3(5, 9, 4)
 	lamp.omni_range = 22
@@ -1696,13 +1873,43 @@ func _build_mountains() -> void:
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(mi)
 
-## Dölj gräs under det som står i världen (när världen ändras).
+## En malmsten kan annars sticka upp genom bandet och skymma lasten.
+## När bandet rivs ska samma fyndighet med kvarvarande mängd synas igen.
+func _cover_ore(c: Vector2i, part) -> void:
+	var hidden: bool = part != null and part.kind in ["belt", "bridge", "splitter", "sorter", "instance"]
+	if hidden == _covered_ore.has(c) or not ore_rocks.has(c):
+		return
+	var rk: Array = ore_rocks[c]
+	if hidden:
+		_covered_ore[c] = true
+		rock_hits.erase(c)
+		rk[0].set_instance_transform(rk[1], rk[2].scaled_local(Vector3.ZERO))
+	else:
+		_covered_ore.erase(c)
+		rk[0].set_instance_transform(rk[1], _ore_tr(c))
+
+## Dölj gräs och malm under det som står i världen (när världen ändras).
 func _update_grass() -> void:
 	scenery.update(world_view.view_rect if view == "floor" else Rect2())
 	if grass_rev == s.world.rev:
 		return
+	var changes = s.world.changes_since(grass_rev)
 	grass_rev = s.world.rev
 	var idx: Dictionary = s.world.index()
+	if changes == null:
+		for c in _covered_ore.keys():
+			_cover_ore(c, idx.get(c))
+		for c in idx:
+			if ore_rocks.has(c):
+				_cover_ore(c, idx[c])
+	else:
+		# Även hallens inre rutor ska täckas och återställas vid rivning.
+		for change in changes:
+			for y in range(change[2], change[2] + change[4]):
+				for x in range(change[1], change[1] + change[3]):
+					var c := Vector2i(x, y)
+					if ore_rocks.has(c):
+						_cover_ore(c, idx.get(c))
 	for cc in prop_cells:
 		var free: bool = not idx.has(cc)
 		for n in prop_cells[cc]:
@@ -1844,7 +2051,7 @@ func _animate_landmarks(dt: float) -> void:
 
 func _rebuild_bench_table() -> void:
 	var fr: Vector2i = s.bench.frame
-	var key := "%d:%d:%s:%s:%s:%d" % [fr.x, fr.y, s.phase, str(s.bench.editing), s.bench.name, s.bench_level()]
+	var key := str(fr)
 	if key == bench_key:
 		return
 	bench_key = key
@@ -1852,64 +2059,9 @@ func _rebuild_bench_table() -> void:
 		bench_table.queue_free()
 	bench_table = Node3D.new()
 	bench_root.add_child(bench_table)
-	var wood := StandardMaterial3D.new()
-	wood.albedo_color = Color("8a5f38")
-	wood.roughness = 0.85
-	var top := MeshInstance3D.new()
-	var tb := BoxMesh.new()
-	tb.size = Vector3(fr.x + 3.0, 0.4, fr.y + 3.0)
-	top.mesh = tb
-	top.material_override = wood
-	top.position = Vector3(fr.x / 2.0, -0.21, fr.y / 2.0)
-	bench_table.add_child(top)
-	var mat := StandardMaterial3D.new()
-	mat.albedo_color = Color("c9d6e2")
-	mat.roughness = 0.9
-	var mat2 := StandardMaterial3D.new()
-	mat2.albedo_color = Color("b7c5d3")
-	mat2.roughness = 0.9
-	for y in fr.y:
-		for x in fr.x:
-			var c := MeshInstance3D.new()
-			var cb := BoxMesh.new()
-			cb.size = Vector3(0.96, 0.02, 0.96)
-			c.mesh = cb
-			c.material_override = mat if (x + y) % 2 == 0 else mat2
-			c.position = Vector3(x + 0.5, 0.0, y + 0.5)
-			bench_table.add_child(c)
-	# kanten ritas parvis: två rutor i kanten blir en ruta på lådans vägg, så två portar i samma par krockar
-	var edge := StandardMaterial3D.new()
-	edge.albedo_color = Color("3a4552")
-	var edge2 := StandardMaterial3D.new()
-	edge2.albedo_color = Color("566577")
-	for side in 4:
-		var n: int = fr.x if side % 2 == 0 else fr.y # 0 uppe, 1 höger, 2 nere, 3 vänster
-		var i := 0
-		while i < n:
-			var len := mini(2, n - i)
-			var c := MeshInstance3D.new()
-			var cb := BoxMesh.new()
-			var along := len - 0.1
-			var mid := i + len / 2.0
-			if side % 2 == 0:
-				cb.size = Vector3(along, 0.02, 0.9)
-				c.position = Vector3(mid, -0.005, -0.5 if side == 0 else fr.y + 0.5)
-			else:
-				cb.size = Vector3(0.9, 0.02, along)
-				c.position = Vector3(fr.x + 0.5 if side == 1 else -0.5, -0.005, mid)
-			c.mesh = cb
-			c.material_override = edge if (i / 2) % 2 == 0 else edge2
-			bench_table.add_child(c)
-			i += 2
-	var lbl := Label3D.new()
-	var what := B.t("new hall") if s.bench_level() >= 2 else B.t("new draft")
-	lbl.text = B.t("Workbench") if s.phase == "bench" else (B.t("Drawing board – ") + (B.tname(s.bench.name) if s.bench.editing != null else what))
-	lbl.font_size = 64
-	lbl.pixel_size = 0.01
-	lbl.outline_size = 10
-	lbl.position = Vector3(fr.x / 2.0, 0.05, -1.9)
-	lbl.rotation_degrees = Vector3(-90, 0, 0)
-	bench_table.add_child(lbl)
+	var board := MeshInstance3D.new()
+	board.mesh = Models.Shapes.bench_board(fr)
+	bench_table.add_child(board)
 
 ## Röda blinkande plattor under portar som skulle hamna på samma ruta på lådan.
 var clash_root: Node3D = null
@@ -1968,10 +2120,11 @@ func _rebuild_wb_markers() -> void:
 		var l := Label3D.new()
 		l.text = B.t("%s in") % B.item_name(p.item)
 		l.font_size = 36
-		l.pixel_size = 0.005
-		l.outline_size = 8
+		l.fixed_size = true
+		l.pixel_size = 0.00041
+		l.outline_size = 12
 		l.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-		l.position = c + out * 1.3 + Vector3(0, 0.6, 0)
+		l.position = c + out * 1.65 + Vector3(0, 0.6, 0)
 		wb_markers.add_child(l)
 
 ## Numrerade markeringar i världen för en sysslas steg: en platta och en skylt per plats,
@@ -1995,10 +2148,10 @@ func show_chore_markers(steps: Array) -> void:
 		bm.size = Vector3(0.95, 0.06, 0.95)
 		tile.mesh = bm
 		var tm := StandardMaterial3D.new()
-		tm.albedo_color = Color(1.0, 0.82, 0.3, 0.5)
+		tm.albedo_color = Color(1.0, 0.82, 0.3, 0.24)
 		tm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 		tm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		tm.no_depth_test = true
+		tm.no_depth_test = false
 		tm.render_priority = 4
 		tile.material_override = tm
 		tile.position = pos + Vector3(0, 0.06, 0)
@@ -2661,6 +2814,7 @@ func _handle_events() -> void:
 			"crafted":
 				play("load", -12.0)
 			"ore_out":
+				hud.ore_depleted(ev.cell)
 				# rutan är tom: stenen försvinner
 				var rk = ore_rocks.get(ev.cell)
 				if rk != null:
@@ -2704,11 +2858,13 @@ func _handle_events() -> void:
 
 func _setup_ghost() -> void:
 	ghost_ok = StandardMaterial3D.new()
-	ghost_ok.albedo_color = Color(0.4, 1.0, 0.6, 0.45)
+	ghost_ok.albedo_color = Color(0.29, 0.95, 0.72, 0.45)
 	ghost_ok.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	ghost_ok.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	ghost_bad = ghost_ok.duplicate()
-	ghost_bad.albedo_color = Color(1.0, 0.35, 0.3, 0.45)
+	ghost_bad.albedo_color = Color(1.0, 0.23, 0.16, 0.68)
+	ghost_bad.shading_mode = BaseMaterial3D.SHADING_MODE_PER_PIXEL
+	ghost_bad.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_DEPTH_PRE_PASS
 	hover_box = MeshInstance3D.new()
 	var bm := BoxMesh.new()
 	bm.size = Vector3(1, 0.04, 1)
@@ -2725,6 +2881,27 @@ func _setup_ghost() -> void:
 	add_child(ghost_arrow)
 	ghost_ports = Node3D.new()
 	add_child(ghost_ports)
+	build_frame = _outline(Color("52f8be"))
+	selected_frame = _outline(Color("6adfff"))
+
+func _outline(color: Color) -> MeshInstance3D:
+	var frame := MeshInstance3D.new()
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.albedo_color = color
+	frame.material_override = mat
+	frame.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	frame.visible = false
+	frame.scale.y = 0.3
+	add_child(frame)
+	return frame
+
+func _footprint(frame: MeshInstance3D, at: Vector3, sz: Vector2i) -> void:
+	if frame.get_meta("size", Vector2i.ZERO) != sz:
+		frame.mesh = GridView._ring_mesh(sz.x - 0.06, sz.y - 0.06, 0.055)
+		frame.set_meta("size", sz)
+	frame.visible = true
+	frame.position = at + Vector3.UP * 0.055
 
 ## In- och utgångar på spökbilden: en ruta på marken där bandet ska ligga, en pil i varornas riktning
 ## och en skylt med varan och IN eller UT. Byggs om när verktyget eller rotationen ändras.
@@ -2907,13 +3084,74 @@ func _update_mall() -> void:
 			site_root.add_child(n)
 	site_root.visible = view == "floor"
 
+## Samma modell och kontroller som vid bygget. Markera själva skarvarna även när
+## sockeln döljs av maskinen. En påbörjad ledning kan förlängas direkt från ett rör.
+func _pipe_preview(e: Dictionary, links: Array) -> void:
+	var under = s.world.at(e.x, e.y)
+	if e.get("vt") == "ror" and under != null and Grid.has_pipe_port(under):
+		build_hint = B.t("Drag from here to extend the pipe")
+		ghost.visible = false
+		return
+	var issue: String = s.prepare_fluid(e, links) if e.kind == "vatska" else ""
+	if not s.world.is_free(e.x, e.y, e.w, e.h):
+		issue = B.t("Occupied.")
+	elif s.in_car:
+		issue = B.t("Get out of the car to build (G).")
+	elif Game.SOLID.has(e.kind) and s.covers_player(e.x, e.y, e.w, e.h):
+		issue = B.t("Your character is in the way.")
+	elif not s.in_reach(e.x, e.y, e.w, e.h):
+		issue = B.t("Too far away – go closer.")
+	elif issue == "":
+		issue = Game.ground_error(e.x, e.y, e.w, e.h)
+	if issue != "":
+		build_error = true
+		build_hint = issue
+	elif not s.can_pay(s.tool_cost(tool)):
+		build_error = true
+		build_hint = B.t("You are missing: %s") % B.cost_label(Hud.missing_of(s.tool_cost(tool), _available_cost()))
+	elif e.get("vt") == "rorbro" and not links.any(func(l): return l.span):
+		build_hint = B.t("Place the other bridge two tiles away")
+	elif e.get("vt") == "ventil" and links.size() < 2:
+		build_hint = B.t("Connect the two ends · R to rotate")
+	elif links.is_empty():
+		build_hint = B.t("Drag to lay pipe") if e.get("vt") == "ror" else B.t("No pipe connected")
+	else:
+		var fluids := []
+		for link in links:
+			var fk: String = link.other.get("fk", "")
+			if fk != "" and not fluids.has(fk):
+				fluids.append(fk)
+		build_hint = B.t("Connections: %d") % links.size()
+		for fk in fluids:
+			build_hint += "  ·  " + B.fluid_name(fk)
+
+func _available_cost() -> Dictionary:
+	var have := {}
+	for item in s.tool_cost(tool):
+		have[item] = s.have(item)
+	return have
+
 func _update_ghost() -> void:
 	var o := _view_origin()
+	build_frame.visible = false
+	build_hint = ""
+	build_contacts.clear()
+	build_error = false
+	var g = s.grid_of(view)
+	var sk := Vector3i(g.get_instance_id(), g.rev, selected_id if tool.kind == "select" else -1)
+	if sk != _selection_key:
+		_selection_key = sk
+		selected_frame.visible = false
+		var selected = g.find_id(sk.z) if sk.z >= 0 else null
+		if selected != null:
+			_footprint(selected_frame, o + Vector3(selected.x + selected.w * 0.5, 0, selected.y + selected.h * 0.5), Vector2i(selected.w, selected.h))
 	hover_box.visible = hover != null
 	if hover != null:
 		hover_box.position = o + Vector3(hover.x + 0.5, 0.03, hover.y + 0.5)
+	if _manual_cell != null and hover != _manual_cell:
+		_manual_cell = null
 	var model := _ghost_model(tool)
-	if model == "" or hover == null or (drag != null and drag.kind == "remove"):
+	if model == "" or hover == null or drag != null:
 		if ghost:
 			ghost.visible = false
 		ghost_arrow.visible = false
@@ -2924,16 +3162,40 @@ func _update_ghost() -> void:
 			ghost_relay_ring.visible = false
 		return
 	var key := model + str(tool.get("module_id", ""))
+	var plumbing: bool = view == "floor" and Grid.has_pipe_port(tool)
+	var part: Dictionary
+	var links := []
+	if plumbing:
+		part = Grid.make_fluid(tool.vt, hover.x, hover.y, rot) if tool.kind == "vatska" else Grid.make_power(tool.ptype, hover.x, hover.y)
+		links = s.world.fluid_links(part)
+		key += "|%d:%s:%d:%d" % [s.get_instance_id(), hover, s.world.rev, rot]
 	if ghost_key != key:
 		if ghost:
 			ghost.queue_free()
-		ghost = Models.inst(model)
+		ghost = GridView.pipe_model(part, links, true) if plumbing else Models.inst(model)
+		if plumbing:
+			for gate in GridView.belt_gates(s.world, part):
+				GridView._mount(ghost, "belt", GridView._local_contact(part, gate.at), gate.dir)
+			for link in links:
+				if link.span:
+					continue
+				var d: int = link.dir
+				var pos := GridView._local_contact(part, link.at)
+				if link.other.w > 1:
+					GridView._mount(ghost, "tank" if link.other.get("vt") == "tank" else "socket", pos, Grid.opposite(d))
+				elif link.other.get("vt") != "ventil":
+					GridView._mount(ghost, "arm", pos + Models.Shapes.PIPE_DIR[d] * 0.5, Grid.opposite(d))
+		for mi in ghost.find_children("*", "MeshInstance3D", true, false):
+			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			if mi.material_override:
+				mi.set_meta("original", mi.material_override)
 		add_child(ghost)
 		ghost_key = key
 	var sz := Game.tool_size(tool, rot, s)
-	ghost.visible = drag == null
+	ghost.visible = true
 	ghost.position = o + Vector3(hover.x + sz.x / 2.0, 0.02, hover.y + sz.y / 2.0)
-	ghost.rotation.y = 0.0 if tool.kind == "bridge" else GridView.rot_y(rot)
+	var direction := belt_heading(hover) if tool.kind == "belt" else rot
+	ghost.rotation.y = 0.0 if tool.kind in ["bridge", "power", "odling", "rela"] or (tool.kind == "vatska" and tool.vt != "ventil") else GridView.rot_y(direction)
 	if tool.kind == "copy":
 		var m = s.get_module(tool.module_id)
 		if m != null:
@@ -2943,13 +3205,37 @@ func _update_ghost() -> void:
 			ghost.scale = Vector3(b.x / 10.0, 1, b.y / 8.0) if hall else Vector3(b.x / 5.0, 1, b.y / 4.0)
 	else:
 		ghost.scale = Vector3.ONE
-	var remote_site: bool = view == "floor" and not s.in_reach(hover.x, hover.y, sz.x, sz.y) and s.in_relay(hover.x, hover.y, sz.x, sz.y)
-	if remote_site:
-		Models.set_override(ghost, site_mat if _would_place_site(hover) else ghost_bad)
-	else:
-		Models.set_override(ghost, ghost_ok if _would_build(hover) else ghost_bad)
+	var remote_site: bool = _remote_site_tool(tool, hover) or as_site(tool, Input.is_key_pressed(KEY_SHIFT))
+	var valid := _would_place_site(hover) if remote_site else _would_build(hover)
+	if tool.kind == "belt" and valid and not remote_site:
+		var step: Vector2i = Planner.STEP[direction]
+		var dest = g.at(hover.x + step.x, hover.y + step.y)
+		if dest != null and view == "floor" and (dest.kind == "sink" or (dest.kind == "belt" and dest.rot != Grid.opposite(direction)) or (dest.kind == "instance" and Grid.instance_ports(dest, s).any(func(p): return p.dir == "in" and p.outward == Grid.opposite(direction) and Vector2i(p.ax, p.ay) == hover + step))):
+			build_contacts.append(Vector3(hover.x + 0.5 + step.x * 0.5, 0.32, hover.y + 0.5 + step.y * 0.5))
+		if direction != rot:
+			build_hint = B.t("Auto-aligned · R to adjust")
+	if plumbing and not remote_site:
+		_pipe_preview(part, links)
+		valid = valid and not build_error
+		if valid and ghost.visible:
+			for link in links:
+				var y := 0.49
+				if link.span:
+					y = 1.42 if link.dir % 2 else 1.82
+				build_contacts.append(Vector3(link.at.x, y, link.at.y))
+	if ghost.visible:
+		hover_box.visible = false
+		_footprint(build_frame, ghost.position, sz)
+		build_frame.material_override.albedo_color = (Color("79cfff") if remote_site else Color("49efac")) if valid else Color("ff6356")
+		var mat := (site_mat if remote_site else ghost_ok) if valid else ghost_bad
+		if ghost.get_meta("tint", 0) != mat.get_instance_id():
+			# Behåll material, form och ljus på den byggbara modellen. Ramen anger status.
+			for mi in ghost.find_children("*", "MeshInstance3D", true, false):
+				mi.transparency = 0.32 if mat == ghost_ok else 0.0
+				mi.material_override = (mi.get_meta("original") if mi.has_meta("original") else null) if mat == ghost_ok else mat
+			ghost.set_meta("tint", mat.get_instance_id())
 	# riktningspil: åt vilket håll varorna går eller kommer ut
-	ghost_arrow.visible = not (tool.kind in ["bridge", "copy", "machine", "drill", "power", "rela", "odling", "vatska"]) or (tool.kind == "vatska" and tool.vt == "ventil")
+	ghost_arrow.visible = ghost.visible and (not (tool.kind in ["bridge", "copy", "machine", "drill", "power", "rela", "odling", "vatska"]) or (tool.kind == "vatska" and tool.vt == "ventil"))
 	# el: visa ytan som stolpen eller kraftverket försörjer
 	if ghost_reach == null:
 		ghost_reach = MeshInstance3D.new()
@@ -2975,9 +3261,9 @@ func _update_ghost() -> void:
 	if ghost_relay_ring.visible:
 		ghost_relay_ring.position = o + Vector3(hover.x + sz.x / 2.0, 0.09, hover.y + sz.y / 2.0)
 	_rebuild_ghost_ports(sz)
-	ghost_ports.visible = drag == null
+	ghost_ports.visible = ghost.visible
 	ghost_ports.position = o + Vector3(hover.x, 0, hover.y)
-	var r := rot
+	var r := direction
 	var ap := o + Vector3(hover.x + sz.x / 2.0, 0.0, hover.y + sz.y / 2.0)
 	var fwd := Vector3(DX[r], 0, DY[r])
 	var half := (sz.y if r % 2 == 0 else sz.x) / 2.0
@@ -3000,7 +3286,7 @@ func _would_build(c: Vector2i) -> bool:
 			return false
 		if t.kind == "machine" and hall:
 			return false
-	if view == "floor" and not s.in_reach(c.x, c.y, sz.x, sz.y):
+	if view == "floor" and (s.in_car or not s.in_reach(c.x, c.y, sz.x, sz.y) or (Game.SOLID.has(t.kind) and s.covers_player(c.x, c.y, sz.x, sz.y))):
 		return false
 	var g = s.grid_of(view)
 	var under = g.at(c.x, c.y)
@@ -3097,9 +3383,9 @@ func _wire_point(e: Dictionary) -> Vector3:
 			"kolkraft": return c + Vector3(0.72, 1.68, -0.75)
 			"vedpanna": return c + Vector3(0.55, 0.62, -0.55)
 			"sol": return c + Vector3(0.5, 0.45, 0.5)
-			"biokraft": return c + Vector3(0.45, 1.75, -0.55)
+			"biokraft": return c + GridView.TERMINALS.power_biokraft + Vector3.UP * 0.33
 	if e.kind == "vatska":
-		return c + Vector3(-0.3, 1.05, 0) if e.vt == "pump" else c + Vector3(0, 1.15, 0)
+		return c + GridView.TERMINALS[e.vt] + Vector3.UP * 0.33
 	if e.kind == "drill":
 		return c + Vector3(0, 1.5, 0)
 	if e.kind == "rela":
@@ -3130,14 +3416,14 @@ func _update_wires() -> void:
 	for l in s.power_links:
 		var a := _wire_point(l[0])
 		var b := _wire_point(l[1])
-		var col := Color("d08a4a") if l[2] else Color("16171b")
-		var w := 0.03 if l[2] else 0.04
+		var col := Color("512e1a") if l[2] else Color("101722")
+		var w := 0.016 if l[2] else 0.022
 		var along := (b - a)
 		var side := Vector3(along.z, 0, -along.x).normalized() * w
 		if side == Vector3.ZERO:
 			side = Vector3(w, 0, 0)
 		var up := Vector3(0, w, 0)
-		var sag := minf(0.7, along.length() * 0.07)
+		var sag := minf(0.55, along.length() * 0.055)
 		var prev := a
 		var n := 8
 		for i in range(1, n + 1):
@@ -3155,81 +3441,89 @@ func _update_wires() -> void:
 func toggle_insyn(e: Dictionary) -> void:
 	if insyn.has(e.id):
 		_close_insyn(e.id)
-		return
-	var v = s.get_version(e.module_id, e.version)
-	if v == null:
-		return
-	var g := Grid.build_test_grid(v.frame, v.entities, v.ports)
-	var root := Node3D.new()
-	root.position = Vector3(e.x + e.w / 2.0, 0.12, e.y + e.h / 2.0)
-	root.rotation.y = GridView.rot_y(e.rot)
-	var gv = GridView.new()
-	root.add_child(gv)
-	gv.scale = Vector3(0.5, 0.5, 0.5)
-	gv.position = Vector3(-v.frame.x / 4.0, 0, -v.frame.y / 4.0)
-	add_child(root)
-	gv.setup(g, s, false)
-	gv.hide_ports = true
-	var glass := MeshInstance3D.new()
-	var gb := BoxMesh.new()
-	var box := Grid.box_size(v.frame)
-	var tall := 2.6 if int(v.get("level", 1)) >= 2 else 1.6
-	gb.size = Vector3(box.x - 0.1, tall, box.y - 0.1)
-	glass.mesh = gb
-	var gm := StandardMaterial3D.new()
-	gm.albedo_color = Color(0.55, 0.8, 1.0, 0.12)
-	gm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	gm.cull_mode = BaseMaterial3D.CULL_DISABLED
-	glass.material_override = gm
-	glass.position.y = tall / 2.0
-	root.add_child(glass)
-	insyn[e.id] = {"root": root, "view": gv, "grid": g, "version": e.version}
-	_set_container_hidden(e.id, true)
-	s.log_event("insyn", {"module": e.module_id})
-	for i in 200: # värm upp så att varor redan rör sig
-		g.tick(s)
+	else:
+		var v = s.get_version(e.module_id, e.version)
+		if v == null or not is_same(s.world.find_id(e.id), e):
+			return
+		var inside := InstanceView.new(s.world, e, v, s)
+		insyn[e.id] = inside
+		add_child(inside)
+		s.log_event("insyn", {"module": e.module_id})
+		if hud.flow_id >= 0:
+			hud.end_flow()
+		if tool.kind == "select":
+			selected_id = e.id
+			selected_robot = -1
+			selected_carrier = -1
+	hud.refresh_context()
 
 func _close_insyn(id: int) -> void:
-	if not insyn.has(id):
-		return
-	insyn[id].root.queue_free()
-	insyn.erase(id)
-	_set_container_hidden(id, false)
+	var inside: InstanceView = insyn.get(id)
+	if inside != null:
+		inside.detach()
+		inside.hide()
+		inside.queue_free()
+		insyn.erase(id)
 
 func _clear_insyn() -> void:
 	for id in insyn.keys():
 		_close_insyn(id)
 
-func _set_container_hidden(id: int, hidden: bool) -> void:
-	var n: Node3D = world_view.nodes.get(id)
-	if n:
-		var body: Node3D = n.find_child("Body", true, false)
-		if body:
-			body.visible = not hidden
-
 func _tick_insyn() -> void:
+	if insyn.is_empty():
+		return
 	for id in insyn.keys():
+		var inside: InstanceView = insyn[id]
+		if not inside.matches(s.world.find_id(id)):
+			_close_insyn(id)
+		else:
+			inside.advance(s)
+
+func _render_insyn(frac: float) -> void:
+	if insyn.is_empty():
+		return
+	for id in insyn.keys():
+		var inside: InstanceView = insyn[id]
 		var e = s.world.find_id(id)
-		if e == null or e.kind != "instance" or e.version != insyn[id].version:
+		if not inside.matches(e): # även när man river under paus
 			_close_insyn(id)
 			continue
-		if e.flow.status == "work":
-			insyn[id].grid.tick(s)
+		inside.visible = view == "floor" and (not world_view.view_rect.has_area() or world_view.view_rect.intersects(Rect2(e.x, e.y, e.w, e.h)))
+		if inside.visible:
+			inside.render(frac, halted())
 
 # ---------- kamera ----------
 
 func _update_camera(dt: float) -> void:
-	yaw = lerp_angle(yaw, yaw_target, min(1.0, dt * 8.0))
-	zoom = lerp(zoom, zoom_target, min(1.0, dt * 8.0))
+	var response := 1.0 - exp(-13.0 * dt)
+	yaw = lerp_angle(yaw, yaw_target, response)
+	zoom = lerpf(zoom, zoom_target, response)
 	var target: Vector3
 	var z := zoom
+	var shift := Vector2.ZERO
 	if view == "bench":
 		var fr: Vector2i = s.bench.frame
 		target = BENCH_ORIGIN + Vector3(fr.x / 2.0, 0, fr.y / 2.0)
-		z = zoom * 0.85 * maxf(1.0, maxf(fr.x / 13.0, fr.y / 10.0)) # hallens ram är större: backa så att allt syns
+		# Håll samtliga portar inom den fria ytan, även när bordet är vridet.
+		var vp := get_viewport().get_visible_rect().size
+		var room: Rect2 = hud.bench_space()
+		var lens := vp.y * 0.5 / tan(deg_to_rad(camera.fov) * 0.5)
+		var dist := 0.0
+		var half := Vector2(fr) * 0.5 + Vector2(1.55, 1.55)
+		var axis := Vector2(15, 11.5).normalized()
+		for corner in [Vector2.ONE, Vector2(-1, 1), Vector2(1, -1), -Vector2.ONE]:
+			var pt: Vector2 = (half * corner).rotated(yaw)
+			var need := maxf(absf(pt.x) / room.size.x, absf(pt.y) * axis.x / room.size.y)
+			dist = maxf(dist, need * 2.0 * lens + pt.y * axis.y)
+		z = zoom * dist / Vector2(15, 11.5).length()
+		shift = (vp * 0.5 - room.get_center()) * (zoom * dist / lens)
 	else:
 		if remote_cam != null:
 			target = Vector3(remote_cam.x, 0, remote_cam.y)
+		elif hud.flow_focus != null:
+			target = hud.flow_focus
+		elif not issue_focus.is_empty():
+			target = issue_focus.pos
 		else:
 			target = _player_pos()
 			var wr = s.robot_by_id(watch_robot) if watch_robot >= 0 else null
@@ -3237,11 +3531,15 @@ func _update_camera(dt: float) -> void:
 				target = Vector3(wr.x, 0, wr.y)
 			else:
 				watch_robot = -1
-	focus = focus.lerp(target, min(1.0, dt * 6.0))
+	focus = target if view == "bench" else focus.lerp(target, 1.0 - exp(-10.0 * dt))
 	car_zoom = lerp(car_zoom, 1.3 if (s.in_car and view == "floor") else 1.0, min(1.0, dt * 2.5)) # längre sikt i bilen
-	var off := Vector3(0, 15.0, 11.5).rotated(Vector3.UP, yaw) * z * car_zoom
+	var off := Vector3(0, 15.0, 11.5).rotated(Vector3.UP, yaw) * z * (1.0 if view == "bench" else car_zoom)
 	camera.position = focus + off
-	camera.look_at(focus + Vector3(0, 0.6, 0), Vector3.UP)
+	if view == "bench":
+		camera.look_at(focus, Vector3.UP)
+		camera.position += camera.basis * Vector3(shift.x, -shift.y - 0.55, 0)
+	else:
+		camera.look_at(focus + Vector3(0, 0.6, 0), Vector3.UP)
 	# skuggorna räcker längre när kameran är långt bort
 	sun.directional_shadow_max_distance = clampf(off.length() * 1.5 + 30.0, 80.0, 240.0)
 	if cam_attr:
@@ -3253,18 +3551,18 @@ func _update_camera(dt: float) -> void:
 func _view_rect() -> Rect2:
 	var vs := get_viewport().get_visible_rect().size
 	var r := Rect2()
-	var first := true
+	ground_corners.clear()
 	for p in [Vector2.ZERO, Vector2(vs.x, 0), vs, Vector2(0, vs.y)]:
 		var o := camera.project_ray_origin(p)
 		var d := camera.project_ray_normal(p)
 		if d.y > -0.01:
 			return Rect2()
 		var h := o - d * (o.y / d.y)
-		if first:
+		if ground_corners.is_empty():
 			r = Rect2(h.x, h.z, 0, 0)
-			first = false
 		else:
 			r = r.expand(Vector2(h.x, h.z))
+		ground_corners.append(Vector2(h.x, h.z))
 	return r.grow(3.0)
 
 func rotate_camera(steps: int) -> void:
@@ -3324,6 +3622,12 @@ func _enter_bench(force := false) -> void:
 	if not force and s.phase == "bench" and not s.near_workbench():
 		err(B.t("Walk up to the workbench in the garage first."))
 		return
+	if view != "bench":
+		hud.end_flow()
+		stop_watch()
+		floor_zoom = zoom_target
+		zoom = bench_zoom
+		zoom_target = zoom
 	view = "bench"
 	selected_id = -1
 	s.set_mining(null)
@@ -3333,6 +3637,10 @@ func _enter_bench(force := false) -> void:
 	hud.refresh_all()
 
 func _leave_bench() -> void:
+	bench_zoom = zoom_target
+	zoom = floor_zoom
+	zoom_target = zoom
+	focus = _player_pos()
 	view = "floor"
 	selected_id = -1
 	if tool.kind in ["machine", "inport", "outport"]:
@@ -3341,6 +3649,7 @@ func _leave_bench() -> void:
 	hud.refresh_all()
 
 func toggle_bench(from_tab := false) -> void:
+	cancel_pointer()
 	if view == "bench":
 		_leave_bench()
 	elif from_tab:
@@ -3357,10 +3666,16 @@ func set_tool(t: Dictionary) -> void:
 	if not s.tool_unlocked(t):
 		err(B.t("Not unlocked yet."))
 		return
+	if drag != null and drag.kind == "plan":
+		cancel_pointer()
+	_manual_cell = null
 	tool = t
 	if t.kind != "select":
 		hud.show_help(false)
+	if t.kind == "vatska" and not B.FLUID_PARTS[t.vt].get("own", false):
+		fluid_part = t.vt
 	hud.refresh_tools()
+	hud.refresh_context()
 
 ## Knappen under ryggsäcken: bygger bilen första gången, sedan kliver gubben i och ur.
 func car_button() -> void:
@@ -3391,22 +3706,137 @@ func err(m) -> void:
 
 # ---------- inmatning ----------
 
+## Ctrl-drag är en förhandsvisning, så Esc, högerklick och fönsterbyte är billiga avbrott.
+func start_plan(c: Vector2i) -> void:
+	drag = {"kind": "plan", "start": c, "key": [], "plan": {}}
+	plan_to(c)
+
+func plan_to(c: Vector2i, force := false) -> void:
+	var grid = s.grid_of(view)
+	var key := [grid.get_instance_id(), grid.rev, c, rot, s.tick_n / 5, s.player]
+	if force or drag.key != key:
+		drag.key = key
+		drag.plan = Planner.plan(s, view, tool, drag.start, c, rot)
+
+func finish_plan(c) -> void:
+	if c == null or not Planner.supports(tool):
+		cancel_pointer()
+		return
+	plan_to(c, true)
+	var plan: Dictionary = drag.plan
+	drag = null
+	mouse_down = false
+	if plan.error != "":
+		err(plan.error)
+		return
+	undo_gesture += 1
+	for i in plan.cells.size():
+		var p: Vector2i = plan.cells[i]
+		do_build(view, tool, p.x, p.y, plan.dirs[i])
+	if tool.kind == "belt":
+		rot = plan.dirs[-1]
+		hud.refresh_tools()
+
+func belt_heading(c: Vector2i) -> int:
+	if c == _manual_cell:
+		return rot
+	var grid = s.grid_of(view)
+	var key := [grid.get_instance_id(), grid.rev, c, rot]
+	if key != _snap_key:
+		_snap_key = key
+		_snap_dir = Planner.snap(s, view, c, rot)
+	return _snap_dir
+
+func pick_tool(c) -> void:
+	if c == null:
+		return
+	var e = s.grid_of(view).at(c.x, c.y)
+	var back = _restore_cmd(view, e)
+	if back == null or back.op not in ["build", "place_site"]:
+		err(B.t("Point at a building or a belt to copy its tool."))
+		return
+	var t: Dictionary = back.a[1 if back.op == "build" else 0].duplicate()
+	if not s.tool_unlocked(t):
+		err(B.t("Not unlocked yet."))
+		return
+	rot = int(e.get("rot", 0))
+	set_tool(t)
+	_manual_cell = c
+	play("click", -12.0)
+
 func _unhandled_input(ev: InputEvent) -> void:
 	if preview != null:
 		return
 	if ev is InputEventKey and ev.pressed and not ev.echo:
 		_key(ev)
+	elif hud.window_visible() or hud.menu_visible():
+		return
 	elif ev is InputEventMouseButton:
 		_mouse_button(ev)
 	elif ev is InputEventMouseMotion and mid_drag:
 		yaw_target -= ev.relative.x * 0.008
 		yaw = yaw_target
 
+## Ett drag eller en pågående brytning får inte överleva ett fönsterbyte.
+func cancel_pointer() -> void:
+	mouse_down = false
+	mid_drag = false
+	drag = null
+	mark = null
+	s.set_mining(null)
+
+## När musen släpps över en panel får världen ingen _unhandled_input.
+## Avsluta draget här så att marken inte byggs eller rivs när musen kommer tillbaka.
+func _input(ev: InputEvent) -> void:
+	# Även när ett sökfält har fokus ska Esc stänga det aktuella fönstret.
+	if ev is InputEventKey and ev.pressed and not ev.echo and preview == null and hud != null:
+		var close: bool = ev.keycode == KEY_ESCAPE and (hud.window_visible() or hud.menu_visible())
+		var search: bool = ev.ctrl_pressed and ev.keycode == KEY_F and (not _typing() or hud.book_visible() or hud.production_panel.visible)
+		if close or search:
+			_key(ev)
+			get_viewport().set_input_as_handled()
+			return
+	if ev is InputEventMouseButton and not ev.pressed and get_viewport().gui_get_hovered_control() != null:
+		if ev.button_index == MOUSE_BUTTON_LEFT and mouse_down:
+			mouse_down = false
+			drag = null
+			mark = null
+			s.set_mining(null)
+		elif ev.button_index == MOUSE_BUTTON_RIGHT:
+			drag = null
+		elif ev.button_index == MOUSE_BUTTON_MIDDLE:
+			mid_drag = false
+
 func _key(ev: InputEventKey) -> void:
 	var k := ev.keycode
-	if hud.menu_visible():
+	if k == KEY_ESCAPE and hud.menu_visible():
+		hud.show_menu(false)
+		return
+	if k == KEY_ESCAPE and hud.window_visible():
+		hud.close_window()
+		return
+	if k == KEY_F and ev.ctrl_pressed and (not _typing() or hud.book_visible() or hud.production_panel.visible):
+		hud.focus_search()
+		return
+	if _typing():
+		return
+	# Kortkommandon byter sida utan att påverka verktyg eller markering i fabriken.
+	if hud.page_shortcut(k) or hud.menu_visible():
+		return
+	if hud.window_visible() and k != KEY_SPACE:
+		return
+	if drag != null and drag.kind == "plan":
 		if k == KEY_ESCAPE:
-			hud.show_menu(false)
+			cancel_pointer()
+		return
+	if k == KEY_C and not ev.ctrl_pressed:
+		pick_tool(hover)
+		return
+	if k == KEY_F2:
+		hud.toggle_compact()
+		return
+	if k == KEY_V and not ev.ctrl_pressed:
+		hud.toggle_flow()
 		return
 	if (k >= KEY_1 and k <= KEY_9) or k == KEY_0:
 		var i: int = 9 if k == KEY_0 else k - KEY_1
@@ -3414,11 +3844,15 @@ func _key(ev: InputEventKey) -> void:
 		if i < pal.size():
 			set_tool(pal[i].tool)
 		return
-	if k == KEY_Z and ev.ctrl_pressed:
-		undo_remove()
+	if k in [KEY_Z, KEY_Y] and ev.ctrl_pressed:
+		if drag == null:
+			undo_remove(k == KEY_Y or ev.shift_pressed)
 		return
 	match k:
 		KEY_R:
+			if tool.kind == "belt" and hover != null:
+				rot = belt_heading(hover)
+				_manual_cell = hover
 			rot = (rot + (3 if ev.shift_pressed else 1)) % 4
 			hud.refresh_tools()
 		KEY_Z:
@@ -3432,16 +3866,12 @@ func _key(ev: InputEventKey) -> void:
 		KEY_TAB:
 			toggle_bench(true)
 		KEY_ESCAPE:
-			if hud.bag_visible() or hud.research_visible() or hud.map_visible() or hud.book_visible() or hud.net_visible() or hud.library_visible() or hud.robots_visible() or hud.log_visible():
-				hud.show_log(false)
-				hud.show_robots(false)
-				hud.show_library(false)
-				hud.show_net(false)
-				hud.show_book(false)
-				hud.show_bag(false)
-				hud.show_research(false)
-				hud.show_map(false)
-			elif watch_robot >= 0:
+			if hud.flow_id >= 0:
+				hud.end_flow()
+			elif view == "floor" and tool.kind == "select" and insyn.has(selected_id):
+				_close_insyn(selected_id)
+				hud.refresh_context()
+			elif watch_robot >= 0 or not issue_focus.is_empty():
 				stop_watch()
 			elif tool.kind != "select":
 				set_tool({"kind": "select"})
@@ -3454,8 +3884,10 @@ func _key(ev: InputEventKey) -> void:
 		KEY_SPACE:
 			toggle_pause()
 		KEY_I:
-			if view == "floor" and hover != null:
-				var e = s.world.at(hover.x, hover.y)
+			if view == "floor":
+				var e = s.world.at(hover.x, hover.y) if hover != null else null
+				if e == null or e.kind != "instance":
+					e = s.world.find_id(selected_id) if selected_id >= 0 else null
 				if e != null and e.kind == "instance":
 					toggle_insyn(e)
 		KEY_G:
@@ -3465,30 +3897,10 @@ func _key(ev: InputEventKey) -> void:
 				if cr == null:
 					play("enter", -8.0)
 					hud.refresh_all()
-		KEY_Q:
-			hud.show_bag(not hud.bag_visible())
-		KEY_B:
-			hud.show_library(not hud.library_visible())
-		KEY_L:
-			if s.has_unlock("robot"):
-				hud.show_robots(not hud.robots_visible())
-		KEY_F:
-			hud.show_research(not hud.research_visible())
-		KEY_J:
-			hud.show_log(not hud.log_visible())
-		KEY_M:
-			hud.show_map(not hud.map_visible())
-		KEY_K:
-			hud.show_book(not hud.book_visible())
-		KEY_P:
-			hud.show_net(not hud.net_visible())
-		KEY_H, KEY_F1:
-			hud.show_help(not hud.help_visible())
 		KEY_DELETE:
 			if selected_id >= 0:
 				var e = s.grid_of(view).find_id(selected_id)
 				if e != null:
-					undo_gesture += 1
 					do_remove(view, e.x, e.y)
 					selected_id = -1
 
@@ -3505,22 +3917,28 @@ func _mouse_button(ev: InputEventMouseButton) -> void:
 		MOUSE_BUTTON_LEFT:
 			mouse_down = ev.pressed
 			if ev.pressed:
-				hud.show_help(false)
 				var c = _cell_under_mouse()
 				if c != null:
-					left_press(c)
+					if ev.ctrl_pressed and Planner.supports(tool) and not tool.get("site", false):
+						start_plan(c)
+					else:
+						left_press(c)
+			elif drag != null and drag.kind == "plan":
+				finish_plan(_cell_under_mouse())
 			else:
 				drag = null
 				s.set_mining(null)
 				if mark != null:
 					finish_mark()
 		MOUSE_BUTTON_RIGHT:
+			if ev.pressed and drag != null and drag.kind == "plan":
+				cancel_pointer()
+				return
 			if ev.pressed:
 				var c = _cell_under_mouse()
 				if c != null and view == "floor" and s.world.at(c.x, c.y) == null and s.site_at(c.x, c.y) != null:
 					act("remove_site", [c.x, c.y]) # högerklick på en byggplats tar bort den
 				elif c != null:
-					undo_gesture += 1
 					do_remove(view, c.x, c.y)
 					drag = {"kind": "remove", "last": c}
 			else:
@@ -3559,6 +3977,7 @@ func _remote_site_tool(t: Dictionary, c: Vector2i) -> bool:
 
 ## Vänsterklick på en ruta i aktiv vy (används också av självtestet).
 func left_press(c: Vector2i) -> void:
+	undo_gesture += 1
 	var t := tool
 	if view == "floor" and t.kind == "mall":
 		mark = {"a": c, "b": c}
@@ -3661,12 +4080,16 @@ func left_press(c: Vector2i) -> void:
 			if ex != null and ex.kind == "belt":
 				do_rot(view, c.x, c.y, rot)
 			elif ex == null or ex.kind != "bridge":
-				do_build(view, t, c.x, c.y, rot)
+				do_build(view, t, c.x, c.y, belt_heading(c))
 			drag = {"kind": "build", "last": c}
 		"vatska":
-			do_build(view, t, c.x, c.y, rot)
 			if t.vt == "ror":
 				drag = {"kind": "pipe", "last": c} # rör dras ruta för ruta, som band
+				var start = s.grid_of(view).at(c.x, c.y)
+				if start != null and Grid.has_pipe_port(start):
+					drag.start = start.id
+					return
+			do_build(view, t, c.x, c.y, rot)
 		"inport":
 			act("place_port", [c.x, c.y, "in", inport_item])
 		"outport":
@@ -3679,6 +4102,9 @@ func left_press(c: Vector2i) -> void:
 
 ## Dra band ruta för ruta; tvärs över ett band mitt i en linje blir det en bandbro.
 func drag_to(cell: Vector2i) -> void:
+	if drag != null and drag.kind == "plan":
+		plan_to(cell)
+		return
 	while drag != null and drag.last != cell:
 		var last: Vector2i = drag.last
 		var nxt := last
@@ -3694,7 +4120,21 @@ func drag_to(cell: Vector2i) -> void:
 			drag.last = nxt
 			continue
 		if drag.kind == "pipe":
-			if s.grid_of(view).at(nxt.x, nxt.y) == null:
+			var grid = s.grid_of(view)
+			var hit = grid.at(nxt.x, nxt.y)
+			# Man kan börja mitt på maskinen och dra ut genom vilken av dess sidor som helst.
+			if hit != null and hit.id == drag.get("start", -1):
+				drag.last = nxt
+				continue
+			var prev = grid.at(last.x, last.y)
+			if prev != null and prev.get("vt") == "ventil" and (prev.rot % 2 == 0) != (nxt.x == last.x):
+				drag = null
+				err(B.t("Start at either end of the valve."))
+				return
+			if hit != null and not Grid.fluid_member(hit):
+				drag = null # gå inte tvärs igenom en maskin eller ett band
+				return
+			if hit == null:
 				do_build(view, {"kind": "vatska", "vt": "ror"}, nxt.x, nxt.y, 0)
 				if drag == null: # bygget nekades
 					return
@@ -3805,10 +4245,15 @@ func _process(dt: float) -> void:
 		if dt > 0.020:
 			slow_n += 1
 	if args.has("selftest"):
+		# Manuset anger bildnummer. Ge det samma simuleringstid även vid hög bildtakt.
+		dt = 1.0 / 60.0
 		_selftest(frame_n)
-	var dir := _move_dir() if view == "floor" and preview == null and not _typing() and not hud.menu_visible() else Vector2.ZERO
+	var world_input: bool = preview == null and not _typing() and not hud.menu_visible() and not hud.window_visible()
+	var dir := _move_dir() if view == "floor" and world_input else Vector2.ZERO
 	if dir != Vector2.ZERO and not is_remote():
-		watch_robot = -1 # går du själv kommer kameran tillbaka till dig
+		if hud.flow_id >= 0:
+			hud.end_flow()
+		stop_watch() # återvänd till spelaren vid rörelse
 	if is_remote() and view == "floor" and dir != Vector2.ZERO:
 		# i fjärrvy panorerar WASD kameran över utposten medan gubben står kvar
 		var pan := dir.normalized() * 24.0 * zoom * dt
@@ -3821,7 +4266,7 @@ func _process(dt: float) -> void:
 	if not halted():
 		s.play_ms += dt * 1000.0
 		if s.in_car:
-			var ci := _car_input() if view == "floor" and preview == null and not hud.menu_visible() and not is_remote() else Vector2.ZERO
+			var ci := _car_input() if view == "floor" and world_input and not is_remote() else Vector2.ZERO
 			s.drive_car(ci.y, ci.x, dt)
 		else:
 			s.move_player(dir, dt)
@@ -3859,8 +4304,8 @@ func _process(dt: float) -> void:
 			if frame_n > 60:
 				sim_sum += (Time.get_ticks_usec() - sim_t0) / 1000000.0
 	_pf("sim")
-	hover = _cell_under_mouse() if preview == null else null
-	if args.has("hover"):
+	hover = _cell_under_mouse() if world_input and get_viewport().gui_get_hovered_control() == null else null
+	if args.has("hover") and world_input:
 		# för skärmbilder: håll muspekaren på en ruta, t.ex. --hover=24,18
 		var hxy: PackedStringArray = str(args.hover).split(",")
 		hover = Vector2i(int(hxy[0]), int(hxy[1]))
@@ -3874,22 +4319,20 @@ func _process(dt: float) -> void:
 	_update_port_clash()
 	_rebuild_wb_markers()
 	_pf("bench")
-	world_view.show_arrows = tool.kind != "select" and view == "floor"
+	world_view.show_arrows = tool.kind != "select" and view == "floor" and (drag == null or drag.kind != "plan")
+	world_view.hide_port_names = hud.streamlined() or (drag != null and drag.kind == "plan")
 	bench_view.show_arrows = view == "bench"
 	world_view.sync()
 	bench_view.sync()
 	_pf("sync")
-	for id in insyn:
-		_set_container_hidden(id, true)
 	var frac: float = clampf(acc * B.TPS, 0.0, 1.0) if not halted() else 0.0
 	world_view.view_rect = _view_rect()
 	world_view.far_view = zoom >= GridView.FAR_ZOOM and view == "floor"
+	bench_view.far_view = view == "bench" and s.bench_level() >= 2 and zoom > 0.66
 	world_view.animate(dt, frac)
 	bench_view.animate(dt, frac)
 	_pf("animate")
-	for id in insyn:
-		insyn[id].view.sync()
-		insyn[id].view.animate(dt, frac)
+	_render_insyn(frac)
 	_update_grass()
 	_pf("grass")
 	_update_wear(dt)
@@ -3912,8 +4355,8 @@ func _process(dt: float) -> void:
 	_pf("robots")
 	_update_carriers(dt)
 	_pf("carriers")
-	_update_ghost()
 	_update_mall()
+	_update_ghost()
 	_update_relay_rings()
 	_pf("ghost+rings")
 	_update_camera(dt)
@@ -3936,7 +4379,10 @@ func _process(dt: float) -> void:
 				tb.pressed.emit()
 				print("KLICK: ", tb.tooltip_text.get_slice("\n", 0), " -> verktyg ", tool)
 				break
-	if args.has("insyn") and frame_n == 5:
+	if args.get("demo") == "insyn" and frame_n == 5:
+		toggle_insyn(s.world.at(38, 19))
+		toggle_insyn(s.world.at(38, 12))
+	elif args.has("insyn") and frame_n == 5:
 		# för skärmbilder: öppna insynen i den första hallen, eller i den första containern
 		var pick = null
 		for e in s.world.entities:
@@ -3989,6 +4435,13 @@ func _selftest(f: int) -> void:
 			toggle_bench()
 			_st("E vid bänken öppnar bänken", view == "bench")
 		80:
+			if is_equal_approx(zoom, 1.0):
+				var visible_ports := true
+				for port in s.bench.grid.entities:
+					if port.kind in ["source", "sink"]:
+						var pt := camera.unproject_position(BENCH_ORIGIN + Vector3(port.x + 0.5, 0, port.y + 0.5))
+						visible_ports = visible_ports and hud.bench_space().has_point(pt)
+				_st("alla bänkens luckor syns mellan panelerna", visible_ports)
 			var h = s.bench.grid.entities.filter(func(e): return e.kind == "source" and e.item == "metall")[0]
 			left_press(Vector2i(h.x, h.y))
 			_st("klick på luckan lägger i metall", h.stock >= 10)
@@ -4116,6 +4569,10 @@ func _selftest(f: int) -> void:
 			for i in 200:
 				s.tick()
 			_st("lärlingen bryter själv och bär det", Game.carried(s.robots[0]) > 0 and int(s.store.get("metall", 0)) == 0 and robot_nodes.has(1))
+			watch(1)
+			hud.refresh_context()
+			_st("Följ visar rätt lärling med last och arbetssteg", selected_robot == 1 and watch_robot == 1 and hud._robot_readout != null and hud._robot_readout.text.contains(B.t("Load %d/%d") % [Game.carried(s.robots[0]), s.robot_carry_max()]))
+			stop_watch()
 			# lagret: välj det, lägg i och ta ur
 			s.player = Vector2(36.5, 20.5)
 			s.store["motor"] = int(s.store.get("motor", 0)) + 5
@@ -4293,6 +4750,201 @@ func _selftest(f: int) -> void:
 			_key(esc)
 			_key(esc)
 			_st("Esc i fjärrvy lägger undan verktyget och tar kameran hem", not is_remote() and tool.kind == "select")
+		391:
+			var ev := InputEventKey.new()
+			ev.keycode = KEY_Q
+			mouse_down = true
+			mid_drag = true
+			drag = {"kind": "build", "last": Vector2i.ZERO}
+			_key(ev)
+			_st("Q avslutar ett drag och öppnar bara ryggsäcken", hud.open_window() == "ryggsäck" and not mouse_down and not mid_drag and drag == null)
+			var original_rot := rot
+			ev.keycode = KEY_R
+			_key(ev)
+			ev.keycode = KEY_2
+			_key(ev)
+			_st("ett öppet fönster skyddar byggverktyget", rot == original_rot and tool.kind == "select")
+			ev.keycode = KEY_F
+			ev.ctrl_pressed = true
+			_key(ev)
+			_st("Ctrl+F byter till recept och sätter fokus i sökrutan", hud.open_window() == "recept" and _typing() and hud.book_list.get_child_count() > 5)
+			hud.book_search.text = B.item_name("trad").to_upper()
+			hud._update_book()
+			_st("recept går att söka på översatt namn", hud.book_item == "trad")
+		392:
+			var ev := InputEventKey.new()
+			ev.keycode = KEY_ESCAPE
+			_key(ev)
+			_st("Esc stänger sökrutan utan att öppna menyn", not hud.window_visible() and not _typing() and not hud.menu_visible())
+			ev.keycode = KEY_F1
+			_key(ev)
+			_st("F1 visar hjälpen", hud.open_window() == "hjälp")
+			ev.keycode = KEY_ESCAPE
+			_key(ev)
+			_st("Esc stänger hjälpen och återgår till fabriken", not hud.window_visible() and not hud.menu_visible())
+		393:
+			hud.show_book(true, "manlandare")
+			_st("ett direktval visar månlandaren även efter en annan sökning", hud.book_item == "manlandare" and hud.book_search.text.is_empty())
+			hud.book_search.text = "zzzzzz"
+			hud._update_book()
+		394:
+			_st("en tom träfflista visar ingen gammal produkt", hud.book_right.get_child_count() == 0)
+			hud.close_window()
+		395:
+			if not saving:
+				adopt(Demo.build("rorbro"))
+				var pump = s.world.entities.filter(func(e): return e.get("vt") == "pump").front()
+				if pump == null:
+					_st("pump i rördemot", false)
+					return
+				var o := Vector2i(pump.x, pump.y)
+				set_tool({"kind": "vatska", "vt": "ror"})
+				hover = o + Vector2i(4, 2)
+				_update_ghost()
+				_st("rörförhandsvisningen visar båda fästena", not build_error and build_contacts.size() == 2 and s.world.at(hover.x, hover.y) == null)
+				left_press(o + Vector2i(0, 4))
+				drag_to(o + Vector2i(3, 4))
+				drag_to(o + Vector2i(3, 5))
+				drag = null
+				var end = o + Vector2i(3, 5)
+				var pipe = s.world.at(end.x, end.y)
+				_st("drag från maskinens inre förlänger ett befintligt rör", pipe != null and pipe.get("vt") == "ror" and pipe.fk == "rasav")
+				if pipe != null:
+					do_remove("floor", end.x, end.y)
+					var gone: bool = s.world.at(end.x, end.y) == null
+					undo_remove()
+					_st("rivning och ångra återställer kopplingen", gone and s.world.at(end.x, end.y) != null and s.world.at(end.x, end.y).fk == "rasav")
+				set_tool({"kind": "vatska", "vt": "pump"})
+				hover = o + Vector2i(9, 6)
+				_update_ghost()
+				_st("pumpen får byggfel på land", build_error and build_hint == B.t("The water pump must stand at the edge of a lake."))
+				set_tool({"kind": "select"})
+		396:
+			if not saving:
+				adopt(Demo.build("produktion"))
+				var shortcut := InputEventKey.new()
+				shortcut.keycode = KEY_T
+				_key(shortcut)
+				var panel = hud.production_panel
+				_st("T öppnar produktionsöversikten med uppmätta varor", panel.visible and panel._rows.has("koppar") and panel._rows.has("motor"))
+				panel._periods[1].pressed.emit()
+				panel._filters[1].pressed.emit()
+				_st("bristfiltret hittar ett lokalt stopp även under fem minuter", panel.period == 300 and panel.report.elapsed == 156 and panel._rows.has("koppar") and not panel._rows.has("vatten"))
+				panel._filters[0].pressed.emit()
+				shortcut.keycode = KEY_F
+				shortcut.ctrl_pressed = true
+				_key(shortcut)
+				panel.search.text = B.item_name("koppar").to_upper()
+				panel.search.text_changed.emit(panel.search.text)
+				_st("Ctrl+F söker i produktionslistan på spelets språk", panel.search.has_focus() and panel._rows.keys() == ["koppar"])
+				panel._rows.koppar.button.pressed.emit()
+				var previous: Vector2 = s.player
+				panel._locate.pressed.emit()
+				_st("Visa stopp i översikten visar rätt bandruta utan att flytta spelaren", not hud.window_visible() and issue_focus.get("pos") == Vector3(37.5, 0, 22.5) and previous == s.player)
+				hud.update(0.2)
+				_st("den utpekade bandluckan markeras redan före ordinarie varning", hud.flow_overlay._gaps.size() == 1 and hud.flow_overlay._gaps[0].cell == Vector2i(37, 22))
+				stop_watch()
+				adopt(Demo.build("fel"))
+				hud._update_trouble(1.0)
+				var before: Vector2 = s.player
+				hud.issue_btn.pressed.emit()
+				hud.update(0.2)
+				_st("visa stopp centrerar på bandluckan utan att flytta spelaren", issue_focus.get("pos") == Vector3(35.5, 0, 18.5) and before == s.player and not is_remote() and hud.watch_btn.visible)
+				_st("en enda bandlucka ritas och lagret släpper igenom klick", hud.flow_overlay._gaps.size() == 1 and hud.flow_overlay.mouse_filter == Control.MOUSE_FILTER_IGNORE)
+				var id = issue_focus.get("id")
+				hud.issue_btn.pressed.emit()
+				_st("nästa stopp växlar mål", id != issue_focus.get("id"))
+				var esc := InputEventKey.new()
+				esc.keycode = KEY_ESCAPE
+				_key(esc)
+				_st("Esc lämnar stoppvyn utan att öppna menyn", issue_focus.is_empty() and not hud.menu_visible())
+				world_view.set_alert_mode("av")
+				hud.update(0.2)
+				_st("av döljer statuslagret", not hud.flow_overlay.visible)
+				world_view.set_alert_mode("symbol")
+				Demo.line(s, [Vector2i(35, 19), Vector2i(35, 17)])
+				hud.update(0.01)
+				_st("en lagad bandlucka släcks samma bild", hud.flow_overlay.visible and hud.flow_overlay._gaps.is_empty())
+				hud.show_research(true)
+				var tree = hud.research_scroll
+				hud.research_cards[B.RESEARCH[1].id].pressed.emit()
+				_st("ett nytt forskningsval behåller trädet och uppdaterar detaljerna", hud.research_scroll == tree and hud.research_displayed == B.RESEARCH[1].id)
+				hud.close_window()
+		397:
+			if not saving:
+				var key := InputEventKey.new()
+				selected_id = s.containers().front().id
+				key.keycode = KEY_V
+				var old_zoom := zoom_target
+				_key(key)
+				_st("V visar vald linjes tre flöden", hud.flow_id == selected_id and hud.routing.graph.branches.size() == 3 and not hud.order_scroll.get_parent().visible)
+				key.keycode = KEY_ESCAPE
+				_key(key)
+				_st("Esc återställer zoom och paneler", hud.flow_id < 0 and zoom_target == old_zoom and hud.order_scroll.get_parent().visible)
+				hover = null
+				key.keycode = KEY_I
+				_key(key)
+				_st("I på vald kopia visar tre portar med egna räknare", insyn.has(selected_id) and hud._inside_rows.size() == 3)
+				key.keycode = KEY_V
+				_key(key)
+				_st("V visar flödet utan att stänga insynen", hud.flow_id == selected_id and insyn.has(selected_id))
+				key.keycode = KEY_ESCAPE
+				_key(key)
+				_st("Esc återgår till samma insyn", hud.flow_id < 0 and hud._inside_rows.size() == 3)
+				_key(key)
+				_st("Esc stänger insyn och mätning", insyn.is_empty() and s.world.meters.is_empty() and not hud.menu_visible())
+				key.keycode = KEY_F2
+				_key(key)
+				_st("kompakt vy behåller verktygen men döljer beställning och minikarta", hud.compact and not hud.mini_panel.visible and hud.tools_box.visible and not hud.tools_info.visible)
+				_key(key)
+				hover = Vector2i(35, 18)
+				key.keycode = KEY_C
+				_key(key)
+				_st("C tar upp verktyg med rätt riktning", tool.kind == "belt" and rot == 0)
+				var first := Vector2i(36, 18)
+				var last := Vector2i(40, 17)
+				var before: int = s.store.plat
+				start_plan(first)
+				plan_to(last)
+				key.keycode = KEY_ESCAPE
+				_key(key)
+				_st("Esc avbryter draget utan att lägga något", drag == null and s.store.plat == before and s.world.at(first.x, first.y) == null)
+				start_plan(first)
+				finish_plan(last)
+				var built: bool = s.world.at(first.x, first.y) != null and s.world.at(last.x, last.y) != null
+				_st("planen bygger hela vägen för angivet pris", built and s.store.plat == before - 6)
+				key.ctrl_pressed = true
+				key.keycode = KEY_Z
+				_key(key)
+				_st("Ctrl+Z återställer hela draget och priset", s.world.at(first.x, first.y) == null and s.world.at(last.x, last.y) == null and s.store.plat == before)
+				key.keycode = KEY_Y
+				_key(key)
+				_st("Ctrl+Y bygger om hela draget", s.world.at(first.x, first.y) != null and s.world.at(last.x, last.y) != null and s.store.plat == before - 6)
+				s.world.offer(null, 37, 18, "koppar", 1)
+				undo_gesture += 1
+				do_build("floor", {"kind": "bridge"}, 37, 18, 2)
+				var crossing: bool = s.world.at(37, 18).kind == "bridge"
+				undo_remove()
+				var line = s.world.at(37, 18)
+				_st("ångrad bro bevarar band, vara och kostnad", crossing and line != null and line.kind == "belt" and line.rot == 1 and line.item == "koppar" and s.store.plat == before - 6)
+				undo_remove(true)
+				_st("bron går att göra om på rätt band", s.world.at(37, 18).kind == "bridge" and s.world.at(37, 18).lanes[1].item == "koppar")
+				undo_remove()
+				undo_remove()
+				_st("tidigare drag kan ångras efter en korsning", s.world.at(37, 18) == null and s.store.plat == before)
+				undo_remove(true)
+				undo_remove(true)
+				_st("gör om både draget och korsningen", s.world.at(37, 18).kind == "bridge" and s.store.plat == before - 9)
+				s.player = Vector2(36.5, 24.5)
+				s.free_copies = 1
+				var bag: Dictionary = s.store.duplicate()
+				undo_gesture += 1
+				do_build("floor", {"kind": "copy", "module_id": s.containers().front().module_id}, 38, 24, 0)
+				var used: bool = s.free_copies == 0 and s.world.at(38, 24) != null
+				undo_remove()
+				_st("ångrad gratiscontainer ger bara kopian tillbaka", used and s.free_copies == 1 and s.store == bag and s.world.at(38, 24) == null)
+				undo_remove(true)
+				_st("gör om förbrukar gratiskopian en gång", s.free_copies == 0 and s.world.at(38, 24) != null and s.store == bag)
 		400:
 			for l in selftest_log:
 				print("SJÄLVTEST ", l)

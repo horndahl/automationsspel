@@ -4,6 +4,7 @@ extends RefCounted
 const B = preload("res://scripts/sim/balance.gd")
 const Grid = preload("res://scripts/sim/grid.gd")
 const Game = preload("res://scripts/sim/game.gd")
+const BAND_BRIDGE := Vector2i(25, 35)
 
 ## En motorlinje på bänken: en press, ett dragverk och en montering (samma som webbversionens fixtur).
 static func motor_line(extra := false) -> Dictionary:
@@ -300,6 +301,42 @@ static func _near(s, ptype: String, x: int, y: int) -> void:
 
 static func build(name: String):
 	match name:
+		"sortering":
+			# Koppar svänger av först. Motorerna fördelas på de tre andra lagren.
+			var s = floor_phase()
+			s.unlocks.append("sorter")
+			s.store.kretskort = 10
+			s.build("floor", {"kind": "sorter", "filter": "koppar"}, 24, 35, 1, false)
+			s.build("floor", {"kind": "splitter"}, 27, 35, 1, false)
+			for pos in [Vector3i(20, 35, 1), Vector3i(24, 32, 0), Vector3i(27, 32, 0), Vector3i(30, 35, 1), Vector3i(27, 38, 2)]:
+				s.build("floor", {"kind": "lager"}, pos.x, pos.y, pos.z, false)
+			line(s, [Vector2i(21, 35), Vector2i(30, 35)])
+			line(s, [Vector2i(24, 34), Vector2i(24, 32)])
+			line(s, [Vector2i(27, 34), Vector2i(27, 32)])
+			line(s, [Vector2i(27, 36), Vector2i(27, 38)])
+			var source = s.world.at(20, 35)
+			Grid.inv_add(source, "koppar", B.LAGER_CAP / 2)
+			Grid.inv_add(source, "motor", B.LAGER_CAP / 2)
+			s.player = Vector2(25.95, 36.95)
+			for i in 150:
+				s.tick()
+			return s
+		"bandbro":
+			# Två lagerpar söder om motorlinjerna. Båda spåren använder
+			# vanliga lager och band så att spelaren kan stoppa eller bygga om dem.
+			var s = floor_phase()
+			for d in [Vector2i.RIGHT, Vector2i.UP]:
+				for pos in [BAND_BRIDGE - d * 5, BAND_BRIDGE + d * 5]:
+					s.build("floor", {"kind": "lager"}, pos.x, pos.y, _dir(d), false)
+				line(s, [BAND_BRIDGE - d * 4, BAND_BRIDGE + d * 4])
+			var west = s.world.at(BAND_BRIDGE.x - 5, BAND_BRIDGE.y)
+			Grid.inv_add(west, "motor", B.LAGER_CAP / 2)
+			Grid.inv_add(west, "metall", B.LAGER_CAP / 2)
+			Grid.inv_add(s.world.at(BAND_BRIDGE.x, BAND_BRIDGE.y + 5), "koppar", B.LAGER_CAP)
+			s.player = Vector2(BAND_BRIDGE) + Vector2(1.85, -0.5)
+			for i in 120:
+				s.tick()
+			return s
 		"golv", "demo":
 			var s = floor_phase()
 			for i in B.TICKS_PER_MIN * 2:
@@ -355,6 +392,30 @@ static func build(name: String):
 			s.build_car()
 			s.toggle_car()
 			s.car.dir = PI / 2 # nosen västerut
+			return s
+		"lagarbete":
+			# Tre lärlingar delar ett malmfält. Solpanelen står mitt i gångvägen.
+			var s = floor_phase()
+			s.unlocks.append_array(["robot", "lager", "sol"])
+			var wind = s.world.at(25, 20)
+			if wind != null and wind.kind == "power" and wind.ptype == "vind":
+				s.world.remove(wind.id) # fri sikt till lagret
+			s.store = Grid.add_cost(s.store, {"plat": 80, "motor": 12, "trad": 60, "lins": 10, "kretskort": 6})
+			s.build("floor", {"kind": "power", "ptype": "sol"}, 24, 14, 0, false)
+			s.build("floor", {"kind": "lager"}, 25, 18, 1, false)
+			s.build("floor", {"kind": "lager"}, 27, 14, 0, false)
+			line(s, [Vector2i(26, 18), Vector2i(29, 18), Vector2i(29, 14), Vector2i(28, 14)])
+			s.player = Vector2(27.5, 15.8)
+			for i in 3:
+				s.buy_robot(24 + i, 17)
+			s.teach_robot(1, [{"k": "mine", "c": Vector2i(25, 11), "p": Vector2(25.5, 13.3), "n": 3},
+				{"k": "feed", "c": Vector2i(25, 18), "p": Vector2(25.5, 17.5)}])
+			for i in 296:
+				if i == 64:
+					s.assign_chore(2, "s1")
+				if i == 122:
+					s.assign_chore(3, "s1")
+				s.tick()
 			return s
 		"larling":
 			# två lärlingar delar en syssla vid metallfältet, en tredje väntar på att få en
@@ -523,6 +584,43 @@ static func build(name: String):
 				s.buy_robot(spot.x + 1, spot.y + 2)
 				s.teach_robot(1, [{"k": "chop", "c": spot, "p": Vector2(spot.x + 0.5, spot.y + 1.4), "n": 3}, {"k": "feed", "c": Vector2i(spot.x, spot.y + 3), "p": Vector2(spot.x + 1.5, spot.y + 3.5)}])
 			s.store = {"plat": 60}
+			return s
+		"rorbro":
+			# Vatten över tryckkärlens band. Två slutna rörnät och en savledning på samma lilla yta.
+			var s = floor_phase()
+			for u in ["robot", "lager", "savskott", "odling", "plantskola", "vatska", "biokraft", "fraktion"]:
+				if not s.has_unlock(u):
+					s.unlocks.append(u)
+			s.store = {"plat": 900, "trad": 300, "motor": 60, "stal": 300, "ved": 100, "kretskort": 40}
+			var site = lake_site(s, 13, 8)
+			if site == null:
+				return s
+			var o: Vector2i = site
+			s.player = Vector2(o) + Vector2(6.5, 3.95)
+			for p in [["pump", 0, 0], ["ror", 2, 1], ["ror", 3, 1], ["ror", 4, 1], ["tank", 5, 1],
+					["rorbro", 7, 2], ["rorbro", 9, 2], ["post", 10, 2], ["extraktor", 0, 4],
+					["ror", 2, 4], ["ror", 3, 4], ["destillator", 4, 4], ["ror", 6, 4], ["ror", 6, 5],
+					["tank", 6, 6], ["tappverk", 7, 4]]:
+				s.build("floor", {"kind": "vatska", "vt": p[0]}, o.x + p[1], o.y + p[2], 0, false)
+			for p in [["vind", 2, 2], ["pole", 9, 0], ["biokraft", 4, 6]]:
+				s.build("floor", {"kind": "power", "ptype": p[0]}, o.x + p[1], o.y + p[2], 0, false)
+			s.build("floor", {"kind": "odling"}, o.x + 10, o.y + 3, 0, false)
+			for y in [0, 7]:
+				s.build("floor", {"kind": "lager"}, o.x + 8, o.y + y, 2, false)
+			for y in [1, 2, 3, 6]:
+				s.build("floor", {"kind": "belt"}, o.x + 8, o.y + y, 2, false)
+			s.world.at(o.x + 8, o.y).inv = {"tryckkarl": 45}
+			s.build("floor", {"kind": "lager"}, o.x, o.y + 7, 0, false)
+			s.build("floor", {"kind": "belt"}, o.x, o.y + 6, 0, false)
+			s.world.at(o.x, o.y + 7).inv = {"savbark": 160}
+			s.world.at(o.x + 5, o.y + 1).fl = 180
+			s.world.at(o.x + 5, o.y + 1).fk = "vatten"
+			s.world.at(o.x + 6, o.y + 6).fl = 310
+			s.world.at(o.x + 6, o.y + 6).fk = "biodrivmedel"
+			s.world.at(o.x + 10, o.y + 3).plots = [800, 400, 200, -1]
+			for i in 800:
+				s.tick()
+			s.store = {"plat": 80, "stal": 40, "motor": 12, "kretskort": 6, "trad": 12, "savbark": 24}
 			return s
 		"drivcell":
 			# den enkla kedjan med ett tappverk: bark blir drivmedel, och tryckkärl blir drivceller som går på band till ett lager
@@ -698,6 +796,22 @@ static func build(name: String):
 			s.player = Vector2(12.5, 17.0)
 			for i in B.TICKS_PER_MIN:
 				s.tick()
+			return s
+		"produktion":
+			# Både vätskor och fasta varor. Koppar finns, men når bara en av linjerna.
+			var s = build("drivcell")
+			s.remove_at("floor", 37, 22, false)
+			for i in 36 * B.TPS:
+				s.tick()
+			s.player = Vector2(43.5, 18.3)
+			return s
+		"insyn":
+			# Samma ritning. Den övre går som vanligt, den nedre saknar koppar.
+			var s = floor_phase()
+			s.remove_at("floor", 37, 22, false)
+			for i in B.TICKS_PER_MIN:
+				s.tick()
+			s.player = Vector2(43.5, 18.3)
 			return s
 		"fel":
 			# en fabrik där två saker har gått sönder: kopparbandet till den övre containern är brutet,

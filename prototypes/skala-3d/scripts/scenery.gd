@@ -17,8 +17,8 @@ const CHUNK := 32
 const EDGE := 6 # så långt utanför den byggbara världen växer gräset
 const LOAD_MARGIN := 14.0 # rutor utanför bilden som byggs i förväg
 const DROP_MARGIN := 80.0 # så långt utanför bilden får en bit ligga kvar
-const BUDGET_USEC := 2500 # så länge får bygget av nya bitar hålla på per bild när man rör sig
-const ROWS_PER_STEP := 4
+const BUDGET_USEC := 1800 # så länge får bygget av nya bitar hålla på per bild när man rör sig
+const ROWS_PER_STEP := 2
 
 ## Den gamla världen: där växer det som det alltid har gjort. Skogen och ängarna finns bara i de nya markerna.
 const OLD := Rect2i(-104, -48, 160, 132)
@@ -164,9 +164,9 @@ func _step(job: Dictionary) -> bool:
 		return false
 	if job.land < 2:
 		# först berget, sedan vattnet
-		if not job.old:
-			_land(job, job.land == 0)
-		job.land += 1
+		if job.old or _land_step(job, job.land == 0):
+			job.erase("surface")
+			job.land += 1
 		return false
 	if not job.kinds.is_empty():
 		_plant(job, job.kinds.pop_back())
@@ -200,35 +200,47 @@ const SHORE_FIELD := -0.07 # så långt under noll i vattenfältet som nätet g�
 ## Berget eller vattnet i biten som ett nät. Bara rutor där fältet når över noll i något hörn får yta.
 ## Berget klipps längs linjen där fältet är noll, så att foten följer bergets form och inte rutorna,
 ## och hörnen får mjuka normaler ur höjderna runt om.
-func _land(job: Dictionary, is_hill: bool) -> void:
+## Behåll ett nät per terrängtyp men beräkna några rader i taget även mitt i ett berg.
+func _land_step(job: Dictionary, is_hill: bool) -> bool:
 	var area: Rect2i = job.area
 	var f: PackedFloat32Array = job.hill if is_hill else job.lake
 	var w: int = area.size.x + 1
 	# vattnets nät går en bit upp på land: där ritar det stranden (se water.gdshader)
 	var edge: float = 0.0 if is_hill else SHORE_FIELD
-	var any := false
-	for v in f:
-		if v > edge:
-			any = true
-			break
-	if not any:
-		return
-	var verts := PackedVector3Array()
-	var norms := PackedVector3Array()
-	var cols := PackedColorArray()
-	var uvs := PackedVector2Array()
-	# höjden i hörnen, med en ring utanför biten så att normalerna stämmer över skarven
 	var hw: int = w + 2
-	var hs := PackedFloat32Array()
-	if is_hill:
-		hs.resize(hw * (area.size.y + 3))
-		for j in range(-1, area.size.y + 2):
+	if not job.has("surface"):
+		var any := false
+		for v in f:
+			if v > edge:
+				any = true
+				break
+		if not any:
+			return true
+		var heights := PackedFloat32Array()
+		if is_hill:
+			heights.resize(hw * (area.size.y + 3))
+		job.surface = {"heights": heights, "height_row": -1, "row": 0,
+			"verts": PackedVector3Array(), "norms": PackedVector3Array(),
+			"cols": PackedColorArray(), "uvs": PackedVector2Array()}
+	var surface: Dictionary = job.surface
+	var hs: PackedFloat32Array = surface.heights
+	# Ta med grannarnas höjder så att normalerna stämmer över skarven.
+	if is_hill and surface.height_row < area.size.y + 2:
+		var end: int = mini(surface.height_row + 8, area.size.y + 2)
+		for j in range(surface.height_row, end):
 			for i in range(-1, w + 1):
 				var x: float = area.position.x + i
 				var y: float = area.position.y + j
 				var ff: float = f[j * w + i] if i >= 0 and i < w and j >= 0 and j <= area.size.y else Game.hill_field(x, y)
 				hs[(j + 1) * hw + i + 1] = _rough(x, y, ff)
-	for j in area.size.y:
+		surface.height_row = end
+		return false
+	var verts: PackedVector3Array = surface.verts
+	var norms: PackedVector3Array = surface.norms
+	var cols: PackedColorArray = surface.cols
+	var uvs: PackedVector2Array = surface.uvs
+	var last_row := mini(surface.row + ROWS_PER_STEP, area.size.y)
+	for j in range(surface.row, last_row):
 		for i in area.size.x:
 			var k: int = j * w + i
 			var f00: float = f[k]
@@ -277,8 +289,11 @@ func _land(job: Dictionary, is_hill: bool) -> void:
 						norms.append(n)
 						uvs.append(Vector2(c[2], 0.0))
 						cols.append(_rock_color(v, n))
+	surface.row = last_row
+	if last_row < area.size.y:
+		return false
 	if verts.is_empty():
-		return
+		return true
 	var arr := []
 	arr.resize(Mesh.ARRAY_MAX)
 	arr[Mesh.ARRAY_VERTEX] = verts
@@ -294,6 +309,7 @@ func _land(job: Dictionary, is_hill: bool) -> void:
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(mi)
 	job.ch.nodes.append(mi)
+	return true
 
 ## Ett hörn på berget: plats, mjuk normal (ur höjderna i grannhörnen) och fältet.
 static func _hill_corner(hs: PackedFloat32Array, hw: int, i: int, j: int, x: float, y: float, f: float) -> Array:

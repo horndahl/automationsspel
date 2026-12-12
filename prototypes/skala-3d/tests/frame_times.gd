@@ -1,0 +1,169 @@
+extends SceneTree
+## Mäter verklig tid mellan bilder, inklusive rendrering. Körs enbart i en separat demovärld.
+## godot --disable-vsync --resolution 1600x900 -s res://tests/frame_times.gd -- --demo=fel --lang=sv --mute --tid=0.3 --prof
+
+const Grid = preload("res://scripts/sim/grid.gd")
+var game
+
+func _initialize() -> void:
+	_run.call_deferred()
+
+func _run() -> void:
+	var args := OS.get_cmdline_user_args()
+	if not args.has("--demo=fel") and not args.has("--demo=rorbro") and not args.has("--demo=sortering") and not args.has("--demo=insyn") and not args.has("--demo=lagarbete") and not args.has("--demo=produktion"):
+		push_error("Ange --demo=fel, --demo=insyn, --demo=sortering, --demo=lagarbete, --demo=produktion eller --demo=rorbro.")
+		quit(2)
+		return
+	for a in args:
+		if a.get_slice("=", 0) not in ["--demo", "--lang", "--mute", "--tid", "--prof", "--samples", "--capture", "--large", "--tools"]:
+			quit(2)
+			return
+	game = load("res://scripts/main.gd").new()
+	root.add_child(game)
+	assert(not game.saving)
+	if args.has("--demo=insyn"):
+		game.hud.toggle_compact()
+		await _measure("inside", 1.18)
+		assert(game.insyn.size() == 2 and game.insyn[game.s.world.at(38, 19).id].meter.steps == 0)
+		game.s.build("floor", {"kind": "belt"}, 37, 22, 0, false)
+		await _measure("restarted", 1.18)
+		assert(game.insyn[game.s.world.at(38, 19).id].meter.steps > 0)
+	elif args.has("--demo=produktion"):
+		assert(game.hud.production_panel.visible)
+		await _measure("production", 1.10)
+		_add_load(0, 24)
+		game.hud.show_production(true)
+		game.hud.production_panel._periods[1].pressed.emit()
+		assert(game.hud.production_panel.visible and game.hud.production_panel.period == 300)
+		await _measure("production5k", 2.45)
+	elif args.has("--demo=lagarbete"):
+		game.hud.toggle_compact()
+		await _measure("team", 0.82)
+		game.s.store = {"plat": 200, "motor": 40, "trad": 200}
+		for i in 9:
+			assert(game.s.buy_robot(21 + i % 3, 16 + i / 3) == null)
+			assert(game.s.assign_chore(i + 4, "s1") == null)
+		_add_load(0, 24)
+		await _measure("team12", 2.45)
+	elif args.has("--demo=sortering"):
+		game.selected_id = game.s.world.at(24, 35).id
+		game.hud.toggle_compact()
+		await _measure("sorting", 0.56)
+		game.selected_id = -1
+		_add_load(0, 8, true)
+		await _measure("junctions", 2.45)
+	elif args.has("--large"):
+		_add_load(0, 24)
+		await _measure("5k", 2.45)
+		_add_load(24, 48)
+		await _measure("10k", 2.45)
+	elif args.has("--tools"):
+		game.selected_id = game.s.world.entities.filter(func(e): return e.kind == "instance").front().id
+		game.hud.toggle_flow()
+		await _measure("flow", game.zoom_target)
+		game.hud.end_flow()
+		game.hud.toggle_compact()
+		game.set_tool({"kind": "belt"})
+		await _measure("plan", 1.10)
+		game.cancel_pointer()
+	else:
+		await _measure("demo", 1.10)
+		await _measure("panels", 1.10)
+		_add_load()
+		await _measure("dense", 2.45)
+	game.queue_free()
+	game = null
+	for i in 4:
+		await process_frame
+	quit()
+
+## I standardtestet används 64 block med var sin container, två strömlösa borrar och en sluten slinga med 24 band.
+## Avsiktligt tätare än ett normalt bygge. Förändrar bara provets tillfälliga värld.
+func _add_load(start := 0, end := 8, junctions := false) -> void:
+	var world = game.s.world
+	var src: Dictionary = world.entities.filter(func(e): return e.kind == "instance").front()
+	for j in range(start, end):
+		for i in 8:
+			var x := -247 + i * 13 - (j / 24) * 104
+			var y := 62 + (j % 24) * 6
+			var factory := src.duplicate(true)
+			factory.x = x
+			factory.y = y
+			factory.flow = Grid.empty_flow()
+			world.add(factory)
+			for offset in [6, 9]:
+				world.add(Grid.make_drill(x + offset, y, 1, "metall"))
+			for k in 12:
+				var a := Grid.make_belt(x + k, y + 3, 2 if k == 11 else 1)
+				var b := Grid.make_belt(x + k, y + 4, 0 if k == 0 else 3)
+				if junctions and k == 5:
+					# 64 slutna slingor. Delarens sidoutlopp saknar mottagare.
+					a = Grid.make_sorter(x + k, y + 3, 1, "motor")
+					b = Grid.make_splitter(x + k, y + 4, 3)
+				if k % 2 == 0:
+					a.item = "koppar"
+					b.item = "plat"
+				world.add(a)
+				world.add(b)
+	game.s.player = Vector2(-195, 86)
+
+func _measure(scene: String, distance: float) -> void:
+	var panel := scene == "panels"
+	var n := clampi(int(game.args.get("samples", 600)), 180, 850)
+	game.zoom = distance
+	game.zoom_target = distance
+	game.yaw = 0.0
+	game.yaw_target = 0.0
+	game.focus = game._player_pos()
+	if scene == "plan":
+		game.start_plan(Vector2i(36, 18))
+		game.args["hover"] = "40,17"
+	for warm in 120:
+		await process_frame
+	var times := PackedFloat64Array()
+	var calls := 0.0
+	var start_cpu: float = game.proc_sum
+	var start_sim: float = game.sim_sum
+	var start_cut: int = game.sim_cut
+	var start_tick: int = game.s.tick_n
+	game._pf_sum.clear()
+	game._pf_max.clear()
+	var over := 0
+	var last := Time.get_ticks_usec()
+	for frame in n:
+		if panel and frame % 30 == 0:
+			match (frame / 30) % 6:
+				0: game.hud.show_bag(true)
+				1: game.hud.show_book(true, "motor")
+				2: game.hud.show_research(true)
+				3: game.hud.show_help(true)
+				4: game.hud.show_log(true)
+				5: game.hud.close_window()
+		if scene == "plan":
+			game.args["hover"] = "%d,%d" % [38 + (frame / 6) % 7, 17 + (frame / 42) % 2]
+		if not panel:
+			game.yaw_target = 0.48 * sin(TAU * frame / float(n))
+		await process_frame
+		var now := Time.get_ticks_usec()
+		times.append((now - last) / 1000.0)
+		if now - last > 20000:
+			over += 1
+		last = now
+		calls += Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME)
+	times.sort()
+	if scene.begins_with("production"):
+		assert(game.hud.production_panel.is_visible_in_tree() and game.hud.production_panel.report.elapsed > 0)
+	var sum := 0.0
+	for t in times:
+		sum += t
+	print("BENCH %s n=%d entities=%d alerts=%d fps=%.1f p50=%.2f p95=%.2f p99=%.2f worst=%.2f over20=%d calls=%.0f script=%.2f sim=%.2f cuts=%d ticks=%.1f/s" % [
+		scene, n, game.s.world.entities.size(), game.s.troubles().size(), 1000 * n / sum,
+		times[n / 2], times[ceili(0.95 * n) - 1], times[ceili(0.99 * n) - 1], times[-1], over, calls / n,
+		(game.proc_sum - start_cpu) * 1000 / n, (game.sim_sum - start_sim) * 1000 / n, game.sim_cut - start_cut, (game.s.tick_n - start_tick) * 1000 / sum])
+	for k in game._pf_sum:
+		if game._pf_sum[k] > n * 60 or game._pf_max[k] > 3000:
+			print("  %s avg=%.2f max=%.2f" % [k, game._pf_sum[k] / 1000.0 / n, game._pf_max[k] / 1000.0])
+	if game.args.has("capture"):
+		await RenderingServer.frame_post_draw
+		root.get_texture().get_image().save_png(game.args.capture + "-" + scene + ".png")
+	game.hud.close_window()

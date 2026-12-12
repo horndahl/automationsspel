@@ -6,7 +6,14 @@ const B = preload("res://scripts/sim/balance.gd")
 const Grid = preload("res://scripts/sim/grid.gd")
 const Game = preload("res://scripts/sim/game.gd")
 const Demo = preload("res://scripts/demo.gd")
+const Production = preload("res://scripts/sim/production.gd")
+const Report = preload("res://scripts/production_report.gd")
 const GridView = preload("res://scripts/grid_view.gd")
+const RobotPath = preload("res://scripts/sim/robot_path.gd")
+const InstanceView = preload("res://scripts/instance_view.gd")
+const Bridge = preload("res://scripts/belt_bridge.gd")
+const Planner = preload("res://scripts/path_planner.gd")
+const Graph = preload("res://scripts/supply_graph.gd")
 const Scenery = preload("res://scripts/scenery.gd")
 const Daylight = preload("res://scripts/daylight.gd")
 const Shapes = preload("res://scripts/shapes.gd")
@@ -68,6 +75,9 @@ func _init() -> void:
 	_power_tests()
 	_net_tests()
 	_shape_tests()
+	_bridge_tests()
+	_junction_tests()
+	_inside_tests()
 	_hall_tests()
 	_mall_tests()
 	_truck_tests()
@@ -85,7 +95,10 @@ func _init() -> void:
 	_haul_tests()
 	_odling_tests()
 	_robot_chop_tests()
+	_smart_robot_tests()
+	_production_tests()
 	_vatska_tests()
+	_port_tests()
 	_fraktion_tests()
 	_drivcell_tests()
 	_tend_full_tests()
@@ -93,6 +106,7 @@ func _init() -> void:
 	_skordare_tests()
 	_overflow_tests()
 	_lang_tests()
+	Shapes.free_templates()
 	print("%d ok, %d fel" % [passed, failed])
 	quit(1 if failed > 0 else 0)
 
@@ -671,6 +685,7 @@ func _map_tests() -> void:
 	check("malmfälten och marken runt dem är fria", free_ore)
 	check("berget är högst inne i berget och noll utanför", Game.hill_height(-0.1) == 0.0 and Game.hill_height(0.02) > 0.5 and Game.hill_height(0.2) > Game.hill_height(0.05) and Game.hill_height(0.05) > 3.0)
 	if berg != null and sjo != null:
+		check("lärlingar går varken genom berg eller vatten", not RobotPath.clear_cell(s0, berg) and not RobotPath.clear_cell(s0, sjo))
 		check("det går inte att bygga på berg eller i vatten", Game.ground_error(berg.x, berg.y) == "Det går inte att bygga på berget." and Game.ground_error(sjo.x, sjo.y) == "Det går inte att bygga i vattnet."
 			and Game.ground_error(berg.x - 1, berg.y, 2, 1) != "" and Game.ground_error(berg.x - 1, berg.y) == "" and not s0.in_bounds("floor", sjo.x, sjo.y, 1, 1))
 		s0.store = {"plat": 50}
@@ -1053,7 +1068,9 @@ func _game_tests() -> void:
 	check("bänken är tom efter första förseglingen", not s.bench_has_content())
 	s.store = {"metall": 3, "koppar": 2, "plat": 0, "trad": 0}
 	var oc: int = s.order_count
+	check("ryggsäcken visar tre möjliga omgångar plåt", s.hand_supply("plat").batches == 3)
 	check("handförädling kräver malm", s.queue_craft("plat") == "" and s.queue_craft("plat") != "")
+	check("ryggsäcken räknar av kön och visar råvaran som fattas", s.hand_supply("plat") == {"batches": 0, "short": "metall"})
 	s.queue_craft("trad")
 	ticks(s, 40 * 5 + 5)
 	check("handförädling i golvfasen: 3 metall -> 3 plåt, 2 koppar -> 4 tråd",
@@ -1258,6 +1275,77 @@ func _game_tests() -> void:
 		check("inläst spel fortsätter leverera", s2.flow_rate("motor") > 18, s2.flow_rate("motor"))
 	check("gamla sparningar avvisas", Game.from_text(var_to_str({"save_version": 1})) == null)
 
+func _port_tests() -> void:
+	print("anslutningar på byggnader och rörbroar")
+	var g := Grid.new()
+	var tank := g.add(Grid.make_fluid("tank", 0, 0, 0))
+	var plant := g.add(Grid.make_fluid("fraktionator", -1, 2, 0))
+	var pipe := g.add(Grid.make_fluid("ror", 2, 1, 0))
+	var links := g.fluid_links(tank)
+	check("bred gemensam kant ger en enda koppling i mitten", links.size() == 2 and links[0].at == Vector2(1, 2)
+		and g.fluid_links(plant).size() == 1 and g.fluid_links(plant)[0].at == links[0].at)
+	check("samma fäste från röret och tanken, ingen diagonal", g.fluid_links(pipe).size() == 1 and g.fluid_links(pipe)[0].at == Vector2(2, 1.5) and links[1].at == Vector2(2, 1.5))
+	var harvester := g.add(Grid.make_fluid("skordare", 3, 1, 0))
+	check("skördare får inget röruttag", g.fluid_links(harvester).is_empty() and g.fluid_links(pipe).size() == 1)
+	var bio := g.add(Grid.make_power("biokraft", 2, -1))
+	check("biokraftverk får röruttag mot båda nätdelarna", g.fluid_links(bio).size() == 2 and g.fluid_links(pipe).size() == 2)
+	g = Grid.new()
+	var valve := g.add(Grid.make_fluid("ventil", 0, 0, 0))
+	for d in 4:
+		g.add(Grid.make_fluid("ror", Grid.DX[d], Grid.DY[d], 0))
+	for rot in 4:
+		valve.rot = rot
+		var ok := g.fluid_links(valve).size() == 2
+		for d in 4:
+			var neighbor = g.at(Grid.DX[d], Grid.DY[d])
+			ok = ok and g.fluid_links(neighbor).size() == (1 if d % 2 == rot % 2 else 0)
+		check("ventilen släpper bara till två motstående rör, läge %d" % rot, ok)
+	for d in [1, 2]:
+		g = Grid.new()
+		var dx: int = Grid.DX[d]
+		var dy: int = Grid.DY[d]
+		var a := g.add(Grid.make_fluid("rorbro", 0, 0, 0))
+		var view := GridView.new()
+		view.setup(g, null, true)
+		view.sync()
+		var key = view.nodes[a.id].get_meta("key")
+		var b := g.add(Grid.make_fluid("rorbro", dx * 2, dy * 2, 0))
+		view.sync()
+		check("bortre pelaren får ett spann när den andra byggs, axel %d" % d,
+			view.nodes[a.id].get_meta("key") != key and g.fluid_links(a)[0].span and g.fluid_links(a)[0].at == g.fluid_links(b)[0].at)
+		g.remove(b.id)
+		view.sync()
+		check("spannet försvinner även på bortre pelaren, axel %d" % d, view.nodes[a.id].get_meta("key") == key)
+		view.free()
+		a.fk = "vatten"
+		var sap := g.add(Grid.make_fluid("ror", dx * 3, dy * 3, 0))
+		sap.fk = "rasav"
+		var preview := Grid.make_fluid("rorbro", dx * 2, dy * 2, 0)
+		check("förhandsvisningen stoppar blandning över en bro, axel %d" % d, Game.new().prepare_fluid(preview, g.fluid_links(preview)) != ""
+			and a.fk == "vatten" and sap.fk == "rasav" and g.entities.size() == 2)
+	var cross := Game.new()
+	cross.world = Grid.new()
+	for d in 4:
+		var pillar := cross.world.add(Grid.make_fluid("rorbro", Grid.DX[d], Grid.DY[d], 0))
+		pillar.fk = "vatten" if d % 2 == 0 else "rasav"
+	cross._rebuild_fluids()
+	check("två bropar över samma tomma ruta har skilda vätskor", cross.fluid_nets.size() == 2 and cross.fluid_nets[0].kind == "vatten"
+		and cross.fluid_nets[1].kind == "rasav" and cross.fluid_nets.all(func(net): return net.members.size() == 2))
+	var s = Demo.build("rorbro")
+	var pump = s.world.entities.filter(func(e): return e.get("vt") == "pump").front()
+	check("demot har en vattenpump", pump != null)
+	if pump == null:
+		return
+	var intake := Vector2(pump.x + 1, pump.y + 1) + Game.pump_intake(pump)
+	check("pumpens sugledning slutar i sjön", Game.terrain_at(floori(intake.x), floori(intake.y)) == "vatten")
+	var tap = s.world.at(pump.x + 7, pump.y + 4)
+	var dest = s.world.at(pump.x + 8, pump.y + 7)
+	var extractor = s.world.at(pump.x, pump.y + 4)
+	check("barken kommer på band och håller sig inom maskinens kapacitet", extractor != null and int(extractor.made) > 0
+		and int(extractor.buf.get("savbark", 0)) <= 8 and GridView.belt_gates(s.world, extractor).size() == 1)
+	check("band både in och ut ur tappverket", tap != null and GridView.belt_gates(s.world, tap).size() == 2)
+	check("bandet under vattenröret levererar ända till lagret", s.fluid_nets.size() == 3 and dest != null and int(dest.inv.get("drivcell", 0)) > 0)
+
 func _shape_tests() -> void:
 	print("bandböjar")
 	var g := Grid.new()
@@ -1277,6 +1365,322 @@ func _shape_tests() -> void:
 	g.add(Grid.make_belt(20, 1, 0))
 	g.add(Grid.make_belt(19, 0, 1))
 	check("band som matas bakifrån är rakt även med sidomatning", g.belt_shape(c5, null) == 0)
+	var view := GridView.new()
+	view._ready()
+	view.setup(g, null)
+	view.sync()
+	for e in [corner, c4]:
+		var shape := g.belt_shape(e, null)
+		var frame: Mesh = view.nodes[e.id].get_node("Frame").mesh
+		var vertices: PackedVector3Array = frame.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
+		var joined := true
+		for end in [0.0, 1.0]:
+			for side in [-1, 1]:
+				var lip := Bridge.pose(shape, 0, end) * Vector3(0.485 * side, 0.07, 0)
+				joined = joined and Array(vertices).any(func(v): return v.distance_to(lip) < 0.0005)
+		check("böj %d möter det raka bandets skyddslist i båda ändar" % shape, joined)
+	view.free()
+
+func _bridge_tests() -> void:
+	print("bandbrons anslutningar och last")
+	for dir in 4:
+		var g := Grid.new()
+		var d := Vector2i(Grid.DX[dir], Grid.DY[dir])
+		var a := g.add(Grid.make_belt(-d.x, -d.y, dir))
+		var b := g.add(Grid.make_belt(d.x, d.y, dir))
+		var view := GridView.new()
+		view._ready()
+		view.setup(g, null)
+		view.sync()
+		var crossing := g.add(Grid.make_bridge(0, 0))
+		view.sync()
+		var deck := dir % 2 == 1
+		var height := Bridge.DECK_Y if deck else Bridge.FLOOR_Y
+		var entry: int = view.nodes[a.id].get_meta("track", -1)
+		var exit: int = view.nodes[b.id].get_meta("track", -1)
+		var begin: Transform3D = view.nodes[a.id].transform * Bridge.pose(0, entry, 1.0)
+		var end: Transform3D = view.nodes[b.id].transform * Bridge.pose(0, exit, 0.0)
+		var face: MeshInstance3D = view.nodes[crossing.id].find_child("Surface" if deck else "Under", true, false)
+		var forward := Vector3(d.x, 0, d.y)
+		var center := Vector3(0.5, height, 0.5)
+		check("bandet ansluter på rätt höjd i båda ändar, riktning %d" % dir,
+			entry >= 0 and exit >= 0 and begin.origin.is_equal_approx(center - forward * 0.5)
+			and end.origin.is_equal_approx(center + forward * 0.5) and is_equal_approx((face.transform * face.mesh.get_aabb()).end.y, height))
+		check("pilar och last går åt samma håll, riktning %d" % dir, (-face.basis.z).is_equal_approx(forward)
+			and (-begin.basis.z).is_equal_approx(forward) and (-end.basis.z).is_equal_approx(forward))
+		g.remove(crossing.id)
+		view.sync()
+		check("banden ligger plant efter rivning, riktning %d" % dir, not view.nodes[a.id].has_meta("track") and not view.nodes[b.id].has_meta("track"))
+		view.free()
+	var g := Grid.new()
+	var corner := g.add(Grid.make_belt(1, 0, 0))
+	g.add(Grid.make_bridge(0, 0))
+	var turn := g.belt_shape(corner, null)
+	var arc := Transform3D(Basis.IDENTITY, Vector3(1.5, 0, 0.5))
+	check("nedfarten får svänga direkt efter bron", turn == -1 and Bridge.track(g, corner, turn) == Bridge.HIGH_IN
+		and (arc * Bridge.pose(turn, Bridge.HIGH_IN, 0.0)).origin.is_equal_approx(Vector3(1, Bridge.DECK_Y, 0.5))
+		and (arc * Bridge.pose(turn, Bridge.HIGH_IN, 1.0)).origin.is_equal_approx(Vector3(1.5, Bridge.FLOOR_Y, 0)))
+	corner.rot = 1
+	g.add(Grid.make_bridge(2, 0))
+	var both := Bridge.track(g, corner, 0)
+	check("två broar med en ruta emellan delar ett högt band", both == 3 and is_equal_approx(Bridge.pose(0, both, 0.5).origin.y, Bridge.DECK_Y))
+	var smooth := true
+	for shape in [-1, 0, 1]:
+		for i in 41:
+			var t := i / 40.0
+			var up := Bridge.pose(shape, Bridge.HIGH_OUT, t)
+			var down := Bridge.pose(shape, Bridge.HIGH_IN, 1.0 - t)
+			smooth = smooth and is_equal_approx(up.origin.y, down.origin.y) and up.basis.z.y <= 0.0001 and down.basis.z.y >= -0.0001
+			if i in [0, 40]:
+				smooth = smooth and up.basis.y.is_equal_approx(Vector3.UP)
+	check("lasten lutar med rampen och står plant i skarvarna", smooth)
+	var timing := true
+	for steps in [4, 6, 8, 10]:
+		for early in [true, false]:
+			timing = timing and Bridge.progress(1 if early else 0, 0.0, steps, early) == 0.0 and Bridge.progress(steps - 1, 1.0, steps, early) == 1.0 \
+				and Bridge.progress(steps, 0.5, steps, early) == 1.0
+	check("samma överlämning även vid snabba band, omvänd byggordning och kö", timing)
+	var all_fit := true
+	for item in B.ITEMS:
+		var model: String = "item_" + item
+		var bounds := Models.cargo_mesh(model if Models.has(model) else "item").get_aabb()
+		all_fit = all_fit and is_zero_approx(bounds.position.y) and bounds.end.y + Bridge.FLOOR_Y < Bridge.DECK_Y - Bridge.THICKNESS
+	check("alla varumodeller står på bandet och ryms under bron", all_fit)
+	var demo = Demo.build("bandbro")
+	var c: Vector2i = Demo.BAND_BRIDGE
+	var top: Dictionary = demo.world.at(c.x + 5, c.y).inv
+	var bottom: Dictionary = demo.world.at(c.x, c.y - 5).inv
+	check("brodemot levererar metall och motorer åt öster, koppar norrut", top.size() == 2 and top.get("motor", 0) > 0
+		and top.get("metall", 0) > 0 and bottom.size() == 1 and bottom.get("koppar", 0) > 0)
+
+func _junction_tests() -> void:
+	print("rörelse och köer i förgreningar")
+	for r in 4:
+		var g := Grid.new()
+		var part := g.add(Grid.make_sorter(0, 0, r, "koppar"))
+		var d := Grid.left(r)
+		var left := g.add(Grid.make_belt(Grid.DX[d], Grid.DY[d], r))
+		var right := g.add(Grid.make_belt(-Grid.DX[d], -Grid.DY[d], r))
+		check("bara sorterarens aktiva sida ger en böj, läge %d" % r,
+			g.belt_shape(left, null) == 1 and g.belt_shape(right, null) == 0)
+		var view := GridView.new()
+		view._ready()
+		view.setup(g, null)
+		view.sync()
+		var input := g.add(Grid.make_belt(-Grid.DX[r], -Grid.DY[r], r))
+		input.item = "koppar"
+		input.prog = Grid.belt_step - 1
+		view.sync()
+		g.tick(null) # inloppet ligger sist i turordningen, varan ligger kvar ett steg
+		var path = view._passes[part.id]
+		var start := Vector3(0.5, Bridge.FLOOR_Y, 0.5) - Vector3(Grid.DX[r], 0, Grid.DY[r]) * 0.5
+		var first: Vector3 = path.pose(0.0).origin
+		var last: Vector3 = path.pose(path.distance_at(g.transport_tick() + 1.0)).origin
+		g.tick(null)
+		var same: bool = is_same(path, view._passes.get(left.id))
+		var after: Transform3D = path.pose(path.length + path.belt_progress(0.0))
+		var corner: Transform3D = view.nodes[left.id].transform * Bridge.pose(1, 0, 0)
+		var end: Transform3D = path.pose(path.length)
+		check("samma last från inlopp genom vänstersväng till böjt band, läge %d" % r,
+			same and first.is_equal_approx(start) and last.is_equal_approx(after.origin)
+			and end.is_equal_approx(corner) and is_equal_approx(path.belt_progress(1.0), 1.0))
+		view.free()
+
+	var s = Game.new_game()
+	var g := Grid.new()
+	s.world = g
+	var view := GridView.new()
+	view._ready()
+	view.setup(g, s)
+	var sorter := g.add(Grid.make_sorter(0, 0, 1, "koppar"))
+	var forward := g.add(Grid.make_belt(1, 0, 1))
+	var full := g.add(Grid.make_belt(0, -1, 0))
+	full.item = "koppar"
+	full.prog = Grid.belt_step
+	view.sync()
+	g.offer(null, 0, 0, "koppar", 1)
+	for i in 12:
+		g.tick(null)
+	view.animate(0.016, 0.25)
+	var path = view._passes[sorter.id]
+	var before: Vector3 = path.pose(path.distance_at(g.transport_tick())).origin
+	check("röd stopplist och väntande vara i mitten när filtret leder till ett fullt band",
+		view.nodes[sorter.id].get_node("Stop").visible and view.junction_waiting(sorter)
+		and before.is_equal_approx(Vector3(0.5, Bridge.FLOOR_Y, 0.5)) and forward.item == null)
+	var old_rev := g.rev
+	var old_power := g.power_rev
+	s.set_sorter_filter("floor", sorter.id, "motor")
+	check("filterbyte ändrar en enda ruta utan att bygga om elnät eller bandtider",
+		g.changes_since(old_rev) == [[g.rev, 0, 0, 1, 1, -1]] and g.power_rev == old_power and g._t_rev == g.rev)
+	view.sync()
+	g.tick(null)
+	view.animate(0.016, 0.0)
+	check("filterbyte väcker kön och byter prov utan hopp",
+		forward.item == "koppar" and sorter.item == null and view.nodes[sorter.id].get_meta("key").contains("motor")
+		and not view.nodes[sorter.id].get_node("Stop").visible and is_same(path, view._passes.get(forward.id))
+		and path.pose(path.traveled).origin.is_equal_approx(before))
+	g.remove(forward.id)
+	view.sync()
+	check("rivning tar bort den gamla överlämningen", not view._passes.has(forward.id))
+
+	g = Grid.new()
+	view.setup(g, null)
+	var one := g.add(Grid.make_sorter(0, 0, 1, "koppar"))
+	var two := g.add(Grid.make_splitter(1, 0, 1))
+	var closed := g.add(Grid.make_belt(2, 0, 1))
+	closed.item = "metall"
+	var out := g.add(Grid.make_belt(1, -1, 0))
+	view.sync()
+	g.offer(null, 0, 0, "motor", 1)
+	g.tick(null)
+	var chain = view._passes.get(out.id)
+	check("två växlar i samma steg följer den lediga grenen förbi det fulla bandet",
+		chain != null and chain.legs.size() == 2 and one.item == null and two.item == null
+		and chain.pose(1).origin.is_equal_approx(Vector3(1, Bridge.FLOOR_Y, 0.5))
+		and chain.pose(1.5).origin.is_equal_approx(Vector3(1.375, Bridge.FLOOR_Y, 0.375))
+		and chain.pose(2).origin.is_equal_approx(Vector3(1.5, Bridge.FLOOR_Y, 0)))
+	g = Grid.new()
+	view.setup(g, null)
+	var split := g.add(Grid.make_splitter(0, 0, 1))
+	var target := g.add(Grid.make_sink(0, 1, 0, "depot"))
+	view.sync()
+	g.offer(null, 0, 0, "motor", 1)
+	g.tick(null)
+	view.animate(0.016, 0.0)
+	check("varan syns på väg in i ett direktanslutet lager", view._deliveries.size() == 1 and target.inv.motor == 1
+		and GridView.belt_gates(g, target).size() == 1 and split.item == null)
+	for i in Grid.belt_step:
+		g.tick(null)
+	view.animate(0.016, 0.0)
+	check("leveransen ligger inte kvar som en extra vara", view._deliveries.is_empty() and target.inv.motor == 1)
+	g = Grid.new()
+	view.setup(g, null)
+	var west := g.add(Grid.make_bridge(-1, 0))
+	var center := g.add(Grid.make_splitter(0, 0, 1))
+	var east := g.add(Grid.make_bridge(1, 0))
+	view.sync()
+	west.lanes[1] = {"item": "motor", "dir": 1, "prog": Grid.belt_step - 1}
+	g.tick(null)
+	var ramp = view._passes.get(-east.id)
+	check("kort ramp i båda riktningarna mellan delare och hög bro",
+		view.nodes[center.id].has_node("Ramp1") and view.nodes[center.id].has_node("Ramp3") and ramp != null
+		and ramp.pose(0.0).origin.is_equal_approx(Vector3(0, Bridge.DECK_Y, 0.5))
+		and ramp.pose(0.5).origin.is_equal_approx(Vector3(0.5, Bridge.FLOOR_Y, 0.5))
+		and ramp.pose(1.0).origin.is_equal_approx(Vector3(1, Bridge.DECK_Y, 0.5)))
+	g.remove(west.id)
+	view.sync()
+	check("den korta rampen följer med vid rivning", not view.nodes[center.id].has_node("Ramp3") and view.nodes[center.id].has_node("Ramp1"))
+	g = Grid.new()
+	view.setup(g, null)
+	g.add(Grid.make_splitter(0, 0, 1))
+	var merge := g.add(Grid.make_belt(1, 0, 0))
+	g.add(Grid.make_belt(1, 1, 0))
+	view.sync()
+	g.offer(null, 0, 0, "motor", 1)
+	g.tick(null)
+	var active = view._passes[merge.id]
+	check("ett nytt exemplar av samma vara kan inte ärva föregångarens rörelse",
+		view._active_path(merge.id, "motor", g.transport_tick(), g.belt_prog(merge)) == active
+		and view._active_path(merge.id, "motor", g.transport_tick() + Grid.belt_step, 0) == null)
+	view.free()
+
+	var demo = Demo.build("sortering")
+	for i in 120:
+		demo.tick()
+	var copper: Dictionary = demo.world.at(24, 32).inv
+	var motors := []
+	for pos in [Vector2i(27, 32), Vector2i(27, 38), Vector2i(30, 35)]:
+		var inv: Dictionary = demo.world.at(pos.x, pos.y).inv
+		if inv.size() == 1 and inv.has("motor"):
+			motors.append(inv.motor)
+	check("demot sorterar koppar och fördelar motorer jämnt på de tre andra lagren",
+		copper.size() == 1 and copper.get("koppar", 0) > 5 and motors.size() == 3 and motors.max() - motors.min() <= 1, [copper, motors])
+
+func _inside_tests() -> void:
+	print("insyn")
+	var s = Demo.build("insyn")
+	var control = Game.from_bytes(s.to_bytes())
+	var a: Dictionary = s.world.at(38, 12)
+	var b: Dictionary = s.world.at(38, 19)
+	var v: Dictionary = s.get_version(a.module_id, a.version)
+	var run := InstanceView.new(s.world, a, v, s)
+	var idle := InstanceView.new(s.world, b, v, s)
+	var gap: Dictionary = s.world.input_gap(b, "koppar", s)
+	check("insynsdemot har en motorlinje i drift och en med avbrott vid 37, 22",
+		a.flow.status == "work" and b.flow.status == "starve" and gap.get("cell") == Vector2i(37, 22), gap)
+	check("öppningen skapar inga varor på banden och fyller inte på från provkörningen",
+		run.grid.transport_tick() < 0 and run.meter.received.is_empty()
+		and not run.grid.entities.any(func(e): return (e.kind == "source" and e.role == "test") or (e.kind == "belt" and e.item != null)))
+	var steel: float = floorf(a.flow.inbuf["3:1"])
+	var counter := 0
+	var last: float = a.flow.outacc.get("1:3|motor", 0.0)
+	for i in 300:
+		s.tick()
+		control.tick()
+		run.advance(s)
+		idle.advance(s)
+		var amount: float = a.flow.outacc["1:3|motor"]
+		if amount < last:
+			counter += 1
+		last = amount
+	var inlet: Dictionary = run.grid.at(-1, 1)
+	check("den arbetande kopian matar bara in öppningslagret och verkliga leveranser",
+		inlet.emitted > 0 and inlet.emitted + inlet.stock == steel + run.meter.received.get("3:1", 0))
+	check("uträkningen följer lyckade avlämningar vid den egna porten",
+		counter > 0 and run.meter.shipped.get("1:3|motor", 0) == counter and run.elapsed_ticks() == 300)
+	check("samma ritning utan koppar står helt still och visar inga motorer",
+		idle.meter.shipped.is_empty() and idle.meter.steps == 0 and idle.grid.transport_tick() < 0)
+	check("tittaren påverkar varken kontrollsumman eller sparade varor",
+		s.checksum() == control.checksum() and s.store == control.store and control.world.meters.is_empty())
+	var fix = s.build("floor", {"kind": "belt"}, 37, 22, 0)
+	for i in 300:
+		s.tick()
+		idle.advance(s)
+		run.advance(s)
+	check("spelaren når luckan och kan få igång den nedre linjen med ett enda band",
+		fix == null and idle.meter.steps > 0 and idle.meter.received.get("3:3", 0) > 0
+		and idle.meter.shipped.get("1:3|motor", 0) > 0, [fix, b.flow, idle.meter.received])
+	run.detach()
+	idle.detach()
+	run.free()
+	idle.free()
+	check("en stängd vy lämnar inga mätare i världen", s.world.meters.is_empty())
+
+	# Fristående kopia med exakt styrd matning, hastighet och mottagare.
+	var g := Grid.new()
+	var unit := Grid.make_instance(a.module_id, a.version, 0, 0, 0, v.frame)
+	g.add(unit)
+	var inside := InstanceView.new(g, unit, v, s)
+	check("fel råvara och fel riktning räknas inte",
+		not g.offer(s, 0, 0, "koppar", 1) and not g.offer(s, 0, 0, "metall", 2) and inside.meter.received.is_empty())
+	for i in 5:
+		g.offer(s, 0, 0, "metall", 1)
+		g.offer(s, 0, 1, "koppar", 1)
+	check("fulla portar räknar bara det som fick plats", inside.meter.received == {"3:1": 3, "3:3": 3})
+	unit.pw = 0.0
+	g.tick(s)
+	inside.advance(s)
+	check("utan el finns insatsvarorna kvar och inget band rullar", unit.flow.status == "noel" and inside.meter.steps == 0)
+	unit.pw = 0.5
+	for i in 20:
+		g.tick(s)
+		inside.advance(s)
+	check("halv effekt ger exakt tio arbetssteg på tjugo tick", inside.meter.steps == 10 and inside.grid.transport_tick() == 9)
+	unit.pw = 1.0
+	unit.flow.outacc["1:3|motor"] = Grid.out_cap(v.card.outputs[0].rate)
+	g.tick(s)
+	inside.advance(s)
+	check("blockerat utlopp stoppar insidan utan påhittad leverans", unit.flow.status == "block" and inside.meter.steps == 10 and inside.meter.shipped.is_empty())
+	g.add(Grid.make_belt(5, 1, 1))
+	g.tick(s)
+	inside.advance(s)
+	check("första varan ut räknas även när kön släpper före nästa arbetssteg",
+		inside.meter.shipped == {"1:3|motor": 1} and inside.meter.steps == 10 and g.at(5, 1).item == "motor")
+	unit.version += 1
+	check("uppgradering eller utbytt kopia stänger gammal insyn", not inside.matches(unit) and not inside.matches(a))
+	inside.detach()
+	inside.free()
+	check("inga träd söks utanför världskanten", s.plant_kind(B.WORLD_X1 + 80, 46) == "")
 
 func _hall_tests() -> void:
 	print("hallen")
@@ -1692,7 +2096,9 @@ func _site_copy_tests() -> void:
 	var tt: String = Hud.tool_tip("Borr", Hud.tool_about({"kind": "drill"}), "8 plåt, 4 tråd", {"plat": 5})
 	check("verktygets hjälpruta säger vad det gör, kostar och vad som fattas", tt.begins_with("Borr\n") and tt.contains("20 kW") and tt.contains("Kostar: 8 plåt, 4 tråd") and tt.ends_with("Du saknar: 5 plåt")
 		and Hud.tool_tip("Sorterare", "x", "", {}, false).contains("Låst") and Hud.tool_about({"kind": "power", "ptype": "vind"}).contains("40 kW"), tt)
-	var bm0: Mesh = Models.find_mesh(Models.inst("belt")).mesh
+	var belt_model := Models.inst("belt")
+	var bm0: Mesh = Models.find_mesh(belt_model).mesh
+	belt_model.free()
 	var bm1: Mesh = Models.one_surface(bm0)
 	var tri0 := 0
 	for si in bm0.get_surface_count():
@@ -1772,16 +2178,42 @@ func _trouble_tests() -> void:
 	check("borren på tomt fält är med", empty.size() == 1 and empty[0].what == "drill" and Vector2(empty[0].x, empty[0].y) == Vector2(28, 12), ts)
 	check("felen i klartext", Game.trouble_summary(ts).contains("1 container väntar på koppar") and Game.trouble_summary(ts).contains("1 borr på tomt fält"), Game.trouble_summary(ts))
 	check("skylten säger vad som är fel", Game.trouble_text(starve[0]) == "väntar på " + starve[0].item and Game.trouble_text(empty[0]) == "tomt fält")
-	check("skylten är en symbol eller en text", GridView.alert_label("symbol", "ingen el") == "!" and GridView.alert_label("text", "ingen el") == "! ingen el"
+	check("symboler utan text, förklaringar i textläge", GridView.alert_label("symbol", "ingen el") == "" and GridView.alert_label("text", "ingen el") == "Ingen el"
 		and GridView.ALERT_MODES == ["symbol", "text", "av"])
 	check("två av samma slag räknas ihop", Game.trouble_summary([{"what": "drill", "kind": "noel", "item": ""}, {"what": "drill", "kind": "noel", "item": ""}]) == "2 borrar utan el")
 	var far := [{"what": "drill", "kind": "empty", "item": "", "x": 10.0, "y": -90.0}]
 	check("riktning och avstånd till närmaste fel", Game.trouble_where(far, Vector2(10, 10)) == "100 rutor norrut" and Game.trouble_where(far, Vector2(110, -90)) == "100 rutor västerut", Game.trouble_where(far, Vector2(10, 10)))
 	check("inget avstånd när felet är intill", Game.trouble_where(far, Vector2(12, -88)) == "")
+	var copper = starve.filter(func(t): return t.item == "koppar")[0]
+	var inst = s.world.find_id(copper.id)
+	var graph := Graph.trace(s, inst)
+	var supply: Array = graph.branches.filter(func(b): return b.input)
+	var copper_line: Dictionary = supply.filter(func(b): return b.item == "koppar").front()
+	check("flödesvyn skiljer de två inloppen från utloppet", supply.size() == 2 and graph.branches.size() == 3 and graph.count > 4)
+	check("flödesvyn stannar på rätt sida av luckan", copper_line.open and copper_line.gap.get("cell") == Vector2i(35, 18))
+	check("flödesvyn hittar metallen utan att byta spår på en bro", supply.any(func(b): return b.item == "metall" and b.ends.size() == 1 and not b.open))
+	check("flödesvyn följer motorn till lastkajen", graph.branches.any(func(b): return not b.input and b.item == "motor" and not b.open))
+	check("effekt och driftstid begränsar uppskattad takt", is_equal_approx(Graph.estimate({"pw": 0.5, "flow": {"util": 0.75}}, 12.0), 4.5))
+	check("ett band i luckan får rätt riktning även om verktyget är vänt åt söder", Planner.snap(s, "floor", Vector2i(35, 18), 2) == 0)
+	var gap: Dictionary = s.world.input_gap(inst, "koppar", s)
+	check("rätt lucka och riktning hittas från kopparporten", gap.get("cell") == Vector2i(35, 18) and gap.get("rot") == 0 and gap.path.size() >= 2, gap)
+	var metal = starve.filter(func(t): return t.item == "metall")[0]
+	check("ett tomt fält ger ingen falsk bandlucka", s.world.input_gap(s.world.find_id(metal.id), "metall", s).is_empty())
+	var lane = s.world.at(35, 19).lanes[0]
+	lane.dir = 2
+	check("ett band i motsatt riktning ger inget reparationsförslag", s.world.input_gap(inst, "koppar", s).is_empty())
+	lane.dir = 0
+	lane.item = "metall"
+	check("fel vara på bron räknas inte som ett brutet kopparband", s.world.input_gap(inst, "koppar", s).is_empty())
+	lane.item = "koppar"
 	# lagar man bandet försvinner felet efter en stund
 	Demo.line(s, [Vector2i(35, 19), Vector2i(35, 17)])
+	check("markeringen försvinner direkt när bandet är lagat", s.world.input_gap(inst, "koppar", s).is_empty())
 	ticks(s, B.TICKS_PER_MIN)
 	check("lagat band: bara den som saknar metall står kvar", s.troubles().filter(func(t): return t.kind == "starve").map(func(t): return t.item) == ["metall"], s.troubles())
+	var repaired := Graph.trace(s, inst)
+	check("reparerad kedja når rätt kopparborr", repaired.branches.any(func(b): return b.item == "koppar" and not b.open and b.ends.size() == 1 and s.world.find_id(b.ends[0]).item == "koppar"))
+	_plan_tests(s)
 	var dark = Demo.floor_phase(false)
 	ticks(dark, 40)
 	var nd: Array = dark.troubles().filter(func(t): return t.kind == "noel")
@@ -1789,6 +2221,44 @@ func _trouble_tests() -> void:
 	var b0 = Game.new_game()
 	b0.tick()
 	check("på bänken finns inga fel att visa", b0.troubles().is_empty())
+
+func _plan_tests(s) -> void:
+	var belt := {"kind": "belt"}
+	var pipe := {"kind": "vatska", "vt": "ror"}
+	var a := Vector2i(36, 18)
+	var b := Vector2i(40, 18)
+	var obs = s.world.add(Grid.make_belt(38, 18, 0))
+	var rev: int = s.world.rev
+	var store: Dictionary = s.store.duplicate()
+	var plan := Planner.plan(s, "floor", belt, a, b, 1)
+	check("kortaste vägen runt ett hinder har rätt totalpris", plan.error == "" and plan.cells.size() == 7 and plan.cost == {"plat": 7} and Vector2i(38, 18) not in plan.cells, plan)
+	var ok: bool = not plan.cells.is_empty()
+	for i in maxi(0, plan.cells.size() - 1):
+		if plan.cells[i] + Planner.STEP[plan.dirs[i]] != plan.cells[i + 1]:
+			ok = false
+	check("varje planerad bandruta matar nästa", ok)
+	check("förhandsvisning flyttar inget och drar inga varor", s.world.rev == rev and store == s.store)
+	s.store.plat = 1
+	check("kontrollerar pris för hela draget", Planner.plan(s, "floor", belt, a, b, 1).error != "")
+	s.store = store
+	check("planeringen kan inte bygga utanför räckvidd", Planner.plan(s, "floor", belt, a, a + Vector2i(0, 40), 2).error != "")
+	s.world.remove(obs.id)
+	s.unlocks.append("vatska")
+	var src = s.world.add(Grid.make_fluid("ror", 36, 18, 0))
+	src.fk = "vatten"
+	var dst = s.world.add(Grid.make_fluid("ror", 40, 18, 0))
+	dst.fk = "rasav"
+	var mixed := Planner.plan(s, "floor", pipe, a, b, 0)
+	check("rördraget vägrar blanda vatten och råsav", mixed.error != "" and s.world.at(37, 18) == null, mixed)
+	check("bandplanen föreslår inte ett rör som mottagare", Planner.plan(s, "floor", belt, Vector2i(37, 18), b, 1).error != "")
+	dst.fk = "vatten"
+	var clean := Planner.plan(s, "floor", pipe, a, b, 0)
+	check("lägg bara de tre nya delarna mellan befintliga rör", clean.error == "" and clean.cells.size() == 3 and clean.cost == {"plat": 3}, clean)
+	var demo = Demo.build("rorbro")
+	var tank = demo.world.entities.filter(func(e): return e.get("vt") == "tank").front()
+	var route: Dictionary = Graph.trace(demo, tank).branches.front()
+	check("flödeslinjen når tankens koppling och går över rörbron", route.heights.size() == route.lines.size()
+		and Graph.center(tank) not in route.lines and route.heights.has(Shapes.SPAN_X_Y + 0.14))
 
 func _ice_tests() -> void:
 	print("isen långt norrut")
@@ -2556,6 +3026,11 @@ func _robot_chop_tests() -> void:
 	var r: Dictionary = s.robots[0]
 	var bag: Dictionary = s.store.duplicate()
 	ticks(s, B.ROBOT_MINE_TICKS * 2 + 40)
+	var pair = Game.from_bytes(s.to_bytes())
+	pair.buy_robot(a.x - 1, a.y + 2)
+	pair.assign_chore(2, "s1")
+	ticks(pair, 1)
+	check("två skogslärlingar delar dungen och väljer var sitt träd", pair.robots[0].tc == a and pair.robots[1].tc != null and pair.robots[1].tc != a)
 	check("den går fram och hugger, och trädet står kvar efter två hugg", r.state == "chop" and s.tree_at(a.x, a.y) == "small" and s.events.any(func(e): return e.kind == "chopped" and e.cell == a), r)
 	s.events.clear()
 	ticks(s, B.ROBOT_MINE_TICKS * 3)
@@ -2857,6 +3332,147 @@ func _tend_full_tests() -> void:
 	ticks(s, 700)
 	check("med nio bark i famnen går den till lagret i stället för att stå kvar", int(lg.inv.get("savbark", 0)) >= bark0 + 9, [r, lg.inv])
 	check("och sedan skördar den bädden", bed.plots.count(B.GROW_TICKS) < 4, [bed.plots, r])
+
+func _production_tests() -> void:
+	print("produktionsöversikt")
+	var meter := Production.new()
+	meter.made("metall", 3)
+	check("pågående sekund lämnas utanför både tabell och diagram", meter.rates(60).is_empty() and meter.trend("metall", 60).is_empty())
+	ticks(meter, B.TPS)
+	check("korta mätningar räknas upp till en minut", is_equal_approx(meter.rates(60).metall.x, 180.0) and is_equal_approx(meter.trend("metall", 300)[0].x, 180.0))
+	var card := {"inputs": [{"item": "metall", "rate": 12}], "outputs": [{"item": "plat", "rate": 6}]}
+	var other := {"inputs": [{"item": "koppar", "rate": 18}], "outputs": [{"item": "trad", "rate": 36}]}
+	for i in B.TPS:
+		meter.worked(1, card if i < B.TPS / 2 else other)
+		meter.tick()
+	var rates := meter.rates(1)
+	check("versionsbyte mitt i en sekund behåller utfört arbete för båda korten", is_equal_approx(rates.metall.y, 6.0) and is_equal_approx(rates.plat.x, 3.0) and is_equal_approx(rates.koppar.y, 9.0) and is_equal_approx(rates.trad.x, 18.0), rates)
+	ticks(meter, B.TPS * 239)
+	for sec in 60:
+		meter.made("motor", 2)
+		meter.used("motor")
+		meter.shipped("motor")
+		ticks(meter, B.TPS)
+	rates = meter.rates(300)
+	check("en och fem minuter avläser varsin period även efter varvning", meter.rates(60).motor.is_equal_approx(Vector3(120, 60, 60)) and rates.motor.is_equal_approx(Vector3(24, 12, 12)) and rates.metall.x == 0 and rates.metall.y > 0, rates)
+	var series := meter.trend("motor", 300)
+	check("diagrammet summerar förbrukning och försäljning i rätt tidsordning", series.size() == 12 and series[0] == Vector2.ZERO and series[9].is_equal_approx(Vector2(48, 48)) and series[11].is_equal_approx(Vector2(120, 120)), series)
+	var report := Report.new()
+	var s = Game.new_game()
+	var src: Dictionary = s.world.add(Grid.make_sink(8, 33, 1, "depot"))
+	s.world.add(Grid.make_belt(9, 33, 1))
+	var dst: Dictionary = s.world.add(Grid.make_sink(10, 33, 0, "depot"))
+	Grid.inv_add(src, "plat", 1)
+	ticks(s, 60)
+	report.read(s, 60)
+	check("band mellan två lager räknas bara som en flytt", dst.get("inv", {}).get("plat") == 1 and report.rows.plat.stock == 1 and report.rows.plat.rates == Vector3.ZERO, dst)
+	s = Demo.build("bank")
+	rates = s.production.rates(60)
+	check("bänkens maskiner räknas i drift och varor till ryggsäcken är osålda", rates.plat.x > 0 and rates.plat.y > 0 and rates.motor.x > 0 and rates.motor.z == 0, rates)
+	s = Demo.build("insyn")
+	report.read(s, 60)
+	rates = s.production.rates(60)
+	check("förseglade kopior räknas vid ytterportarna och bara under arbete", not rates.has("plat") and rates.motor.x > 0 and is_equal_approx(rates.metall.y, rates.motor.x) and is_equal_approx(rates.koppar.y, rates.motor.x * 1.5), rates)
+	check("levererat stämmer med lastkajen och ingår i netto", is_equal_approx(rates.motor.z, s.flow_rate("motor")) and is_equal_approx(report.rows.motor.net, rates.motor.x - rates.motor.z))
+	var copper: Report.Row = report.rows.koppar
+	check("lokal kopparbrist syns trots överskott i fabriken", copper.net > 0 and copper.shortage() and copper.waiting == 1 and is_same(copper.target, s.world.at(38, 19)))
+	check("stoppets orsak går att följa till precis rätt bandruta", s.world.input_gap(copper.target, "koppar", s).get("cell") == Vector2i(37, 22))
+	var copy = Game.from_bytes(s.to_bytes())
+	check("mätserien börjar om vid laddning utan att påverka kontrollsumman", copy.production.seconds == 0 and copy.production.rates(300).is_empty() and copy.checksum() == s.checksum())
+	ticks(copy, 80)
+	ticks(s, 80)
+	check("olika långa mätserier påverkar inte nätverkets simulering", copy.checksum() == s.checksum() and s.production.seconds == 64 and copy.production.seconds == 4)
+	s = Demo.build("produktion")
+	report.read(s, 300)
+	check("femminutersvyn visar verklig mättid och råsav i båda riktningarna", report.elapsed == 156 and report.rows.rasav.liquid and report.rows.rasav.rates.x > 0 and report.rows.rasav.rates.y > 0, report.elapsed)
+	report.read(s, 60)
+	check("förbrukning ur lager ger underskott utan maskinstopp", report.rows.savbark.shortage() and report.rows.savbark.waiting == 0 and report.rows.savbark.net < 0 and not report.rows.savbark.consumer.is_empty())
+	check("vätskor och fasta råvaror i samma recept räknas var för sig", report.rows.biodrivmedel.rates.y > 0 and report.rows.tryckkarl.rates.y > 0 and report.rows.drivcell.rates.x > 0)
+	s.build("floor", {"kind": "belt"}, 37, 22, 0, false)
+	ticks(s, B.TPS * 8)
+	report.read(s, 60)
+	check("ett lagat band tar bort den lokala bristen direkt när kopparn når fram", report.rows.koppar.waiting == 0 and report.rows.koppar.target.is_empty())
+
+func _smart_robot_tests() -> void:
+	print("smartare lärlingar")
+	var demo = Demo.build("lagarbete")
+	var ch: Dictionary = demo.chores[0]
+	var original: Array = ch.steps.duplicate(true)
+	var split := false
+	var safe := true
+	var loaded := false
+	var copy = Game.from_bytes(demo.to_bytes())
+	var text_copy = Game.from_text(demo.to_text())
+	check("en påbörjad väg följer med i båda sparformaten", demo.robots[0].has("route") and copy.robots[0].route == demo.robots[0].route and text_copy.robots[0].route == demo.robots[0].route)
+	for i in 420:
+		var occupied := {}
+		for r in demo.robots:
+			safe = safe and RobotPath.clear_cell(demo, Vector2i(floori(r.x), floori(r.y)))
+			if r.tc != null and demo.ore.get(r.tc) == "metall":
+				occupied[r.tc] = true
+			loaded = loaded or (r.state == "dump" and r.carry.get("metall", 0) == 3)
+		split = split or occupied.size() == 3
+		demo.tick()
+		copy.tick()
+	check("tre lärlingar delar upp samma malmfält utan att skriva om sysslan", split and ch.steps == original)
+	check("lärlingarna går runt solpanelen och levererar till bandet", safe and loaded and demo.world.at(27, 14).inv.get("metall", 0) > 10)
+	check("identisk rörelse efter en laddning mitt på vägen", copy.checksum() == demo.checksum())
+	var s = Demo.floor_phase()
+	s.unlocks.append_array(["lager", "robot"])
+	s.store = {"plat": 60, "motor": 10, "trad": 60}
+	s.player = Vector2(10.5, 33.5)
+	s.buy_robot(8, 32)
+	var r: Dictionary = s.robots[0]
+	var c := Vector2i(16, 32)
+	var to := Vector2(c) + Vector2(0.5, 0.5)
+	var dst: Dictionary = s.world.add(Grid.make_sink(16, 32, 0, "depot"))
+	s.teach_robot(1, [{"k": "feed", "c": c, "p": to}])
+	r.carry = {"metall": 3}
+	ticks(s, 2)
+	var wall: Dictionary = s.world.add(Grid.make_power("sol", 10, 31))
+	var detour := false
+	var crossed := false
+	for i in 100:
+		s.tick()
+		detour = detour or r.y > 33.0 or r.y < 31.0
+		crossed = crossed or s.world.at(floori(r.x), floori(r.y)) == wall
+	check("ett nybygge mitt i vägen ger en omväg utan tappad last", detour and not crossed and dst.inv == {"metall": 3}, r)
+	r.x = 8.5
+	r.y = 32.5
+	r.carry = {"metall": 2}
+	var doors := []
+	for d in RobotPath.SIDES:
+		doors.append(s.world.add(Grid.make_sink(c.x + d.x, c.y + d.y, 0, "depot")))
+	ticks(s, 40)
+	var Hud = load("res://scripts/hud.gd")
+	check("en stängd väg ger råd och lasten stannar hos lärlingen", r.state == "no_path" and Game.robot_stuck(r) and Hud.robot_hint(r) != "" and r.carry == {"metall": 2} and dst.inv == {"metall": 3}, r)
+	check("automatisk avlastning föredrar lager med fri sida", s._nearest_depot(to, "metall") != dst)
+	s.world.remove(doors[0].id)
+	ticks(s, 150)
+	check("lärlingen går till den öppna sidan så fort vägen är fri", dst.inv == {"metall": 5} and r.carry.is_empty(), r)
+	r.x = 8.5
+	r.carry = {"metall": 1}
+	ticks(s, 2)
+	s.assign_chore(1, "")
+	check("bytt syssla rensar gamla mål och gångvägar", not r.has("route") and r.tc == null and r.state == "idle")
+	var a: Dictionary = s.world.add(Grid.make_sink(8, 34, 0, "depot"))
+	var b: Dictionary = s.world.add(Grid.make_sink(17, 34, 0, "depot"))
+	Grid.inv_add(a, "plat", 15)
+	b["want"] = {"plat": 10}
+	ticks(s, 11)
+	a["want"] = {"plat": 12}
+	ticks(s, 30)
+	check("ett nytt önskemål vid hämtningen skyddar lagrets egna varor", a.inv.plat == 12 and r.carry == {"plat": 3}, r)
+	Grid.inv_add(b, "plat", 9)
+	ticks(s, 220)
+	check("leveransen begränsas till aktuell brist och resten bärs tillbaka", a.inv.plat == 14 and b.inv.plat == 10 and r.carry.is_empty(), [a.inv, b.inv, r])
+	var ore := Vector2i(25, 11)
+	var stand := Vector2i(25, 14)
+	for d in RobotPath.SIDES:
+		s.world.add(Grid.make_sink(stand.x + d.x, stand.y + d.y, 0, "depot"))
+	s.teach_robot(1, [{"k": "mine", "c": ore, "p": Vector2(stand) + RobotPath.HALF, "n": 10}])
+	ticks(s, 230)
+	check("en isolerad ståplats får lärlingen att leta efter samma malm intill", r.tc != null and r.tc != ore and int(r.carry.get("metall", 0)) > 0, r)
 
 ## Andreas 2026-12-11: lagerrutan ska säga om någon levererar dit.
 func _haul_status_tests() -> void:

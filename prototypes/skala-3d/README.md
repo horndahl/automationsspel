@@ -7,7 +7,7 @@ Spelets regel: **en färdig fabrik blir en maskin.** Det du bygger i arbetsbänk
 - Projekt: P-0031, uppgifterna T-0006 (motorprov) och T-0007 (hela spelet)
 - Webbversionen finns i `../skala/`. Spelreglerna i `scripts/sim/` är en direkt port av den, och testerna gör samma kontroller.
 
-![Världen](screenshots/demo-golv.png)
+![Fabriken vid sjön med en rörbro över bandet och två markerade röranslutningar](screenshots/rorbro-bygg.png)
 
 ## Starta
 
@@ -17,16 +17,103 @@ Spelets regel: **en färdig fabrik blir en maskin.** Det du bygger i arbetsbänk
 | `spela.cmd -- --new` | startar ett nytt spel. Det skriver över det sparade efter tio sekunder, precis som *Nytt spel*. |
 | `spela.cmd -- --demo` | startar med en färdig fabrik: två Motorlinjer som ger 24 motorer/min (sparar inte) |
 | `spela.cmd -- --demo=bank` | öppnar arbetsbänken med motorlinjen byggd (sparar inte) |
+| `Prova-stopp.cmd` | öppnar två motorlinjer med tre driftstopp och autosparning avstängd |
+| `Prova-flode.cmd` | öppnar samma fabrik med flödesvyn på motorlinjen. Autosparning är avstängd. |
+| `Prova-bandbro.cmd` | visar två korsande band i närbild. Autosparning är avstängd. |
+| `Prova-sortering.cmd` | visar koppar och motorer på väg genom en sorterare och en delare. Autosparning är avstängd. |
+| `Prova-insyn.cmd` | öppnar två motorlinjer där den nedre saknar koppar. Autosparning är avstängd. |
+| `Prova-larlingar.cmd` | visar tre lärlingar som delar upp ett malmfält och går runt en solpanel. Autosparning är avstängd. |
+| `Prova-produktion.cmd` | öppnar produktionsöversikten med två motorlinjer, vätskor och en bruten kopparförbindelse. Autosparning är avstängd. |
+| `Prova-ror.cmd` | öppnar fabriken vid sjön på svenska med vätskorna upplåsta och autosparning avstängd |
 | `redigera.cmd` | öppnar projektet i Godot-editorn (F5 kör spelet) |
-| `testa.cmd` | kör testerna av spelreglerna utan fönster (768 stycken) |
+| `testa.cmd` | kör 897 tester utan fönster |
 | `modeller.cmd` | genererar om modellerna i `models/` från `blender/make_models.py` |
 
-Spelet sparas automatiskt var tionde sekund och när fönstret stängs. Filen heter `skala3d.sav` och ligger i Godots användarmapp. **Huvudmenyn** (Esc, eller *Meny* i menyraden) visas när spelet startar och har *Nytt spel*, *Ladda spel*, *Spara spel*, *Inställningar*, *Spela tillsammans*, *Hjälp* och *Avsluta*. Spelet står still medan den är framme. Sparade spel är kopior med namn i mappen `sparade` bredvid `skala3d.sav`. *Nytt spel* och *Ladda spel* lägger först undan spelet som är igång som `Auto <datum>`, så inget skrivs över.
+Vanliga spel sparas automatiskt var tionde sekund och när fönstret stängs. Filen heter `skala3d.sav` och ligger i Godots användarmapp. **Huvudmenyn** (Esc eller *Meny* i menyraden) visas när spelet startar. Den pausar enspelarläget. *Spara spel* skapar en namngiven kopia i mappen `sparade` bredvid `skala3d.sav`. När autosparning är på och speltiden har nått en minut lägger *Nytt spel* och *Ladda spel* först undan omgången under `Auto <datum>`.
+
+## Hitta rätt i fönstren
+
+Öppna ryggsäcken med **Q** och byt vy i sidomenyn. På smala skärmar visar den ikoner med hjälptext. Orange markerar den valda vyn. **Esc**, *Stäng* eller ett klick utanför tar dig tillbaka till samma verktyg. Fabriken fortsätter arbeta tills du pausar den med **mellanslag** eller pausknappen.
+
+- I [ryggsäcken](screenshots/fonster-ryggsack.png) rullar innehåll och tillverkning var för sig. Högerklicka på valfri vara för att slå upp den.
+- **Ctrl+F** öppnar [receptboken](screenshots/fonster-recept.png) och ställer markören i sökrutan. Sök på varans namn. **Enter** lämnar sökrutan och låter dig använda kortkommandona igen.
+- **F** öppnar [forskningsträdet](screenshots/fonster-forskning.png). Använd pilarna eller håll **Shift** och rulla för att se fler projekt i sidled. Du kan läsa kostnaderna även på låsta projekt.
+- **J** visar meddelanden med ett filter för varningar. **H** eller **F1** visar kortkommandon efter aktivitet.
+
+## Hitta brister i produktionen
+
+Tryck **T** eller välj stapeldiagrammet för att öppna [produktionsöversikten](screenshots/produktion.png). Läs av stycken eller liter per spelminut. Växla mellan **1 min** och **5 min**, klicka på en rubrik för att sortera och använd **Ctrl+F** för att söka. Välj en rad och håll musen över diagrammet för att jämföra produktionen med förbrukning och leveranser. Mellanslag pausar fabriken.
+
+**Netto = producerat − förbrukat − levererat.** Ett rött minustal betyder att det går åt mer än fabriken producerar. Ett utropstecken visar att en maskin väntar på råvaran. Det kan hända även när fabriken som helhet har ett överskott. **Brist** samlar båda fallen.
+
+Prova med `Prova-produktion.cmd`. Välj **Koppar** och **Visa stopp**. Kameran visar [den saknade bandrutan](screenshots/produktion-stopp.png) vid **37, 22** och spelaren står kvar. Tryck **2** och klicka på pilen för att laga bandet. När kopparn når motorlinjen försvinner utropstecknet. Nettot kan ligga kvar på minus en stund eftersom det gäller hela den valda perioden.
+
+Mätningen omfattar utvinning, skörd, tillverkning, råvaror, bränsle och försäljning vid lastkajen. Förseglade kopior och hallar räknas vid ytterportarna utifrån hur länge de faktiskt arbetar. Transporter, byggkostnader, forskning och provkörningar ingår inte. **I lager** avser lagerbyggnader. För vätskor visas mängden i rör och tankar. Historiken börjar om när spelet laddas och snittet bygger på de hela spelsekunder som hunnit mätas.
+
+## Följ en motorlinje och laga bandet
+
+1. Öppna `Prova-flode.cmd`. I [flödesvyn](screenshots/flode.png) leder gröna pilar in till produktionen och blå pilar ut. Orange visar var en vara saknas eller en förbindelse slutar. Den övre motorlinjen väntar på koppar.
+2. Tryck **V** eller **Esc**. Välj rullband med **2** och klicka på luckan vid 35, 18. Bandet vänder sig mot nästa del när riktningen är entydig. Tryck **R** för att välja själv.
+3. Välj containern igen och tryck **V**. Följ hur kopparbufferten fylls. Den uppskattade takten bygger på arbetstid och elförsörjning. Kapaciteten gäller vid full drift. I [rörvyn](screenshots/rornat.png) visas i stället volym och anslutningar. Vyn följer upp till 600 förbindelser och säger till om den behöver avbryta.
+4. Prova **F2** för en kompakt verktygsrad. Peka på en byggdel och tryck **C** för att ta upp verktyget med samma riktning. **F2** återställer panelerna.
+
+**Planera en sträcka.** Välj ett band eller rör och håll **Ctrl** medan du drar med vänster musknapp. [Förhandsvisningen](screenshots/planera.png) visar vägen runt hinder och kostnaden för hela sträckan. Börja gärna på en utgång eller en tank. Släpp för att bygga. **Esc** eller högerklick avbryter. Röda markeringar betyder att draget behöver ändras. Kontrollera räckvidd, material och vilka vätskor som skulle mötas.
+
+## Hitta flaskhalsen
+
+Öppna `Prova-stopp.cmd` och välj **Visa stopp** under uppdragen. Kameran följer kopparbandet till [den saknade rutan](screenshots/stopp.png). Den orange pilen visar åt vilket håll bandet ska gå. Välj **Rullband** med **2**, vrid med **R** och fyll luckan. Markeringen försvinner direkt. När kopparn når fram kan du se [motorlinjen i drift](screenshots/i-drift.png).
+
+- **Nästa stopp** flyttar kameran vidare. **Esc** eller en rörelse tar dig tillbaka till spelaren. Kameran påverkar inte byggavståndet.
+- Peka med **Välj** på en borr eller container för att se läget och hur stor del av tiden den arbetat. På vätskemaskiner med recept syns hur långt omgången har kommit.
+- En vara på skylten visar vad som saknas. Blixten betyder elavbrott och en överstruken cirkel betyder tomt fält. Zooma ut för att se grupper av likadana varningar. Växla mellan symboler, text och av i uppdragspanelen.
+
+## Följ en vara över bandbron
+
+Öppna `Prova-bandbro.cmd`. Motorer och metall rullar uppför rampen från väster och vidare ned till det östra lagret. Koppar går samtidigt under bron till ett eget lager i norr. **Z** och **X** vrider kameran. **Mellanslag** pausar och **F2** visar de vanliga panelerna. Lagren innehåller 400 varor per linje och tar slut efter drygt tre minuter vid normal fart.
+
+![En motor på brodäcket och koppar på det undre bandet](screenshots/bandbro.png)
+
+På marken följer den gula skyddslisten och pilmönstret även [vänster- och högerböjar](screenshots/bandkurva.png). Alla bandrutor tar lika lång tid att passera.
+
+De anslutande bandrutorna blir ramper automatiskt. Även en böj kan bilda en ramp. Bandet mellan två broar i öst–västlig riktning ligger kvar på den övre nivån. När du river bron lägger sig de anslutande banden plant igen. Detta gäller också tidigare byggda fabriker.
+
+## Titta in i en kopia
+
+Starta `Prova-insyn.cmd`. Klicka på den nedre motorlinjen. Den väntar på koppar. Tryck **2**, klicka på den orange pilen vid **37, 22** och tryck **Esc** för att lägga undan bandet. Välj linjen igen och följ hur kopparn kommer fram. Den första motorn räknas när den lämnar utloppet.
+
+![Två öppna motorlinjer där den nedre väntar på koppar](screenshots/insyn.png)
+
+Tryck **I** över en container eller hall för att lyfta av taket. Du kan också markera en kopia och trycka **I**. Öppna flera samtidigt och klicka på den du vill läsa av. **V** växlar till flödesvyn. **Esc** återgår till insynen. Ett tryck till stänger taket på den valda kopian.
+
+- **Buffert** visar hur mycket av varje vara som finns i kopian och hur mycket som ryms. En del av en vara kan vara förbrukad eller på väg att bli klar.
+- **Antal** räknar verkliga varor genom varje port sedan taket öppnades. En vara som väntar på ett fullt band räknas först när den kan lämnas över. Mätningen upphör när du stänger taket.
+- Inuti syns en modell av arbetsbänkens maskiner. Den startar med hela råvaror i bufferten och tar sedan emot den kopians leveranser. Den går framåt bara vid verkliga arbetssteg. En förseglad fabrik simuleras som ett produktionskort, så en varas exakta position inuti finns inte sparad. Räknarna och driftläget kommer direkt från världen.
+
+## Följ en vara genom sorteringen
+
+Starta `Prova-sortering.cmd`. Det västra lagret matar ut koppar och motorer varannan gång. Den gula **sorteraren** skickar koppar åt vänster i färdriktningen. Motorerna fortsätter rakt fram till den blå **delaren**. Den fördelar dem på tre lager och hoppar över utlopp som är upptagna.
+
+![En motor passerar den gula sorteraren medan en annan lämnar den blå delaren](screenshots/sortering.png)
+
+1. Klicka på sorteraren och välj **Motor** i filtret. Följ nästa motor till det övre lagret. Kopparn går nu vidare till delaren.
+2. Klicka på delaren för att se vilka utlopp som är lediga, har kö eller saknar anslutning. När en vara måste vänta stannar den på vridbordet och en röd list tänds vid inloppet.
+3. Ändra filtret medan en vara väntar. Om den nya vägen är ledig fortsätter varan vid nästa spelsteg. Ett öst–västligt brospann direkt intill ett inlopp eller utlopp får en kort ramp automatiskt.
+
+## Prova rör i fabriken vid sjön
+
+Starta `Prova-ror.cmd` eller kör `spela.cmd -- --demo=rorbro --lang=sv`. I fabriken passerar tryckkärl under en vattenledning. Tappverket fyller dem med biodrivmedel och skickar drivcellerna till det nedre lagret.
+
+1. Klicka på glastanken vid sjön och välj **Dra rör**. Peka på en ledig ruta intill tanken. De gröna punkterna visar var röret ansluter.
+2. Dra från en maskin, tank eller befintlig ledning. Håll in vänster musknapp och sväng för att bygga en böj. Högerklicka för att riva. **Ctrl+Z** ångrar rivningen.
+3. Välj **Rörbro** och lämna en ruta mellan broändarna. För att korsa två vätskeledningar lägger du två par broändar över samma tomma ruta. Vrid en ventil med **R** så att pilen pekar mot utloppet.
+4. Tryck **Esc**, välj en maskin och följ nivåerna i varje anslutet rörnät. Om maskinen väntar på en råvara eller har fullt vid utloppet visar panelen vad som behövs. **Töm rören** gäller hela det anslutna nätet.
+
+![En vald fraktionator med två inflöden och tre utflöden](screenshots/vatskor-floden.png)
 
 ## Spela
 
 1. **Bryt malm.** Gå med **WASD** till de grå stenarna (metall) och håll **vänster musknapp** på dem.
-2. **Arbetsbänken.** Gå tillbaka till garaget och tryck **E** vid bänken. Klicka på metalluckan, så blir metallen plåt i pressen och hamnar i ryggsäcken.
+2. **Arbetsbänken.** Gå tillbaka till garaget och tryck **E** vid bänken. Klicka på metalluckan, så blir metallen plåt i pressen och hamnar i ryggsäcken. [Se en färdig motorlinje på bänken](screenshots/arbetsbank.png). Bänken och världen har varsin zoomnivå. Zooma in på en hall för att läsa portarnas namn.
 3. **Borrar** låses upp efter 10 plåt. Ställ en borr på malm och dra band till bänkens luckor. De färgade pilarna på bänkens vänstra sida i garaget visar var banden ska in.
 4. **Bygg inne i bänken:** dragverk, montering (välj recept i panelen), band, delare, sorterare och bandbroar. Det som når *Förråd* hamnar i ryggsäcken.
 5. **Försegla** när 20 motorer är levererade. Allt på bänken blir en container, och den första är gratis. Ställ ut den i världen, mata den med borrar och dra motorerna till **lastkajen** i öster.
@@ -36,11 +123,11 @@ Spelet sparas automatiskt var tionde sekund och när fönstret stängs. Filen he
    - flytta portar med Inport och Utport på den mörka kanten,
    - byta vara på en inport: klicka på porten och välj varan i panelen till höger (där går den också att göra om till utport),
    - försegla igen. Förhandsvisningen visar ny takt, kostnad per kopia och portar som flyttas. *Uppdatera alla* skickar en våg över kopiorna, och *Förgrena* gör en ny modul.
-7. **Insyn:** peka på en container och tryck **I**. Då syns originalet arbeta inne i en glaslåda.
+7. Peka på en container och tryck **I** för att se kopians drift, el och portbuffertar.
 
 **Ryggsäcken** öppnas med **Q** (eller *Öppna* under ryggsäcken). Där syns allt du bär med en bild av varje vara, och hovrar du över en vara står det vad den används till.
 
-**Förädla för hand:** i ryggsäcksfönstret finns en rad för varje vara du kan göra för hand, med knapparna *+5* och *Allt*, och *×* som avbryter och tömmer kön för den varan. Inget material går förlorat vid ett avbrott, eftersom råvaran dras först när en omgång är klar. Från början är det plåt och tråd. Fler rader kommer när maskinen eller receptet låses upp: wafer, stål, grafit, kolfiber, folie och alla komponenter upp till sondmodulen. Det tar lika lång tid som i en maskin och räknas inte till beställningarna. Knapparna *Pressa plåt* och *Dra tråd* finns kvar under ryggsäcken.
+**Tillverka för hand** i ryggsäcken. Varje rad visar vilka råvaror som krävs och hur många omgångar som går att göra. *+5* beställer upp till fem omgångar och *Allt* så många råvarorna räcker till. Knappen *×* tömmer kön för varan. Materialet dras först när en omgång är klar. Från början kan du göra plåt och tråd. Fler recept tillkommer när du låser upp maskiner och recept. Det du gör för hand räknas inte till beställningarna.
 
 **Lager och ryggsäck är skilda saker.** Ryggsäcken rymmer **200 av varje vara**. När den är full av en vara går det inte att bryta, hugga, ta ur lager eller ta emot mer av den från bänkens Förråd (bandet dit stannar). Det som redan låg över taket i en äldre sparning ligger kvar. Du förädlar för hand ur ryggsäcken. Byggen och köp betalas ur ryggsäcken först, sedan ur lager inom räckhåll och ur flaket om du sitter i lastbilen. Forskningen dras ur ryggsäcken och ur alla lager, var de än står. Det som når **lastkajen** är sålt: det räknas som levererat men hamnar inte i ryggsäcken. Vill du ha motorer att forska för leder du en del av dem till ett lager med en delare och hämtar dem där. Verktyget **Lager** (6 plåt) ställer ut en låda i världen med **20 platser**. På varje plats ligger en bunt om högst 20 av samma vara, så ett lager rymmer 400 av en sort men bara 20 sorter:
 
@@ -50,7 +137,7 @@ Spelet sparas automatiskt var tionde sekund och när fönstret stängs. Filen he
 - Lagret har en framsida (pilen när du ställer ut det, **R** vrider). Leder ett band rakt bort från framsidan lämnar lagret ut sina varor på det, sorterna i tur och ordning. Så blir ett lager en buffert mitt i en linje, eller platsen där lärlingarnas kristall kommer in på bandet.
 - River du lagret hamnar innehållet i ryggsäcken.
 
-**Ångra rivning:** **Ctrl+Z** ställer tillbaka det du rev senast. Ett högerdrag räknas som en rivning, så hela draget kommer tillbaka. Tryck igen för rivningen före den. Du måste stå inom räckhåll, och det som låg på banden kommer inte tillbaka.
+**Ångra och gör om.** **Ctrl+Z** ångrar den senaste lokala placeringen, vridningen eller rivningen i enspelarläge. Ett sammanhängande drag räknas som ett steg. **Ctrl+Y** eller **Ctrl+Shift+Z** gör om det. Stå inom räckhåll och se till att du har plats och material. Produktionen fortsätter under tiden. Varor på rivna band återställs inte. När en bandbro ångras går bandet i den ursprungliga riktningen tillbaka med den vara som just då färdas på det.
 
 **Biblioteket** i panelen till höger visar varje modul med bilder av vad den ger, vad den drar och vad den kostar. Knappen *Dölj* fäller ihop det, *Visa* fäller ut det.
 
@@ -58,7 +145,7 @@ Beställningarna 1–6 leder fram till sondmodulen. Efter det räknas rekord: b�
 
 ### Recept och skyltar
 
-- **Receptboken** öppnas med **K**. Välj en vara till vänster, så visas hela kedjan ner till råvarorna som ett träd: vad som krävs, i vilken maskin och hur lång tid det tar. Under trädet står råvarorna per styck, ritningar (alternativa recept) och vad varan används till. Det som inte är upplåst än är nedtonat.
+- **K** öppnar receptboken. Välj en vara för att se maskiner, tider och hela kedjan ner till råvarorna. Under trädet står råvarorna per styck, ritningar och vad varan används till. Ett hänglås visar vilka recept som återstår att låsa upp.
 - **Skylten ovanför en montering** visar receptet med bilder: vad som går in och vad som kommer ut. Smältverket har samma skylt, och pressar, dragverk och ugnar får en när de gör något annat än det vanliga.
 - **När en montering är vald** visar panelen till höger receptet med bilder, takten per minut och en knapp till receptboken. Receptlistan visar insatsvarorna i klartext.
 - **Verktygsraden** längst ner har en bild på varje verktyg.
@@ -171,6 +258,14 @@ Förseglingen gör en container av det som står på ritbordet. **Ritningsstämp
 
 ### Lärlingar
 
+**Prova själv.** Starta `Prova-larlingar.cmd` och välj en av de tre lärlingarna vid metallfältet. Den gröna linjen visar den planerade gångvägen. Punkten visar var lärlingen ska stå och ringen visar var den ska arbeta. Följ metallen från lagret genom bandets båda gula böjar.
+
+![En lärling på väg runt solpanelen medan två andra bryter metall på varsin ruta](screenshots/lagarbete.png)
+
+Tryck **L** för en översikt. Lärlingar som behöver hjälp visas först. Välj **Visa** där eller klicka på en lärling i världen för att se aktuell uppgift, last och råd vid stopp. **Följ** flyttar kameran med lärlingen. **Esc** tar dig tillbaka.
+
+Lärlingarna går runt byggnader, berg och vatten. Ett nytt hinder får dem att söka en annan väg. En röd markering visar vart en lärling försöker komma om vägen är spärrad. Öppna en passage så fortsätter den själv med lasten kvar. Vid flytt mellan lager kontrollerar lärlingen både överskott och behov en gång till när den kommer fram.
+
 En lärling är en robot som upprepar en syssla du har visat den. Den forskas fram under Bilen i trädet (40 plåt, 10 motorer) och kostar sedan 10 plåt, 2 motorer och 10 tråd styck. Du kan ha högst tolv.
 
 1. Välj verktyget **Lärling** (sist i verktygsraden) och klicka där den ska stå.
@@ -183,6 +278,7 @@ En lärling är en robot som upprepar en syssla du har visat den. Den forskas fr
 - Det är lärlingarna som hämtar **kristall**, som inte går att borra. Se Optikgrenen nedan.
 - Klickar du på ett lager medan du visar sysslan lastar lärlingen av just där i stället för i närmaste. Den går 4 rutor i sekunden och bryter 40 malm i minuten när den står vid malmen.
 - Tar rutan slut letar den upp samma malm inom sex rutor. Finns ingen går den vidare till nästa steg.
+- Lärlingar som jobbar i samma område väljer olika träd och malmrutor när det går. Finns det bara en malmruta kvar kan flera bryta där.
 - **Flera lärlingar kan dela en syssla** (*Gör som Syssla 1*). Visar du om sysslan ändras den för alla som delar den, på samma sätt som när du förseglar om en modul. *Egen syssla* tar en lärling ur den delade sysslan.
 - *Skrota* ger kostnaden tillbaka.
 - Projektet **Snabbare lärlingar** gör att de går och arbetar dubbelt så fort.
@@ -235,8 +331,8 @@ Norr om garaget och långt i sydost finns **kol**, de svarta stenarna. Första g
 - **Ihopkopplade lager.** Öppna ett lager och välj under *Ha i det här lagret* hur mycket det ska ha av en vara (Lägg till, −20, +20, ×). Lediga lärlingar bär dit det som fattas från andra lager inom 60 rutor. Ett lager utan önskemål för varan lämnar ifrån sig allt, ett lager med önskemål bara det som ligger över. Byggplatser går före. Längre sträckor är bärarens jobb. Kartan (M) visar överst summan av varje vara i alla lager; klicka på en vara så märks lagren som har den ut med vit ram och antalen skrivs ut. Prova med `--demo=lagernat`.
 - **Lärlingsfönstret (L)** listar alla lärlingar: syssla, vad de gör just nu, vad de bär och hur långt bort de är. De som har problem står överst. *Visa* flyttar kameran till lärlingen och följer den, och lärlingen blir vald. Gå själv eller tryck Esc så kommer kameran tillbaka.
 - **Lärlingar bygger ur biblioteket.** Tre vägar: knappen *Lärling bygger* på kortet, *Låt bygga ur biblioteket* när du har klickat på en lärling, eller Shift+klick med en container, borr, kraftkälla, lager, delare eller sorterare i handen. Det blir en byggplats, och en lärling utan syssla hämtar materialet i närmaste lager som har det. Peka på en byggplats för att se vad den kostar och vad som saknas i lagren.
-- **Skyltarna över det som står still** går att växla mellan symbol, text och av med knappen under felraden.
-- **Det som står still syns på håll.** En container som väntar på en vara, en borr eller container utan el, en borr på tomt fält och en bärare som inte hittar sitt lager får en skylt som är lika stor hur långt du än zoomar ut. Under beställningarna står samma sak i klartext ("Står still: 1 container väntar på koppar · 1 borr på tomt fält") med riktning och avstånd till det närmaste, och ett klick öppnar kartan där felen är utmärkta i rött och orange. En container som är full ut räknas inte. `spela.cmd -- --demo=fel` visar en fabrik med två fel.
+- **Driftstopp** under beställningarna visar antalet fel och riktningen till närmaste stopp. Peka där för en sammanfattning eller klicka för att se felen på kartan.
+- **Visa stopp** går till orsaken. Spelet letar högst 48 rutor bakåt efter en entydig lucka i ett band. Vid förgreningar eller osäker riktning visas den väntande maskinen.
 - **Frostviken Drivmedel** är en tredje kund, som öppnar när bilen finns. Den vill ha **is**, och is finns bara på ett fält cirka 180 rutor norr om garaget, i snön bakom berg och sjö. Först 200 is, sedan 30/min i 3 minuter, räknat vid lastkajen. Den andra går bara med en linje som går av sig själv: borrar med egen el där uppe, och band eller bärare hem. `spela.cmd -- --demo=is` ställer dig vid fältet.
 - **Bergslaget** är en andra kund. Dess beställningar står under Norrskens och löper bredvid dem:
   1. *Leverera 20 stål.* Smältverket forskas fram först.
@@ -253,21 +349,26 @@ Designen bakom står i `coordination/projects/automationsspel/design/foradlingss
 | W A S D / pilar | gå (i kamerans riktning) |
 | vänster musknapp | bygga, välja, bryta malm (håll), fylla en lucka; dra för att lägga band |
 | högerklick | riva (håll och dra för att riva flera), full återbetalning |
-| Ctrl+Z | ställa tillbaka det du rev senast |
+| Ctrl+vänsterdrag | planera band eller rör och se kostnaden |
+| C | ta upp verktyg och riktning från en befintlig byggdel |
+| Ctrl+Z / Ctrl+Y | ångra / göra om en lokal byggåtgärd i enspelarläge |
+| V | följa en vald containers produktion eller ett rörnät |
+| T | öppna eller stänga produktionsöversikten |
+| F2 | växla mellan kompakt och fullständig spelvy |
 | 1–9, 0 | välja verktyg |
 | R / Shift+R | vrida det du bygger |
 | **Z / X**, mittenknappen | vrida kameran; **N** ställer norr uppåt |
 | Q | öppna eller stänga ryggsäcken |
-| K | receptboken: vad leder till vad |
+| K / Ctrl+F | öppna receptboken / söka efter en vara |
 | F | forskning |
 | M | karta |
 | E | gå in i eller ut ur arbetsbänken |
 | Tab | ritbordet (efter första förseglingen) |
-| I | insyn i containern under muspekaren |
+| I | öppna eller stäng taket på en utpekad eller vald container eller hall |
 | Delete | riva det markerade |
 | hjulet | zooma |
 | mellanslag | pausa |
-| H | hjälp |
+| H / F1 | hjälp |
 
 **Riktningar:**
 - När ett byggverktyg är valt visar gula pilar åt vilket håll varje band går.
@@ -351,8 +452,14 @@ Designen bakom står i `coordination/projects/automationsspel/design/foradlingss
 ```
 scripts/sim/balance.gd   speltal, recept, maskiner, beställningar (samma som webbversionen)
 scripts/sim/grid.gd      rutnätssimulering, geometri, mätning vid försegling, bandböjar
+scripts/sim/robot_path.gd lärlingarnas gångvägar, hinder och ståplatser
+scripts/sim/production.gd fem minuters lokal historik för varor och vätskor
+scripts/production_report.gd takter, lager och maskiner som väntar på råvaror
+scripts/production_panel.gd produktionsöversikt med sökning och väg till stoppet
+scripts/production_chart.gd diagram över tillverkning och åtgång
 scripts/sim/game.gd      spelets tillstånd: bänk, värld, gubbe, beställningar, försegling, våg, sparning
 scripts/grid_view.gd     ritar ett rutnät i 3D (världen, bänkens insida och insyn i skala 0,5)
+scripts/instance_view.gd återskapar insidan från kopians portmätare och arbetssteg
 scripts/daylight.gd      dygnet: solens gång, himlens färger och natten
 scripts/scenery.gd       gräs, buskar, träd, stenar, berg och vatten, byggda i bitar runt det kameran ser
 scripts/main.gd          kamera, gubbe, inmatning, bänkens bord, insyn, ljud, sparning, självtest
@@ -367,20 +474,83 @@ blender/models_bil.py    bilen (SKALA_SKIP=bil bygger bara den)
 blender/models_el.py     elstolpe, vindsnurra och kolkraftverk (SKALA_SKIP=el bygger bara dem)
 blender/models_v4.py     de detaljerade maskinerna och föremålen till världen (SKALA_SKIP=v4 bygger bara dem)
 tools/make_sounds.py     syntetiserar ljuden (.wav) med Pythons standardbibliotek
-tests/run_tests.gd       768 tester
+scripts/flow_overlay.gd  status, grupperade skyltar och väg till brutna band
+scripts/belt_bridge.gd   brons två banor, rampens form och varornas rörelse
+scripts/junction_path.gd varans väg mellan inlopp och valt utlopp i delare och sorterare
+scripts/path_planner.gd  placering, riktning, hinder och kostnad för ett drag
+scripts/supply_graph.gd  anslutningar till den valda containern eller ledningen
+scripts/routing_overlay.gd  förhandsvisning, markeringar och flödespilar
+tests/run_tests.gd       897 tester
+tests/frame_times.gd     bildtidsmätning i en separat demovärld
+tests/tio_platar.gd      isolerat designprov där en lärling bygger en andra plåtlinje
 ```
 
+### Mät bildtider
+
+Kör från projektkatalogen med Godots konsolprogram. Testet kräver ett grafikfönster. Använd samma upplösning, grafikinställningar och hårdvara för jämförelser.
+
+```sh
+godot --disable-vsync --max-fps 0 --audio-driver Dummy --resolution 1600x900 -s res://tests/frame_times.gd -- --demo=fel --lang=sv --mute --tid=0.3 --prof --samples=600
+```
+
+Varje mätning börjar med 120 uppvärmningsbilder. Därefter mäts 600 bildintervall i millisekunder under kamerarörelse, fönsterbyten och kamerarörelse över en syntetisk fabrik med 1 728 extra byggdelar. `p95` är tiden som 95 procent av bilderna håller sig inom. `over20` räknar bilder över 20 ms och `cuts` visar hur ofta simuleringen nådde sin tidsgräns.
+
+Byt till `--demo=sortering` för att först mäta sorteringen med filterpanelen öppen och sedan 64 slutna bandslingor med var sin delare och sorterare.
+
+Med `--demo=insyn` mäts två öppna motorlinjer före och efter att det trasiga kopparbandet lagats.
+
+Mätning 12 december 2026 på GeForce RTX 2070 SUPER i Godot 4.7.2 med Vulkan Forward+, 1600 × 900 och frikopplad bildfrekvens. Jämförelsen gäller samma scen före och efter T-0073. Uppstarten ingår inte. Bland annat skapas forskningsikonerna nu under uppstarten.
+
+| Scen | Bilder/s före → efter | p95 i ms före → efter | Längsta bild i ms före → efter |
+| --- | ---: | ---: | ---: |
+| Två motorlinjer | 239,4 → 238,5 | 4,95 → 4,95 | 28,63 → 5,82 |
+| Växling mellan fönster | 202,0 → 238,0 | 5,93 → 4,96 | 178,18 → 17,81 |
+| 1 822 byggdelar och 195 varningar | 40,4 → 95,5 | 31,89 → 12,78 | 38,28 → 15,76 |
+
+Lägg till `--tools` sist i kommandot för att mäta flödesvyn och byggplaneringen. Med `--large` mäts i stället två stora fabriker med 5 278 respektive 10 462 byggdelar. Varje slinga börjar med en vara på vartannat band. Använd `--samples=300` för att upprepa de nya mätningarna.
+
+Resultat för T-0074 med samma dator och grafikinställningar den 12 december 2026. De tre första scenerna mättes över 600 bilder vardera, de övriga över 300. Alla körningar höll simuleringens tidsbudget.
+
+| Scen | Bilder/s | p95 i ms | Längsta bild i ms | Bilder över 20 ms |
+| --- | ---: | ---: | ---: | ---: |
+| Två motorlinjer | 235,9 | 5,06 | 6,63 | 0 |
+| Växling mellan fönster | 238,0 | 4,94 | 17,39 | 0 |
+| 1 822 byggdelar | 95,2 | 12,80 | 18,91 | 0 |
+| Följ flödet | 221,0 | 6,28 | 8,21 | 0 |
+| Planering under drag | 224,1 | 5,55 | 6,58 | 0 |
+| 5 278 byggdelar | 85,5 | 15,25 | 18,16 | 0 |
+| 10 462 byggdelar | 72,8 | 20,61 | 27,39 | 18 |
+
+Före ändringarna i kamerans urval och simuleringen gav det största stresstestet 56,4 bilder/s och 99 av 300 bilder över 20 ms. Samtidiga leveranser på tusentals band kan fortfarande ge korta toppar. Bildtiderna varierar mellan körningar.
+
+Med produktionsöversikten öppen mättes 600 bilder per scen på RTX 2070 SUPER i 1600 × 900. Provet `tests/frame_times.gd -- --demo=produktion` kontrollerar att fönstret förblir synligt i båda scenerna. Simuleringen höll sin tidsbudget.
+
+| Scen | Bilder/s | p95 i ms | Längsta bild i ms | Bilder över 20 ms |
+| --- | ---: | ---: | ---: | ---: |
+| Demofabrik med 115 byggdelar, 1 min | 225,4 | 5,17 | 9,20 | 0 |
+| 5 299 byggdelar och 577 driftstopp, 5 min | 85,4 | 15,62 | 23,27 | 3 |
+
+### Startargument
+
 Spelets argument skrivs efter `--`:
+
+- `--demo=fel --stopp` öppnar fabriken med kameran vid den första flaskhalsen.
+- `--demo=bandbro --lang=sv --zoom=0.48 --yaw=14 --compact` visar korsningen mellan två lagerpar.
+- `--demo=sortering --lang=sv --zoom=0.55 --compact` visar sorteraren och delaren. Lägg till `--select=sorter` eller `--select=splitter` för att visa utloppen.
+- `--demo=insyn --lang=sv --zoom=1.18 --compact` öppnar båda motorlinjerna och visar den övres mätare.
+- `--demo=produktion --lang=sv --zoom=1.1 --compact` öppnar produktionsöversikten med drygt två minuters mätvärden.
+- `--default-lang=sv` används av Windows-paketet den 12 december. Det väljer svenska om spelaren ännu inte valt språk i inställningarna.
+- `--demo=fel --select=instance --flow` öppnar motorlinjens flödesvy. Prova `--demo=rorbro --select=tank --flow` för vattenledningen.
 
 - `--demo[=golv|bank|bryt|ga|kol|stal|skar|bil|el]` startar ett demoläge (`bryt`: gubben bryter malm, `ga`: gubben går österut, `kol`: gubben bryter kol, `stal`: bänken med en stållinje, `skar`: gubben bryter på avstånd med malmskäraren, `bil`: gubben kör bilen, `el`: en fabrik med vindsnurra, kolkraftverk och stolpar).
 - `--bag`, `--research`, `--map` och `--book[=vara]` öppnar ryggsäcken, forskningen, kartan eller receptboken direkt. `--select=montering` markerar första maskinen av den typen.
 - `--new` startar ett nytt spel.
-- `--selftest` spelar igenom brytning, bänken, borr, böjar, bandbro, försegling, insyn, ritbordet och vågen utan mus och skriver ut resultatet.
+- `--selftest` spelar bland annat igenom brytning, bänken, bandbro, försegling, insyn, ritbordet, vågen och rörbyggen utan mus och skriver ut resultatet. Manuset kör med fast tidssteg.
 - `--tid=0..1` låser tiden på dygnet (0 soluppgång, 0.35 mitt på dagen, 0.7 solnedgång, 0.85 natt).
 - `--glid=vx,vy` låter gubben glida så många rutor i sekunden (för att mäta hack under färd, t.ex. `--glid=-16,0`).
 - `--shot=fil.png --frames=N` sparar en skärmbild och avslutar. Skriver också ut `PRESTANDA` (bilder/s, ritanrop, trianglar) och `BILDTID` (längsta bilden och hur många som tog över 20 ms).
 - `--zoom=Z` och `--yaw=grader` sätter kamerans startläge. `--at=x,y` ställer gubben på en plats. `--car` ger honom en bil, `--car=in` sätter honom i den.
-- `--ghost=copy|drill|pole|vind|kolkraft|maskintyp`, `--hover=x,y` och `--rot=0..3` håller ett verktyg över en ruta, för skärmbilder av spökbilden.
+- `--ghost=copy|drill|pole|vind|kolkraft|ror|rorbro|ventil|maskintyp`, `--hover=x,y` och `--rot=0..3` håller ett verktyg över en ruta. Använd till exempel `--demo=rorbro --ghost=ror --hover=-72,112` för att se en rörböj före placering.
 - `--load=fil` visar en kopia av en sparning utan att spara något.
 
 ## Kända begränsningar

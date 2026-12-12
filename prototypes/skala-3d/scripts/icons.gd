@@ -35,7 +35,7 @@ func tool_icon(t: Dictionary) -> Texture2D:
 		"matare": return model_icon("tool_matare", "matare", 200.0)
 		"rela": return model_icon("tool_rela", "rela", 35.0)
 		"vatska": return model_icon("tool_vatska_" + t.vt, t.vt, 35.0)
-		"odling": return model_icon("tool_odling", "", 35.0, 128, bed_model([960, 500, 960, 120]))
+		"odling": return model_icon("tool_odling", "", 35.0, 128, bed_model.bind([960, 500, 960, 120]))
 		"robot": return robot_icon()
 		"machine": return model_icon("tool_" + t.mtype, t.mtype, 150.0)
 	return null
@@ -55,9 +55,11 @@ func bed_model(plots: Array) -> Node3D:
 
 ## Lärlingen byggs av enkla former (scripts/robot.gd) och har ingen modellfil.
 func robot_icon() -> Texture2D:
-	return model_icon("tool_robot", "", 205.0, 128, Robot.build())
+	return model_icon("tool_robot", "", 205.0, 128, Robot.build)
 
-func model_icon(key: String, model: String, yaw := 35.0, px := 128, node: Node3D = null) -> Texture2D:
+## Bygg även de sammansatta modellerna först efter uppslag i cachen. Annars blir
+## en lös lärling och en bädd med fyra träd kvar i minnet vid varje verktygsbyte.
+func model_icon(key: String, model: String, yaw := 35.0, px := 128, make_model := Callable()) -> Texture2D:
 	if _icons.has(key):
 		return _icons[key]
 	var vp := SubViewport.new()
@@ -66,7 +68,7 @@ func model_icon(key: String, model: String, yaw := 35.0, px := 128, node: Node3D
 	vp.transparent_bg = true
 	vp.render_target_update_mode = SubViewport.UPDATE_ONCE
 	add_child(vp)
-	var m: Node3D = node if node != null else Models.inst(model)
+	var m: Node3D = make_model.call() if make_model.is_valid() else Models.inst(model)
 	m.rotation_degrees = Vector3(0, yaw, 0)
 	vp.add_child(m)
 	var aabb := AABB()

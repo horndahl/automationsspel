@@ -86,6 +86,8 @@ static func has(name: String) -> bool:
 	return SCENES.has(name) or Shapes.has(name) or name == "matare"
 
 static func inst(name: String) -> Node3D:
+	if name == "splitter" or name == "sorter":
+		return Shapes.junction(name == "sorter")
 	if SCENES.has(name):
 		return SCENES[name].instantiate()
 	if name == "matare":
@@ -184,6 +186,28 @@ static func mesh_of(name: String) -> Mesh:
 	n.free()
 	_mesh_cache[name] = m
 	return m
+
+## Varorna har olika origo i modellfilerna. Flytta foten till noll en gång
+## så att även en lutande motor står på bandet och ryms under bron.
+static func cargo_mesh(name: String) -> Mesh:
+	var key := "cargo/" + name
+	if _mesh_cache.has(key):
+		return _mesh_cache[key]
+	var source := mesh_of(name)
+	var lift := -source.get_aabb().position.y
+	if is_zero_approx(lift):
+		return source
+	var adjusted := ArrayMesh.new()
+	for i in source.get_surface_count():
+		var arrays := source.surface_get_arrays(i)
+		var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+		for j in vertices.size():
+			vertices[j].y += lift
+		arrays[Mesh.ARRAY_VERTEX] = vertices
+		adjusted.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+		adjusted.surface_set_material(i, source.surface_get_material(i))
+	_mesh_cache[key] = adjusted
+	return adjusted
 
 static func set_override(n: Node, m: Material) -> void:
 	if n is MeshInstance3D:

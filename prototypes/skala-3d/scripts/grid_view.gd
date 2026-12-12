@@ -4,7 +4,11 @@ extends Node3D
 
 const B = preload("res://scripts/sim/balance.gd")
 const Grid = preload("res://scripts/sim/grid.gd")
+const Game = preload("res://scripts/sim/game.gd")
 const Models = preload("res://scripts/models.gd")
+const Shapes = preload("res://scripts/shapes.gd")
+const Bridge = preload("res://scripts/belt_bridge.gd")
+const JunctionPath = preload("res://scripts/junction_path.gd")
 
 const DX := [0, 1, 0, -1]
 const DY := [-1, 0, 1, 0]
@@ -14,6 +18,7 @@ var ctx # Game (för containrarnas versioner)
 var is_world := false
 var hide_ports := false # insyn: luckor och förråd ritas inte
 var show_arrows := false
+var hide_port_names := false
 var game # Game, för containrarnas kort och etiketter
 
 var nodes := {} # id -> Node3D
@@ -26,9 +31,20 @@ var arrows_mm: MultiMeshInstance3D
 var lamp_mats := {}
 var smoke := {} # id -> rök ur skorsten eller avgasrör
 var belt_mats := {}
+var _passes := {} # mottagarens id (negativt för brons övre spår) -> JunctionPath
+var _deliveries: Array[JunctionPath] = [] # direkt till byggnad, utan mottagande band
+var _turns := {}
 
 func setup(g, c, world := false) -> void:
+	if grid != null:
+		grid.junction_entered.disconnect(_arrive)
+		grid.junction_exited.disconnect(_depart)
+	_passes.clear()
+	_deliveries.clear()
+	_turns.clear()
 	grid = g
+	grid.junction_entered.connect(_arrive)
+	grid.junction_exited.connect(_depart)
 	ctx = c
 	game = c
 	is_world = world
@@ -40,7 +56,46 @@ func setup(g, c, world := false) -> void:
 	nodes.clear()
 	shapes.clear()
 
+func _arrive(part: Dictionary) -> void:
+	var prev = grid.at(part.x - DX[part.rot], part.y - DY[part.rot])
+	var high: bool = part.rot % 2 == 1 and prev != null and prev.kind == "bridge"
+	_passes[part.id] = JunctionPath.new(part, grid.transport_tick(), false, high)
+
+func junction_waiting(part: Dictionary) -> bool:
+	if part.item == null:
+		return false
+	var path: JunctionPath = _passes.get(part.id)
+	return path == null or grid.transport_tick() - path.tick >= 2
+
+func _depart(part: Dictionary, dir: int) -> void:
+	var now: int = grid.transport_tick()
+	if nodes.has(part.id):
+		var table: Node3D = nodes[part.id].get_node("Turntable")
+		_turns[part.id] = [now, table.rotation.y, rot_y(dir - part.rot)]
+	var path: JunctionPath = _passes.get(part.id)
+	if path == null: # en vara som redan stod i kö när vyn öppnades
+		path = JunctionPath.new(part, now, true)
+	_passes.erase(part.id)
+	var dest: Dictionary = grid.at(part.x + DX[dir], part.y + DY[dir])
+	var high: bool = dest.kind == "bridge" and dir % 2 == 1
+	path.leave(dir, Bridge.DECK_Y if high else Bridge.FLOOR_Y, now)
+	match dest.kind:
+		"belt", "bridge":
+			_passes[-dest.id if high else dest.id] = path
+		"sorter", "splitter":
+			# offer() har redan anmält nästa inlopp. Fortsätt samma spår.
+			path.enter(dest)
+			_passes[dest.id] = path
+		_:
+			# Håll listan kort även när en annan vy är öppen länge.
+			while not _deliveries.is_empty() and _deliveries[0].tick + Grid.belt_step < now:
+				_deliveries.pop_front()
+			_deliveries.append(path)
+
 func _ready() -> void:
+	# En öppen container har ett känt, litet antal möjliga laster, även
+	# med två spår per bro. Reservera inte en hel värld per varuslag.
+	var places: int = grid.entities.size() * 2 + 8 if hide_ports and grid != null else 0
 	for mode in [0, 1, -1]:
 		var m := ShaderMaterial.new()
 		m.shader = Models.BELT_SHADER
@@ -50,8 +105,8 @@ func _ready() -> void:
 	var mm := MultiMesh.new()
 	mm.transform_format = MultiMesh.TRANSFORM_3D
 	mm.use_colors = true
-	mm.mesh = Models.mesh_of("item")
-	mm.instance_count = 3000
+	mm.mesh = Models.cargo_mesh("item")
+	mm.instance_count = places if places > 0 else 3000
 	mm.visible_instance_count = 0
 	items_mm.multimesh = mm
 	var im := StandardMaterial3D.new()
@@ -67,8 +122,8 @@ func _ready() -> void:
 		var imm := MultiMeshInstance3D.new()
 		var m2 := MultiMesh.new()
 		m2.transform_format = MultiMesh.TRANSFORM_3D
-		m2.mesh = Models.mesh_of(name)
-		m2.instance_count = 1500
+		m2.mesh = Models.cargo_mesh(name)
+		m2.instance_count = places if places > 0 else 1500
 		m2.visible_instance_count = 0
 		imm.multimesh = m2
 		add_child(imm)
@@ -78,7 +133,7 @@ func _ready() -> void:
 	am.transform_format = MultiMesh.TRANSFORM_3D
 	am.use_colors = true
 	am.mesh = Models.mesh_of("arrow")
-	am.instance_count = 3000
+	am.instance_count = places if places > 0 else 3000
 	am.visible_instance_count = 0
 	arrows_mm.multimesh = am
 	var amat := StandardMaterial3D.new()
@@ -151,23 +206,40 @@ func sync() -> void:
 		var todo := {}
 		for c in ch:
 			var gone: int = c[5]
+			if gone >= 0:
+				_passes.erase(gone)
+				_passes.erase(-gone)
+				_turns.erase(gone)
 			if gone >= 0 and nodes.has(gone):
 				nodes[gone].queue_free()
 				nodes.erase(gone)
 				shapes.erase(gone)
+			# Även den bortre bropelaren kan äga spannet som ska till eller bort.
+			if c[3] == 1 and c[4] == 1:
+				for d in 4:
+					var far = idx.get(Vector2i(c[1] + DX[d] * 2, c[2] + DY[d] * 2))
+					if far != null and far.get("vt") == "rorbro":
+						todo[far.id] = far
 			for y in range(c[2] - 1, c[2] + c[4] + 1):
 				for x in range(c[1] - 1, c[1] + c[3] + 1):
 					var e = idx.get(Vector2i(x, y), null)
 					if e != null:
 						todo[e.id] = e
 		for id in todo:
+			# En ersatt granne kan ha en annan tur i simuleringen även om
+			# modell och riktning är desamma. Räkna då om överlämningen.
+			_c_ent.erase(id)
 			_sync_one(todo[id])
 		return
 	var alive := {}
 	for e in grid.entities:
 		alive[e.id] = true
+	for id in _passes.keys():
+		if not alive.has(absi(id)):
+			_passes.erase(id)
 	for id in nodes.keys():
 		if not alive.has(id):
+			_turns.erase(id)
 			nodes[id].queue_free()
 			nodes.erase(id)
 			shapes.erase(id)
@@ -175,15 +247,32 @@ func sync() -> void:
 		_sync_one(e)
 
 func _sync_one(e: Dictionary) -> void:
+	if hide_ports and e.kind in ["source", "sink"]:
+		return # de yttre portarna sitter kvar på lådan
 	var shape := 0
+	var track := -1
 	if e.kind == "belt":
 		shape = grid.belt_shape(e, ctx)
+		track = Bridge.track(grid, e, shape)
+	elif e.kind in ["splitter", "sorter"]:
+		track = Bridge.junction_arms(grid, e)
 	var key := _key(e, shape)
+	if track >= 0:
+		key += "|r%d" % track
+	elif e.kind == "bridge":
+		key += "|%d:%d" % [Bridge.direction(grid, e, 0), Bridge.direction(grid, e, 1)]
+	var links: Array = grid.fluid_links(e) if Grid.has_pipe_port(e) else []
+	var gates := belt_gates(grid, e)
+	for port in links + gates:
+		key += "|%d:%s:%s" % [port.dir, port.at, port.get("span", false)]
 	if nodes.has(e.id) and nodes[e.id].get_meta("key") == key:
 		return
 	if nodes.has(e.id):
+		_turns.erase(e.id)
 		nodes[e.id].queue_free()
-	var n := _make(e, shape)
+	var n := _make(e, shape, links, track)
+	for gate in gates:
+		_mount(n, "belt", _local_contact(e, gate.at), gate.dir)
 	Models.one(n) # ett ritanrop per del i stället för ett per material: banden är tusentals
 	n.set_meta("key", key)
 	nodes[e.id] = n
@@ -198,6 +287,8 @@ func _key(e: Dictionary, shape: int) -> String:
 		"sorter": return "sort:%d:%s" % [e.rot, e.filter]
 		"source": return "src:%s:%d:%s" % [e.role, e.rot, e.item]
 		"sink": return "sink:%s:%d" % [e.role, e.rot]
+		"vatska": return "fluid:%s:%d" % [e.vt, e.rot]
+		"power": return "power:%s" % e.ptype
 	return "%s:%d" % [e.kind, e.rot]
 
 func _label(text: String, pos: Vector3, size := 40, px := 0.006) -> Label3D:
@@ -213,43 +304,127 @@ func _label(text: String, pos: Vector3, size := 40, px := 0.006) -> Label3D:
 		l.pixel_size = maxf(px * SIGN_PX, 0.0125 / size) # de minsta skyltarna får inte bli för små att läsa
 		l.outline_size = 12
 		l.outline_modulate = Color(0.04, 0.05, 0.07)
+	elif not hide_ports:
+		l.fixed_size = true
+		l.pixel_size = 0.016 / size
+		l.outline_size = 12
 	l.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	l.no_depth_test = false
 	return l
 
-func _make(e: Dictionary, shape: int) -> Node3D:
+static func _local_contact(e: Dictionary, point: Vector2) -> Vector3:
+	return Vector3(point.x - e.x - e.w * 0.5, 0, point.y - e.y - e.h * 0.5)
+
+static func _mount(n: Node3D, kind: String, pos: Vector3, dir: int) -> void:
+	var m := Shapes.fitting(kind)
+	m.position = n.basis.inverse() * pos
+	m.rotation.y = rot_y(dir) - n.rotation.y
+	n.add_child(m)
+
+## Slussar där ett band faktiskt leder in i eller ut ur en byggnad.
+static func belt_gates(g, e: Dictionary) -> Array:
+	var takes: bool = e.kind in ["machine", "sink"] or (e.kind == "power" and e.ptype in B.BURNERS)
+	var gives: bool = e.kind == "machine" or (e.kind == "sink" and e.role == "depot")
+	if e.kind == "vatska":
+		var rc := Grid.fluid_recipe(e)
+		takes = not rc.get("solid", {}).is_empty()
+		gives = not rc.get("items", {}).is_empty()
+	if not takes and not gives:
+		return []
+	var gates := []
+	for d in 4:
+		var step := Vector2i(DX[d], DY[d])
+		var start := Vector2i(e.x, e.y) + Vector2i(e.w if d == 1 else (-1 if d == 3 else 0), e.h if d == 2 else (-1 if d == 0 else 0))
+		for i in range(e.w if d % 2 == 0 else e.h):
+			var c := start + Vector2i(i, 0) if d % 2 == 0 else start + Vector2i(0, i)
+			var o = g.at(c.x, c.y)
+			if o == null:
+				continue
+			var junction: bool = o.kind in ["splitter", "sorter"]
+			if o.kind != "belt" and not junction:
+				continue
+			var feeds: bool = gives and o.rot == d and (not junction or e.kind == "machine")
+			if e.kind == "machine":
+				feeds = feeds and Grid.machine_output_cell(e) == c
+			elif e.kind == "sink":
+				feeds = feeds and e.rot == d
+			var accepts: bool = Grid.junction_output(o, Grid.opposite(d)) if junction else o.rot == Grid.opposite(d)
+			if feeds or (takes and accepts):
+				gates.append({"at": Vector2(c) + Vector2(0.5, 0.5) - Vector2(step) * 0.5, "dir": d})
+	return gates
+
+## Rören har sin form redan i spökbilden. En båge ritas bara en gång per par.
+const TERMINALS := {
+	"pump": Vector3(-0.54, 0.78, 0.61), "extraktor": Vector3(0.67, 1.57, 0.65),
+	"destillator": Vector3(-0.72, 0.40, 0.11), "fraktionator": Vector3(1.02, 1.52, -0.06),
+	"tappverk": Vector3(0.39, 1.56, -0.54), "skordare": Vector3(0.68, 0.65, -0.7),
+	"smaltare": Vector3(0.91, 1.01, 0), "spjalkare": Vector3(0.50, 0.99, -0.50),
+	"power_biokraft": Vector3(0.56, 1.23, 0.10)
+}
+
+static func pipe_model(e: Dictionary, links: Array, preview := false) -> Node3D:
+	var vt: String = e.get("vt", "power_biokraft")
+	if vt == "ror":
+		var mask := 0
+		for link in links:
+			mask |= 1 << link.dir
+		return Shapes.pipe(mask)
+	var n := Models.inst(vt)
+	if TERMINALS.has(vt):
+		_mount(n, "terminal", TERMINALS[vt], 0)
+	if vt == "pump":
+		var intake := Game.pump_intake(e)
+		if intake != Vector2.ZERO:
+			n.add_child(Shapes.intake(intake))
+	if vt == "ventil":
+		n.rotation.y = rot_y(e.rot)
+		return n
+	for link in links:
+		var d: int = link.dir
+		if link.span:
+			if preview or d in [1, 2]:
+				_mount(n, "span_x" if d % 2 else "span_z", Vector3.ZERO, d)
+		elif e.w == 1:
+			_mount(n, "arm", Vector3.ZERO, d)
+		else:
+			_mount(n, "tank" if vt == "tank" else "socket", _local_contact(e, link.at), d)
+	return n
+
+func _make(e: Dictionary, shape: int, links: Array, track := -1) -> Node3D:
 	var n: Node3D
 	var center := Vector3(e.x + e.w / 2.0, 0, e.y + e.h / 2.0)
 	match e.kind:
 		"belt":
-			n = Models.inst("belt" if shape == 0 else ("belt_curve_r" if shape == 1 else "belt_curve_l"))
-			var s: MeshInstance3D = n.find_child("Surface", true, false)
-			if s:
-				s.material_override = belt_mats[shape]
+			if track > 0 or shape != 0:
+				n = Bridge.ramp_model(shape, maxi(track, 0), belt_mats[shape])
+			else:
+				n = Models.inst("belt")
+				var s: MeshInstance3D = n.find_child("Surface", true, false)
+				if s:
+					s.material_override = belt_mats[shape]
+			if track >= 0:
+				n.set_meta("track", track)
 			n.rotation.y = rot_y(e.rot)
 		"bridge":
-			n = Models.inst("bridge")
-			for nm in ["Surface", "Under"]:
-				var s: MeshInstance3D = n.find_child(nm, true, false)
-				if s:
-					s.material_override = belt_mats[0]
-			var under: Node3D = n.find_child("Under", true, false)
-			if under:
-				under.rotation.y = PI / 2
-		"splitter":
-			n = Models.inst("splitter")
+			n = Bridge.bridge_model(Bridge.direction(grid, e, 0), Bridge.direction(grid, e, 1), belt_mats[0])
+		"splitter", "sorter":
+			n = Models.inst(e.kind)
 			n.rotation.y = rot_y(e.rot)
-		"sorter":
-			n = Models.inst("sorter")
-			n.rotation.y = rot_y(e.rot)
-			var f: MeshInstance3D = n.find_child("Filter", true, false)
-			if f:
-				var m := StandardMaterial3D.new()
-				m.albedo_color = B.item_color(e.filter)
-				m.emission_enabled = true
-				m.emission = B.item_color(e.filter)
-				m.emission_energy_multiplier = 0.6
-				f.material_override = m
+			for d in [1, 3]:
+				if not (track & (1 << d)):
+					continue
+				var rising: bool = d != Grid.opposite(e.rot)
+				var ramp := Bridge.half_ramp(rising, belt_mats[0])
+				ramp.name = "Ramp%d" % d
+				ramp.position = n.basis.inverse() * Vector3(DX[d] * 0.25, 0, 0)
+				ramp.rotation.y = rot_y((d if rising else e.rot) - e.rot)
+				n.add_child(ramp)
+			if e.kind == "sorter":
+				var key: String = "item_" + e.filter
+				var mesh := Models.cargo_mesh(key if Models.has(key) else "item")
+				var sample := Shapes._part(n, mesh, null, Vector3(0.394, 0.346, 0))
+				sample.scale = Vector3.ONE * (0.17 / mesh.get_aabb().size[mesh.get_aabb().size.max_axis_index()])
+				sample.name = "Filter"
 		"machine":
 			n = Models.inst(e.mtype)
 			n.rotation.y = rot_y(e.rot)
@@ -283,6 +458,9 @@ func _make(e: Dictionary, shape: int) -> Node3D:
 					board.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 					board.shaded = false
 					board.pixel_size = 0.0062 if big else 0.0046
+					if not hide_ports:
+						board.fixed_size = true
+						board.pixel_size = 0.00042 if big else 0.00036
 					board.position = Vector3(0, 2.4 if big else 1.85, 0)
 					n.add_child(board)
 				else:
@@ -299,6 +477,18 @@ func _make(e: Dictionary, shape: int) -> Node3D:
 			var l := _label("", Vector3(0, 0.7, 0), 36)
 			l.name = "Count"
 			n.add_child(l)
+			if not is_world and not hide_ports and e.role != "hatch" and Models.icons != null:
+				# När hallen är utzoomad ryms en varuikon på varje lucka.
+				var chip := Sprite3D.new()
+				chip.name = "Product"
+				chip.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+				chip.texture = Models.icons.item_icon(e.item)
+				chip.fixed_size = true
+				chip.pixel_size = 0.00017
+				chip.position = Vector3(0, 0.85, 0)
+				chip.no_depth_test = true
+				chip.visible = false
+				n.add_child(chip)
 		"sink":
 			if is_world and e.role != "depot":
 				n = Models.inst("dock")
@@ -328,7 +518,7 @@ func _make(e: Dictionary, shape: int) -> Node3D:
 				dring.visible = false
 				n.add_child(dring)
 		"power":
-			n = Models.inst("power_" + e.ptype)
+			n = pipe_model(e, links) if e.ptype == "biokraft" else Models.inst("power_" + e.ptype)
 		"odling":
 			n = Models.inst("odling")
 			for i in B.BED_PLOTS:
@@ -342,15 +532,13 @@ func _make(e: Dictionary, shape: int) -> Node3D:
 			if soil:
 				soil.material_override = soil.material_override.duplicate()
 		"vatska":
-			n = Models.inst(e.vt)
-			if e.vt == "ventil":
-				n.rotation.y = rot_y(e.rot)
+			n = pipe_model(e, links)
 			var fln: MeshInstance3D = n.get_node_or_null("Fluid")
 			if fln:
 				var fm := StandardMaterial3D.new()
-				fm.roughness = 0.15
 				fm.emission_enabled = true
-				fm.emission_energy_multiplier = 0.5
+				fm.emission_energy_multiplier = 0.16
+				fm.roughness = 0.32
 				fln.material_override = fm
 		"rela":
 			n = Models.inst("rela")
@@ -474,7 +662,7 @@ func _add_fx(e: Dictionary, n: Node3D) -> void:
 func _update_fx(e: Dictionary) -> void:
 	var sm = smoke.get(e.id)
 	if sm != null and is_instance_valid(sm):
-		sm.emitting = (e.util > 0.3) if e.kind == "drill" else (e.get("lit", false) if e.kind == "power" else e.get("status", "") == "work")
+		sm.emitting = moving and ((e.util > 0.3) if e.kind == "drill" else (e.get("lit", false) if e.kind == "power" else e.get("status", "") == "work"))
 	var f = fx.get(e.id)
 	if f == null or not is_instance_valid(f):
 		return
@@ -484,22 +672,22 @@ func _update_fx(e: Dictionary) -> void:
 		"power":
 			f.light_energy = (1.8 + 0.5 * sin(Time.get_ticks_msec() / 70.0)) if e.get("lit", false) else 0.0
 		"machine":
-			var working: bool = e.status == "work"
+			var working: bool = moving and e.status == "work"
 			if f is OmniLight3D:
 				f.light_energy = (1.6 + 0.5 * sin(Time.get_ticks_msec() / 70.0)) if working else 0.0
 			else:
 				f.emitting = working
 		"instance":
-			f.emitting = e.flow.status == "work"
+			f.emitting = moving and e.flow.status == "work" and not grid.meters.has(e.id)
 
 const SIGN_PX := 0.06 # skyltar i världen: storlek på skärmen i förhållande till förr
-const RING_OUT := 0.16 # så långt sticker listen ut utanför väggarna
+const RING_OUT := 0.10 # så långt sticker listen ut utanför väggarna
 const FAR_ZOOM := 1.9 # från den zoomen räknas bilden som utzoomad
 var far_view := false # sätts av main: kameran är långt bort
 
 const ROOF_Y := 2.3 # takets höjd i containermodellen
 const HALL_ROOF_Y := 3.92 # takkransens höjd i hallmodellen (nedanför sågtandstaket)
-const RING_W := 0.3 # listens bredd
+const RING_W := 0.18 # listens bredd
 var ring_mats := {} # id -> listens material
 
 var _drill_mats := {} # läge -> material som alla borrar i det läget delar
@@ -594,9 +782,10 @@ func _make_container(e: Dictionary) -> Node3D:
 				continue
 			var c := Vector3(p.cx + 0.5 - e.w / 2.0, 0, p.cy + 0.5 - e.h / 2.0)
 			var out := Vector3(DX[p.outward], 0, DY[p.outward])
+			_mount(root, "belt", c + out * 0.5, p.outward)
 			var mk := MeshInstance3D.new()
 			var bm := BoxMesh.new()
-			bm.size = Vector3(0.18 if out.x != 0 else 0.7, 0.6, 0.7 if out.x != 0 else 0.18)
+			bm.size = Vector3(0.27 if out.x != 0 else 0.78, 0.065, 0.78 if out.x != 0 else 0.27)
 			mk.mesh = bm
 			var mm := StandardMaterial3D.new()
 			mm.albedo_color = B.item_color(item)
@@ -604,10 +793,10 @@ func _make_container(e: Dictionary) -> Node3D:
 			mm.emission = B.item_color(item)
 			mm.emission_energy_multiplier = 0.8 if p.dir == "in" else 1.6
 			mk.material_override = mm
-			mk.position = c + out * 0.5 + Vector3(0, 0.45, 0)
+			mk.position = c + out * 0.52 + Vector3(0, 0.62, 0)
 			root.add_child(mk)
 			var ar := Models.inst("arrow")
-			ar.position = c + out * 0.85 + Vector3(0, 0.05, 0)
+			ar.position = c + out * 0.58 + Vector3(0, 0.67, 0)
 			var d: int = p.outward if p.dir == "out" else Grid.opposite(p.outward)
 			ar.rotation.y = rot_y(d)
 			Models.tint(ar, B.item_color(item))
@@ -628,9 +817,57 @@ var view_rect := Rect2() # rutorna som syns just nu (sätts av main för världe
 var _c_rev := -2
 var _c_grid = null
 var _anim: Array = [] # [entitet, nod, delar] för det som rör sig eller lyser
-var _belts: Array = [] # band: [entitet, böj, x, y, mitt/hörn, ut, bas | in, vinkel in, vinkel ut]
+const BRIDGE_TRACK := 2 # anslutning på övre eller undre nivån, skilt från rakt (0) och böjar (±1)
+var _belts: Array = [] # [entitet, form, x, y, geometrin för formen …, om varan redan tog ett steg vid överlämningen]
 var _others: Array = [] # broar, delare och sorterare
 var _c_ent := {} # id -> [nod, bandpost, är bro/delare/sorterare, animeringspost]
+
+## Dela stora fabriker i 16 × 16 rutor. Vid en kamerarörelse återanvänds
+## listorna tills en ny grupp av rutor kommer in i bild.
+var _blocks := {}
+var _visible_blocks := Rect2i()
+var _visible_belts := []
+var _visible_parts := []
+var _visible_anim := []
+
+func _index_blocks() -> void:
+	_blocks.clear()
+	_visible_blocks = Rect2i()
+	if not is_world or grid.entities.size() < 700:
+		return
+	for i in 3:
+		var records: Array = [_belts, _others, _anim][i]
+		for rec in records:
+			var e: Dictionary = rec if i == 1 else rec[0]
+			var key := Vector2i(int(e.x) >> 4, int(e.y) >> 4)
+			if not _blocks.has(key):
+				_blocks[key] = [[], [], []]
+			_blocks[key][i].append(rec)
+
+func _visible_records() -> void:
+	if _blocks.is_empty() or not view_rect.has_area():
+		_visible_belts = _belts
+		_visible_parts = _others
+		_visible_anim = _anim
+		_visible_blocks = Rect2i()
+		return
+	var box := view_rect.grow(4.0)
+	var first := Vector2i(floori(box.position.x - 12) >> 4, floori(box.position.y - 12) >> 4)
+	var last := Vector2i(ceili(box.end.x) >> 4, ceili(box.end.y) >> 4)
+	var rect := Rect2i(first, last - first + Vector2i.ONE)
+	if rect == _visible_blocks:
+		return
+	_visible_blocks = rect
+	_visible_belts = []
+	_visible_parts = []
+	_visible_anim = []
+	for y in range(first.y, last.y + 1):
+		for x in range(first.x, last.x + 1):
+			var data = _blocks.get(Vector2i(x, y))
+			if data != null:
+				_visible_belts.append_array(data[0])
+				_visible_parts.append_array(data[1])
+				_visible_anim.append_array(data[2])
 
 func _ensure_cache() -> void:
 	if _c_rev == built_rev and is_same(_c_grid, grid):
@@ -662,17 +899,30 @@ func _ensure_cache() -> void:
 			"belt":
 				var r: int = e.rot
 				var shape: int = shapes.get(e.id, 0)
-				var c := cell_center(e.x, e.y) + Vector3(0, 0.18, 0)
+				var c := cell_center(e.x, e.y) + Vector3(0, Bridge.FLOOR_Y, 0)
 				var dout := Vector3(DX[r], 0, DY[r])
-				if shape == 0:
+				var track: int = node.get_meta("track", -1) if node != null else -1
+				if track >= 0:
+					rec[1] = [e, BRIDGE_TRACK, int(e.x), int(e.y), node.transform, shape, track]
+				elif shape == 0:
 					rec[1] = [e, 0, int(e.x), int(e.y), c, dout, Basis(Vector3.UP, rot_y(r))]
 				else:
 					var din: int = (r + 3) % 4 if shape == 1 else (r + 1) % 4
 					var dinv := Vector3(DX[din], 0, DY[din])
 					rec[1] = [e, shape, int(e.x), int(e.y), c - dinv * 0.5 + dout * 0.5, dout, dinv, rot_y(din), rot_y(r)]
+				rec[1].append(Bridge.early(grid, e, Bridge.inlet(r, shape)))
 				_belts.append(rec[1])
 			"bridge", "splitter", "sorter":
 				rec[2] = true
+				if e.kind == "bridge":
+					var early := 0
+					for d in 4:
+						if Bridge.early(grid, e, d):
+							early |= 1 << d
+					rec.append(early)
+				else:
+					rec.append(node.get_node("Turntable"))
+					rec.append(node.get_node("Stop"))
 				_others.append(e)
 		var n: Node3D = node
 		if n == null:
@@ -696,8 +946,6 @@ func _ensure_cache() -> void:
 			"vatska":
 				p["fluid"] = n.get_node_or_null("Fluid")
 				p["spin"] = n.get_node_or_null("Spin")
-				p["arms"] = [n.get_node_or_null("Arm0"), n.get_node_or_null("Arm1"), n.get_node_or_null("Arm2"), n.get_node_or_null("Arm3")]
-				p["rev"] = -1
 			"rela":
 				p["dish"] = n.find_child("Dish", true, false)
 			"machine":
@@ -711,6 +959,7 @@ func _ensure_cache() -> void:
 			"source":
 				p["fill"] = n.find_child("Fill", true, false)
 				p["count"] = n.get_node_or_null("Count")
+				p["chip"] = n.get_node_or_null("Product")
 			"instance":
 				p["label"] = n.get_node_or_null("Label")
 				p["inner"] = n.get_node_or_null("Inner")
@@ -721,71 +970,38 @@ func _ensure_cache() -> void:
 					continue # band och annat som står stilla
 		rec[3] = [e, n, p]
 		_anim.append(rec[3])
+	_index_blocks()
 
-var _alerts := {} # id -> skylt över det som står still (bara i världen)
-var _alert_t := 0.0
-## Hur skyltarna visas: "symbol" (bara ett utropstecken), "text" (också vad som är fel) eller "av".
-## Symbolen är förvald: text går in i varandra när mycket står still tätt ihop.
+## Varningssymbolerna ritas i ett gemensamt 2D-lager ovanför fabriken.
 var alert_mode := "symbol"
 const ALERT_MODES := ["symbol", "text", "av"]
 
 func set_alert_mode(m: String) -> void:
 	alert_mode = m if m in ALERT_MODES else "symbol"
-	_alert_t = 0.0
 
 static func alert_label(mode: String, what: String) -> String:
-	return "!" if mode == "symbol" else "! " + what
+	return what.left(1).to_upper() + what.substr(1) if mode == "text" else ""
 
 static func trouble_color(kind: String) -> Color:
 	return Color("ffb347") if kind == "starve" else Color("ff5a4a")
 
-## Skyltar över det som står still. De är lika stora på skärmen hur långt bort kameran än är,
-## så att felen syns också när man har zoomat ut.
-func _update_alerts(dt: float) -> void:
-	if not is_world or ctx == null:
-		return
-	var pulse := 0.75 + 0.25 * sin(Time.get_ticks_msec() / 1000.0 * 4.0)
-	for l in _alerts.values():
-		l.modulate.a = pulse
-	_alert_t -= dt
-	if _alert_t > 0.0:
-		return
-	_alert_t = 0.5
-	var seen := {}
-	for t in (ctx.troubles() if alert_mode != "av" else []):
-		seen[t.id] = true
-		var l: Label3D = _alerts.get(t.id)
-		if l == null:
-			l = Label3D.new()
-			l.fixed_size = true
-			l.pixel_size = 0.00062
-			l.font_size = 30
-			l.outline_size = 10
-			l.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-			l.no_depth_test = true
-			l.render_priority = 5
-			add_child(l)
-			_alerts[t.id] = l
-		l.text = alert_label(alert_mode, ctx.trouble_text(t))
-		l.font_size = 46 if alert_mode == "symbol" else 30
-		var col := trouble_color(t.kind)
-		l.modulate = Color(col.r, col.g, col.b, pulse)
-		l.position = Vector3(t.x, 3.4 if t.what == "instance" else (5.4 if t.what == "rela" else 2.4), t.y)
-	for id in _alerts.keys():
-		if not seen.has(id):
-			_alerts[id].queue_free()
-			_alerts.erase(id)
+var moving := true
 
 func animate(dt: float, frac: float) -> void:
 	if grid == null:
 		return
-	_update_alerts(dt)
 	_ensure_cache()
+	_visible_records()
 	var now := Time.get_ticks_msec() / 1000.0
+	if hide_ports:
+		var ticks := float(grid.transport_tick() + 1) + frac
+		now = ticks / B.TPS
+		for mat in belt_mats.values():
+			mat.set_shader_parameter("drive", fposmod(ticks / Grid.belt_step * 3.0, 1.0))
 	# På håll är en vara ett par bildpunkter och rör sig mindre än en bildpunkt per bild. Då turas maskinerna
 	# och varorna om, varannan bild var: det syns inte, och en stor fabrik kostar hälften så mycket att rita.
 	if _drill_mats.has("noel"):
-		_drill_mats["noel"].albedo_color = lamp_color("noel", false, now) # blinkar, som containerns list
+		_drill_mats["noel"].albedo_color = Color("ff7965") if far_view else lamp_color("noel", false, now)
 	_lod_k += 1
 	var lod: bool = far_view and is_world
 	if lod and _lod_k % 2 == 1:
@@ -801,7 +1017,7 @@ func animate(dt: float, frac: float) -> void:
 	var ay0 := view_rect.position.y - 3.0
 	var ax1 := view_rect.end.x + 3.0
 	var ay1 := view_rect.end.y + 3.0
-	for a in _anim:
+	for a in _visible_anim:
 		var e: Dictionary = a[0]
 		if acull and (e.x > ax1 or e.y > ay1 or e.x + int(e.get("w", 1)) < ax0 or e.y + int(e.get("h", 1)) < ay0):
 			continue
@@ -854,23 +1070,18 @@ func animate(dt: float, frac: float) -> void:
 					elif e.vt == "pump":
 						fk = "vatten" if e.get("st", "") == "work" else fk
 					fnode.visible = fk != "" and (e.vt != "tank" or int(e.fl) > 0)
-					if fk != "":
+					if fk != "" and p.get("fk") != fk:
 						var fcol: Color = B.FLUIDS[fk].color
-						fnode.material_override.albedo_color = fcol
+						fnode.material_override.albedo_color = fcol.darkened(0.17)
 						fnode.material_override.emission = fcol
-						if e.vt == "tank":
-							var lvl: float = clampf(float(e.fl) / float(fd.cap), 0.02, 1.0)
-							fnode.scale.y = lerpf(fnode.scale.y, lvl, minf(1.0, dt * 3.0))
-							fnode.position.y = 0.25 + 0.7 * fnode.scale.y
+					if e.vt == "tank" and fnode.visible:
+						var lvl: float = clampf(float(e.fl) / float(fd.cap), 0.02, 1.0)
+						fnode.scale.y = lerpf(fnode.scale.y, lvl, minf(1.0, dt * 3.0)) if p.get("fk") == fk else lvl
+						fnode.position.y = 0.25 + 0.7 * fnode.scale.y
+					p["fk"] = fk
 				var fsp: Node3D = p.get("spin")
 				if fsp and e.get("st", "") == "work":
-					fsp.rotation.y += dt * 5.0
-				var arms: Array = p.get("arms", [])
-				if not arms.is_empty() and arms[0] != null and p.rev != grid.rev:
-					p.rev = grid.rev
-					for i in 4:
-						var ao = grid.at(e.x + DX[i], e.y + DY[i])
-						arms[i].visible = ao != null and (ao.kind == "vatska" or (ao.kind == "power" and ao.ptype == "biokraft"))
+					fsp.rotate_object_local(Vector3.RIGHT if e.vt == "ventil" else Vector3.UP, dt * 5.0)
 			"rela":
 				var on: bool = ctx == null or ctx.relay_online(e)
 				var dish: Node3D = p.get("dish")
@@ -878,12 +1089,14 @@ func animate(dt: float, frac: float) -> void:
 					dish.rotate_object_local(Vector3.UP, dt * 0.65)
 				var rlm: StandardMaterial3D = lamp_mats.get(e.id)
 				if rlm:
-					var col := Color("4ce8ff") if on else lamp_color("noel", false, now)
-					rlm.albedo_color = col
-					rlm.emission = col
+					var col := Color("4ce8ff") if on else Color("ff7965")
+					if p.get("col") != col:
+						p["col"] = col
+						rlm.albedo_color = col
+						rlm.emission = col
 			"machine":
 				var spin: Node3D = p.spin
-				var working: bool = e.status == "work"
+				var working: bool = moving and e.status == "work"
 				if spin:
 					if working:
 						spin.rotate_object_local(Vector3.UP, dt * (2.5 if e.mtype == "montering" else 8.0))
@@ -893,9 +1106,11 @@ func animate(dt: float, frac: float) -> void:
 						ram.position.y = (0.75 - 0.25 * abs(sin(now * 5.0))) if working else 0.75
 				var lm: StandardMaterial3D = lamp_mats.get(e.id)
 				if lm:
-					var col := _status_color(e.status)
-					lm.albedo_color = col
-					lm.emission = col
+					var col := _status_color(e.status if moving else "idle")
+					if p.get("col") != col:
+						p["col"] = col
+						lm.albedo_color = col
+						lm.emission = col
 				var warn: Label3D = p.get("warn")
 				if warn:
 					var txt := stuck_text(e)
@@ -914,6 +1129,10 @@ func animate(dt: float, frac: float) -> void:
 			"source":
 				var fill: Node3D = p.fill
 				var cnt: Label3D = p.count
+				var chip: Sprite3D = p.chip
+				if chip:
+					cnt.visible = not far_view
+					chip.visible = far_view
 				if e.role == "hatch" or e.role == "feeder":
 					var f: float = clampf(float(e.stock) / max(1, e.cap), 0.0, 1.0)
 					if fill:
@@ -928,12 +1147,18 @@ func animate(dt: float, frac: float) -> void:
 			"instance":
 				var m: StandardMaterial3D = lamp_mats.get(e.id)
 				var st: String = e.flow.status
-				var col := lamp_color(st, e.flash > 0, now)
+				var col := Color("ff7965") if far_view and st == "noel" else lamp_color(st, e.flash > 0 and not far_view, now)
+				var opened: bool = grid.meters.has(e.id)
+				if p.inner.visible == opened:
+					p.inner.visible = not opened
 				var ring: Node3D = p.get("ring")
 				if ring and ring.visible != far_view:
 					ring.visible = far_view
+				var show_names: bool = not (far_view or hide_port_names or hide_ports or opened)
+				if p.get("names") != show_names:
+					p.names = show_names
 					for ns in p.near:
-						ns.visible = not far_view
+						ns.visible = show_names
 				var col_new: bool = p.get("col") != col
 				p["col"] = col
 				if m and col_new:
@@ -946,17 +1171,17 @@ func animate(dt: float, frac: float) -> void:
 				p["ringed"] = far_view
 				var lbl: Label3D = p.label
 				# skyltens text sätts ihop några gånger i sekunden, inte i varje bild
-				if lbl and (_lod_k + int(e.id)) % 6 == 0:
+				if lbl and lbl.visible != (not lod and not opened):
+					lbl.visible = not lod and not opened
+				if lbl and not lod and (_lod_k + int(e.id)) % 6 == 0:
 					var mdef = ctx.get_module(e.module_id)
 					var txt := "%s v%d" % [B.tname(mdef.name) if mdef else "?", e.version]
 					if e.pending != null:
 						txt += " → v%d (%s)" % [e.pending, B.t("waiting for material") if e.flow.reason == "väntar på material" else B.t("upgrading")]
 					elif e.stale:
 						txt += B.t(" · no room for the new version")
-					else:
+					elif not is_world:
 						txt += " · " + {"work": B.t("working"), "starve": B.t("waiting for ") + B.item_name(e.flow.reason).to_lower(), "block": B.t("output full"), "noel": B.t("no power")}.get(st, st)
-					if far_view and is_world:
-						txt = B.tname(mdef.name) if mdef else "?" # på håll bara namnet: listen runt taket visar läget
 					if lbl.text != txt:
 						lbl.text = txt
 				var body: Node3D = p.inner
@@ -993,6 +1218,15 @@ var _slots := {} # vara -> [dess MultiMesh, hur många som får plats, hur mång
 var _lod_k := 0
 var _lod_dt := 0.0
 
+## Samma mottagare kan få sin nästa vara från ett annat håll. Matcha
+## ankomststeget också, så att den inte ärver föregående varas sväng.
+func _active_path(key: int, item: String, now: int, prog: int) -> JunctionPath:
+	var path: JunctionPath = _passes.get(key)
+	if path != null and (path.item != item or now - path.tick > prog or prog >= Grid.belt_step):
+		_passes.erase(key)
+		return null
+	return path
+
 func _update_items(frac: float, margin := 0) -> void:
 	var mm := items_mm.multimesh
 	_counts = {}
@@ -1006,6 +1240,8 @@ func _update_items(frac: float, margin := 0) -> void:
 	var n := 0
 	var cap := mm.instance_count - 4
 	var bs: float = Grid.belt_step
+	var now: int = grid.transport_tick()
+	var has_passes := not _passes.is_empty()
 	# varor utanför bilden ritas inte: i en stor fabrik syns bara en del av banden åt gången.
 	# `margin` är rutor utanför bilden som tas med när varorna inte läggs ut i varje bild.
 	var cull := view_rect.size.x > 0.0
@@ -1013,7 +1249,7 @@ func _update_items(frac: float, margin := 0) -> void:
 	var y0 := floori(view_rect.position.y) - margin
 	var x1 := ceili(view_rect.end.x) + margin
 	var y1 := ceili(view_rect.end.y) + margin
-	for b in _belts:
+	for b in _visible_belts:
 		var e: Dictionary = b[0]
 		var item = e.item
 		if item == null:
@@ -1022,10 +1258,30 @@ func _update_items(frac: float, margin := 0) -> void:
 			continue
 		if n >= cap:
 			break
-		var t: float = minf(grid.belt_prog(e) + frac, bs) / bs
+		var prog: int = grid.belt_prog(e)
+		var t := Bridge.progress(prog, frac, bs, b[-1])
 		var tr: Transform3D
+		if has_passes and _passes.has(e.id):
+			var path := _active_path(e.id, item, now, prog)
+			if path != null:
+				t = path.belt_progress(Bridge.progress(prog, frac, bs, prog > now - path.tick))
+				if t < 0:
+					_put(mm, item, path.pose(path.length + t))
+					n += 1
+					continue
+				# Ett band med flera inlopp är rakt, men den här varan kan
+				# komma från sidan. Följ just den infarten fram till utloppet.
+				var shape: int = shapes[e.id]
+				if path.direction != Bridge.inlet(e.rot, shape):
+					var bend: int = (e.rot - path.direction + 5) % 4 - 1
+					var flags: int = (b[6] & Bridge.HIGH_OUT) if b[1] == BRIDGE_TRACK else 0
+					_put(mm, item, nodes[e.id].transform * Bridge.pose(bend, flags, t))
+					n += 1
+					continue
 		if b[1] == 0:
 			tr = Transform3D(b[6], b[4] + b[5] * (t - 0.5))
+		elif b[1] == BRIDGE_TRACK:
+			tr = b[4] * Bridge.pose(b[5], b[6], t)
 		else:
 			var a := t * PI / 2
 			tr = Transform3D(Basis(Vector3.UP, lerp_angle(b[7], b[8], t)), b[4] + 0.5 * (-b[5] * cos(a) + b[6] * sin(a)))
@@ -1038,7 +1294,7 @@ func _update_items(frac: float, margin := 0) -> void:
 				sl[0].set_instance_transform(k, tr)
 				sl[2] = k + 1
 		n += 1
-	for e in _others:
+	for e in _visible_parts:
 		if n >= cap:
 			break
 		if cull and (e.x < x0 or e.x > x1 or e.y < y0 or e.y > y1):
@@ -1048,13 +1304,47 @@ func _update_items(frac: float, margin := 0) -> void:
 				var l = e.lanes[k]
 				if l == null:
 					continue
-				var t: float = minf(l.prog + frac, bs) / bs
-				var h := 0.58 if k == 1 else 0.18
+				var early: int = _c_ent[e.id][4]
+				var t := Bridge.progress(l.prog, frac, bs, (early & (1 << l.dir)) != 0)
+				var key: int = e.id if k == 0 else -e.id
+				var path := _active_path(key, l.item, now, l.prog)
+				if path != null:
+					t = path.belt_progress(t)
+					if t < 0:
+						_put(mm, l.item, path.pose(path.length + t))
+						n += 1
+						continue
+				var h := Bridge.DECK_Y if k == 1 else Bridge.FLOOR_Y
 				var pos := cell_center(e.x, e.y) + Vector3(DX[l.dir], 0, DY[l.dir]) * (t - 0.5)
 				_set_item(mm, n, pos + Vector3(0, h, 0), l.item, rot_y(l.dir))
 				n += 1
-		elif e.item != null:
-			_set_item(mm, n, cell_center(e.x, e.y) + Vector3(0, 0.5, 0), e.item, 0.0)
+		else:
+			var rec: Array = _c_ent[e.id]
+			var turn = _turns.get(e.id)
+			if turn != null:
+				var t := clampf((now - turn[0] + frac) * 2.0 / bs, 0.0, 1.0)
+				rec[4].rotation.y = lerp_angle(turn[1], turn[2], smoothstep(0.0, 1.0, t))
+				if t >= 1.0:
+					_turns.erase(e.id)
+			var stop: Node3D = rec[5]
+			var blocked := junction_waiting(e)
+			if stop.visible != blocked:
+				stop.visible = blocked
+			if e.item == null:
+				continue
+			var path: JunctionPath = _passes.get(e.id)
+			if path != null:
+				_put(mm, e.item, path.pose(path.distance_at(now + frac)))
+			else:
+				_set_item(mm, n, cell_center(e.x, e.y) + Vector3.UP * Bridge.FLOOR_Y, e.item, rot_y(e.rot))
+			n += 1
+	for i in range(_deliveries.size() - 1, -1, -1):
+		var path := _deliveries[i]
+		var dist := path.distance_at(now + frac)
+		if dist >= path.length:
+			_deliveries.remove_at(i)
+		elif n < cap:
+			_put(mm, path.item, path.pose(dist))
 			n += 1
 	mm.visible_instance_count = _counts.get("_box", 0)
 	for sl1 in slots.values():
@@ -1110,10 +1400,26 @@ func _update_arrows() -> void:
 		var col := Color(1, 0.86, 0.3)
 		match e.kind:
 			"belt":
-				pos = cell_center(e.x, e.y) + Vector3(0, 0.24, 0)
 				col = Color(1, 0.9, 0.35, 1)
+				var belt: Array = _c_ent[e.id][1]
+				if belt[1] == BRIDGE_TRACK:
+					var tx: Transform3D = belt[4] * Bridge.pose(belt[5], belt[6], 0.5)
+					tx.origin += tx.basis.y * 0.07
+					am.set_instance_transform(n, tx)
+					am.set_instance_color(n, col)
+					n += 1
+					continue
+				pos = cell_center(e.x, e.y) + Vector3(0, 0.24, 0)
 			"splitter", "sorter":
-				pos = cell_center(e.x, e.y) + Vector3(0, 0.55, 0)
+				for d in 4:
+					if not Grid.junction_output(e, d) or n >= cap:
+						continue
+					pos = cell_center(e.x, e.y) + Vector3(DX[d] * 0.4, 0.255, DY[d] * 0.4)
+					col = B.item_color(e.filter).lightened(0.25) if e.kind == "sorter" and d != r else Color("84ffbe")
+					am.set_instance_transform(n, Transform3D(Basis(Vector3.UP, rot_y(d)).scaled(Vector3(0.65, 1, 0.65)), pos))
+					am.set_instance_color(n, col)
+					n += 1
+				continue
 			"machine", "drill":
 				var oc := Grid.machine_output_cell(e)
 				pos = cell_center(oc.x, oc.y) - Vector3(DX[r], 0, DY[r]) * 0.45 + Vector3(0, 0.35, 0)

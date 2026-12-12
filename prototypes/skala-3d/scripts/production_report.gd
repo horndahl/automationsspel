@@ -1,0 +1,96 @@
+extends RefCounted
+## Avläsning för översikten. Inga ändringar i fabriken och inga sökningar längs banden.
+const B = preload("res://scripts/sim/balance.gd")
+const Grid = preload("res://scripts/sim/grid.gd")
+
+class Row:
+	var item: String
+	var title: String
+	var liquid: bool
+	var rates := Vector3.ZERO
+	var net := 0.0
+	var stock := 0
+	var waiting := 0
+	var target := {}
+	var consumer := {}
+
+	func _init(key: String):
+		item = key
+		liquid = B.FLUIDS.has(key)
+		title = B.fluid_name(key) if liquid else B.item_name(key)
+
+	func shortage() -> bool:
+		return waiting > 0 or net < 0
+
+	func use_at(e: Dictionary, missing: bool) -> void:
+		if consumer.is_empty():
+			consumer = e
+		if missing:
+			waiting += 1
+			if target.is_empty():
+				target = e
+
+var rows := {}
+var elapsed := 0
+
+func _row(it: String) -> Row:
+	if not rows.has(it):
+		rows[it] = Row.new(it)
+	return rows[it]
+
+func read(s, period: int) -> void:
+	rows.clear()
+	elapsed = mini(s.production.seconds, period)
+	var rates: Dictionary = s.production.rates(period)
+	for it in rates:
+		var r := _row(it)
+		r.rates = rates[it]
+		r.net = snappedf(r.rates.x - r.rates.y - r.rates.z, 0.01)
+	for e in s.depots():
+		for it in e.get("inv", {}):
+			_row(it).stock += int(e.inv[it])
+	for net in s.fluid_nets:
+		if net.kind != "" and net.amount > 0:
+			_row(net.kind).stock += int(net.amount)
+	# En tömd buffert kan ge noll i både förbrukning och netto. Läs därför
+	# också aktuella stopp. Räkna en maskin en gång även med två lika inlopp.
+	for e in s.containers():
+		if e.pending != null:
+			continue
+		var version = s.get_version(e.module_id, e.version)
+		if version == null:
+			continue
+		var missing := str(e.flow.reason) if e.flow.status == "starve" else ""
+		for port in version.card.inputs:
+			_row(port.item).use_at(e, port.item == missing)
+			if port.item == missing:
+				missing = ""
+		for port in version.card.outputs:
+			_row(port.item)
+	for e in s._fluid_active:
+		if e.kind != "vatska" or not B.FLUID_PARTS[e.vt].get("machine", false):
+			continue
+		var rc := Grid.fluid_recipe(e)
+		for it in rc.solid:
+			_row(it).use_at(e, e.st == "wait" and not rc.get("harvest", false) and e.buf.get(it, 0) < rc.solid[it])
+		for it in rc.ins:
+			_row(it).use_at(e, e.st == "wait" and s._fluid_source(e, it, rc.ins[it]) == null)
+	if s.phase == "bench":
+		for e in s.bench.grid.entities:
+			if e.kind == "machine" and e.recipe != null:
+				for it in B.RECIPES[e.recipe].inputs:
+					var row := _row(it)
+					if e.status == "starve" and e.get("missing") == it:
+						row.waiting += 1
+						if row.target.is_empty():
+							var wb = s.world.at(B.WORKBENCH_POS.x, B.WORKBENCH_POS.y)
+							if wb != null and wb.kind == "workbench":
+								row.target = wb
+
+static func number(v: float, signed := false) -> String:
+	if absf(v) < 0.005:
+		return "0"
+	var val := String.num(absf(v), 2).trim_suffix(".0")
+	if B.lang == "sv":
+		val = val.replace(".", ",")
+	return ("−" if v < 0 else ("+" if signed else "")) + val

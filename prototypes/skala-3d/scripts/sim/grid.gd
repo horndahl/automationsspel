@@ -4,10 +4,26 @@ extends RefCounted
 
 const B = preload("res://scripts/sim/balance.gd")
 const Grid = preload("res://scripts/sim/grid.gd")
+const Production = preload("res://scripts/sim/production.gd")
 
 const DX := [0, 1, 0, -1]
 const DY := [-1, 0, 1, 0]
 const UTIL_A := 1.0 / 600.0
+
+# Vyn behöver veta vilken utgång som verkligen tog emot varan, även om den
+# passerar flera förgreningar mellan två bilder. Händelserna sparas inte.
+signal junction_entered(part: Dictionary)
+signal junction_exited(part: Dictionary, direction: int)
+
+# Räknarna hör till öppna vyer. De ingår varken i entiteterna, sparfilen
+# eller nätverkets kontrollsumma. Två inlopp för samma vara räknas var för sig.
+class PortMeter:
+	var received := {}
+	var shipped := {}
+	var steps := 0
+
+var meters := {} # id -> PortMeter
+var production: Production # endast aktiva rutnät, aldrig ritbord eller provmätningar
 
 var entities: Array = []
 var next_id := 1
@@ -36,7 +52,6 @@ var _t_back: Array = [] # för varje entitet: index på banden som matar in i de
 var _t_at := {} # entitetens id -> index i tickordningen
 var _t_fwdi := PackedInt32Array() # för varje band: index på bandet framför, eller -1
 var _t_due := PackedInt32Array() # för varje band med en vara på väg: steget då den är framme, annars -1
-var _t_wheel: Array = [] # steg % storlek -> index på banden som är framme då
 var _t_now := 0 # numret på steget som pågår, eller mellan stegen på nästa steg
 var _t_bs := 0 # bandens steg per ruta när dagens väntetider räknades ut
 var _t_in := false # ett steg pågår
@@ -82,11 +97,10 @@ var _t_cur := -1 # entiteten som steget står på
 func sync_prog() -> void:
 	if _t_in:
 		return
-	for bucket in _t_wheel:
-		for j in bucket:
-			var d: int = _t_due[j]
-			if d >= 0:
-				_t_ents[j].prog = _t_bs - (d - _t_now + 1)
+	for j in _t_due.size():
+		var d: int = _t_due[j]
+		if d >= 0:
+			_t_ents[j].prog = _t_bs - (d - _t_now + 1)
 
 ## Hur många steg varan på bandet har rört sig, också när bandet vilar.
 func belt_prog(e: Dictionary) -> int:
@@ -106,7 +120,6 @@ func _belt_wait(j: int, passed: bool) -> void:
 		_t_sleep[j] = 0
 		return
 	_t_due[j] = due
-	_t_wheel[due % _t_wheel.size()].append(j)
 	_t_sleep[j] = 2
 
 static func opposite(d: int) -> int: return (d + 2) % 4
@@ -114,6 +127,23 @@ static func left(d: int) -> int: return (d + 3) % 4
 static func right(d: int) -> int: return (d + 1) % 4
 
 # ---------- grund ----------
+
+func transport_tick() -> int:
+	return _t_now if _t_in else _t_now - 1
+
+## Bara sorterarens utgångsval har ändrats. Väck eventuell kö och
+## rita om lokalt utan att bygga om rutregistret eller elnätet.
+func change_filter(part: Dictionary, item: String) -> void:
+	if part.filter == item:
+		return
+	part.filter = item
+	if _t_rev == rev:
+		_t_sleep[_t_at[part.id]] = 0
+		_t_rev += 1
+	if _idx_rev == rev:
+		_idx_rev += 1
+	rev += 1
+	_log_change([rev, int(part.x), int(part.y), 1, 1, -1])
 
 func touch() -> void:
 	rev += 1
@@ -168,6 +198,43 @@ static func fluid_recipe(e: Dictionary) -> Dictionary:
 	if d.has("recipes"):
 		return d.recipes[clampi(int(e.get("rc", 0)), 0, d.recipes.size() - 1)]
 	return d
+
+## Bara delar med egen volym ingår i nätet. Maskiner och ventiler arbetar mot ett eller flera nät.
+static func fluid_member(e: Dictionary) -> bool:
+	return e.kind == "vatska" and B.FLUID_PARTS[e.vt].has("cap")
+
+static func has_pipe_port(e: Dictionary) -> bool:
+	return (e.kind == "vatska" and not B.FLUID_PARTS[e.vt].get("harvest", false)) or (e.kind == "power" and e.ptype == "biokraft")
+
+## Samma kontakter för simulering, spökbild och färdig modell. En kontakt per granne,
+## mitt på den gemensamma kanten. Behåll ordningen som avgör vilket tomt rör en maskin fyller först.
+func fluid_links(e: Dictionary) -> Array:
+	var links := []
+	if not has_pipe_port(e):
+		return links
+	var seen := {}
+	for dx in int(e.w):
+		_pipe_contact(links, seen, e, at(e.x + dx, e.y - 1), 0)
+		_pipe_contact(links, seen, e, at(e.x + dx, e.y + e.h), 2)
+	for dy in int(e.h):
+		_pipe_contact(links, seen, e, at(e.x - 1, e.y + dy), 3)
+		_pipe_contact(links, seen, e, at(e.x + e.w, e.y + dy), 1)
+	if e.get("vt") == "rorbro":
+		for d in [1, 3, 2, 0]:
+			var other = at(e.x + 2 * DX[d], e.y + 2 * DY[d])
+			if other != null and other.get("vt") == "rorbro":
+				links.append({"other": other, "dir": d, "span": true, "at": Vector2(e.x + 0.5 + DX[d], e.y + 0.5 + DY[d])})
+	return links
+
+static func _pipe_contact(links: Array, seen: Dictionary, e: Dictionary, o, d: int) -> void:
+	if o == null or seen.has(o.id) or not has_pipe_port(o) or not (fluid_member(e) or fluid_member(o)):
+		return
+	if (e.get("vt") == "ventil" and e.rot % 2 != d % 2) or (o.get("vt") == "ventil" and o.rot % 2 != d % 2):
+		return
+	seen[o.id] = true
+	var x := (maxi(e.x, o.x) + mini(e.x + e.w, o.x + o.w)) * 0.5
+	var y := (maxi(e.y, o.y) + mini(e.y + e.h, o.y + o.h)) * 0.5
+	links.append({"other": o, "dir": d, "span": false, "at": Vector2(x, y)})
 
 ## Sant om två byggnader har en sida mot varandra (hörn mot hörn räknas inte).
 static func touching(a: Dictionary, b: Dictionary) -> bool:
@@ -238,6 +305,9 @@ func remove(id: int) -> void:
 			return
 
 func find_id(id: int):
+	if _t_rev == rev:
+		var i: int = _t_at.get(id, -1)
+		return _t_ents[i] if i >= 0 else null
 	for e in entities:
 		if e.id == id:
 			return e
@@ -419,6 +489,60 @@ static func instance_ports(inst: Dictionary, ctx) -> Array:
 		out.append(p)
 	return out
 
+## Följ en förbrukares tomma ingång bakåt. Gissa aldrig förbi en förgrening,
+## ett mötande band eller en slinga. En lucka kräver två ändar i linje.
+func input_gap(inst: Dictionary, item: String, ctx) -> Dictionary:
+	var version = ctx.get_version(inst.module_id, inst.version)
+	if version == null:
+		return {}
+	var ports := instance_ports(inst, ctx)
+	for inp in version.card.inputs:
+		if inp.item != item or inst.flow.inbuf.get(inp.port, 0.0) >= inp.rate / B.TICKS_PER_MIN - 1e-9:
+			continue
+		for p in ports:
+			if p.dir != "in" or p.id != inp.port:
+				continue
+			var result := _trace_gap(Vector2i(p.ax, p.ay), opposite(p.outward), item, ctx)
+			if not result.is_empty():
+				return result
+	return {}
+
+func _trace_gap(port: Vector2i, direction: int, item: String, ctx) -> Dictionary:
+	var path: Array[Vector2i] = [port]
+	var pos := port - Vector2i(DX[direction], DY[direction])
+	for step in 48:
+		var part = at(pos.x, pos.y)
+		if part == null:
+			var before := pos - Vector2i(DX[direction], DY[direction])
+			var src = at(before.x, before.y)
+			var feeds: bool = src != null and src.kind == "belt" and src.rot == direction and src.item == item
+			if src != null and src.kind == "bridge":
+				var lane = src.lanes[direction % 2]
+				feeds = lane != null and lane.dir == direction and lane.item == item
+			if feeds:
+				return {"cell": pos, "rot": direction, "path": path}
+			break
+		if pos in path or part.kind not in ["belt", "bridge"]:
+			break
+		if part.kind == "bridge" and part.lanes[direction % 2] != null:
+			break
+		if part.kind == "belt" and (part.rot != direction or part.item != null):
+			break
+		path.append(pos)
+		var incoming := -1
+		for d in 4:
+			if d == opposite(direction) or (part.kind == "bridge" and d != direction):
+				continue
+			var n = at(pos.x - DX[d], pos.y - DY[d])
+			if _feeds(n, pos, d, ctx):
+				if incoming >= 0:
+					return {}
+				incoming = d
+		if incoming >= 0:
+			direction = incoming
+		pos -= Vector2i(DX[direction], DY[direction])
+	return {}
+
 static func in_cap(rate: float) -> float: return max(3.0, rate * B.FLOW_BUFFER_SECONDS / 60.0)
 static func out_cap(rate: float) -> float: return max(2.0, rate * B.FLOW_BUFFER_SECONDS / 60.0)
 static func out_cap_of(count: int) -> int: return max(count * 2, 5)
@@ -524,6 +648,7 @@ func offer(ctx, x: int, y: int, item: String, dir: int) -> bool:
 			if e.item != null or dir != e.rot:
 				return false
 			e.item = item
+			junction_entered.emit(e)
 			return true
 		"machine":
 			_switch_verb(e, item)
@@ -581,6 +706,9 @@ func offer(ctx, x: int, y: int, item: String, dir: int) -> bool:
 				if buf + 1.0 > in_cap(inp.rate):
 					return false
 				e.flow.inbuf[p.id] = buf + 1.0
+				if meters.has(e.id):
+					var counts: Dictionary = meters[e.id].received
+					counts[p.id] = counts.get(p.id, 0) + 1
 				return true
 			return false
 	return false
@@ -626,9 +754,6 @@ func _tick_cache() -> void:
 	_t_due = PackedInt32Array()
 	_t_due.resize(_t_ents.size())
 	_t_due.fill(-1)
-	_t_wheel = []
-	for k in _t_bs + 1:
-		_t_wheel.append(PackedInt32Array())
 	for i in _t_ents.size():
 		var e: Dictionary = _t_ents[i]
 		if e.kind != "belt" or e.item == null:
@@ -636,7 +761,6 @@ func _tick_cache() -> void:
 		var due: int = _t_now + _t_bs - int(e.prog) - 1
 		if due > _t_now:
 			_t_due[i] = due
-			_t_wheel[due % _t_wheel.size()].append(i)
 			_t_sleep[i] = 2
 	_t_rev = rev
 
@@ -657,19 +781,16 @@ func tick(ctx) -> void:
 	var back := _t_back
 	var fwdi := _t_fwdi
 	var bs: int = belt_step
-	# varorna som är framme i det här steget: deras band vaknar och gör sitt sista steg i sin vanliga tur
-	var arrived: PackedInt32Array = _t_wheel[_t_now % _t_wheel.size()]
-	if not arrived.is_empty():
-		for j in arrived:
-			if _t_due[j] == _t_now:
-				_t_due[j] = -1
-				ents[j].prog = bs - 1
-				_t_sleep[j] = 0
-		arrived.clear()
+	# Läs ankomststeget direkt i ordinarie tur. Då slipper även tusentals
+	# samtidiga leveranser en separat genomgång och en extra skrivning av prog.
 	_t_in = true
 	for i in ents.size():
-		if _t_sleep[i] != 0:
-			continue
+		var sleep: int = _t_sleep[i]
+		if sleep != 0:
+			if sleep != 2 or _t_due[i] != _t_now:
+				continue
+			_t_due[i] = -1
+			_t_sleep[i] = 0
 		_t_cur = i
 		var e: Dictionary = ents[i]
 		match e.kind:
@@ -678,21 +799,21 @@ func tick(ctx) -> void:
 				if bi == null:
 					_t_sleep[i] = 1 # tomt band: vilar tills det får en vara
 					continue
-				var bp: int = e.prog
-				if bp < bs:
-					bp += 1
-					e.prog = bp
-					if bp < bs:
+				if sleep == 2:
+					e.prog = bs
+				elif e.prog < bs:
+					e.prog += 1
+					if e.prog < bs:
 						continue
 				var t = fwd[i]
 				if t == null:
 					continue
-				if t.kind == "belt":
+				var tj: int = fwdi[i]
+				if tj >= 0:
 					# band till band är det vanligaste: samma regel som offer(), utan omvägen.
 					# Ett fullt band framför är det allra vanligaste i en fabrik som står och väntar: det avgörs först.
 					if t.item == null and int(e.rot) != (int(t.rot) + 2) % 4:
 						t.item = bi; t.prog = 0
-						var tj: int = fwdi[i]
 						_belt_wait(tj, tj < i)
 						e.item = null; e.prog = 0
 						_t_sleep[i] = 1
@@ -701,7 +822,8 @@ func tick(ctx) -> void:
 							for k in bk:
 								if _t_sleep[k] == 1:
 									_t_sleep[k] = 0
-						_wake(i)
+						if _t_wait[i] != null:
+							_wake(i)
 					else:
 						_t_sleep[i] = 1 # vilar tills bandet framför har lämnat sin vara
 				elif offer(ctx, e.x + DX[e.rot], e.y + DY[e.rot], bi, e.rot):
@@ -735,6 +857,7 @@ func tick(ctx) -> void:
 				for k in 3:
 					var d: int = dirs[(e.ptr + k) % 3]
 					if offer(ctx, e.x + DX[d], e.y + DY[d], e.item, d):
+						junction_exited.emit(e, d)
 						e.item = null
 						e.ptr = (e.ptr + k + 1) % 3
 						_wake(i)
@@ -752,6 +875,7 @@ func tick(ctx) -> void:
 					continue
 				var d: int = left(e.rot) if e.item == e.filter else e.rot
 				if offer(ctx, e.x + DX[d], e.y + DY[d], e.item, d):
+					junction_exited.emit(e, d)
 					e.item = null
 					_wake(i)
 				elif _wait_on(i, e.x + DX[d], e.y + DY[d]):
@@ -822,6 +946,8 @@ func _tick_machine(ctx, m: Dictionary) -> void:
 		m.prog += 1
 		if m.prog >= T:
 			m.out += r.count
+			if production != null:
+				production.made(r.output, r.count)
 			m.prog = -1
 	if m.prog < 0:
 		m.missing = null
@@ -834,6 +960,8 @@ func _tick_machine(ctx, m: Dictionary) -> void:
 		if ok and m.out + r.count <= out_cap_of(r.count):
 			for it in r.inputs:
 				m.inbuf[it] = m.inbuf.get(it, 0) - r.inputs[it]
+				if production != null:
+					production.used(it, r.inputs[it])
 			m.prog = 0
 	if m.out > 0:
 		var c := machine_output_cell(m)
@@ -880,9 +1008,15 @@ func _tick_instance(ctx, inst: Dictionary) -> void:
 				var k: String = o.port + "|" + o.item
 				f.outacc[k] = f.outacc.get(k, 0.0) + o.rate / B.TICKS_PER_MIN
 			f.status = "work"; f.reason = ""
+			if production != null:
+				production.worked(inst.id, card)
+			if meters.has(inst.id):
+				meters[inst.id].steps += 1
 	if not ok and f.status != "work":
 		f["why"] = [f.status, f.reason] # det senaste som stoppade containern: felöversikten läser det
 	f.util += ((1.0 if ok else 0.0) - f.util) * UTIL_A
+	if f.outacc.is_empty():
+		return
 	var ports := _ports_of(inst, ctx, v)
 	var used := {}
 	for o in card.outputs:
@@ -900,6 +1034,9 @@ func _tick_instance(ctx, inst: Dictionary) -> void:
 		used[o.port] = true
 		if offer(ctx, p.ax + DX[p.outward], p.ay + DY[p.outward], o.item, p.outward):
 			f.outacc[k] -= 1.0
+			if meters.has(inst.id):
+				var counts: Dictionary = meters[inst.id].shipped
+				counts[k] = counts.get(k, 0) + 1
 
 # ---------- moduler: kostnad, kopia, mätning ----------
 
@@ -968,8 +1105,8 @@ static func clean_copy(ents: Array) -> Array:
 		out.append(c)
 	return out
 
-## Ett fristående rutnät där inportarna matas obegränsat och utportarna tömmer obegränsat.
-static func build_test_grid(frame: Vector2i, ents: Array, ports: Array) -> Grid:
+## Provkörningen har fri tillförsel. Insynen laddar bara verkligt mottagna varor.
+static func build_test_grid(frame: Vector2i, ents: Array, ports: Array, live := false) -> Grid:
 	var g := Grid.new()
 	for e in clean_copy(ents):
 		e.erase("id")
@@ -977,7 +1114,7 @@ static func build_test_grid(frame: Vector2i, ents: Array, ports: Array) -> Grid:
 	for p in ports:
 		var c := bench_port_cell(p, frame)
 		if p.dir == "in" and p.item != null:
-			g.add(make_source(c.x, c.y, opposite(p.edge), p.item, "test", 0, 0, 0, port_id(p)))
+			g.add(make_source(c.x, c.y, opposite(p.edge), p.item, "hatch" if live else "test", 0, 0, 0, port_id(p)))
 		if p.dir == "out":
 			g.add(make_sink(c.x, c.y, p.edge, "test", port_id(p)))
 	return g
@@ -1028,15 +1165,18 @@ static func measure(frame: Vector2i, ents: Array, ports: Array, ctx = null) -> D
 
 # ---------- bandens form (för grafiken) ----------
 
+static func junction_output(n: Dictionary, d: int) -> bool:
+	return d == n.rot or d == left(n.rot) or (n.kind == "splitter" and d == right(n.rot))
+
 ## Matar entiteten `n` in i rutan c i riktning d?
 func _feeds(n, c: Vector2i, d: int, ctx) -> bool:
 	if n == null:
 		return false
 	match n.kind:
-		"belt", "splitter", "sorter":
-			if n.kind == "belt":
-				return int(n.rot) == d and Vector2i(n.x + DX[n.rot], n.y + DY[n.rot]) == c
-			return Vector2i(n.x, n.y) - c != Vector2i.ZERO # delare och sorterare kan mata åt sidan
+		"belt":
+			return int(n.rot) == d and Vector2i(n.x + DX[n.rot], n.y + DY[n.rot]) == c
+		"splitter", "sorter":
+			return junction_output(n, d) and Vector2i(n.x + DX[d], n.y + DY[d]) == c
 		"bridge":
 			return true
 		"machine", "drill":
@@ -1063,8 +1203,8 @@ func belt_shape(e: Dictionary, ctx) -> int:
 	var from_right := c + Vector2i(DX[right(r)], DY[right(r)])
 	var l = at(from_left.x, from_left.y)
 	var rr = at(from_right.x, from_right.y)
-	var fl: bool = l != null and l.kind == "belt" and int(l.rot) == right(r) and _feeds(l, c, right(r), ctx)
-	var fr: bool = rr != null and rr.kind == "belt" and int(rr.rot) == left(r) and _feeds(rr, c, left(r), ctx)
+	var fl: bool = l != null and l.kind in ["belt", "bridge", "splitter", "sorter"] and _feeds(l, c, right(r), ctx)
+	var fr: bool = rr != null and rr.kind in ["belt", "bridge", "splitter", "sorter"] and _feeds(rr, c, left(r), ctx)
 	if fl and not fr:
 		return -1 # kommer från vänster, svänger vänster sett i färdriktningen in i bandet
 	if fr and not fl:

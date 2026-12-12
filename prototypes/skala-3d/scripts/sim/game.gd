@@ -4,6 +4,8 @@ extends RefCounted
 const B = preload("res://scripts/sim/balance.gd")
 const Grid = preload("res://scripts/sim/grid.gd")
 const Game = preload("res://scripts/sim/game.gd")
+const RobotPath = preload("res://scripts/sim/robot_path.gd")
+const Production = preload("res://scripts/sim/production.gd")
 
 const SAVE_VERSION := 3
 const SOLID := {"drill": true, "instance": true, "workbench": true, "sink": true, "power": true, "rela": true, "odling": true}
@@ -11,6 +13,7 @@ const ACTIONS := {"build": 1, "remove": 1, "load": 1, "seal": 1, "reseal": 1, "c
 	"port": 1, "frame": 1, "recipe": 1, "open_module": 1, "new_design": 1, "insyn": 1}
 
 var tick_n := 0
+var production := Production.new()
 var play_ms := 0.0
 var phase := "bench" # bench | floor
 var store := {}
@@ -180,6 +183,8 @@ func on_deliver(sink: Dictionary, item: String) -> void:
 		store[item] = store.get(item, 0) + 1
 		if phase == "bench" and bag_room(item) == 0:
 			say(bag_full_text(item))
+	else:
+		production.shipped(item)
 	var o = B.ORDERS[order_idx] if order_idx < B.ORDERS.size() else null
 	if o != null and o.kind == "count" and o.item == item:
 		order_count += 1
@@ -385,6 +390,7 @@ func drill_take(e: Dictionary) -> bool:
 			if ore.get(c, null) == e.item and ore_left(c.x, c.y) > 0:
 				if spare <= 0 or int(e.n) % spare != 0:
 					_take_ore(c)
+				production.made(e.item)
 				return true
 	e["empty"] = true
 	events.append({"kind": "drill_empty", "id": e.id})
@@ -977,7 +983,7 @@ func bare(x: int, y: int, grow: int) -> bool:
 
 ## Det större som växer på rutan: "tree", "birch", "tree_big", "birch_big", "bush", "stump", "logs", "rock" eller "".
 func plant_kind(x: int, y: int) -> String:
-	if ore.has(Vector2i(x, y)) or bare(x, y, 1):
+	if not B.in_world(x, y) or ore.has(Vector2i(x, y)) or bare(x, y, 1):
 		return ""
 	# Scenery räknar per bit om 32 × 32 rutor: bitar helt inne i den gamla världen har varken berg eller skog
 	var kx := floori(float(x) / SCENERY_CHUNK) * SCENERY_CHUNK
@@ -996,7 +1002,7 @@ func plant_kind(x: int, y: int) -> String:
 		if h0 > -0.012 or h1 > -0.012 or l0 > -0.004 or l1 > -0.004:
 			return ""
 		bio = biome((x >> 2) * 4 + 2, (y >> 2) * 4 + 2)
-	if not B.in_world(x, y) or bare(x, y, 2):
+	if bare(x, y, 2):
 		return ""
 	var h := hash01(x, y, 71)
 	if bio == "skog":
@@ -1047,10 +1053,12 @@ func chop(c: Vector2i):
 	felled[c] = tick_n
 	var w: int = B.WOOD_YIELD[size]
 	store["ved"] = store.get("ved", 0) + w
+	production.made("ved", w)
 	# bland rötterna sitter ett skott
 	var shoot := 1 if bag_room("savskott") > 0 else 0
 	if shoot > 0:
 		store["savskott"] = int(store.get("savskott", 0)) + shoot
+		production.made("savskott", shoot)
 	events.append({"kind": "tree_fell", "cell": c, "big": size == "big", "n": w, "skott": shoot, "from": player})
 	return null
 
@@ -1073,6 +1081,7 @@ func mine(c: Vector2i):
 		return bag_full_text(it)
 	mined_total += 1
 	_take_ore(c)
+	production.made(it)
 	store[it] = store.get(it, 0) + 1
 	last_action_ms = play_ms
 	events.append({"kind": "mined", "cell": c, "item": it})
@@ -1082,11 +1091,8 @@ func mine(c: Vector2i):
 
 ## Handförädling: gör en vara av det som finns i ryggsäcken, långsamt (samma tid som en maskin).
 ## Räknas inte till beställningarna – den finns så att man aldrig fastnar utan material.
-func queue_craft(recipe: String, n := 5) -> String:
-	if not HAND_RECIPES.has(recipe):
-		return ""
-	if not hand_unlocked(recipe):
-		return B.t("Not unlocked yet.")
+## Samma beräkning för knapparna i ryggsäcken och för själva beställningen.
+func hand_supply(recipe: String) -> Dictionary:
 	var r: Dictionary = B.RECIPES[recipe]
 	var have := 999999
 	var short := ""
@@ -1096,7 +1102,17 @@ func queue_craft(recipe: String, n := 5) -> String:
 			have = k
 			short = it
 	have -= int(craft.get(recipe, 0))
+	return {"batches": maxi(0, have), "short": short}
+
+func queue_craft(recipe: String, n := 5) -> String:
+	if not HAND_RECIPES.has(recipe):
+		return ""
+	if not hand_unlocked(recipe):
+		return B.t("Not unlocked yet.")
+	var supply := hand_supply(recipe)
+	var have: int = supply.batches
 	if have < 1:
+		var short: String = supply.short
 		return B.t("The backpack has too little %s.%s") % [B.item_name(short).to_lower(), B.t(" Mine ore first.") if short in B.RAW else ""]
 	craft[recipe] = int(craft.get(recipe, 0)) + mini(n, have)
 	return ""
@@ -1148,7 +1164,9 @@ func _tick_craft() -> void:
 		craft_prog = 0
 		for it in r.inputs:
 			store[it] = int(store[it]) - int(r.inputs[it])
+			production.used(it, r.inputs[it])
 		store[r.output] = int(store.get(r.output, 0)) + int(r.count)
+		production.made(r.output, r.count)
 		craft[rec] = int(craft[rec]) - 1
 		if craft[rec] <= 0:
 			craft.erase(rec)
@@ -1280,20 +1298,42 @@ func _tick_side_orders() -> void:
 ## Det i världen som står still just nu, och varför: {"id", "what", "kind", "item", "x", "y"}.
 ## `kind` är "starve" (väntar på en vara), "noel" (ingen el), "empty" (borr på tomt fält) eller "lost" (bärare utan lager).
 ## En container som är full ut räknas inte: det betyder oftast bara att nästa led inte hinner med.
-## Svaret minns en halv sekund: felöversikten, kartan och minikartan frågar alla, och varje svar går igenom hela världen.
+# Borrar, containrar och reläer följer elnätets revision. Banden påverkar
+# varken vilka maskiner som kan larma eller ordningen på uppgraderingar.
+var _equipment_key := []
+var _equipment := []
+var _containers := []
+
+func containers() -> Array:
+	var key := [world.get_instance_id(), world.power_rev]
+	if key != _equipment_key:
+		_equipment_key = key
+		_equipment = []
+		_containers = []
+		for e in world.entities:
+			if e.kind in ["instance", "drill", "rela"]:
+				_equipment.append(e)
+				if e.kind == "instance":
+					_containers.append(e)
+	return _containers
+
+## Felöversikten, kartan och minikartan delar samma lista i en halv sekund.
 var _trouble_key := []
 var _trouble_list: Array = []
 func troubles() -> Array:
 	var key := [tick_n / 10, world.get_instance_id(), world.rev]
 	if key != _trouble_key:
 		_trouble_key = key
-		_trouble_list = _troubles_now()
+		var next := _troubles_now()
+		if next != _trouble_list:
+			_trouble_list = next
 	return _trouble_list
 
 func _troubles_now() -> Array:
 	var out := []
 	var need_el := power_required()
-	for e in world.entities:
+	containers()
+	for e in _equipment:
 		var kind := ""
 		var item := ""
 		if e.kind == "instance":
@@ -1303,10 +1343,12 @@ func _troubles_now() -> Array:
 			if need_el and f.status == "noel":
 				kind = "noel"
 			elif f.util < TROUBLE_UTIL:
-				var why: Array = f.get("why", [f.status, f.reason])
-				if why[0] == "starve" and why[1] in B.ITEMS:
+				var why = f.get("why")
+				var status: String = why[0] if why != null else f.status
+				var reason: String = why[1] if why != null else f.reason
+				if status == "starve" and reason in B.ITEMS:
 					kind = "starve"
-					item = why[1]
+					item = reason
 		elif e.kind == "drill":
 			if e.get("empty", false):
 				kind = "empty"
@@ -1316,7 +1358,15 @@ func _troubles_now() -> Array:
 			if need_el and e.get("pw", 1.0) <= 0.0:
 				kind = "noel"
 		if kind != "":
-			out.append({"id": e.id, "what": e.kind, "kind": kind, "item": item, "x": e.x + e.w / 2.0, "y": e.y + e.h / 2.0})
+			var x: float = e.x + e.w / 2.0
+			var y: float = e.y + e.h / 2.0
+			# Återanvänd oförändrade markeringar även vid stora strömavbrott.
+			if out.size() < _trouble_list.size():
+				var old: Dictionary = _trouble_list[out.size()]
+				if old.what == e.kind and old.id == e.id and old.kind == kind and old.item == item and old.x == x and old.y == y:
+					out.append(old)
+					continue
+			out.append({"id": e.id, "what": e.kind, "kind": kind, "item": item, "x": x, "y": y})
 	for c in carriers:
 		if c.state == "lost":
 			out.append({"id": "b%d" % c.id, "what": "carrier", "kind": "lost", "item": "", "x": float(c.x), "y": float(c.y)})
@@ -1550,8 +1600,8 @@ func footprint_fits(inst: Dictionary, version: int):
 
 func _tick_wave() -> void:
 	var inst = null
-	for e in world.entities:
-		if e.kind == "instance" and e.pending != null:
+	for e in containers():
+		if e.pending != null:
 			inst = e
 			break
 	if inst == null:
@@ -1853,9 +1903,11 @@ func _tick_power() -> void:
 				# veden eldas först, så att kolet sparas
 				if int(g.get("wood", 0)) > 0:
 					g.wood -= 1
+					production.used("ved")
 					g.burn = float(B.POWER[g.ptype].get("wood_ticks", B.WOOD_BURN_TICKS))
 				elif g.fuel > 0:
 					g.fuel -= 1
+					production.used("biodrivmedel" if g.ptype == "biokraft" else "kol")
 					g.burn = float(B.POWER[g.ptype].get("fuel_ticks", B.COAL_BURN_TICKS))
 			g.lit = g.burn > 0.0
 			if g.lit:
@@ -2022,7 +2074,7 @@ var _fluid_key := ""
 var _fluid_active: Array = []
 
 static func fluid_member(e: Dictionary) -> bool:
-	return e.kind == "vatska" and not B.FLUID_PARTS[e.vt].get("machine", false) and not B.FLUID_PARTS[e.vt].get("valve", false)
+	return Grid.fluid_member(e)
 
 ## Nätet som en del hör till, eller null.
 func _net_of(o):
@@ -2032,7 +2084,7 @@ func _net_of(o):
 
 ## Vart varje utflöde ska: ett nät intill som redan för vätskan, annars ett omärkt som inget annat utflöde tar.
 ## null om något av dem inte får plats. Finns ett nät för vätskan men är fullt, spills den inte i ett omärkt.
-func _fluid_plan(e: Dictionary, outs: Dictionary):
+func _fluid_plan(e: Dictionary, outs: Dictionary, blocked = null):
 	var plan := {}
 	var taken := []
 	var nets: Array = nets_at(e)
@@ -2050,6 +2102,8 @@ func _fluid_plan(e: Dictionary, outs: Dictionary):
 					pick = net
 					break
 		if pick == null:
+			if blocked != null:
+				blocked.append(f)
 			return null
 		taken.append(pick)
 		plan[f] = pick
@@ -2103,6 +2157,7 @@ func fluid_recipe(x: int, y: int, idx: int):
 		return B.t("Too far away – go closer.")
 	e.rc = idx
 	e.prog = -1 # det påbörjade går förlorat
+	world.touch() # vid byte till fast harts får spjälkaren en bandöppning på rätt sida
 	return null
 
 ## Ställer in ventilen: 0 överflöde 80 %, 1 överflöde 50 %, 2 backventil. null om det gick.
@@ -2134,28 +2189,29 @@ func fluid_mark(x: int, y: int, kind: String):
 	_fluid_store()
 	return null
 
-static func _at_water(e: Dictionary) -> bool:
+## Närmaste vattenruta i förhållande till pumpens mitt. Kontroll och sugslang använder samma ruta.
+static func pump_intake(e: Dictionary) -> Vector2:
+	var best := Vector2.ZERO
 	for y in range(e.y - 1, e.y + e.h + 1):
 		for x in range(e.x - 1, e.x + e.w + 1):
 			if terrain_at(x, y) == "vatten":
-				return true
-	return false
+				var offset := Vector2(x + 0.5 - e.x - e.w * 0.5, y + 0.5 - e.y - e.h * 0.5)
+				if best == Vector2.ZERO or offset.length_squared() < best.length_squared():
+					best = offset
+	return best
 
-## Vätskedelarna som har en sida mot `e`.
-func _fluid_neighbors(e: Dictionary) -> Array:
-	var out := []
-	var cells := []
-	for dx in int(e.w):
-		cells.append(Vector2i(e.x + dx, e.y - 1))
-		cells.append(Vector2i(e.x + dx, e.y + e.h))
-	for dy in int(e.h):
-		cells.append(Vector2i(e.x - 1, e.y + dy))
-		cells.append(Vector2i(e.x + e.w, e.y + dy))
-	for c in cells:
-		var o = world.at(c.x, c.y)
-		if o != null and o.kind == "vatska" and not out.any(func(q): return is_same(q, o)):
-			out.append(o)
-	return out
+## Används före både placering och förhandsvisning. Bara den nya, lösa delen ändras.
+func prepare_fluid(e: Dictionary, links: Array) -> String:
+	if e.vt == "pump" and pump_intake(e) == Vector2.ZERO:
+		return B.t("The water pump must stand at the edge of a lake.")
+	if fluid_member(e):
+		for link in links:
+			var o: Dictionary = link.other
+			if fluid_member(o) and o.fk != "":
+				if e.fk != "" and e.fk != o.fk:
+					return B.t("That would join pipes with different liquids. Empty one of them first.")
+				e.fk = o.fk
+	return ""
 
 func _rebuild_fluids() -> void:
 	fluid_nets = []
@@ -2184,14 +2240,8 @@ func _rebuild_fluids() -> void:
 			net.amount += int(n.get("fl", 0))
 			if net.kind == "" and n.get("fk", "") != "":
 				net.kind = n.fk
-			var near: Array = _fluid_neighbors(n)
-			if n.vt == "rorbro":
-				# en rörbro når en annan rörbro två rutor bort, rakt över det som står emellan
-				for d in [Vector2i(2, 0), Vector2i(-2, 0), Vector2i(0, 2), Vector2i(0, -2)]:
-					var far = world.at(n.x + d.x, n.y + d.y)
-					if far != null and far.kind == "vatska" and far.vt == "rorbro":
-						near.append(far)
-			for o in near:
+			for link in world.fluid_links(n):
+				var o: Dictionary = link.other
 				if fluid_member(o) and int(o.fnet) < 0:
 					o.fnet = idx
 					queue.append(o)
@@ -2205,7 +2255,8 @@ func nets_at(e: Dictionary) -> Array:
 		if int(e.fnet) >= 0 and int(e.fnet) < fluid_nets.size():
 			out.append(fluid_nets[int(e.fnet)])
 		return out
-	for o in _fluid_neighbors(e):
+	for link in world.fluid_links(e):
+		var o: Dictionary = link.other
 		if fluid_member(o) and int(o.fnet) >= 0 and int(o.fnet) < fluid_nets.size():
 			var net: Dictionary = fluid_nets[int(o.fnet)]
 			if not out.any(func(q): return is_same(q, net)):
@@ -2367,6 +2418,7 @@ func _tick_fluids() -> void:
 				e.st = "full"
 			elif Grid.power_steps(e) > 0:
 				net.amount += B.PUMP_RATE
+				production.made("vatten", B.PUMP_RATE)
 				net.kind = "vatten"
 				e.st = "work"
 			else:
@@ -2387,6 +2439,7 @@ func _tick_fluids() -> void:
 					break
 				if thirsty.call(bed):
 					net.amount -= 1
+					production.used(net.kind)
 					bed.fert = mini(B.FERT_MAX, int(bed.fert) + (B.NUTRIENT_FERT if rich else B.WATER_FERT))
 					if rich:
 						bed["nar"] = tick_n + B.POST_EVERY * 20 + 20
@@ -2422,10 +2475,12 @@ func _tick_fluids() -> void:
 					e.st = "wait"
 					continue
 				for it in rc.solid:
+					production.used(it, rc.solid[it])
 					e.buf[it] = int(e.buf[it]) - int(rc.solid[it])
 					if int(e.buf[it]) <= 0:
 						e.buf.erase(it)
 				for f in rc.ins:
+					production.used(f, rc.ins[f])
 					_fluid_source(e, f, int(rc.ins[f])).amount -= int(rc.ins[f])
 				e.prog = 0
 			if int(e.prog) < int(rc.seconds):
@@ -2450,9 +2505,11 @@ func _tick_fluids() -> void:
 					e.st = "full"
 					continue
 				for f in rc.outs:
+					production.made(f, rc.outs[f])
 					plan[f].amount += int(rc.outs[f])
 					plan[f].kind = f
 				for it in items:
+					production.made(it, items[it])
 					e.out[it] = int(e.out.get(it, 0)) + int(items[it])
 				e.prog = -1
 				e.made = int(e.made) + 1
@@ -2490,7 +2547,7 @@ static func bed_wants(e: Dictionary) -> int:
 	return bed_empty(e) + (B.FERT_MAX - int(e.fert)) / B.FERT_COMPOST
 
 ## Skördar mogna träd, högst så många som barken får plats för. Returnerar antalet träd.
-static func _bed_harvest(e: Dictionary, into: Dictionary, room: int) -> int:
+func _bed_harvest(e: Dictionary, into: Dictionary, room: int) -> int:
 	var n := 0
 	for i in e.plots.size():
 		if int(e.plots[i]) >= B.GROW_TICKS and room >= B.BARK_YIELD:
@@ -2499,10 +2556,12 @@ static func _bed_harvest(e: Dictionary, into: Dictionary, room: int) -> int:
 			into["savbark"] = int(into.get("savbark", 0)) + B.BARK_YIELD
 			room -= B.BARK_YIELD
 			n += 1
+	if n > 0:
+		production.made("savbark", n * B.BARK_YIELD)
 	return n
 
 ## Planterar skott på tomma platser och myllar ner resten så länge jorden tar emot. Returnerar [planterade, myllade].
-static func _bed_plant(e: Dictionary, from: Dictionary) -> Array:
+func _bed_plant(e: Dictionary, from: Dictionary) -> Array:
 	var have: int = int(from.get("savskott", 0))
 	var planted := 0
 	for i in e.plots.size():
@@ -2517,6 +2576,8 @@ static func _bed_plant(e: Dictionary, from: Dictionary) -> Array:
 		from["savskott"] = have
 	else:
 		from.erase("savskott")
+	if planted + mulch > 0:
+		production.used("savskott", planted + mulch)
 	return [planted, mulch]
 
 ## Sköter bädden för hand: skördar det som är moget och planterar skott ur ryggsäcken. null om något hände.
@@ -2554,52 +2615,102 @@ func _tick_beds() -> void:
 func _robot_tree_ok(c: Vector2i) -> bool:
 	return tree_at(c.x, c.y) != "" and world.at(c.x, c.y) == null and ore_at(c.x, c.y) == null
 
-## Närmaste träd som står kvar, räknat från det visade.
-func _robot_find_tree(from: Vector2i):
-	var best = null
-	var bd := 999999
-	for dy in range(-B.ROBOT_TREE_SEEK, B.ROBOT_TREE_SEEK + 1):
-		for dx in range(-B.ROBOT_TREE_SEEK, B.ROBOT_TREE_SEEK + 1):
-			var d := dx * dx + dy * dy
-			if d < bd and d <= B.ROBOT_TREE_SEEK * B.ROBOT_TREE_SEEK and _robot_tree_ok(from + Vector2i(dx, dy)):
-				bd = d
-				best = from + Vector2i(dx, dy)
-	return best
+## Fasta sökordningar. Välj i första hand malm på samma rad vid lika avstånd.
+static var _resource_offsets := {}
+
+static func _offsets(trees: bool) -> Array:
+	if not _resource_offsets.has(trees):
+		var radius := B.ROBOT_TREE_SEEK if trees else B.ROBOT_SEEK
+		var offsets := []
+		for dy in range(-radius, radius + 1):
+			for dx in range(-radius, radius + 1):
+				var v := Vector2i(dx, dy)
+				if not trees or v.length_squared() <= radius * radius:
+					offsets.append(v)
+		offsets.sort_custom(func(a, b):
+			if a.length_squared() != b.length_squared():
+				return a.length_squared() < b.length_squared()
+			return a < b if absi(a.y) == absi(b.y) else absi(a.y) < absi(b.y))
+		_resource_offsets[trees] = offsets
+	return _resource_offsets[trees]
+
+func _robot_find_tree(from: Vector2i, busy := {}):
+	for delta in _offsets(true):
+		var c: Vector2i = from + delta
+		if not busy.has(c) and _robot_tree_ok(c):
+			return c
+	return null
+
+## Behåll ett påbörjat arbete. Sök först en egen ruta, dela bara den sista fyndigheten.
+func _robot_target(r: Dictionary, ch: Dictionary, st: Dictionary) -> bool:
+	var tree_job: bool = st.k == "chop"
+	var blocked = null
+	if r.state == "no_path" and r.get("route", {}).get("retry", 0) <= tick_n:
+		blocked = r.tc
+	if blocked == null and r.tc != null and (_robot_tree_ok(r.tc) if tree_job else _robot_ore_ok(r.tc, st.it)):
+		return true
+	if r.get("seek_work", 0) > tick_n:
+		return false
+	var busy := {}
+	for other in robots:
+		if other.tc != null and other.id != r.id and other.state != "no_path":
+			busy[other.tc] = true
+	if blocked != null:
+		busy[blocked] = true
+	r.prog = 0
+	r.erase("route")
+	if tree_job:
+		r.tc = _robot_find_tree(st.c, busy)
+		if r.tc == null and blocked != null and _robot_tree_ok(blocked):
+			r.tc = blocked
+	else:
+		var shared = null
+		r.tc = null
+		for delta in _offsets(false):
+			var cell: Vector2i = st.c + delta
+			if _robot_ore_ok(cell, st.it):
+				if not busy.has(cell):
+					r.tc = cell
+					break
+				if shared == null:
+					shared = cell
+		if r.tc == null:
+			r.tc = shared
+	if r.tc != null:
+		return true
+	r.state = "notree" if tree_job else "empty"
+	_robot_next(r, ch)
+	if ch.steps.size() == 1:
+		r["seek_work"] = tick_n + B.TPS
+	return false
+
+func _robot_full(r: Dictionary) -> void:
+	r.tc = null
+	r.erase("route")
+	r.state = "nolager"
+	if r.get("seek", 0) > tick_n:
+		return
+	var dep = _nearest_depot(Vector2(r.x, r.y), r.carry.keys()[0])
+	if dep == null:
+		r["seek"] = tick_n + B.TPS
+	else:
+		r["dump"] = Vector2i(dep.x, dep.y)
+		r.prog = 0
+		r.state = "dump"
 
 ## Lärlingens steg vid ett träd: fäller det visade trädet, eller närmaste som står kvar, och bär ved och skott.
 ## När famnen är full går den till närmaste lager, precis som när den bryter malm.
 func _robot_chop(r: Dictionary, ch: Dictionary, st: Dictionary, spd: float, quick: int) -> void:
 	if carried(r) >= robot_carry_max():
-		r.state = "nolager"
-		if r.get("seek", 0) <= tick_n:
-			var dep = _nearest_depot(Vector2(r.x, r.y), r.carry.keys()[0] if not r.carry.is_empty() else "")
-			if dep == null:
-				r["seek"] = tick_n + 20
-			else:
-				var dcen := Vector2(dep.x + 0.5, dep.y + 0.5)
-				var off := Vector2(r.x, r.y) - dcen
-				r["dump"] = Vector2i(dep.x, dep.y)
-				r["dp"] = dcen + (off.normalized() if off.length() > 0.01 else Vector2(0, 1)) * 0.9
-				r.prog = 0
+		_robot_full(r)
 		return
-	var c: Vector2i = r.tc if r.tc != null else st.c
-	if not _robot_tree_ok(c):
-		if r.get("seek", 0) > tick_n:
-			return
-		var alt = _robot_find_tree(st.c)
-		if alt == null:
-			r.state = "notree" # inga träd kvar i närheten: går vidare till nästa steg
-			r["seek"] = tick_n + 20
-			_robot_next(r, ch)
-		else:
-			r.tc = alt
-			r.prog = 0
+	if not _robot_target(r, ch, st):
 		return
+	var c: Vector2i = r.tc
 	# står på samma sida om trädet som du stod om det visade
 	var off2: Vector2 = st.p - Vector2(st.c.x + 0.5, st.c.y + 0.5)
 	var stand := Vector2(c.x + 0.5, c.y + 0.5) + (off2.normalized() if off2.length() > 0.01 else Vector2(0, 1)) * 0.9
-	if not _robot_walk(r, stand, spd):
-		r.state = "walk"
+	if not RobotPath.walk(self, r, stand, c, spd, "walk"):
 		return
 	r.prog = int(r.prog) + 1
 	r.state = "chop"
@@ -2615,6 +2726,8 @@ func _robot_chop(r: Dictionary, ch: Dictionary, st: Dictionary, spd: float, quic
 	var w: int = B.WOOD_YIELD[size]
 	r.carry["ved"] = int(r.carry.get("ved", 0)) + w
 	r.carry["savskott"] = int(r.carry.get("savskott", 0)) + 1
+	production.made("ved", w)
+	production.made("savskott")
 	events.append({"kind": "tree_fell", "cell": c, "big": size == "big", "n": w, "skott": 1, "from": Vector2(r.x, r.y), "robot": true})
 	r.tc = null
 	r.n = int(r.n) + 1
@@ -2632,37 +2745,22 @@ func _robot_tend(r: Dictionary, ch: Dictionary, c: Vector2i, stand: Vector2, spd
 	# när inte ens ett träds bark får plats i famnen, och inget finns att plantera: till närmaste lager,
 	# som vid bryta och fälla. (Nio bark av tio räknas alltså som fullt, eftersom ett träd ger tre.)
 	if carried(r) > 0 and robot_carry_max() - carried(r) < B.BARK_YIELD and int(r.carry.get("savskott", 0)) == 0:
-		r.state = "nolager"
-		if r.get("seek", 0) <= tick_n:
-			var dep0 = _nearest_depot(Vector2(r.x, r.y), r.carry.keys()[0] if not r.carry.is_empty() else "")
-			if dep0 == null:
-				r["seek"] = tick_n + 20
-			else:
-				var dcen := Vector2(dep0.x + 0.5, dep0.y + 0.5)
-				var off0 := Vector2(r.x, r.y) - dcen
-				r["dump"] = Vector2i(dep0.x, dep0.y)
-				r["dp"] = dcen + (off0.normalized() if off0.length() > 0.01 else Vector2(0, 1)) * 0.9
-				r.prog = 0
+		_robot_full(r)
 		return
-	var here := Vector2(r.x, r.y)
 	var cap := robot_carry_max()
 	var want: int = mini(bed_wants(bed), cap - carried(r))
 	if want > 0 and int(r.carry.get("savskott", 0)) == 0:
 		var dep = _depot_with(Vector2(bed.x + 1.5, bed.y + 1.5), {"savskott": 1})
 		if dep != null and Vector2(dep.x + 0.5, dep.y + 0.5).distance_to(Vector2(bed.x + 1.5, bed.y + 1.5)) <= B.HAUL_RANGE:
 			var cen := Vector2(dep.x + 0.5, dep.y + 0.5)
-			var off := here - cen
-			r.state = "fetch"
-			if off.length() > 0.95:
-				_robot_walk(r, cen + off.normalized() * 0.9, spd)
+			if not RobotPath.walk(self, r, cen, Vector2i(dep.x, dep.y), spd, "fetch"):
 				return
 			var take: int = mini(want, int(dep.inv.get("savskott", 0)))
 			Grid.inv_add(dep, "savskott", -take)
 			r.carry["savskott"] = take
 			r.prog = 0
 			return
-	if not _robot_walk(r, stand, spd):
-		r.state = "walk"
+	if not RobotPath.walk(self, r, stand, c, spd, "walk"):
 		return
 	r.prog = int(r.prog) + 1
 	r.state = "tend" if bed_ripe(bed) > 0 or (bed_wants(bed) > 0 and r.carry.has("savskott")) else "grow"
@@ -2709,17 +2807,17 @@ func depots_with(item: String) -> Array:
 	return depots().filter(func(e): return int(e.get("inv", {}).get(item, 0)) > 0)
 
 ## Så mycket av varan lagret kan lämna ifrån sig, utöver det som lärlingar redan är på väg att hämta.
-func haul_spare(e: Dictionary, item: String) -> int:
+func haul_spare(e: Dictionary, item: String, except = null) -> int:
 	var out: int = int(e.get("inv", {}).get(item, 0)) - maxi(int(e.get("want", {}).get(item, 0)), 0)
 	var at := Vector2i(e.x, e.y)
 	for r in robots:
 		var h = r.get("haul")
-		if h != null and not h.got and h.from == at and h.it == item:
+		if h != null and not is_same(h, except) and not h.got and h.from == at and h.it == item:
 			out -= int(h.n)
 	return out
 
 ## Så mycket av varan lagret saknar, utöver det som redan är på väg dit. Aldrig mer än det får plats.
-func haul_short(e: Dictionary, item: String) -> int:
+func haul_short(e: Dictionary, item: String, except = null) -> int:
 	var w: int = int(e.get("want", {}).get(item, 0))
 	if w <= 0:
 		return 0
@@ -2727,7 +2825,7 @@ func haul_short(e: Dictionary, item: String) -> int:
 	var at := Vector2i(e.x, e.y)
 	for r in robots:
 		var h = r.get("haul")
-		if h != null and h.to == at and h.it == item:
+		if h != null and not is_same(h, except) and h.to == at and h.it == item:
 			out -= int(h.n)
 	return mini(out, Grid.inv_room(e, item))
 
@@ -2803,20 +2901,21 @@ func _tick_hauler(r: Dictionary, spd: float, quick: int) -> bool:
 	var dst = _depot_at(h.to.x, h.to.y)
 	if dst == null or (not h.got and src == null):
 		r["haul"] = null # lagret är rivet: det lärlingen bär lämnas i närmaste lager
+		r.erase("route")
 		return false
 	var e: Dictionary = dst if h.got else src
 	var cen := Vector2(e.x + 0.5, e.y + 0.5)
-	var off := Vector2(r.x, r.y) - cen
 	r.state = "haul" if h.got else "fetch"
-	if off.length() > 0.95:
-		_robot_walk(r, cen + off.normalized() * 0.9, spd)
+	if not RobotPath.walk(self, r, cen, Vector2i(e.x, e.y), spd, r.state):
 		return true
 	r.prog = int(r.prog) + 1
 	if int(r.prog) < B.ROBOT_ACT_TICKS / quick:
 		return true
 	r.prog = 0
+	r.erase("route")
+	# Lagren kan ha fyllts eller fått nya önskemål under promenaden.
 	if not h.got:
-		var take: int = mini(mini(int(h.n), int(src.get("inv", {}).get(h.it, 0))), robot_carry_max())
+		var take := mini(int(h.n), mini(haul_spare(src, h.it, h), haul_short(dst, h.it, h)))
 		if take <= 0:
 			r["haul"] = null # någon annan hann ta det
 			return false
@@ -2825,26 +2924,34 @@ func _tick_hauler(r: Dictionary, spd: float, quick: int) -> bool:
 		h.n = take
 		h.got = true
 		return true
-	var k: int = mini(int(r.carry.get(h.it, 0)), Grid.inv_room(dst, h.it))
+	var k := mini(int(r.carry.get(h.it, 0)), haul_short(dst, h.it, h))
 	if k > 0:
 		Grid.inv_add(dst, h.it, k)
 		r.carry[h.it] = int(r.carry[h.it]) - k
 		if int(r.carry[h.it]) <= 0:
 			r.carry.erase(h.it)
+	if carried(r) > 0 and src != null and Grid.inv_room(src, h.it) > 0:
+		r["dump"] = h.from
 	r["haul"] = null
 	return true
 
-## Närmaste lager som har plats för `item`, eller null.
+## Föredra lager som har minst en öppen sida. Om alla är inbyggda
+## visas det närmaste så att spelaren ser var en väg behöver öppnas.
 func _nearest_depot(from: Vector2, item := ""):
 	var best = null
+	var closed = null
 	var bd := INF
 	for e in depots():
 		if Grid.inv_room(e, item) > 0 if item != "" else Grid.inv_slots(e) < B.LAGER_SLOTS:
 			var d := from.distance_squared_to(Vector2(e.x + 0.5, e.y + 0.5))
 			if d < bd:
+				if not RobotPath.open_side(self, Vector2i(e.x, e.y)):
+					if closed == null or d < from.distance_squared_to(Vector2(closed.x + 0.5, closed.y + 0.5)):
+						closed = e
+					continue
 				bd = d
 				best = e
-	return best
+	return best if best != null else closed
 
 # ---------- lärlingar ----------
 # En lärling är en robot som upprepar en syssla. Sysslan visar man för hand: det man själv gör medan
@@ -2918,6 +3025,10 @@ func _reset_robot(r: Dictionary) -> void:
 	r.tc = null
 	r["dump"] = null
 	r["haul"] = null
+	r.erase("route")
+	r.erase("seek")
+	r.erase("seek_work")
+	r.state = "idle"
 
 func _prune_chores() -> void:
 	chores = chores.filter(func(c): return chore_users(c.id) > 0)
@@ -2994,42 +3105,17 @@ func _robot_next(r: Dictionary, ch: Dictionary) -> void:
 	r.prog = 0
 	r.n = 0
 	r.tc = null
+	r.erase("route")
 
 func _robot_ore_ok(c: Vector2i, it) -> bool:
 	return ore.get(c, null) == it and ore_left(c.x, c.y) > 0 and world.at(c.x, c.y) == null
-
-## Närmaste ruta med samma malm som den visade, när den visade är slut eller överbyggd.
-func _robot_find_ore(from: Vector2i, it):
-	var best = null
-	var bd := 999999
-	for dy in range(-B.ROBOT_SEEK, B.ROBOT_SEEK + 1):
-		for dx in range(-B.ROBOT_SEEK, B.ROBOT_SEEK + 1):
-			var c := from + Vector2i(dx, dy)
-			var d := dx * dx + dy * dy
-			if d < bd and _robot_ore_ok(c, it):
-				bd = d
-				best = c
-	return best
-
-## Går mot `to`. Sant när lärlingen är framme.
-func _robot_walk(r: Dictionary, to: Vector2, spd: float) -> bool:
-	var d := to - Vector2(r.x, r.y)
-	var len := d.length()
-	if len <= 0.05:
-		return true
-	var m := minf(len, spd)
-	r.x += d.x / len * m
-	r.y += d.y / len * m
-	r.prog = 0
-	return false
 
 ## Går till `stand` och lämnar det den bär i lagret eller mataren på `c`. Sant när det är klart
 ## (också när det inte finns något att lämna i där). Falskt medan den går, lastar av eller väntar på plats.
 func _robot_unload(r: Dictionary, c: Vector2i, stand: Vector2, spd: float, quick: int) -> bool:
 	if carried(r) <= 0:
 		return true
-	if not _robot_walk(r, stand, spd):
-		r.state = "dump"
+	if not RobotPath.walk(self, r, stand, c, spd, "dump"):
 		return false
 	r.prog = int(r.prog) + 1
 	r.state = "feed"
@@ -3053,10 +3139,8 @@ func _robot_unload(r: Dictionary, c: Vector2i, stand: Vector2, spd: float, quick
 				var here := Vector2(r.x, r.y)
 				var alt = _nearest_depot(here, r.carry.keys()[0])
 				if alt != null and not is_same(alt, e) and here.distance_to(Vector2(alt.x + 0.5, alt.y + 0.5)) <= B.OVERFLOW_RANGE:
-					var acen := Vector2(alt.x + 0.5, alt.y + 0.5)
-					var aoff := here - acen
 					r["dump"] = Vector2i(alt.x, alt.y)
-					r["dp"] = acen + (aoff.normalized() if aoff.length() > 0.01 else Vector2(0, 1)) * 0.9
+					r.erase("route")
 					r.prog = 0
 					r.state = "dump"
 			return false
@@ -3073,6 +3157,9 @@ func _robot_unload(r: Dictionary, c: Vector2i, stand: Vector2, spd: float, quick
 		r.carry.erase(e.item)
 	return true
 
+static func robot_stuck(r: Dictionary) -> bool:
+	return r.state in ["empty", "nolager", "nomat", "notree", "no_path", "wait"]
+
 func _tick_robots() -> void:
 	if robots.is_empty():
 		return
@@ -3085,50 +3172,34 @@ func _tick_robots() -> void:
 		if ch == null or ch.steps.is_empty():
 			if not _tick_builder(r, spd, quick):
 				r.state = "idle"
+				r.erase("route")
 			continue
 		# på väg till ett lager med det den bär
 		if r.get("dump") != null:
 			var dc: Vector2i = r.dump
-			if _depot_at(dc.x, dc.y) == null or _robot_unload(r, dc, r.dp, spd, quick):
+			if _depot_at(dc.x, dc.y) == null or _robot_unload(r, dc, Vector2(dc) + RobotPath.HALF, spd, quick):
 				r["dump"] = null
+				r.erase("route")
 			continue
 		var st: Dictionary = ch.steps[int(r.step) % ch.steps.size()]
 		var c: Vector2i = st.c
 		var stand: Vector2 = st.p
 		if st.k == "mine":
 			if carried(r) >= robot_carry_max():
-				# fullt i famnen: till närmaste lager som har plats
-				r.state = "nolager"
-				if r.get("seek", 0) <= tick_n:
-					var dep = _nearest_depot(Vector2(r.x, r.y), r.carry.keys()[0] if not r.carry.is_empty() else "")
-					if dep == null:
-						r["seek"] = tick_n + 20 # letar igen om en sekund
-					else:
-						var dcen := Vector2(dep.x + 0.5, dep.y + 0.5)
-						var off := Vector2(r.x, r.y) - dcen
-						r["dump"] = Vector2i(dep.x, dep.y)
-						r["dp"] = dcen + (off.normalized() if off.length() > 0.01 else Vector2(0, 1)) * 0.9
-						r.prog = 0
+				_robot_full(r)
 				continue
-			if r.tc != null:
-				c = r.tc
-			if not _robot_ore_ok(c, st.it):
-				var alt = _robot_find_ore(st.c, st.it)
-				if alt == null:
-					r.state = "empty" # ingen malm kvar i närheten: går vidare till nästa steg
-					_robot_next(r, ch)
-				else:
-					r.tc = alt
+			if not _robot_target(r, ch, st):
 				continue
+			c = r.tc
 			stand = st.p + Vector2(c - st.c) # står likadant mot den nya rutan som du stod mot den visade
-			if not _robot_walk(r, stand, spd):
-				r.state = "walk"
+			if not RobotPath.walk(self, r, stand, c, spd, "walk"):
 				continue
 			r.prog = int(r.prog) + 1
 			r.state = "mine"
 			if int(r.prog) >= B.ROBOT_MINE_TICKS / quick:
 				r.prog = 0
 				_take_ore(c)
+				production.made(st.it)
 				r.carry[st.it] = int(r.carry.get(st.it, 0)) + 1
 				r.n = int(r.n) + 1
 				events.append({"kind": "robot_mined", "cell": c, "item": st.it})
@@ -3143,8 +3214,7 @@ func _tick_robots() -> void:
 			_robot_chop(r, ch, st, spd, quick)
 		else:
 			# kolkraftverket fylls med det kol lärlingen bär
-			if not _robot_walk(r, stand, spd):
-				r.state = "walk"
+			if not RobotPath.walk(self, r, stand, c, spd, "walk"):
 				continue
 			r.prog = int(r.prog) + 1
 			r.state = "coal"
@@ -3775,23 +3845,18 @@ func _tick_builder(r: Dictionary, spd: float, quick: int) -> bool:
 			break
 	if r.get("dump") != null:
 		var dc: Vector2i = r.dump
-		if _depot_at(dc.x, dc.y) == null or _robot_unload(r, dc, r.dp, spd, quick):
+		if _depot_at(dc.x, dc.y) == null or _robot_unload(r, dc, Vector2(dc) + RobotPath.HALF, spd, quick):
 			r["dump"] = null
+			r.erase("route")
 		return true
 	if q == null and r.get("haul") != null:
 		return _tick_hauler(r, spd, quick) # en påbörjad flytt mellan lager görs klart först
 	if q == null:
 		if sites.is_empty():
 			# inget kvar att bygga: det som blev över bärs till ett lager
-			if carried(r) > 0 and (tick_n + rid) % 10 == 0:
-				var dep = _nearest_depot(here, r.carry.keys()[0])
-				if dep != null:
-					var cen := Vector2(dep.x + 0.5, dep.y + 0.5)
-					var off := here - cen
-					r["dump"] = Vector2i(dep.x, dep.y)
-					r["dp"] = cen + (off.normalized() if off.length() > 0.01 else Vector2(0, 1)) * 0.9
-					r.prog = 0
-					return true
+			if carried(r) > 0:
+				_robot_full(r)
+				return true
 			return _tick_hauler(r, spd, quick)
 		if (tick_n + rid) % 10 != 0:
 			return r.state == "nomat"
@@ -3823,10 +3888,7 @@ func _tick_builder(r: Dictionary, spd: float, quick: int) -> bool:
 			r.state = "nomat"
 			return true
 		var cen2 := Vector2(dep2.x + 0.5, dep2.y + 0.5)
-		var off2 := here - cen2
-		if off2.length() > 0.95:
-			_robot_walk(r, cen2 + off2.normalized() * 0.9, spd)
-			r.state = "fetch"
+		if not RobotPath.walk(self, r, cen2, Vector2i(dep2.x, dep2.y), spd, "fetch"):
 			return true
 		# ta det som finns här; resten hämtas i nästa lager
 		for it in need2:
@@ -3836,8 +3898,7 @@ func _tick_builder(r: Dictionary, spd: float, quick: int) -> bool:
 				r.carry[it] = int(r.carry.get(it, 0)) + take
 		return true
 	var stand := Vector2(q.x + q.w / 2.0, q.y + q.h + 0.6)
-	if not _robot_walk(r, stand, spd):
-		r.state = "tobuild"
+	if not RobotPath.walk(self, r, stand, Vector2i(q.x, q.y), spd, "tobuild"):
 		return true
 	r.state = "build"
 	if not net_mode and q.t.kind in ["drill", "copy", "power", "lager", "rela"] and covers_player(int(q.x), int(q.y), int(q.w), int(q.h)):
@@ -3872,6 +3933,8 @@ func tick() -> void:
 	tick_n += 1
 	sync_locks()
 	_tick_power() # före världen, så att borrar och containrar vet hur mycket el de har
+	world.production = production
+	bench.grid.production = production if phase == "bench" else null
 	bench.grid.tick(self)
 	world.tick(self) # borrar och band i världen matar bänken redan i bänkfasen
 	if phase == "floor" and tick_n % 10 == 0:
@@ -3892,6 +3955,7 @@ func tick() -> void:
 		_record_bench_hist()
 		_tick_records()
 	_tick_orders()
+	production.tick()
 
 func _record_bench_hist() -> void:
 	var counts := {}
@@ -4050,18 +4114,9 @@ func build(view: String, t: Dictionary, x: int, y: int, rot: int, check_reach :=
 			if view != "floor":
 				return B.t("Pipes and liquid machines are placed in the world.")
 			e = Grid.make_fluid(t.vt, x, y, rot)
-			if t.vt == "pump" and not _at_water(e):
-				return B.t("The water pump must stand at the edge of a lake.")
-			if fluid_member(e):
-				# två rörnät med olika vätskor får inte kopplas ihop
-				var kinds := {}
-				for o in _fluid_neighbors(e):
-					if fluid_member(o) and o.get("fk", "") != "":
-						kinds[o.fk] = true
-				if kinds.size() > 1:
-					return B.t("That would join pipes with different liquids. Empty one of them first.")
-				if kinds.size() == 1:
-					e.fk = kinds.keys()[0]
+			var issue := prepare_fluid(e, world.fluid_links(e))
+			if issue != "":
+				return issue
 		"lager":
 			if view != "floor":
 				return B.t("The storage is placed in the world.")
@@ -4119,6 +4174,34 @@ func set_rot(view: String, x: int, y: int, rot: int) -> void:
 	if e != null and e.kind in ["belt", "splitter", "sorter"] and e.rot != rot:
 		e.rot = rot
 		grid.touch()
+
+## Lokala ångrakommandon. De ingår inte i nätets CMD_ARGS.
+func restore_belt(view: String, x: int, y: int, rot: int):
+	var grid := grid_of(view)
+	var bridge = grid.at(x, y)
+	if bridge == null or bridge.kind != "bridge" or (view == "floor" and not in_reach(x, y)):
+		return B.t("The building has changed or is out of reach.")
+	var belt := Grid.make_belt(x, y, rot)
+	var lane = bridge.lanes[rot % 2]
+	if lane != null:
+		belt.item = lane.item
+		belt.prog = lane.prog
+	if _pays_on(view):
+		pay(Grid.cost_diff(Grid.entity_cost(belt), Grid.entity_cost(bridge)))
+	grid.remove(bridge.id)
+	grid.add(belt)
+	log_event("remove", {"view": view, "kind": "bridge"})
+	log_event("build", {"view": view, "kind": "belt"})
+	return null
+
+func undo_free_copy(view: String, x: int, y: int):
+	var e = world.at(x, y)
+	if view != "floor" or e == null or e.kind != "instance" or not in_reach(e.x, e.y, e.w, e.h):
+		return B.t("The building has changed or is out of reach.")
+	world.remove(e.id)
+	free_copies += 1
+	log_event("copy_removed", {"module": e.module_id, "version": e.version})
+	return null
 
 func remove_at(view: String, x: int, y: int, check_reach := true):
 	var grid := grid_of(view)
@@ -4195,9 +4278,10 @@ func set_recipe(id: int, recipe: String) -> void:
 	log_event("recipe", {"recipe": recipe})
 
 func set_sorter_filter(view: String, id: int, item: String) -> void:
-	var e = grid_of(view).find_id(id)
+	var g := grid_of(view)
+	var e = g.find_id(id)
 	if e != null and e.kind == "sorter":
-		e.filter = item
+		g.change_filter(e, item)
 
 # ---------- ram och portar (ritbordet) ----------
 
