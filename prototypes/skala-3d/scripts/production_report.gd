@@ -67,6 +67,10 @@ func read(s, period: int) -> void:
 				missing = ""
 		for port in version.card.outputs:
 			_row(port.item)
+	for net in s.power_nets:
+		for bank in net.get("banks", []):
+			var waiting: bool = net.demand > net.supply and bank.fuel == 0 and bank.burn <= 0
+			_row("laddat").use_at(bank, waiting and bank.get("out", {}).get("batteri", 0) < B.BATTERY_CAP)
 	for e in s._fluid_active:
 		if e.kind != "vatska" or not B.FLUID_PARTS[e.vt].get("machine", false):
 			continue

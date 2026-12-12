@@ -128,7 +128,7 @@ func _draw() -> void:
 		if strokes.size() > 0:
 			draw_multiline(strokes, EDGE, 7, true)
 			draw_multiline(strokes, tone, 3, true)
-			if _unit.kind == "instance":
+			if heights.is_empty():
 				for i in range(0, strokes.size(), 4):
 					var a := strokes[i]
 					var b := strokes[i+1]

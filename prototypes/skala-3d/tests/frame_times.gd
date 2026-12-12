@@ -10,8 +10,9 @@ func _initialize() -> void:
 
 func _run() -> void:
 	var args := OS.get_cmdline_user_args()
-	if not args.has("--demo=fel") and not args.has("--demo=rorbro") and not args.has("--demo=sortering") and not args.has("--demo=insyn") and not args.has("--demo=lagarbete") and not args.has("--demo=produktion"):
-		push_error("Ange --demo=fel, --demo=insyn, --demo=sortering, --demo=lagarbete, --demo=produktion eller --demo=rorbro.")
+	var demos := ["fel", "rorbro", "sortering", "insyn", "lagarbete", "produktion", "utpost"]
+	if not demos.any(func(name): return args.has("--demo=" + name)):
+		push_error("Välj demo med --demo=" + " | ".join(demos))
 		quit(2)
 		return
 	for a in args:
@@ -28,6 +29,14 @@ func _run() -> void:
 		game.s.build("floor", {"kind": "belt"}, 37, 22, 0, false)
 		await _measure("restarted", 1.18)
 		assert(game.insyn[game.s.world.at(38, 19).id].meter.steps > 0)
+	elif args.has("--demo=utpost"):
+		game.hud.toggle_compact()
+		await _measure("outpost", 1.36)
+		game.selected_id = game.s.world.at(-502, -162).id
+		game.hud.toggle_flow()
+		assert(game.hud.routing.graph.branches.size() == 2)
+		await _measure("batteries", game.zoom_target)
+		game.hud.end_flow()
 	elif args.has("--demo=produktion"):
 		assert(game.hud.production_panel.visible)
 		await _measure("production", 1.10)

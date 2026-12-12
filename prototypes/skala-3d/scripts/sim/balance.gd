@@ -45,14 +45,15 @@ const BELT_STEP := 10 # ticks per ruta -> 120/min
 
 const ITEMS := ["metall", "koppar", "kisel", "kol", "plat", "trad", "wafer", "folie", "grafit", "kolfiber", "stal",
 	"motor", "ram", "kretskort", "tryckkarl", "sensor", "servo", "sondmodul",
-	"kristall", "lins", "laser", "navigator", "ved", "manlandare", "is", "savskott", "savbark", "harts", "drivcell"]
-const RAW := ["metall", "koppar", "kisel", "kol", "kristall", "is"]
+	"kristall", "lins", "laser", "navigator", "ved", "manlandare", "is", "savskott", "savbark", "harts", "drivcell",
+	"bauxit", "litium", "aluminium", "batteri", "laddat"]
+const RAW := ["metall", "koppar", "kisel", "kol", "kristall", "is", "bauxit", "litium"]
 ## Grupper som ryggsäcks- och lagerpanelerna visas i, så att en full ryggsäck går att läsa.
 ## Samma indelning i Q-panelen och i lager- och flakrutorna.
 const ITEM_GROUPS := [
-	["Raw materials", ["metall", "koppar", "kisel", "kol", "kristall", "is", "ved", "savskott", "savbark"]],
-	["Materials", ["plat", "trad", "wafer", "stal", "kolfiber", "grafit", "folie", "lins", "harts"]],
-	["Components", ["motor", "ram", "kretskort", "tryckkarl", "sensor", "servo", "sondmodul", "laser", "navigator", "manlandare", "drivcell"]],
+	["Raw materials", ["metall", "koppar", "kisel", "kol", "kristall", "is", "bauxit", "litium", "ved", "savskott", "savbark"]],
+	["Materials", ["plat", "trad", "wafer", "stal", "aluminium", "kolfiber", "grafit", "folie", "lins", "harts"]],
+	["Components", ["motor", "ram", "kretskort", "tryckkarl", "sensor", "servo", "sondmodul", "laser", "navigator", "manlandare", "drivcell", "batteri", "laddat"]],
 ]
 ## Det som inte går att borra. Det bryts för hand eller av en lärling.
 const HAND_ONLY := ["kristall"]
@@ -87,6 +88,11 @@ const ITEM_INFO := {
 	"savbark": {"name": "Sap bark", "color": Color("c98a3c")},
 	"harts": {"name": "Resin", "color": Color("f2b233")},
 	"drivcell": {"name": "Fuel cell", "color": Color("3fc46a")},
+	"bauxit": {"name": "Bauxite", "color": Color("e75732")},
+	"litium": {"name": "Lithium", "color": Color("3ee6c4")},
+	"aluminium": {"name": "Aluminium", "color": Color("c5eaf7")},
+	"batteri": {"name": "Empty battery", "color": Color("eea74a")},
+	"laddat": {"name": "Charged battery", "color": Color("44ebad")},
 }
 
 # vätskor. De går i rör, inte på band, och mäts i liter. Rör, tankar, pumpar och poster som hänger ihop
@@ -99,6 +105,10 @@ const FLUIDS := {
 	"naring": {"name": "Nutrient", "color": Color("b9f25a")},
 }
 const FLUID_PARTS := {
+	"raffinaderi": {"name": "Aluminium refinery", "w": 3, "h": 3, "kw": 40, "machine": true, "unlock": "aluminium",
+		"cost": {"stal": 12, "plat": 10, "motor": 3}, "solid": {"bauxit": 4}, "ins": {"vatten": 2}, "outs": {}, "items": {"aluminium": 1}, "seconds": 4},
+	"laddare": {"name": "Charger", "w": 2, "h": 2, "kw": 100, "machine": true, "own": true, "dry": true, "unlock": "batteri",
+		"cost": {"aluminium": 6, "trad": 12, "kretskort": 2}, "solid": {"batteri": 1}, "ins": {}, "outs": {}, "items": {"laddat": 1}, "seconds": 20},
 	"ror": {"name": "Pipe", "w": 1, "h": 1, "cap": 10, "cost": {"plat": 1}},
 	"rorbro": {"name": "Pipe bridge", "w": 1, "h": 1, "cap": 10, "cost": {"plat": 4}},
 	"tank": {"name": "Glass tank", "w": 2, "h": 2, "cap": 400, "cost": {"plat": 8, "stal": 4}},
@@ -156,6 +166,7 @@ const RECIPES := {
 	# kolgrenen
 	"folie": {"inputs": {"koppar": 1}, "output": "folie", "count": 1, "seconds": 2},
 	"grafit": {"inputs": {"kol": 1}, "output": "grafit", "count": 1, "seconds": 2},
+	"batteri": {"inputs": {"litium": 1, "grafit": 1, "koppar": 1}, "output": "batteri", "count": 1, "seconds": 5},
 	"kolfiber": {"inputs": {"kol": 1}, "output": "kolfiber", "count": 1, "seconds": 3},
 	"stal": {"inputs": {"metall": 2, "kol": 1}, "output": "stal", "count": 1, "seconds": 4},
 	"tryckkarl": {"inputs": {"stal": 2, "kolfiber": 1}, "output": "tryckkarl", "count": 1, "seconds": 6},
@@ -189,7 +200,7 @@ const MACHINES := {
 	"slutmontering": {"name": "Final assembly", "w": 4, "h": 4, "fixed": "manlandare", "hall_only": true,
 		"cost": {"plat": 60, "stal": 40, "motor": 20, "kretskort": 10}},
 	"montering": {"name": "Assembler", "w": 2, "h": 2, "fixed": "",
-		"recipes": ["motor", "motor_stal", "ram", "kretskort", "kretskort_harts", "tryckkarl", "sensor", "servo", "sondmodul", "laser", "navigator"], "cost": {"plat": 6, "trad": 6}},
+		"recipes": ["motor", "motor_stal", "ram", "kretskort", "kretskort_harts", "tryckkarl", "sensor", "servo", "sondmodul", "laser", "navigator", "batteri"], "cost": {"plat": 6, "trad": 6}},
 }
 
 const LOGISTICS_COST := {
@@ -204,6 +215,7 @@ const LOGISTICS_COST := {
 	"rela": {"plat": 20, "stal": 10, "kretskort": 10, "trad": 20},
 }
 const FEEDER_CAP := 40
+const DEPOT_RATES := [0, 12, 15, 30, 60] # varor/min, 0 följer bandets fulla fart
 const LAGER_SLOTS := 20 # platser i ett lager
 ## Så mycket av varje vara ryggsäcken rymmer. Det som redan ligger över taket får ligga kvar,
 ## men mer går inte att plocka upp. Lager, flak och bärare är till för resten.
@@ -213,17 +225,18 @@ const LAGER_CAP := LAGER_SLOTS * STACK # fullt lager med hela buntar
 
 ## Det som går att förädla för hand, i den ordning kön betas av. Värdet är vad som måste vara upplåst först.
 const HAND_RECIPES := ["plat", "trad", "wafer", "folie", "grafit", "kolfiber", "stal", "savskott", "harts",
-	"motor", "ram", "kretskort", "tryckkarl", "sensor", "servo", "sondmodul", "lins", "laser", "navigator"]
+	"motor", "ram", "kretskort", "tryckkarl", "sensor", "servo", "sondmodul", "lins", "laser", "navigator", "batteri"]
 const HAND_NEEDS := {"savskott": "odling", "harts": "odling", "wafer": "ugn", "folie": "recipe:folie", "grafit": "kol", "kolfiber": "kol", "stal": "smaltverk",
 	"motor": "recipe:motor", "ram": "recipe:ram", "kretskort": "recipe:kretskort", "tryckkarl": "recipe:tryckkarl",
 	"sensor": "recipe:sensor", "servo": "recipe:servo", "sondmodul": "recipe:sondmodul",
-	"lins": "slipverk", "laser": "recipe:laser", "navigator": "recipe:navigator"}
+	"lins": "slipverk", "laser": "recipe:laser", "navigator": "recipe:navigator", "batteri": "recipe:batteri"}
 
 # el. Stolpar och kraftverk är noder i ett nät. Två noder hänger ihop om det är högst POWER_WIRE rutor
 # mellan dem. En nod försörjer borrar och containrar som har någon ruta inom POWER_REACH rutor från noden.
 # El är ett krav från den första förseglingen: utan el står borrar och containrar i världen still.
 # Räcker elen inte går de saktare, i samma andel som elen räcker. Maskinerna på arbetsbänken drar ingen el.
 const POWER := {
+	"batteribank": {"name": "Battery bank", "w": 2, "h": 2, "kw": 120, "cost": {"aluminium": 8, "trad": 8, "kretskort": 2}, "fuel_ticks": 15 * TPS},
 	"pole": {"name": "Power pole", "w": 1, "h": 1, "kw": 0, "cost": {"trad": 4}},
 	"vind": {"name": "Wind turbine", "w": 2, "h": 2, "kw": 40, "cost": {"plat": 2, "motor": 4, "trad": 10}},
 	# vedpannan finns från det att golvet öppnas: billig el som måste matas med ved för hand
@@ -234,6 +247,7 @@ const POWER := {
 }
 ## Kraftverk som eldas. De tänds bara när vinden och solen inte räcker.
 const BURNERS := ["kolkraft", "vedpanna"]
+const BATTERY_CAP := 8
 const POWER_WIRE := 8
 const POWER_REACH := 3
 const POWER_DRILL_KW := 20
@@ -427,6 +441,10 @@ const ORE_PATCHES := [
 	{"item": "kisel", "cx": -511.0, "cy": -220.0, "r": 11.0, "rich": 2900},
 	{"item": "kol", "cx": -561.0, "cy": -174.0, "r": 11.0, "rich": 3000},
 	{"item": "kristall", "cx": -565.0, "cy": -230.0, "r": 6.5, "rich": 800},
+	# Läggs på befintlig fri mark. Påverkar inte stränder, berg eller äldre fyndigheter.
+	{"item": "bauxit", "cx": -505.0, "cy": -153.0, "r": 8.0, "rich": 2200, "preserve": true},
+	{"item": "litium", "cx": -488.0, "cy": 188.0, "r": 6.3, "rich": 1300, "preserve": true},
+	{"item": "litium", "cx": -54.0, "cy": 181.0, "r": 2.0, "rich": 4, "preserve": true},
 ]
 
 ## Isfältet och snön runt det.
@@ -540,6 +558,10 @@ const RESEARCH := [
 	{"id": "vatskor", "name": "Liquids", "icon": "vatska:tank", "cost": {"harts": 20, "stal": 20}, "needs": "odling",
 		"text": "New buildings: pipes, the glass tank, the water pump (at a lake), the extractor that presses raw sap from sap bark, the distiller that makes biofuel from raw sap, and the watering post that waters planter beds.", "fx": {},
 		"unlocks": ["vatska"]},
+	{"id": "aluminium", "name": "Aluminium", "icon": "item:aluminium", "cost": {"motor": 8, "stal": 10}, "needs": "vatskor",
+		"text": "Find red bauxite in the northwest. A refinery turns 4 bauxite and 2 litres of water into 1 aluminium. Ship the metal to save space.", "fx": {}, "unlocks": ["aluminium"]},
+	{"id": "batteri", "name": "Battery logistics", "icon": "item:laddat", "cost": {"aluminium": 12, "grafit": 8, "litium": 1}, "needs": "aluminium",
+		"text": "Find lithium in the south and southwest. Make batteries from lithium, graphite and copper. Charge them at home, supply an outpost and bring the empties back.", "fx": {}, "unlocks": ["batteri", "recipe:batteri", "batteribank"]},
 	{"id": "fraktion", "name": "Fractionation", "icon": "vatska:fraktionator", "cost": {"harts": 40, "kretskort": 20}, "needs": "vatskor",
 		"text": "New buildings: the fractionator, which gets tar resin, biofuel and nutrient out of raw sap and water at once, the cracker that turns one liquid into another or into resin, and the overflow valve that lets through what a full tank cannot hold.", "fx": {},
 		"unlocks": ["fraktion"]},
@@ -596,6 +618,12 @@ const SIDE_ORDERS := [
 	{"id": 4, "text": "Navigators 4/min for 2 min", "kind": "flow", "item": "navigator", "amount": 4, "minutes": 2,
 		"unlocks": [], "reward": {"plat": 200, "stal": 80},
 		"flavor": "Research Laser and Navigator (F). Navigator = 1 laser + 1 sensor + 1 pressure vessel."},
+	{"id": 5, "text": "Deliver 20 aluminium", "kind": "count", "item": "aluminium", "amount": 20,
+		"unlocks": [], "reward": {"stal": 20, "motor": 10},
+		"flavor": "Research Aluminium after Liquids. Find bauxite in the northwest on the map (M). Build a refinery near water or haul the ore home."},
+	{"id": 6, "text": "Aluminium 12/min for 3 min", "kind": "flow", "item": "aluminium", "amount": 12, "minutes": 3,
+		"unlocks": [], "reward": {"aluminium": 20, "kretskort": 10},
+		"flavor": "Refine near the mine to fit four times as much metal on the truck. Keep a buffer at the dock between trips."},
 ]
 
 ## Frostvikens beställningar. De öppnas när bilen finns: isen ligger för långt bort för att gå till.
@@ -620,6 +648,7 @@ static func recipe_name(rid) -> String:
 	return t(RECIPES[rid].get("name", "")) if RECIPES[rid].has("name") else item_name(RECIPES[rid].output)
 
 const UNLOCK_NAMES := {
+	"aluminium": "Aluminium refinery", "batteri": "Charger", "batteribank": "Battery bank",
 	"smaltverk": "Smelter", "kol": "Coal",
 	"belt": "Belt", "drill": "Drill", "montering": "Assembler", "splitter": "Splitter", "floor": "Sealing",
 	"ugn": "Furnace", "sorter": "Sorter", "bridge": "Belt bridge", "el": "Power supply",

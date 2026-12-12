@@ -246,7 +246,7 @@ func _flow_panel(e: Dictionary) -> void:
 	title.add_child(heading)
 	title.add_child(_top(B.t("Close") + "  V", "stang", end_flow, B.t("Return to the factory (Esc)")))
 	context_box.add_child(title)
-	context_box.add_child(_group_label(B.t("Production flow") if e.kind == "instance" else B.t("Pipe network")))
+	context_box.add_child(_group_label(B.t("Production flow") if e.kind == "instance" or Graph.battery_unit(e) else B.t("Pipe network")))
 	_flow_meter = ProgressBar.new()
 	_flow_meter.show_percentage = false
 	_flow_meter.max_value = 1.0
@@ -307,6 +307,27 @@ func _update_flow_text(e: Dictionary) -> void:
 						break
 		if hints.is_empty():
 			hints.append(B.t("Recent utilisation  %d%%") % roundi(factor * 100))
+	elif Graph.battery_unit(e):
+		var charger: bool = e.kind == "vatska"
+		var count_in := int(e.buf.get("batteri", 0)) if charger else int(e.fuel)
+		var count_out := int(e.get("out", {}).get("laddat" if charger else "batteri", 0))
+		_flow_meter.value = maxf(0.0, float(e.prog) / B.FLUID_PARTS.laddare.seconds) if charger else float(e.burn) / B.POWER.batteribank.fuel_ticks
+		lines.append((B.t("Charging  %d%%") if charger else B.t("Remaining charge  %d%%")) % roundi(_flow_meter.value * 100))
+		for incoming in [true, false]:
+			var it := "batteri" if incoming == charger else "laddat"
+			var attached := false
+			for route in routing.graph.branches:
+				if route.item == it:
+					attached = true
+					if route.open:
+						hints.append(B.t("Check the belt for %s.") % B.item_name(it).to_lower())
+			lines.append("%s %s  ·  %d" % ["↘" if incoming else "↗", B.item_name(it), count_in if incoming else count_out])
+			if not attached:
+				hints.append(B.t("Check the belt for %s.") % B.item_name(it).to_lower())
+		if charger:
+			lines.append(_fluid_status(e, []))
+		if hints.is_empty():
+			hints.append(B.t("Charged batteries go to the bank. Empty ones return to the charger."))
 	else:
 		var total := 0
 		var cap := 0
@@ -3362,7 +3383,8 @@ func _item_button(it: String, selected := false, in_list := false) -> Button:
 	b.toggle_mode = in_list
 	b.button_pressed = selected
 	var rid := main_recipe(it)
-	if rid != "" and not recipe_known(rid):
+	var station := str({"laddat": "laddare", "aluminium": "raffinaderi", "drivcell": "tappverk"}.get(it, ""))
+	if (rid != "" and not recipe_known(rid)) or (station != "" and not main.s.tool_unlocked({"kind": "vatska", "vt": station})):
 		if in_list:
 			_locked_marker(b, false)
 		else:
@@ -3374,6 +3396,39 @@ func _item_button(it: String, selected := false, in_list := false) -> Button:
 			b.set_pressed_no_signal(true)
 		show_book(true, it))
 	return b
+
+## Recept som körs direkt i världen saknar receptträd från arbetsbänken.
+## Visa samma siffror och maskinikoner här som i byggmenyn.
+func _book_station(vt: String) -> void:
+	var bank := vt == "batteribank"
+	var tool := {"kind": "power", "ptype": vt} if bank else {"kind": "vatska", "vt": vt}
+	var part: Dictionary = B.POWER[vt] if bank else B.FLUID_PARTS[vt]
+	var card := _surface(Color("14283b"), 14, 11, Color("2c435a"))
+	book_right.add_child(card)
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 14)
+	card.add_child(row)
+	var icon := TextureRect.new()
+	icon.texture = Models.icons.tool_icon(tool)
+	icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	icon.custom_minimum_size = Vector2(76, 76)
+	row.add_child(icon)
+	var info := _column(4)
+	row.add_child(info)
+	var lock := "" if main.s.tool_unlocked(tool) else B.t(" · not unlocked yet")
+	var heading := _group_label(B.t(part.name))
+	heading.text += "  ·  %d kW%s" % [int(part.kw), lock]
+	heading.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	info.add_child(heading)
+	if bank:
+		info.add_child(_p(B.t("1 charged battery → 1 empty battery after %d s at full load.") % (part.fuel_ticks / B.TPS)))
+		var tip := _grey(B.t("Charged batteries go to the bank. Empty ones return to the charger."))
+		tip.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		info.add_child(tip)
+	else:
+		info.add_child(_p(fluid_recipe_text(part)))
+		info.add_child(_grey(B.t("At full power  ·  %d/min") % (60 / part.seconds)))
 
 func _book_tree_add(tree: Tree, parent: TreeItem, item: String, count: int) -> void:
 	var ti := tree.create_item(parent)
@@ -3478,6 +3533,10 @@ func _rebuild_book() -> void:
 			"ved": sub.text = B.t("Hold the left mouse button on a tree to chop wood.")
 			"savbark": sub.text = B.t("Harvested from sap trees in a planter bed. A tree gives %d.") % B.BARK_YIELD
 			"drivcell": sub.text = B.t("Made in a bottling plant from one pressure vessel and six litres of biofuel.")
+			"bauxit": sub.text = B.t("Look for the red field in the northwest (M). Four bauxite and 2 L of water yield one aluminium.")
+			"litium": sub.text = B.t("A small deposit lies south of home. The large mint green field is in the southwest (M).")
+			"aluminium": sub.text = B.t("The refinery makes one ingot every 4 s from 4 bauxite and 2 L of water. Research Aluminium after Liquids.")
+			"laddat": sub.text = B.t("One charged battery powers a 60 kW outpost for 30 s. The bank only covers the shortfall after other generators.")
 			"kristall": sub.text = B.t("Mine by hand on a crystal field. Open the map with M.")
 			_: sub.text = B.t("Raw material. Mined by hand or with a drill. The fields show on the map (M).")
 	else:
@@ -3489,6 +3548,12 @@ func _rebuild_book() -> void:
 	hv.add_child(sub)
 	head.add_child(hv)
 	book_right.add_child(head)
+	match item:
+		"bauxit", "aluminium": _book_station("raffinaderi")
+		"laddat":
+			_book_station("laddare")
+			_book_station("batteribank")
+		"drivcell": _book_station("tappverk")
 	if rid != "":
 		book_right.add_child(Models.icons.recipe_row(rid, 40, 20))
 		# hela kedjan ner till råvarorna
@@ -3515,18 +3580,27 @@ func _rebuild_book() -> void:
 	for alt in alt_recipes(item):
 		book_right.add_child(_group_label(B.t("Blueprint: %s%s") % [B.recipe_name(alt), "" if recipe_known(alt) else B.t(" (not unlocked yet)")]))
 		book_right.add_child(Models.icons.recipe_row(alt, 32, 17))
+	if item == "batteri":
+		_book_station("laddare")
 	# vad varan används till
 	var uses := []
+	for vt in ["raffinaderi", "laddare", "tappverk"]:
+		var process: Dictionary = B.FLUID_PARTS[vt]
+		if process.solid.has(item):
+			uses.append_array(process.items.keys())
+	if item == "laddat":
+		uses.append("batteri")
 	for r2 in B.RECIPES:
 		var rr: Dictionary = B.RECIPES[r2]
 		if rr.inputs.has(item) and not uses.has(rr.output):
 			uses.append(rr.output)
-	book_right.add_child(_group_label(B.t("Used for")))
+	book_right.add_child(_group_label(B.t("Returned after use") if item == "laddat" else B.t("Used for")))
 	if uses.is_empty():
 		var use := B.t("Nothing yet.")
 		match item:
 			"manlandare", "sondmodul": use = B.t("Delivered to Norrsken Rymdteknik.")
 			"tryckkarl": use = B.t("Delivered to Bergslaget.")
+			"aluminium": use = B.t("Battery research, chargers, battery banks and orders from Bergslaget.")
 			"drivcell": use = B.t("Delivered to Frostviken Drivmedel.")
 			"ved": use = B.t("Fuel for boilers and material for planter beds and nurseries.")
 		book_right.add_child(_p(use))
@@ -3776,6 +3850,10 @@ func palette() -> Array:
 		out.append({"label": B.t("Storage"), "tool": {"kind": "lager"}})
 		if s.has_unlock("odling"):
 			out.append({"label": B.t("Planter bed"), "tool": {"kind": "odling"}})
+		if s.has_unlock("batteri"):
+			out.append({"label": B.t("Charger"), "tool": {"kind": "vatska", "vt": "laddare"}})
+		if s.has_unlock("batteribank"):
+			out.append({"label": B.t("Battery bank"), "tool": {"kind": "power", "ptype": "batteribank"}})
 		if s.has_unlock("skordare"):
 			out.append({"label": B.t("Harvester"), "tool": {"kind": "vatska", "vt": "skordare"}})
 		if s.has_unlock("vatska"):
@@ -3853,7 +3931,10 @@ static func tool_about(t: Dictionary) -> String:
 		"lager": return B.t("Holds %d stacks. Belts and apprentices leave items here, and builds are paid from storages within reach.") % B.LAGER_SLOTS
 		"rela": return B.t("Gives remote control within %d tiles when powered. Draws %d kW.") % [int(B.RELAY_RADIUS), B.RELAY_KW]
 		"odling": return B.t("Four saplings grow into sap trees here. Click to harvest and plant. Harvesting wears the soil.")
-		"vatska": return B.t("A click opens the menu with every pipe part: pipe, bridge, tank, pump and the machines.") + "\n" + fluid_about(str(t.get("vt", "ror")))
+		"vatska":
+			if not tool_opens_menu(t):
+				return fluid_about(t.vt)
+			return B.t("A click opens the menu with every pipe part: pipe, bridge, tank, pump and the machines.") + "\n" + fluid_about(str(t.get("vt", "ror")))
 		"robot": return B.t("An apprentice that mines ore, refuels power plants or builds build sites for you.")
 		"copy": return B.t("A copy of the container in the library. Draws %d kW per machine in it.") % B.POWER_MACHINE_KW
 		"inport": return B.t("An item enters the box here.")
@@ -3864,6 +3945,7 @@ static func tool_about(t: Dictionary) -> String:
 			match t.ptype:
 				"pole": return B.t("Supplies drills and containers within %d tiles. Connects to poles and power plants within %d tiles.") % [B.POWER_REACH, B.POWER_WIRE]
 				"vind", "sol": return B.t("Gives %d kW. Always runs and needs no fuel.") % d.kw
+				"batteribank": return B.t("Supplies up to %d kW when other generators fall short. Feed charged batteries in and take empties out by belt.") % d.kw
 				"biokraft": return B.t("Gives %d kW. Burns biofuel from a pipe or a tank next to it.") % d.kw
 				"vedpanna": return B.t("Gives %d kW. Fired with wood, by hand or by belt.") % d.kw
 				"kolkraft": return B.t("Gives %d kW. Fired with coal, or wood if the coal runs out.") % d.kw
@@ -3878,6 +3960,8 @@ static func fluid_about(vt: String) -> String:
 		"tank": return B.t("Holds %d litres of one liquid.") % int(d.cap)
 		"pump": return B.t("Must stand at a lake. Pumps %d litres of water a minute into the pipe next to it. Draws %d kW.") % [B.PUMP_RATE * 60, int(d.kw)]
 		"post": return B.t("Waters planter beds within %d tiles with water from the pipe next to it, so the soil recovers faster.") % B.POST_RADIUS + " " + B.t("With nutrient in the pipe instead of water, the trees also grow twice as fast.")
+		"raffinaderi": return B.t("Connect a water pipe and feed bauxite by belt. Produces 15 aluminium per minute at %d kW.") % d.kw
+		"laddare": return B.t("Takes empty batteries by belt or by hand. At %d kW it charges one every 20 s. Send it on to a battery bank.") % d.kw
 		"skordare": return B.t("Tends the planter beds within %d tiles by itself: harvests ripe trees and plants saplings. Saplings come by belt or by hand, and the bark goes out on a belt or into a storage next to it. Draws %d kW.") % [B.HARVEST_RADIUS, int(d.kw)]
 		"tappverk": return B.t("Fills a pressure vessel with %d litres of biofuel from the pipe next to it. The fuel cell goes out on a belt or into a storage next to it. Draws %d kW.") % [int(d.ins.biodrivmedel), int(d.kw)]
 		"smaltare": return B.t("Melts 1 ice into %d litres of water. Ice comes by belt or by hand. Draws %d kW.") % [int(d.outs.vatten), int(d.kw)]
@@ -3932,7 +4016,7 @@ func _fluid_status(e: Dictionary, nets: Array) -> String:
 		return warning % B.t("Place the other bridge two tiles away")
 	if e.vt == "ventil" and nets.size() < 2:
 		return warning % B.t("Use a separate pipe network at each end.")
-	if nets.is_empty() and not Grid.fluid_member(e):
+	if nets.is_empty() and not Grid.fluid_member(e) and Grid.has_pipe_port(e):
 		return warning % B.t("No pipe connected")
 	match str(e.get("st", "")):
 		"work":
@@ -4329,7 +4413,7 @@ func refresh_context() -> void:
 		key += "|flak%d|%d|%d|%d" % [hash(s.beds[s.me]), hash(s.store), td.id if td != null else -1, hash(td.get("inv", {})) if td != null else 0]
 	key += "|%s|%s|%s|%d|%d|%s|%s" % [str(s.sites_missing()) if not s.sites.is_empty() else "", lib_open, main.robot_key(), s.templates.size(), s.sites.size(), str(main.tool.get("tid", "")) + str(main.tool.get("module_id", "")), ",".join(main.bench_mates())]
 	if sel != null and sel.kind == "sink" and sel.get("role", "") == "depot":
-		key += "|%d|%d" % [hash(sel.get("inv", {})), hash(s.store)]
+		key += "|%d|%d|%d" % [hash(sel.get("inv", {})), hash(s.store), sel.get("per_min", 0)]
 		for it in sel.get("want", {}):
 			key += "|" + str(s.haul_status(sel, it))
 	if sel != null and sel.kind == "sorter":
@@ -4338,6 +4422,8 @@ func refresh_context() -> void:
 		key += "|%s%d" % [m.name, m.versions.size()]
 	key += "|%d|%d" % [s.free_copies, s.containers().size()]
 	key += "|" + str(main.tool.get("vt", ""))
+	if sel != null and sel.get("ptype") == "batteribank":
+		key += "|" + str(sel.get("out", {}).is_empty())
 	if sel != null and sel.kind == "vatska":
 		var empty := true
 		for net in s.nets_at(sel):
@@ -4737,6 +4823,12 @@ func _selected_block(sel: Dictionary) -> void:
 			if sel.stale:
 				row.add_child(_button(B.t("Try to upgrade"), func(): main.act("retry_upgrade", [sel.id])))
 			context_box.add_child(row)
+		"power":
+			if sel.ptype == "batteribank":
+				context_box.add_child(_flow_button())
+				context_box.add_child(_button(B.t("Put in %s") % B.item_name("laddat").to_lower(), func(): main.act("load_coal", [sel.x, sel.y])))
+				if not sel.get("out", {}).is_empty():
+					context_box.add_child(_button(B.t("Take the goods"), func(): main.act("fluid_take", [sel.x, sel.y])))
 		"vatska":
 			var head := HBoxContainer.new()
 			var icon := TextureRect.new()
@@ -4751,7 +4843,7 @@ func _selected_block(sel: Dictionary) -> void:
 			if Grid.has_pipe_port(sel):
 				head.add_child(_button(B.t("Lay pipe"), func(): main.set_tool({"kind": "vatska", "vt": "ror"})))
 			context_box.add_child(head)
-			if Grid.has_pipe_port(sel):
+			if Graph.supports(sel):
 				context_box.add_child(_flow_button())
 				_fluid_id = sel.id
 				_fluid_readout = _p("")
@@ -4922,7 +5014,19 @@ func _lager_block(sel: Dictionary) -> void:
 	r.add_child(_cta(B.t("Take all"), func(): main.act("lager_take", [x, y, "", 0]), B.t("Everything in the storage to the backpack"), true))
 	r.add_child(_cta(B.t("Put in all"), func(): main.act("lager_put", [x, y, "", 0]), B.t("Everything in the backpack that fits")))
 	lb.add_child(r)
-	lb.add_child(_p(B.t("[color=#aaaaaa]The storage hands out onto a belt that leads away from its front (%s).[/color]") % [B.t("north"), B.t("east"), B.t("south"), B.t("west")][int(sel.rot) % 4]))
+	var delivery := HBoxContainer.new()
+	var direction: String = [B.t("north"), B.t("east"), B.t("south"), B.t("west")][int(sel.rot) % 4]
+	var label := Label.new()
+	label.text = B.t("Belt output · %s") % direction
+	label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	delivery.add_child(label)
+	var rates := []
+	for limit in B.DEPOT_RATES:
+		rates.append([limit, B.t("Full speed") if limit == 0 else "%d/min" % limit])
+	var rate := _options(rates, int(sel.get("per_min", 0)), func(v): main.act("lager_rate", [x, y, int(v)]))
+	rate.tooltip_text = B.t("Run a belt away from the front. Lower the rate to make deliveries last between trips.")
+	delivery.add_child(rate)
+	lb.add_child(delivery)
 	_lager_wants(sel)
 	var bb := _block()
 	bb.add_child(_h(B.t("Backpack")))
@@ -5942,6 +6046,11 @@ func _inspect() -> String:
 					return B.t("[b]Wind turbine[/b] · %d kW\nAlways runs and needs no fuel.%s") % [d.kw, nt]
 				"sol":
 					return B.t("[b]Solar panel[/b] · %d kW\nAlways runs and needs no fuel.%s") % [d.kw, nt]
+				"batteribank":
+					var empty := int(e.get("out", {}).get("batteri", 0))
+					var charge := ceili(100.0 * float(e.burn) / float(d.fuel_ticks))
+					var hint := B.t("Click to collect empty batteries or add a return belt.") if empty > 0 else B.t("Click to insert charged batteries or add a belt.")
+					return B.t("[b]Battery bank[/b] · up to %d kW\nIn use %d%%  ·  charged %d/%d  ·  empty %d/%d\n%s%s") % [d.kw, charge, e.fuel, B.BATTERY_CAP, empty, B.BATTERY_CAP, hint, nt]
 				"biokraft":
 					return B.t("[b]Bio plant[/b] · %d kW · %s\nBiofuel: %d of %d litres\nTakes biofuel from a pipe or a tank next to it. One litre lasts %d s at full load and longer when the load is small.%s") % [
 						d.kw, B.t("[color=#ffb060]burning[/color]") if e.get("lit", false) else B.t("unlit"), e.fuel, B.BIO_CAP, int(d.fuel_ticks) / B.TPS, nt]

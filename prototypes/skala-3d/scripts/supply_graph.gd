@@ -7,8 +7,11 @@ const Shapes = preload("res://scripts/shapes.gd")
 const STEP := [Vector2i.UP, Vector2i.RIGHT, Vector2i.DOWN, Vector2i.LEFT]
 const MAX_LINKS := 600
 
+static func battery_unit(e: Dictionary) -> bool:
+	return e.get("vt") == "laddare" or e.get("ptype") == "batteribank"
+
 static func supports(e) -> bool:
-	return e != null and (e.kind == "instance" or Grid.has_pipe_port(e))
+	return e != null and (e.kind == "instance" or Grid.has_pipe_port(e) or battery_unit(e))
 
 static func center(e: Dictionary) -> Vector2:
 	return Vector2(e.x + e.w * 0.5, e.y + e.h * 0.5)
@@ -22,6 +25,8 @@ static func _send(grid, e: Dictionary, dest: Vector2i, d: int, item: String, s) 
 			return d == (Grid.left(e.rot) if e.filter == item else e.rot)
 		"splitter":
 			return d != Grid.opposite(e.rot)
+		"power": return e.ptype == "batteribank" and item == "batteri"
+		"vatska": return Grid.fluid_recipe(e).get("items", {}).has(item)
 		"drill", "source":
 			return e.get("item") == item and grid._feeds(e, dest, d, s)
 		"instance":
@@ -41,7 +46,7 @@ static func _accept(e: Dictionary, at: Vector2i, d: int, item: String, s) -> boo
 		"bridge", "sink", "workbench": return true
 		"machine": return e.recipe != null and B.RECIPES[e.recipe].inputs.has(item)
 		"vatska": return B.FLUID_PARTS[e.vt].get("solid", {}).has(item)
-		"power": return (e.ptype == "kolkraft" and item == "kol") or (e.ptype in B.BURNERS and item == "ved")
+		"power": return (e.ptype == "batteribank" and item == "laddat") or (e.ptype == "kolkraft" and item == "kol") or (e.ptype in B.BURNERS and item == "ved")
 		"instance":
 			for p in Grid.instance_ports(e, s):
 				if p.dir == "in" and p.item == item and p.outward == Grid.opposite(d) and Vector2i(p.ax, p.ay) == at:
@@ -110,7 +115,7 @@ static func _belts(s, e: Dictionary, p: Dictionary, item: String, graph: Diction
 	if graph.count >= MAX_LINKS:
 		graph.truncated = true
 	branch.open = branch.ends.is_empty() and not graph.truncated
-	if incoming and branch.open:
+	if incoming and branch.open and e.kind == "instance":
 		branch.gap = s.world.input_gap(e, item, s)
 
 static func _pipe_segment(branch: Dictionary, a: Vector2, ah: float, b: Vector2, bh: float) -> void:
@@ -175,6 +180,22 @@ static func trace(s, e: Dictionary) -> Dictionary:
 						_belts(s, e, p, row.item, graph)
 	elif Grid.has_pipe_port(e):
 		_pipes(s, e, graph)
+	if battery_unit(e) or e.get("vt") == "raffinaderi":
+		# Dessa maskiner har fria kanter. Följ endast band som faktiskt möter höljet.
+		var inputs: Array = ["laddat"] if e.kind == "power" else Grid.fluid_recipe(e).solid.keys()
+		var outputs: Array = ["batteri"] if e.kind == "power" else Grid.fluid_recipe(e).items.keys()
+		for d in 4:
+			for i in (e.w if d % 2 == 0 else e.h):
+				var edge := Vector2i(e.x + (i if d % 2 == 0 else (e.w - 1 if d == 1 else 0)),
+					e.y + (i if d % 2 == 1 else (e.h - 1 if d == 2 else 0)))
+				var next: Vector2i = edge + STEP[d]
+				var part = s.world.at(next.x, next.y)
+				if part == null or part.kind != "belt" or part.rot % 2 != d % 2:
+					continue
+				var outgoing: bool = part.rot == d
+				var port := {"dir": "out" if outgoing else "in", "ax": edge.x, "ay": edge.y, "outward": d, "id": d * 4 + i}
+				for item in (outputs if outgoing else inputs):
+					_belts(s, e, port, item, graph)
 	return graph
 
 static func estimate(e: Dictionary, rate: float) -> float:

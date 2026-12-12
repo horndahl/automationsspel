@@ -29,26 +29,8 @@ const SCENES := {
 	"sorter": preload("res://models/sorter.glb"),
 	"hatch": preload("res://models/hatch.glb"),
 	"store": preload("res://models/store.glb"),
-	"item_metall": preload("res://models/item_metall.glb"),
-	"item_koppar": preload("res://models/item_koppar.glb"),
-	"item_kisel": preload("res://models/item_kisel.glb"),
-	"item_plat": preload("res://models/item_plat.glb"),
-	"item_trad": preload("res://models/item_trad.glb"),
-	"item_wafer": preload("res://models/item_wafer.glb"),
-	"item_motor": preload("res://models/item_motor.glb"),
-	"item_ram": preload("res://models/item_ram.glb"),
-	"item_kretskort": preload("res://models/item_kretskort.glb"),
-	"item_sensor": preload("res://models/item_sensor.glb"),
-	"item_servo": preload("res://models/item_servo.glb"),
-	"item_sondmodul": preload("res://models/item_sondmodul.glb"),
 	"ore_kol": preload("res://models/ore_kol.glb"),
 	"smaltverk": preload("res://models/smaltverk.glb"),
-	"item_kol": preload("res://models/item_kol.glb"),
-	"item_folie": preload("res://models/item_folie.glb"),
-	"item_grafit": preload("res://models/item_grafit.glb"),
-	"item_kolfiber": preload("res://models/item_kolfiber.glb"),
-	"item_stal": preload("res://models/item_stal.glb"),
-	"item_tryckkarl": preload("res://models/item_tryckkarl.glb"),
 	"birch": preload("res://models/birch.glb"),
 	"bush": preload("res://models/bush.glb"),
 	"stump": preload("res://models/stump.glb"),
@@ -86,6 +68,13 @@ static func has(name: String) -> bool:
 	return SCENES.has(name) or Shapes.has(name) or name == "matare"
 
 static func inst(name: String) -> Node3D:
+	if name.begins_with("item_") and Shapes.has(name):
+		# Samma cachade geometri till ryggsäck, ikoner och flygande malm.
+		var root := Node3D.new()
+		var cargo := MeshInstance3D.new()
+		cargo.mesh = mesh_of(name)
+		root.add_child(cargo)
+		return root
 	if name == "splitter" or name == "sorter":
 		return Shapes.junction(name == "sorter")
 	if SCENES.has(name):
@@ -175,7 +164,7 @@ static func find_mesh(n: Node) -> MeshInstance3D:
 static func mesh_of(name: String) -> Mesh:
 	if _mesh_cache.has(name):
 		return _mesh_cache[name]
-	var n := inst(name)
+	var n := Shapes.build(name) if name.begins_with("item_") else inst(name)
 	var m: Mesh
 	if SCENES.has(name):
 		m = find_mesh(n).mesh

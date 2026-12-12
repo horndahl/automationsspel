@@ -1,11 +1,11 @@
 # Skala 3D
 
-Skala i Godot 4.7. Det är samma spel som webbversionen v0.2, men i en vinklad 3D-värld med modeller som ett Blender-skript skapar.
+Skala är ett automatiseringsspel i Godot 4.7. Världen kombinerar modeller från Blender med maskiner, fyndigheter och varor som byggs direkt i Godot.
 
 Spelets regel: **en färdig fabrik blir en maskin.** Det du bygger i arbetsbänken förseglas till en container som du ställer ut i världen. Förbättrar du originalet på ritbordet följer alla kopior med i en våg.
 
 - Projekt: P-0031, uppgifterna T-0006 (motorprov) och T-0007 (hela spelet)
-- Webbversionen finns i `../skala/`. Spelreglerna i `scripts/sim/` är en direkt port av den, och testerna gör samma kontroller.
+- Den tidigare webbversionen finns i `../skala/`. Spelreglerna för 3D-versionen ligger i `scripts/sim/`.
 
 ![Fabriken vid sjön med en rörbro över bandet och två markerade röranslutningar](screenshots/rorbro-bygg.png)
 
@@ -23,10 +23,11 @@ Spelets regel: **en färdig fabrik blir en maskin.** Det du bygger i arbetsbänk
 | `Prova-sortering.cmd` | visar koppar och motorer på väg genom en sorterare och en delare. Autosparning är avstängd. |
 | `Prova-insyn.cmd` | öppnar två motorlinjer där den nedre saknar koppar. Autosparning är avstängd. |
 | `Prova-larlingar.cmd` | visar tre lärlingar som delar upp ett malmfält och går runt en solpanel. Autosparning är avstängd. |
+| `Prova-utpost.cmd` | öppnar bauxitgruvan med raffinaderi, batterislinga och en bärare på väg till kajen. Autosparning är avstängd. |
 | `Prova-produktion.cmd` | öppnar produktionsöversikten med två motorlinjer, vätskor och en bruten kopparförbindelse. Autosparning är avstängd. |
 | `Prova-ror.cmd` | öppnar fabriken vid sjön på svenska med vätskorna upplåsta och autosparning avstängd |
 | `redigera.cmd` | öppnar projektet i Godot-editorn (F5 kör spelet) |
-| `testa.cmd` | kör 897 tester utan fönster |
+| `testa.cmd` | kör 938 tester utan fönster |
 | `modeller.cmd` | genererar om modellerna i `models/` från `blender/make_models.py` |
 
 Vanliga spel sparas automatiskt var tionde sekund och när fönstret stängs. Filen heter `skala3d.sav` och ligger i Godots användarmapp. **Huvudmenyn** (Esc eller *Meny* i menyraden) visas när spelet startar. Den pausar enspelarläget. *Spara spel* skapar en namngiven kopia i mappen `sparade` bredvid `skala3d.sav`. När autosparning är på och speltiden har nått en minut lägger *Nytt spel* och *Ladda spel* först undan omgången under `Auto <datum>`.
@@ -39,6 +40,21 @@ Vanliga spel sparas automatiskt var tionde sekund och när fönstret stängs. Fi
 - **Ctrl+F** öppnar [receptboken](screenshots/fonster-recept.png) och ställer markören i sökrutan. Sök på varans namn. **Enter** lämnar sökrutan och låter dig använda kortkommandona igen.
 - **F** öppnar [forskningsträdet](screenshots/fonster-forskning.png). Använd pilarna eller håll **Shift** och rulla för att se fler projekt i sidled. Du kan läsa kostnaderna även på låsta projekt.
 - **J** visar meddelanden med ett filter för varningar. **H** eller **F1** visar kortkommandon efter aktivitet.
+
+## Ge en gruva el och skicka hem aluminium
+
+Starta **Prova-utpost.cmd**. Två borrar matar det röda raffinaderiet. Pumpen hämtar vatten vid stranden. Till höger om gruvan går fulla batterier åt vänster och tomma tillbaka till laddaren. Tryck **V** över batteribanken för att se riktning och laddning. Tryck **T** för att följa takten.
+
+![Utposten med två elnät, lastning och returbana](screenshots/utpost.png)
+
+Jämför [alla 34 varor, de åtta fyndighetstyperna och utpostens tre nya maskiner](screenshots/varor.png). Fyndigheten och det som rullar på bandet står ovanför varandra.
+
+1. Öppna **M** i din egen fabrik. Bauxit finns i nordväst. Forska på **Aluminium** efter **Vätskor** och välj raffinaderiet i rörmenyn. Det drar 40 kW. 4 bauxit och 2 L vatten blir en tacka på 4 s. Två vanliga borrar räcker för 15 tackor/min.
+2. Leta efter små mängder mintgrönt litium i söder och ett stort fält i sydväst. Forska på **Batterilogistik**. 1 litium, 1 grafit och 1 koppar blir ett tomt batteri för hand eller i monteringen. **K** visar också [vilka maskiner som laddar och tömmer batteriet](screenshots/batterier.png).
+3. Anslut laddaren till ett elnät med 100 kW över. Efter 20 s kan batteriet ge högst 120 kW i 15 s. Ett underskott på 60 kW ger 30 s drift. Ta hand om tomma batterier med returband eller klicka på banken. Vid åtta tomma väntar den tills det finns plats.
+4. Skicka tackorna till ett lager vid kajen. Under **Band ut** kan du välja full fart, 12, 15, 30 eller 60 varor/min. Takten gäller sammanlagt för alla varor på utgående band. Ett fullt band gör att utmatningen väntar. Ett nytt lass ger ingen tillfällig rusning.
+
+I demot kör en bärare hela sträckan till lagret vid **52, 23**. Den åker så fort första lasset är hämtat. Efter några turer klarar fabriken båda aluminiumbeställningarna automatiskt. Prova att bryta returbandet och följ vad som händer med elen när de laddade batterierna tar slut. Lägg tillbaka bandet för att starta om slingan.
 
 ## Hitta brister i produktionen
 
@@ -337,6 +353,10 @@ Norr om garaget och långt i sydost finns **kol**, de svarta stenarna. Första g
 - **Bergslaget** är en andra kund. Dess beställningar står under Norrskens och löper bredvid dem:
   1. *Leverera 20 stål.* Smältverket forskas fram först.
   2. *Tryckkärl 6/min i 2 min.* Receptet tryckkärl (2 stål + 1 kolfiber) forskas fram först.
+  3. *Leverera 20 linser.*
+  4. *Navigator 4/min i 2 min.*
+  5. *Leverera 20 aluminium.*
+  6. *Aluminium 12/min i 3 min.*
   - Ritningarna **Motor (stål)** (1 stål + 2 tråd) och **Tråd av folie** (pressen gör folie av koppar, dragverket drar 3 tråd av varje folie) ligger under Tryckkärl i forskningsträdet.
 - Ritningarna är alternativ, inte uppgraderingar. Stålmotorn sparar koppar men kräver kol, och den behöver andra portar på modulen. Då får du välja mellan *Uppdatera alla* och *Förgrena*.
 
@@ -480,7 +500,8 @@ scripts/junction_path.gd varans väg mellan inlopp och valt utlopp i delare och 
 scripts/path_planner.gd  placering, riktning, hinder och kostnad för ett drag
 scripts/supply_graph.gd  anslutningar till den valda containern eller ledningen
 scripts/routing_overlay.gd  förhandsvisning, markeringar och flödespilar
-tests/run_tests.gd       897 tester
+tests/run_tests.gd       938 tester
+tests/varor.gd           jämförelsebild av fyndigheter, varor och utpostens maskiner
 tests/frame_times.gd     bildtidsmätning i en separat demovärld
 tests/tio_platar.gd      isolerat designprov där en lärling bygger en andra plåtlinje
 ```
@@ -529,6 +550,23 @@ Med produktionsöversikten öppen mättes 600 bilder per scen på RTX 2070 SUPER
 | --- | ---: | ---: | ---: | ---: |
 | Demofabrik med 115 byggdelar, 1 min | 225,4 | 5,17 | 9,20 | 0 |
 | 5 299 byggdelar och 577 driftstopp, 5 min | 85,4 | 15,62 | 23,27 | 3 |
+
+### Utposten och produktionsöversikten med de nya modellerna
+
+Mätning 12 december 2026 i Godot 4.7.2 med GeForce RTX 2070 SUPER, 1600 × 900 och frikopplad bildfrekvens. Använd `--demo=utpost` och `--demo=produktion` i bildtidsprovet. Varje mätning omfattar 600 bilder efter uppvärmning. Simuleringen höll sin tidsbudget.
+
+| Scen | Bilder/s | p95 i ms | Längsta bild i ms | Bilder över 20 ms |
+| --- | ---: | ---: | ---: | ---: |
+| Utposten | 195,2 | 5,87 | 10,21 | 0 |
+| Utposten med batteriernas flödesvy | 192,6 | 6,39 | 9,88 | 0 |
+| Produktionsöversikten med 115 byggdelar | 204,6 | 5,58 | 14,01 | 0 |
+| Produktionsöversikten med 5 299 byggdelar | 92,4 | 14,45 | 26,92 | 3 |
+
+Jämför färg, belysning och silhuett hos alla varor med spelets egna modeller. Provet kontrollerar att varje vara är med precis en gång. Utan `--output` ligger bilden kvar i ett separat fönster.
+
+```powershell
+godot --path . --resolution 1680x1050 -s res://tests/varor.gd -- --output=screenshots/varor.png
+```
 
 ### Startargument
 

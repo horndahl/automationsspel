@@ -204,7 +204,10 @@ static func fluid_member(e: Dictionary) -> bool:
 	return e.kind == "vatska" and B.FLUID_PARTS[e.vt].has("cap")
 
 static func has_pipe_port(e: Dictionary) -> bool:
-	return (e.kind == "vatska" and not B.FLUID_PARTS[e.vt].get("harvest", false)) or (e.kind == "power" and e.ptype == "biokraft")
+	if e.kind == "vatska":
+		var part: Dictionary = B.FLUID_PARTS[e.vt]
+		return not part.get("harvest", false) and not part.get("dry", false)
+	return e.kind == "power" and e.ptype == "biokraft"
 
 ## Samma kontakter för simulering, spökbild och färdig modell. En kontakt per granne,
 ## mitt på den gemensamma kanten. Behåll ordningen som avgör vilket tomt rör en maskin fyller först.
@@ -678,6 +681,9 @@ func offer(ctx, x: int, y: int, item: String, dir: int) -> bool:
 			e.buf[item] = int(e.buf.get(item, 0)) + 1
 			return true
 		"power":
+			if e.ptype == "batteribank" and item == "laddat" and e.fuel < B.BATTERY_CAP:
+				e.fuel += 1
+				return true
 			if not (e.ptype in B.BURNERS):
 				return false
 			if item == "kol" and e.ptype == "kolkraft" and e.fuel < B.COAL_CAP:
@@ -896,7 +902,14 @@ func tick(ctx) -> void:
 					e.emitted += 1
 			"sink":
 				# lagret lämnar ut på ett band som leder rakt bort från framsidan, en sort i taget i tur och ordning
-				if e.role != "depot" or e.get("inv", {}).is_empty():
+				if e.role != "depot":
+					continue
+				# Bara lyckade uttag startar en ny period. Väntan på nästa last ger
+				# inget uppdämt försprång som kan tömma hela lagret på en gång.
+				if e.get("cooldown", 0) > 0:
+					e.cooldown -= 1
+					continue
+				if e.get("inv", {}).is_empty():
 					continue
 				var fx: int = e.x + DX[e.rot]
 				var fy: int = e.y + DY[e.rot]
@@ -905,6 +918,8 @@ func tick(ctx) -> void:
 					continue
 				var it: String = e.inv.keys()[0]
 				if offer(ctx, fx, fy, it, e.rot):
+					if e.get("per_min", 0) > 0:
+						e["cooldown"] = B.TICKS_PER_MIN / int(e.per_min) - 1
 					var left: int = int(e.inv[it]) - 1
 					e.inv.erase(it)
 					if left > 0:
@@ -1179,6 +1194,10 @@ func _feeds(n, c: Vector2i, d: int, ctx) -> bool:
 			return junction_output(n, d) and Vector2i(n.x + DX[d], n.y + DY[d]) == c
 		"bridge":
 			return true
+		"vatska":
+			return not fluid_recipe(n).get("items", {}).is_empty()
+		"power":
+			return n.ptype == "batteribank"
 		"machine", "drill":
 			return machine_output_cell(n) == c and int(n.rot) == d
 		"source":

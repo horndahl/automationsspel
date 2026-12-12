@@ -122,7 +122,7 @@ func _ready() -> void:
 		var imm := MultiMeshInstance3D.new()
 		var m2 := MultiMesh.new()
 		m2.transform_format = MultiMesh.TRANSFORM_3D
-		m2.mesh = Models.cargo_mesh(name)
+		m2.mesh = Models.one_surface(Models.cargo_mesh(name))
 		m2.instance_count = places if places > 0 else 1500
 		m2.visible_instance_count = 0
 		imm.multimesh = m2
@@ -153,35 +153,14 @@ static func drill_spout(rot: int) -> Node3D:
 	var n := Node3D.new()
 	n.name = "Spout"
 	n.position = Vector3(local.x, 0, 0)
-	# en mörk lucka med gul ram som sticker ut ur väggen där malmen kommer ut
-	var chute := MeshInstance3D.new()
-	var cb := BoxMesh.new()
-	cb.size = Vector3(0.6, 0.42, 0.24)
-	chute.mesh = cb
-	var cm := StandardMaterial3D.new()
-	cm.albedo_color = Color("15171b")
-	chute.material_override = cm
-	chute.position = Vector3(0, 0.27, -0.97)
-	n.add_child(chute)
-	var frame_m := StandardMaterial3D.new()
-	frame_m.albedo_color = Color(0.35, 1.0, 0.5)
-	frame_m.emission_enabled = true
-	frame_m.emission = Color(0.35, 1.0, 0.5)
-	frame_m.emission_energy_multiplier = 0.6
-	for part in [[Vector3(0.74, 0.08, 0.3), Vector3(0, 0.52, -0.97)], [Vector3(0.08, 0.5, 0.3), Vector3(-0.33, 0.27, -0.97)], [Vector3(0.08, 0.5, 0.3), Vector3(0.33, 0.27, -0.97)]]:
-		var fr := MeshInstance3D.new()
-		var fb := BoxMesh.new()
-		fb.size = part[0]
-		fr.mesh = fb
-		fr.material_override = frame_m
-		fr.position = part[1]
-		n.add_child(fr)
-	# och en stor pil på taket, så att riktningen syns på håll och uppifrån
-	var ar := Models.inst("arrow")
-	Models.tint(ar, Color(0.35, 1.0, 0.5))
-	ar.scale = Vector3(2.5, 1.5, 2.5)
-	ar.position = Vector3(0, 1.55, -0.6)
-	n.add_child(ar)
+	# Använd samma port och kantskydd som på mottagande maskiner.
+	var gate := Shapes.fitting("belt")
+	gate.position = Vector3(0, 0, -1.0)
+	n.add_child(gate)
+	# Den mindre takpilen får en mörk botten och täcker inte motorn eller grannborren.
+	var marker := Shapes.fitting("marker")
+	marker.position = Vector3(-local.x * 0.18, 1.575, -0.545)
+	n.add_child(marker)
 	return n
 
 static func cell_center(x: float, y: float) -> Vector3:
@@ -325,6 +304,9 @@ static func _mount(n: Node3D, kind: String, pos: Vector3, dir: int) -> void:
 static func belt_gates(g, e: Dictionary) -> Array:
 	var takes: bool = e.kind in ["machine", "sink"] or (e.kind == "power" and e.ptype in B.BURNERS)
 	var gives: bool = e.kind == "machine" or (e.kind == "sink" and e.role == "depot")
+	if e.get("ptype") == "batteribank":
+		takes = true
+		gives = true
 	if e.kind == "vatska":
 		var rc := Grid.fluid_recipe(e)
 		takes = not rc.get("solid", {}).is_empty()
@@ -355,6 +337,7 @@ static func belt_gates(g, e: Dictionary) -> Array:
 
 ## Rören har sin form redan i spökbilden. En båge ritas bara en gång per par.
 const TERMINALS := {
+	"raffinaderi": Vector3(1.12, 1.18, 0.66), "laddare": Vector3(0.69, 0.76, 0.58),
 	"pump": Vector3(-0.54, 0.78, 0.61), "extraktor": Vector3(0.67, 1.57, 0.65),
 	"destillator": Vector3(-0.72, 0.40, 0.11), "fraktionator": Vector3(1.02, 1.52, -0.06),
 	"tappverk": Vector3(0.39, 1.56, -0.54), "skordare": Vector3(0.68, 0.65, -0.7),
@@ -519,6 +502,8 @@ func _make(e: Dictionary, shape: int, links: Array, track := -1) -> Node3D:
 				n.add_child(dring)
 		"power":
 			n = pipe_model(e, links) if e.ptype == "biokraft" else Models.inst("power_" + e.ptype)
+			if e.ptype == "batteribank":
+				_mount(n, "terminal", TERMINALS.laddare, 0)
 		"odling":
 			n = Models.inst("odling")
 			for i in B.BED_PLOTS:
@@ -935,7 +920,7 @@ func _ensure_cache() -> void:
 			"power":
 				if e.ptype == "vind":
 					p["rotor"] = n.find_child("Rotor", true, false)
-				elif e.ptype in B.BURNERS or e.ptype == "biokraft":
+				elif e.ptype in B.BURNERS or e.ptype in ["biokraft", "batteribank"]:
 					p["glow"] = n.find_child("Glow", true, false)
 			"odling":
 				p["trees"] = []
@@ -946,6 +931,8 @@ func _ensure_cache() -> void:
 			"vatska":
 				p["fluid"] = n.get_node_or_null("Fluid")
 				p["spin"] = n.get_node_or_null("Spin")
+				if e.vt == "laddare":
+					p["glow"] = n.get_node_or_null("Glow")
 			"rela":
 				p["dish"] = n.find_child("Dish", true, false)
 			"machine":
@@ -1043,7 +1030,7 @@ func animate(dt: float, frac: float) -> void:
 					var rotor: Node3D = p.get("rotor")
 					if rotor:
 						rotor.rotate_object_local(Vector3(0, 0, 1), dt * (2.2 + hash(e.id) % 7 * 0.1))
-				elif e.ptype in B.BURNERS or e.ptype == "biokraft":
+				elif e.ptype in B.BURNERS or e.ptype in ["biokraft", "batteribank"]:
 					var glow: Node3D = p.get("glow")
 					if glow:
 						glow.visible = e.get("lit", false)
@@ -1079,6 +1066,8 @@ func animate(dt: float, frac: float) -> void:
 						fnode.scale.y = lerpf(fnode.scale.y, lvl, minf(1.0, dt * 3.0)) if p.get("fk") == fk else lvl
 						fnode.position.y = 0.25 + 0.7 * fnode.scale.y
 					p["fk"] = fk
+				if p.has("glow"):
+					p.glow.visible = e.get("st", "") == "work"
 				var fsp: Node3D = p.get("spin")
 				if fsp and e.get("st", "") == "work":
 					fsp.rotate_object_local(Vector3.RIGHT if e.vt == "ventil" else Vector3.UP, dt * 5.0)

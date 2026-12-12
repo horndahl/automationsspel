@@ -299,8 +299,53 @@ static func _near(s, ptype: String, x: int, y: int) -> void:
 				if s.build("floor", {"kind": "power", "ptype": ptype}, x + dx, y + dy, 0, false) == null:
 					return
 
+## Två separata elnät. Gruvan får 40 kW från vind och resten från batterier
+## som går i en slinga till den soldrivna laddaren i öster.
+static func outpost(freight := true):
+	var s = floor_phase()
+	s.unlocks.append_array(["kol", "sol", "vatska", "aluminium", "batteri", "recipe:batteri", "batteribank"])
+	s.store = {"plat": 700, "trad": 350, "motor": 60, "stal": 200, "lins": 30, "kretskort": 50,
+		"aluminium": 45, "litium": 12, "grafit": 20, "koppar": 20, "laddat": 8, "batteri": 5}
+	s.side_idx = 4
+	s.player = Vector2(-501.5, -164.5)
+	for p in [["pump", -508, -169], ["tank", -506, -168], ["ror", -505, -166], ["ror", -505, -165],
+			["raffinaderi", -506, -164], ["laddare", -494, -162]]:
+		s.build("floor", {"kind": "vatska", "vt": p[0]}, p[1], p[2], 0, false)
+	for p in [["vind", -510, -166], ["pole", -505, -160], ["batteribank", -502, -162], ["sol", -491, -162]]:
+		s.build("floor", {"kind": "power", "ptype": p[0]}, p[1], p[2], 0, false)
+	for x in [-506, -504]:
+		s.build("floor", {"kind": "drill"}, x, -159, 0, false)
+		line(s, [Vector2i(x, -160), Vector2i(x, -161)])
+	line(s, [Vector2i(-507, -163), Vector2i(-512, -163)])
+	s.build("floor", {"kind": "lager"}, -513, -163, 3, false)
+	line(s, [Vector2i(-495, -162), Vector2i(-500, -162)])
+	line(s, [Vector2i(-500, -161), Vector2i(-495, -161)])
+	s.load_coal(-502, -162, 2)
+	s.player = Vector2(-493.5, -163.5)
+	s.fluid_load(-494, -162)
+	s.player = Vector2(-501.5, -163.15)
+	for i in 59 * B.TPS + 18:
+		s.tick()
+	if freight:
+		# Första lasset har brytits under uppvärmningen. Bäraren följer mark
+		# runt fältet, bergen och sjöarna och tar samma väg tillbaka.
+		s.unlocks.append_array(["lastbil", "barare"])
+		s.build("floor", {"kind": "lager"}, 52, 23, 0, false)
+		line(s, [Vector2i(52, 22), Vector2i(52, 20)])
+		s.lager_rate(52, 23, 12)
+		var route := [{"k": "load", "p": Vector2(-512.5, -160.5), "c": Vector2i(-513, -163), "items": ["aluminium"]}]
+		for wp in [Vector2(-515.5, -157.5), Vector2(-515.5, -142.5), Vector2(-511.5, -139.5),
+				Vector2(-485.5, -139.5), Vector2(-414.5, -71.5), Vector2(-342.5, -36.5),
+				Vector2(-171.5, -5.5), Vector2(-152.5, 13.5), Vector2(-127.5, 18.5), Vector2(0.5, 36.5), Vector2(52.5, 38.5)]:
+			route.append({"k": "go", "p": wp})
+		route.append({"k": "unload", "p": Vector2(52.5, 25.5), "c": Vector2i(52, 23), "items": []})
+		s.buy_carrier(route)
+	return s
+
 static func build(name: String):
 	match name:
+		"utpost":
+			return outpost()
 		"sortering":
 			# Koppar svänger av först. Motorerna fördelas på de tre andra lagren.
 			var s = floor_phase()

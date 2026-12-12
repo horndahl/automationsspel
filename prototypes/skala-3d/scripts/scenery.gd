@@ -141,7 +141,7 @@ func _start(key: Vector2i) -> Dictionary:
 	var area := Rect2i(x_lo, y_lo, x_hi - x_lo, y_hi - y_lo)
 	return {"key": key, "y": y_lo, "area": area, "kinds": [], "bio": {}, "land": 0,
 		# bergets och vattnets fält i rutornas hörn, en rad mer än rutorna åt varje håll
-		"hill": PackedFloat32Array(), "lake": PackedFloat32Array(),
+		"hill": PackedFloat32Array(), "lake": PackedFloat32Array(), "shore": PackedFloat32Array(),
 		# bara bitarna vid garaget och lastkajen behöver fråga efter betongen
 		"base": area.intersects(B.GARAGE.grow(2)) or area.intersects(Rect2i(48, 12, 100, 12)),
 		"old": OLD.grow(10).encloses(area),
@@ -188,10 +188,26 @@ func _corner_row(job: Dictionary, y: int) -> void:
 	var area: Rect2i = job.area
 	var hill: PackedFloat32Array = job.hill
 	var lake: PackedFloat32Array = job.lake
+	var shore: PackedFloat32Array = job.shore
 	for x in range(area.position.x, area.end.x + 1):
 		var hf := Game.hill_field(x, y)
 		hill.append(hf)
-		lake.append(Game.lake_field(x, y)) # vattnet går in under bergets fot, så att stranden mot berget inte följer rutorna
+		# Håll ihop smala vattendrag där mittpunkterna är våta men
+		# hörnen nästan torra. Bara hörn intill strandlinjen behöver provtas.
+		var water := Game.lake_field(x, y)
+		# Växtplaceringen måste använda exakt samma hörnvärden som Game.plant_kind.
+		lake.append(water)
+		if absf(water) < 0.012:
+			var wet := 0
+			for dx in [-0.5, 0.5]:
+				for dy in [-0.5, 0.5]:
+					wet += int(Game.lake_field(x + dx, y + dy) > 0.0)
+			if wet >= 2:
+				water = maxf(water, 0.011)
+			elif wet == 0:
+				water = minf(water, -0.01)
+		shore.append(water)
+	job.shore = shore
 	job.hill = hill
 	job.lake = lake
 
@@ -203,7 +219,7 @@ const SHORE_FIELD := -0.07 # så långt under noll i vattenfältet som nätet g�
 ## Behåll ett nät per terrängtyp men beräkna några rader i taget även mitt i ett berg.
 func _land_step(job: Dictionary, is_hill: bool) -> bool:
 	var area: Rect2i = job.area
-	var f: PackedFloat32Array = job.hill if is_hill else job.lake
+	var f: PackedFloat32Array = job.hill if is_hill else job.shore
 	var w: int = area.size.x + 1
 	# vattnets nät går en bit upp på land: där ritar det stranden (se water.gdshader)
 	var edge: float = 0.0 if is_hill else SHORE_FIELD
@@ -256,7 +272,17 @@ func _land_step(job: Dictionary, is_hill: bool) -> bool:
 				var p10 := Vector3(x + 1, 0.035, y)
 				var p01 := Vector3(x, 0.035, y + 1)
 				var p11 := Vector3(x + 1, 0.035, y + 1)
-				for tri in [[p00, p10, p11, f00, f10, f11], [p00, p11, p01, f00, f11, f01]]:
+				var triangles := [[p00, p10, p11, f00, f10, f11], [p00, p11, p01, f00, f11, f01]]
+				# Simuleringen testar i rutans mitt. Ett smalt vattenintag kan försvinna
+				# mellan fyra torra hörn. Ge det en egen mittpunkt och behåll kanterna.
+				if maxf(maxf(f00, f10), maxf(f01, f11)) > -0.024 and minf(minf(f00, f10), minf(f01, f11)) < 0:
+					var fmid := Game.lake_field(x + 0.5, y + 0.5)
+					if fmid > 0.0 and f00 + f11 < 0.012:
+						var mid := (p00 + p11) * 0.5
+						var wet := maxf(fmid, 0.018)
+						triangles = [[p00, p10, mid, f00, f10, wet], [p10, p11, mid, f10, f11, wet],
+							[p11, p01, mid, f11, f01, wet], [p01, p00, mid, f01, f00, wet]]
+				for tri in triangles:
 					for q in 3:
 						verts.append(tri[q])
 						norms.append(Vector3.UP)

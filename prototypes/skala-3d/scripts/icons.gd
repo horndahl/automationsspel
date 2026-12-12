@@ -5,6 +5,7 @@ extends Node
 const B = preload("res://scripts/sim/balance.gd")
 const Models = preload("res://scripts/models.gd")
 const Robot = preload("res://scripts/robot.gd")
+const Bridge = preload("res://scripts/belt_bridge.gd")
 
 var _icons := {}
 var _boards := {}
@@ -18,8 +19,7 @@ func item_icon(it: String) -> Texture2D:
 func tool_icon(t: Dictionary) -> Texture2D:
 	match t.kind:
 		"select": return model_icon("tool_select", "player", 150.0)
-		"belt": return model_icon("tool_belt", "belt", 30.0)
-		"bridge": return model_icon("tool_bridge", "bridge", 30.0)
+		"belt", "bridge": return model_icon("tool_" + t.kind, "", 30.0, 128, _belt_model.bind(t.kind == "bridge"))
 		"splitter": return model_icon("tool_splitter", "splitter", 30.0)
 		"sorter": return model_icon("tool_sorter", "sorter", 30.0)
 		"drill": return model_icon("tool_drill", "drill", 35.0)
@@ -53,6 +53,17 @@ func bed_model(plots: Array) -> Node3D:
 		n.add_child(t)
 	return n
 
+## Samma pilar och brohöjd som i världen. Stillbilden tas alltid vid samma fas.
+func _belt_model(bridge: bool) -> Node3D:
+	var mat := ShaderMaterial.new()
+	mat.shader = Models.BELT_SHADER
+	mat.set_shader_parameter("drive", 0.0)
+	if bridge:
+		return Bridge.bridge_model(0, 1, mat)
+	var belt := Models.inst("belt")
+	belt.find_child("Surface", true, false).material_override = mat
+	return belt
+
 ## Lärlingen byggs av enkla former (scripts/robot.gd) och har ingen modellfil.
 func robot_icon() -> Texture2D:
 	return model_icon("tool_robot", "", 205.0, 128, Robot.build)
@@ -80,14 +91,32 @@ func model_icon(key: String, model: String, yaw := 35.0, px := 128, make_model :
 	var c := aabb.get_center()
 	var r: float = max(0.05, aabb.size.length() * 0.5)
 	var cam := Camera3D.new()
-	cam.fov = 30
+	cam.projection = Camera3D.PROJECTION_ORTHOGONAL
 	vp.add_child(cam)
 	# platta modeller (band) ses mer uppifrån
 	var flat: bool = aabb.size.y < aabb.size.x * 0.35
 	cam.look_at_from_position(c + Vector3(0, r * (2.4 if flat else 1.5), r * (1.9 if flat else 2.5)), c)
+	# Passa in silhuetten i bildplanet, även på höga elstolpar och breda rullar.
+	# Görs en gång per ikon, aldrig i spelets uppdateringsslinga.
+	var bounds := AABB()
+	first = true
+	var view := cam.global_transform.affine_inverse()
+	for mesh in m.find_children("*", "MeshInstance3D", true, false):
+		var projected: AABB = (view * mesh.global_transform) * mesh.get_aabb()
+		bounds = projected if first else bounds.merge(projected)
+		first = false
+	var center := bounds.get_center()
+	cam.translate_object_local(Vector3(center.x, center.y, 0))
+	cam.size = maxf(0.05, maxf(bounds.size.x, bounds.size.y)) * 1.11
+	vp.msaa_3d = Viewport.MSAA_4X
 	var sun := DirectionalLight3D.new()
-	sun.rotation_degrees = Vector3(-50, 30, 0)
-	sun.light_energy = 1.6
+	sun.rotation_degrees = Vector3(-49, -32, 0)
+	sun.light_energy = 1.36
+	var rim := DirectionalLight3D.new()
+	rim.rotation_degrees = Vector3(-26, 132, 0)
+	rim.light_color = Color("bedcff")
+	rim.light_energy = 0.87
+	vp.add_child(rim)
 	vp.add_child(sun)
 	var env := WorldEnvironment.new()
 	env.environment = Environment.new()

@@ -336,7 +336,7 @@ func _ready() -> void:
 		if args.select == "lager":
 			sel_list.reverse() # det senast byggda lagret
 		for e in sel_list:
-			if (e.kind in ["instance", "drill", "belt", "sorter", "splitter"] and e.kind == args.select) or (e.kind == "machine" and e.mtype == args.select) or (e.kind == "source" and args.select == "inport") or (e.kind == "sink" and e.role == "depot" and args.select == "lager") or (e.kind == "odling" and args.select == "odling") or (e.kind == "vatska" and e.vt == args.select):
+			if (e.kind in ["instance", "drill", "belt", "sorter", "splitter"] and e.kind == args.select) or (e.kind == "machine" and e.mtype == args.select) or (e.kind == "source" and args.select == "inport") or (e.kind == "sink" and e.role == "depot" and args.select == "lager") or (e.kind == "odling" and args.select == "odling") or (e.kind == "vatska" and e.vt == args.select) or (e.kind == "power" and e.ptype == args.select):
 				selected_id = e.id
 				break
 		hud.refresh_context()
@@ -1234,7 +1234,7 @@ func _done(c: Dictionary, r) -> void:
 					play("click", -10.0)
 					if teach != null:
 						_teach_coal(c.a[0], c.a[1])
-		"lager_want":
+		"lager_want", "lager_rate":
 			if own:
 				err(msg)
 			hud.context_key = ""
@@ -1575,8 +1575,11 @@ func _build_ground() -> void:
 			var h2 := Game.hash01(c.x, c.y, 10)
 			# rikare rutor har större stenar
 			var rich: float = clampf(float(s.ore_cap.get(c, 150)) / 1500.0, 0.0, 1.0)
-			var b := Basis(Vector3.UP, h * TAU).scaled(Vector3(1, 0.85 + h2 * 0.4, 1) * (0.95 + h * 0.2 + rich * 0.5))
-			var tr := Transform3D(b, Vector3(c.x + 0.5 + (h - 0.5) * 0.2, 0, c.y + 0.5 + (h2 - 0.5) * 0.2))
+			# Bryt upp rutmönstret även där grannrutorna är lika rika.
+			var vein := Game.hash01(c.x, c.y, 31)
+			var spread := Vector3(0.82 + 0.25 * vein, 0.67 + h2 * 0.61, 1.08 - 0.23 * vein)
+			var b := Basis(Vector3.UP, h * TAU).scaled_local(spread * (0.92 + h * 0.24 + rich * 0.47))
+			var tr := Transform3D(b, Vector3(c.x + 0.5 + (vein - 0.5) * 0.39, 0, c.y + 0.5 + (h2 - 0.5) * 0.35))
 			ore_rocks[c] = [mm, i, tr]
 			mm.set_instance_transform(i, _ore_tr(c))
 		var mmi := MultiMeshInstance3D.new()
@@ -3383,6 +3386,7 @@ func _wire_point(e: Dictionary) -> Vector3:
 			"kolkraft": return c + Vector3(0.72, 1.68, -0.75)
 			"vedpanna": return c + Vector3(0.55, 0.62, -0.55)
 			"sol": return c + Vector3(0.5, 0.45, 0.5)
+			"batteribank": return c + GridView.TERMINALS.laddare + Vector3.UP * 0.33
 			"biokraft": return c + GridView.TERMINALS.power_biokraft + Vector3.UP * 0.33
 	if e.kind == "vatska":
 		return c + GridView.TERMINALS[e.vt] + Vector3.UP * 0.33
@@ -4052,6 +4056,8 @@ func left_press(c: Vector2i) -> void:
 					selected_id = e.id
 					if e.kind == "workbench" and s.near_workbench():
 						toggle_bench()
+					elif e.kind == "power" and e.ptype == "batteribank":
+						act("fluid_take" if not e.get("out", {}).is_empty() else "load_coal", [c.x, c.y])
 					elif e.kind == "power" and e.ptype in B.BURNERS:
 						act("load_coal", [c.x, c.y]) # ett klick lägger i kol eller ved ur ryggsäcken
 					elif e.kind == "source" and e.role == "feeder":

@@ -52,7 +52,16 @@ static func _anchor(s, grid, cell: Vector2i, other: Vector2i, start: bool, pipe:
 				dist = score
 		return best
 	var accept: bool = not start and e.kind in ["sink", "machine", "belt", "splitter", "sorter"]
-	if not start and e.kind == "vatska":
+	var output := ""
+	if not pipe and start and e.kind == "vatska":
+		var items: Dictionary = Grid.fluid_recipe(e).get("items", {})
+		if items.size() == 1:
+			output = items.keys()[0]
+			accept = true
+	elif not pipe and e.get("ptype") == "batteribank":
+		accept = start or item in ["", "laddat"]
+		output = "batteri" if start else ""
+	elif not start and e.kind == "vatska":
 		var solids: Dictionary = B.FLUID_PARTS[e.vt].get("solid", {})
 		accept = not solids.is_empty() and (item == "" or item in solids)
 	elif not start and e.kind == "power":
@@ -71,7 +80,7 @@ static func _anchor(s, grid, cell: Vector2i, other: Vector2i, start: bool, pipe:
 			var pos: Vector2i = edge + STEP[d]
 			var score := pos.distance_to(other) + edge.distance_to(cell) * 0.1
 			if grid.at(pos.x, pos.y) == null:
-				choices.append({"cell": pos, "dir": d if start else Grid.opposite(d), "item": "", "score": score})
+				choices.append({"cell": pos, "dir": d if start else Grid.opposite(d), "item": output, "score": score})
 	if choices.is_empty():
 		return {}
 	choices.sort_custom(func(a, b): return a.score < b.score)

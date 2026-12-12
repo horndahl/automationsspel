@@ -272,6 +272,8 @@ static var _ore_near_ok := false
 static func _ore_near_build() -> void:
 	_ore_near = {}
 	for p in B.ORE_PATCHES:
+		if p.get("preserve", false):
+			continue
 		var m: float = p.r + CLEAR_ORE + 8.0
 		for gy in range(floori((p.cy - m) / 32.0), floori((p.cy + m) / 32.0) + 1):
 			for gx in range(floori((p.cx - m) / 32.0), floori((p.cx + m) / 32.0) + 1):
@@ -1649,6 +1651,7 @@ const CMD_ARGS := {
 	"lager_take": [TYPE_INT, TYPE_INT, TYPE_STRING, TYPE_INT],
 	"lager_put": [TYPE_INT, TYPE_INT, TYPE_STRING, TYPE_INT],
 	"lager_want": [TYPE_INT, TYPE_INT, TYPE_STRING, TYPE_INT],
+	"lager_rate": [TYPE_INT, TYPE_INT, TYPE_INT],
 	"tend": [TYPE_INT, TYPE_INT],
 	"fluid_load": [TYPE_INT, TYPE_INT],
 	"fluid_flush": [TYPE_INT, TYPE_INT],
@@ -1747,6 +1750,7 @@ static func valid_cmd(c) -> bool:
 		"buy_carrier": return _valid_route(a[0])
 		"teach_carrier": return _valid_route(a[1])
 		"lager_take", "lager_put", "truck_load", "truck_unload": return (a[2] == "" or a[2] in B.ITEMS) and a[3] >= 0
+		"lager_rate": return a[2] in B.DEPOT_RATES
 		"lager_want": return a[2] in B.ITEMS and a[3] >= -1 and a[3] <= B.LAGER_CAP
 		"truck_take", "truck_put": return (a[0] == "" or a[0] in B.ITEMS) and a[1] >= 0
 	return true
@@ -1865,7 +1869,12 @@ func _rebuild_power() -> void:
 			var n: Dictionary = queue.pop_back()
 			net.nodes.append(n)
 			if B.POWER[n.ptype].kw > 0:
-				net.gens.append(n)
+				if n.ptype == "batteribank":
+					if not net.has("banks"):
+						net["banks"] = []
+					net.banks.append(n)
+				else:
+					net.gens.append(n)
 			for o in nodes:
 				if o.net < 0 and Grid.gap(n, o) <= B.POWER_WIRE:
 					o.net = idx
@@ -1880,6 +1889,33 @@ func _rebuild_power() -> void:
 				power_nets[n.net].cons.append(c)
 				power_nets[n.net].demand += power_demand_of(c)
 				break
+
+## Batterier täcker det som saknas efter övrig el. Ingen tomgångsförlust.
+## En tom behållare måste ha plats innan nästa batteri kan börja användas.
+func _battery_supply(bank: Dictionary, deficit: float) -> float:
+	bank.lit = false
+	if not bank.has("out"):
+		bank["out"] = {}
+	if not bank.out.is_empty() and tick_n % B.TPS == 0:
+		_fluid_push(bank)
+	if deficit <= 0.0:
+		return 0.0
+	var spec: Dictionary = B.POWER.batteribank
+	if bank.burn <= 0:
+		if bank.fuel <= 0 or bank.out.get("batteri", 0) >= B.BATTERY_CAP:
+			return 0.0
+		bank.fuel -= 1
+		bank.burn = float(spec.fuel_ticks)
+		production.used("laddat")
+	var supplied := minf(minf(deficit, spec.kw), bank.burn * spec.kw)
+	bank.burn = maxf(0, bank.burn - supplied / float(spec.kw))
+	bank.lit = supplied > 0.0
+	if bank.burn < 0.000001:
+		bank.burn = 0.0
+		bank.out["batteri"] = bank.out.get("batteri", 0) + 1
+		production.made("batteri")
+		_fluid_push(bank)
+	return supplied
 
 func _tick_power() -> void:
 	# elnätet byggs bara om när något som har med el att göra ändras, inte för varje band
@@ -1917,6 +1953,9 @@ func _tick_power() -> void:
 			if g.lit:
 				g.burn -= load
 		net.supply = wind + coal_kw
+		if net.has("banks"):
+			for bank in net.banks:
+				net.supply += _battery_supply(bank, net.demand - net.supply)
 		net.sat = 0.0 if net.demand <= 0.0 else minf(1.0, net.supply / net.demand)
 		if power_required():
 			for c in net.cons:
@@ -1949,6 +1988,15 @@ func power_summary() -> Dictionary:
 ## Lägger kol ur ryggsäcken i kraftverket på rutan, och annars ved. null om det gick.
 func load_coal(x: int, y: int, n := 10):
 	var e = world.at(x, y)
+	if e != null and e.kind == "power" and e.ptype == "batteribank":
+		if not in_reach(e.x, e.y, e.w, e.h):
+			return B.t("Too far away – go closer.")
+		var count := mini(mini(n, int(store.get("laddat", 0))), B.BATTERY_CAP - int(e.fuel))
+		if count < 1:
+			return B.t("The battery bank is full.") if e.fuel >= B.BATTERY_CAP else B.t("Bring charged batteries or connect an input belt.")
+		e.fuel += count
+		store.laddat -= count
+		return null
 	if e == null or e.kind != "power" or not (e.ptype in B.BURNERS):
 		return B.t("That is not a power plant.")
 	if not in_reach(e.x, e.y, e.w, e.h):
@@ -2137,7 +2185,7 @@ func _fluid_push(e: Dictionary) -> void:
 ## Tar de färdiga varorna ur maskinen till ryggsäcken. null om det gick.
 func fluid_take(x: int, y: int):
 	var e = world.at(x, y)
-	if e == null or e.kind != "vatska" or e.get("out", {}).is_empty():
+	if e == null or (e.kind != "vatska" and e.get("ptype") != "batteribank") or e.get("out", {}).is_empty():
 		return B.t("There is nothing to take there.")
 	if not in_reach(e.x, e.y, e.w, e.h):
 		return B.t("Too far away – go closer.")
@@ -2778,6 +2826,18 @@ func _robot_tend(r: Dictionary, ch: Dictionary, c: Vector2i, stand: Vector2, spd
 # Ett lager kan önska sig ett antal av en vara. Lediga lärlingar bär dit det som fattas från andra lager
 # inom räckvidd. Ett lager utan önskemål för varan lämnar ifrån sig allt; ett lager med önskemål bara det
 # som ligger över. Byggplatser går före.
+
+## Dosera ut varorna på bandet mellan två transporter. Vanliga lager är obegränsade.
+func lager_rate(x: int, y: int, per_min: int):
+	var e = _depot_at(x, y)
+	if e == null:
+		return B.t("That is not a storage.")
+	if not per_min in B.DEPOT_RATES:
+		return B.t("Unknown output rate.")
+	if int(e.get("per_min", 0)) != per_min:
+		e["per_min"] = per_min
+		e["cooldown"] = 0
+	return null
 
 ## Sätter hur mycket av en vara lagret vill ha. `n` under noll tar bort önskemålet. null om det gick.
 func lager_want(x: int, y: int, item: String, n: int):
@@ -4010,7 +4070,7 @@ func tool_unlocked(t: Dictionary) -> bool:
 			if t.mtype == "slutmontering": return has_unlock("slutmontering")
 			return true
 		"power":
-			return has_unlock(t.ptype) if t.ptype in ["kolkraft", "sol", "biokraft"] else has_unlock("floor")
+			return has_unlock(t.ptype) if t.ptype in ["kolkraft", "sol", "biokraft", "batteribank"] else has_unlock("floor")
 		"inport", "outport", "copy":
 			return phase == "floor"
 	return true
@@ -4223,6 +4283,18 @@ func remove_at(view: String, x: int, y: int, check_reach := true):
 		if view == "bench" and e.get("port_id", "") != "" and phase == "floor":
 			return remove_port(e.port_id)
 		return B.t("It can't be demolished.")
+	# Bevara emballage även under pågående laddning och vid fjärrivning.
+	var cargo := {}
+	if e.get("ptype") == "batteribank":
+		cargo = e.get("out", {}).duplicate()
+		if e.fuel > 0:
+			cargo["laddat"] = int(e.fuel)
+		if e.burn > 0:
+			cargo["batteri"] = int(cargo.get("batteri", 0)) + 1
+	elif e.get("vt") in ["laddare", "raffinaderi"]:
+		cargo = Grid.add_cost(e.buf, e.out)
+		if e.prog >= 0:
+			cargo = Grid.add_cost(cargo, B.FLUID_PARTS[e.vt].solid)
 	# Fjärr-rivning via fältrelä: återbetalningen går in i utpostens lager, aldrig till ryggsäcken.
 	if remote_rel != null:
 		var back := {}
@@ -4237,7 +4309,7 @@ func remove_at(view: String, x: int, y: int, check_reach := true):
 			back = Grid.entity_cost(e)
 		var ecen := Vector2(e.x + e.w / 2.0, e.y + e.h / 2.0)
 		var skip := int(e.id) if (e.kind == "sink" and e.role == "depot") else -1
-		if not _deposit_to_relay(back, remote_rel, ecen, skip):
+		if not _deposit_to_relay(Grid.add_cost(back, cargo), remote_rel, ecen, skip):
 			return B.t("Place a storage with room at the outpost to demolish remotely.")
 		grid.remove(e.id)
 		if e.kind == "instance":
@@ -4263,7 +4335,7 @@ func remove_at(view: String, x: int, y: int, check_reach := true):
 		log_event("copy_removed", {"module": e.module_id, "version": e.version})
 		return null
 	if _pays_on(view):
-		refund(Grid.entity_cost(e))
+		refund(Grid.add_cost(Grid.entity_cost(e), cargo))
 	grid.remove(e.id)
 	log_event("remove", {"view": view, "kind": e.kind})
 	return null

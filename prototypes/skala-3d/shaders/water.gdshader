@@ -2,8 +2,7 @@ shader_type spatial;
 render_mode cull_disabled, shadows_disabled;
 // Sjöarnas yta och stranden runt dem. UV.x är vattenfältet i hörnen: över noll är det vatten, grunt och
 // ljust närmast land och djupt längre in. Strax under noll är det strand: en remsa sand som ritas av samma nät.
-// Fältet räknas om till meter från strandlinjen, så att skum och sand är lika breda vare sig sjön är
-// långgrund eller brant, och linjen får en ojämn kant så att den inte följer rutorna.
+// En kontinuerlig övergång mellan strand och vatten ger också smala bäckar en våt mitt.
 // Vågorna är brus som driver åt olika håll i tre storlekar, så att ytan inte får något rutmönster.
 
 float h(vec2 p) {
@@ -33,10 +32,9 @@ void fragment() {
 	float d = UV.x;
 	vec3 wpos = (INV_VIEW_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	vec2 p = wpos.xz;
-	// meter från strandlinjen: fältet delat med hur fort det ändras per meter
-	float per_px = max(length(dFdx(p)), length(dFdy(p)));
-	float grad = length(vec2(dFdx(d), dFdy(d))) / max(per_px, 0.00001);
-	float dist = clamp(d / max(grad, 0.003), -6.0, 12.0);
+	// Samma skala på båda sidor av en triangelkant. En lokal skärmderivata
+	// gav synliga diagonaler i både sanden och skummet vid grunda stränder.
+	float dist = clamp(d / 0.021, -6.0, 12.0);
 	// linjen vandrar några decimeter ut och in, så att den inte blir rak mellan rutornas hörn
 	dist += (n(p * 0.7 + vec2(3.0, 8.0)) - 0.5) * 0.7 + (n(p * 2.9) - 0.5) * 0.18;
 	if (dist < 0.0) {
@@ -62,20 +60,20 @@ void fragment() {
 	float wave = waves(p);
 	float shallow = 1.0 - smoothstep(0.0, 0.035, d); // djupet går efter fältet, som är jämnt över hela sjön
 	vec3 deep = vec3(0.06, 0.24, 0.42);
-	vec3 shore = vec3(0.30, 0.62, 0.68);
+	vec3 shore = vec3(0.115, 0.43, 0.55);
 	vec3 col = mix(deep, shore, shallow) * (1.0 + 0.3 * wave);
 	// närmast land syns sandbottnen genom vattnet
-	col = mix(col, vec3(0.50, 0.58, 0.46), (1.0 - smoothstep(0.0, 0.55, dist)) * 0.7);
+	col = mix(col, vec3(0.50, 0.58, 0.46), (1.0 - smoothstep(0.0, 0.55, dist)) * 0.43);
 	// små ljusa krusningar på vågtopparna
 	col += vec3(0.10, 0.14, 0.15) * smoothstep(0.15, 0.6, wave);
 	// skummet: en smal rand som slår in mot stranden och drar sig tillbaka, och en svagare rand längre ut
 	float lap = 0.5 + 0.5 * sin(TIME * 0.9 + n(p * 0.35) * 6.0);
-	float edge = 0.10 + 0.16 * lap;
+	float edge = 0.06 + 0.09 * lap;
 	float foam = (1.0 - smoothstep(edge * 0.4, edge, dist)) * (0.55 + 0.45 * n(p * 3.1 + vec2(TIME * 0.4, 0.0)));
 	float ring = 0.75 + 0.35 * lap;
 	foam += (1.0 - smoothstep(0.0, 0.12, abs(dist - ring))) * 0.35 * n(p * 2.3 - vec2(0.0, TIME * 0.3));
-	ALBEDO = mix(col, vec3(0.80, 0.86, 0.88), clamp(foam, 0.0, 0.85));
-	ROUGHNESS = 0.12;
+	ALBEDO = mix(col, vec3(0.80, 0.86, 0.88), clamp(foam * 0.7, 0.0, 0.65));
+	ROUGHNESS = 0.23;
 	METALLIC = 0.0;
 	SPECULAR = 0.7;
 	// ytan lutar efter vågorna

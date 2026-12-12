@@ -101,6 +101,7 @@ func _init() -> void:
 	_port_tests()
 	_fraktion_tests()
 	_drivcell_tests()
+	_outpost_tests()
 	_tend_full_tests()
 	_haul_status_tests()
 	_skordare_tests()
@@ -637,6 +638,9 @@ func _map_tests() -> void:
 			by_item[p.item] = by_item.get(p.item, 0) + 1
 	check("de 30 gamla fälten ligger kvar i den gamla världen", old_n == 30, old_n)
 	check("de nya fälten ligger utanför den, inne i världen", far_ok)
+	check("ett bauxitfält och två litiumfält utanför den gamla världen", by_item.get("bauxit", 0) == 1 and by_item.get("litium", 0) == 2)
+	by_item.erase("bauxit")
+	by_item.erase("litium")
 	var ice_n: int = by_item.get("is", 0)
 	by_item.erase("is") # isen finns med flit bara på ett ställe
 	check("det finns nya fält av alla fem råvaror, och ett enda av is", by_item.size() == 5 and by_item.values().min() >= 5 and ice_n == 1, by_item)
@@ -1005,7 +1009,7 @@ func _map_tests() -> void:
 	check("slipverket ger 15 linser i minuten", abs(lr - 15.0) < 0.6, [ks.get("error", ""), lr])
 	check("monteringen kan laser och navigator", "laser" in B.MACHINES.montering.recipes and "navigator" in B.MACHINES.montering.recipes
 		and B.RECIPES.navigator.inputs.has("laser") and B.HAND_NEEDS.lins == "slipverk")
-	check("Bergslaget har fyra beställningar", B.SIDE_ORDERS.size() == 4 and B.SIDE_ORDERS[3].item == "navigator")
+	check("Bergslagets fyra beställningar följs av två för aluminium", B.SIDE_ORDERS.size() == 6 and B.SIDE_ORDERS[3].item == "navigator" and B.SIDE_ORDERS[4].item == "aluminium" and B.SIDE_ORDERS[5].item == "aluminium")
 	for rdef in B.RESEARCH:
 		if rdef.has("needs"):
 			check("forskningsprojektet %s har en förälder som finns" % rdef.id, B.research_def(rdef.needs) != null)
@@ -3259,6 +3263,132 @@ func _fraktion_tests() -> void:
 	check("svenskan har namnen", B.fluid_name("tjarharts") == "Tjärharts" and B.fluid_name("naring") == "Näring" and B.t(B.FLUID_PARTS.ventil.name) == "Överflödesventil" and Hud.valve_mode_text(0) == "Överflöde: släpper fram det som ligger över 80 %" and Hud.valve_mode_text(2) == "Backventil: släpper fram allt")
 
 ## Kund för vätskorna: tappverket gör drivceller, och Frostviken beställer dem efter isen.
+## Bauxit, litium och transport av el till en utpost.
+func _outpost_tests() -> void:
+	var s = Demo.floor_phase()
+	var refine := {"kind": "vatska", "vt": "raffinaderi"}
+	var charge := {"kind": "vatska", "vt": "laddare"}
+	var bank_tool := {"kind": "power", "ptype": "batteribank"}
+	check("det krävs vätskor och sedan aluminium", s.research_state("aluminium") == "locked" and s.research_state("batteri") == "locked" and not s.tool_unlocked(refine) and not s.tool_unlocked(bank_tool))
+	s.unlocks.append_array(["vatska", "kol"])
+	s.store = {"motor": 8, "stal": 10, "aluminium": 12, "litium": 2, "grafit": 9, "koppar": 1}
+	check("aluminium öppnas av vätskor", s.start_research("aluminium") == "")
+	ticks(s, 200)
+	check("raffinaderiet kommer före batterierna", s.tool_unlocked(refine) and not s.tool_unlocked(charge) and not s.hand_unlocked("batteri") and s.start_research("batteri") == "")
+	ticks(s, 200)
+	check("laddare, bank, montering och handarbete öppnas ihop", s.tool_unlocked(charge) and s.tool_unlocked(bank_tool) and s.hand_unlocked("batteri") and s.has_unlock("recipe:batteri"))
+	check("tomma batterier kan tillverkas för hand", s.queue_craft("batteri", 1) == "")
+	ticks(s, 6 * B.TPS)
+	check("batteriet kostar litium, koppar och grafit", s.store.get("batteri", 0) == 1 and s.store.get("litium", 0) == 0 and s.store.get("grafit", 0) == 0 and s.store.get("koppar", 0) == 0, s.store)
+	var land := true
+	var small := 0
+	for c in s.ore:
+		if s.ore[c] in ["bauxit", "litium"]:
+			land = land and Game.terrain_at(c.x, c.y) == ""
+			if c.x > -100:
+				small += int(s.ore_cap[c])
+	check("fyndigheterna ligger på befintlig byggbar mark", land and s.ore_at(-505, -153) == "bauxit" and s.ore_at(-488, 188) == "litium" and small >= 10 and small <= 40, small)
+	var gen = Game.new_game()
+	gen.phase = "floor"
+	gen.unlocks.append("floor")
+	gen.player = Vector2(29, 11)
+	var bank := Grid.make_power("batteribank", 27, 11)
+	gen.world.add(bank)
+	gen.store = {"laddat": 12, "plat": 10}
+	check("banken tar åtta laddade men inga tomma batterier", gen.load_coal(27, 11) == null and bank.fuel == B.BATTERY_CAP and gen.store.laddat == 4 and not gen.world.offer(gen, 27, 11, "batteri", 1))
+	ticks(gen, B.TPS)
+	check("ingen urladdning på tomgång", bank.fuel == 8 and bank.burn == 0 and not bank.lit)
+	var solar := Grid.make_power("sol", 29, 11)
+	gen.world.add(solar)
+	gen.world.add(Grid.make_drill(27, 9, 1, "metall"))
+	ticks(gen, B.TPS)
+	check("solen används före batterierna", bank.fuel == 8 and bank.burn == 0)
+	gen.world.remove(solar.id)
+	ticks(gen, 45 * B.TPS)
+	check("20 kW i 45 s använder ett halvt batteri", bank.lit and bank.fuel == 7 and is_equal_approx(bank.burn, 0.5 * B.POWER.batteribank.fuel_ticks), bank)
+	var clone = Game.from_bytes(gen.to_bytes())
+	clone.remove_at("floor", 27, 11, false)
+	check("rivning ger tillbaka sju laddade och ett tomt", clone.store.get("laddat", 0) == 11 and clone.store.get("batteri", 0) == 1, clone.store)
+	ticks(gen, 45 * B.TPS)
+	check("urladdningen ger en tom förpackning vid exakt rätt energi", bank.out.get("batteri", 0) == 1 and bank.burn == 0 and bank.fuel == 7, bank)
+	bank.out.batteri = B.BATTERY_CAP
+	ticks(gen, B.TPS)
+	check("full retursida pausar innan nästa batteri förbrukas", not bank.lit and bank.fuel == 7 and gen.fluid_take(27, 11) == null and gen.store.batteri == B.BATTERY_CAP)
+	ticks(gen, 1)
+	check("banken startar igen när det finns plats", bank.lit and bank.fuel == 6)
+	var charger := Grid.make_fluid("laddare", 31, 11, 0)
+	gen.world.add(charger)
+	check("laddaren kräver inget rör och kan kopplas i båda riktningarna", not Grid.has_pipe_port(charger)
+		and Planner.plan(gen, "floor", {"kind": "belt"}, Vector2i(31, 11), Vector2i(27, 11), 3).error == ""
+		and Planner.plan(gen, "floor", {"kind": "belt"}, Vector2i(27, 11), Vector2i(31, 11), 1).error == "")
+	gen.fluid_load(31, 11)
+	ticks(gen, B.TPS)
+	gen.remove_at("floor", 31, 11, false)
+	check("även batteriet under laddning återlämnas vid rivning", gen.store.batteri == B.BATTERY_CAP)
+	s = Demo.outpost(false)
+	var plant: Dictionary = s.world.at(-506, -164)
+	var station: Dictionary = s.world.at(-494, -162)
+	bank = s.world.at(-502, -162)
+	var depot: Dictionary = s.world.at(-513, -163)
+	check("gruvan får el från bank och vind, laddaren från solen på separat nät", bank.net != station.net and bank.net == plant.net and bank.lit and plant.pw == 1 and station.pw == 1)
+	check("vattenintag och rätt antal bandslussar", Game.pump_intake(s.world.at(-508, -169)) != Vector2.ZERO and GridView.belt_gates(s.world, plant).size() == 3 and GridView.belt_gates(s.world, bank).size() == 2 and GridView.belt_gates(s.world, station).size() == 2)
+	var flow := Graph.trace(s, bank)
+	check("flödesvyn följer både laddat och tomt batteri", flow.branches.size() == 2 and flow.branches.all(func(route): return station.id in route.ends and route.input == (route.item == "laddat")))
+	check("flödesvyn följer även malm och aluminium vid raffinaderiet", Graph.trace(s, plant).branches.size() == 4)
+	var copies := [Game.from_text(s.to_text()), Game.from_bytes(s.to_bytes())]
+	var before: int = plant.made
+	var stored: int = depot.inv.aluminium
+	var cycles: int = station.made
+	ticks(s, 180 * B.TPS)
+	check("två borrar håller 15 aluminium/min i tre minuter och återanvänder batterier", plant.made == before + 45 and depot.inv.aluminium == stored + 45 and station.made >= cycles + 5 and bank.lit, [plant.made, before, depot.inv, stored, station.made])
+	for copy in copies:
+		ticks(copy, 180 * B.TPS)
+		var saved: Dictionary = copy.world.at(-502, -162)
+		check("omlopp och påbörjad laddning överlever sparning och nätöverföring", saved.fuel == bank.fuel and is_equal_approx(saved.burn, bank.burn) and copy.world.at(-494, -162).made == station.made and copy.world.at(-513, -163).inv == depot.inv)
+	var report := Report.new()
+	report.read(s, 60)
+	check("produktionsöversikten visar utpostens båda kretslopp", report.rows.aluminium.stock == depot.inv.aluminium and report.rows.laddat.consumer == bank and report.rows.batteri.consumer == station and is_equal_approx(report.rows.bauxit.rates.y, 60.0))
+	check("lokalt lager räknas inte som leverans", s.side_idx == 4 and s.side_count == 0)
+	for i in 20:
+		s.on_deliver({"role": "store"}, "aluminium")
+	s.tick()
+	check("20 aluminium vid kajen öppnar flödesordern", s.side_idx == 5 and s.current_side_order().amount == 12 and s.current_side_order().minutes == 3)
+	# Utpostens första lass kommer enbart från bauxiten som bearbetats
+	# under uppvärmningen. Vid kajen börjar lagret tomt.
+	var freight = Demo.build("utpost")
+	var truck: Dictionary = freight.carriers[0]
+	var clear := true
+	var last: Vector2 = truck.route[0].p
+	for step in truck.route:
+		var length := ceili(last.distance_to(step.p) * 4)
+		for j in length:
+			var p := Vector2i(last.lerp(step.p, j / float(length)).floor())
+			if Game.terrain_at(p.x, p.y) != "" or freight.world.at(p.x, p.y) != null:
+				clear = false
+		last = step.p
+	check("bäraren håller sig på fri mark hela vägen till lastkajen", clear and Game.route_open(truck.route))
+	var dock: Dictionary = freight.world.at(52, 23)
+	check("bara valbara lagertakter godtas i nätspel", Game.valid_cmd({"op": "lager_rate", "a": [52, 23, 12], "pos": Vector2.ZERO, "car": false})
+		and not Game.valid_cmd({"op": "lager_rate", "a": [52, 23, -5], "pos": Vector2.ZERO, "car": false}))
+	check("tomt lager vid kajen och ingen förskottsleverans", dock.per_min == 12 and dock.get("inv", {}).is_empty() and freight.side_count == 0)
+	ticks(freight, 120 * B.TPS)
+	check("första aluminiumlasten doseras i stället för att tömmas direkt", freight.side_count > 0 and dock.inv.get("aluminium", 0) > 0 and freight.side_count < 12)
+	var resume = Game.from_bytes(freight.to_bytes())
+	check("inställning och väntetid bevaras vid laddning", resume.world.at(52, 23).cooldown == dock.cooldown and resume.world.at(52, 23).per_min == 12)
+	ticks(freight, 420 * B.TPS)
+	check("verkliga transporter klarar båda beställningarna utan handpåläggning", freight.side_idx == 6 and freight.flow_rate("aluminium") == 12)
+	check("full fart kan återställas", freight.lager_rate(52, 23, 0) == null and dock.cooldown == 0 and dock.per_min == 0)
+	var models_ok := true
+	for item in B.ITEMS:
+		var mesh := Models.cargo_mesh("item_" + item)
+		models_ok = models_ok and mesh.get_surface_count() >= 3 and Models.one_surface(mesh).get_surface_count() == 1 and mesh.get_aabb().size.length() > 0.1
+	check("alla varor har egna flermaterialmodeller till band och ikoner", models_ok)
+	for id in ["raffinaderi", "laddare", "power_batteribank"]:
+		var model := Models.inst(id)
+		check("arbetsdelar och sammanslagna ytor på " + id, model.get_node_or_null("Glow" if id == "power_batteribank" else "Spin") != null and model.get_child_count() < 18)
+		model.free()
+	Game.new_game().sync_locks()
+
 func _drivcell_tests() -> void:
 	print("drivceller åt Frostviken")
 	check("Frostviken har fyra beställningar: två på is och två på drivceller", B.ICE_ORDERS.size() == 4 and B.ICE_ORDERS[2].item == "drivcell" and B.ICE_ORDERS[2].kind == "count" and B.ICE_ORDERS[3].kind == "flow" and B.ICE_ORDERS[3].amount == 6)

@@ -383,6 +383,35 @@ static func _ore(n: Node3D, kind: String, b: bool) -> void:
 	var s := 40 if b else 0 # varianten b har andra former
 	var sx := -1.0 if b else 1.0
 	match kind:
+		"bauxit":
+			# Järnröd, skiktad lera med ljusa brottytor och små rundade korn.
+			var base := _matx(Color("68383a"), "rock")
+			var clay := _matx(Color("ad4830" if b else "b14d32"), "rock")
+			var rust := _matx(Color("d16a38" if b else "cc5932"), "rock")
+			var vein := _mat(Color("e5b68d"), 0.0, 0.8)
+			var tilt := Vector3(0.13, sx * 0.2, sx * 0.19)
+			_rock(n, base, Vector3(0, 0.13, 0), Vector3(0.4, 0.22, 0.33), 68 + s, tilt, 1)
+			_rock(n, clay, Vector3(-sx * 0.05, 0.27, -0.02), Vector3(0.32, 0.19, 0.28), 70 + s, tilt, 1)
+			_rock(n, vein, Vector3(-sx * 0.074, 0.35 if b else 0.32, -0.04), Vector3(0.25, 0.027, 0.235), 71 + s, tilt, 0)
+			_rock(n, rust, Vector3(-sx * 0.09, 0.40 if b else 0.36, -0.035), Vector3(0.24, 0.135 if b else 0.097, 0.208), 72 + s, tilt, 0)
+			for i in 8:
+				var a := i * 2.4 + (0.25 if b else 0.0)
+				var r := 0.075 + 0.024 * sin(a)
+				var edge := 0.39 if i % 2 == 0 else 0.25
+				_rock(n, vein if i == 3 else (rust if i % 3 == 0 else clay), Vector3(cos(a) * edge, 0.055 if i % 2 == 0 else 0.24, sin(a) * edge), Vector3(r, r, r), 75 + i + s)
+		"litium":
+			# Ljus gångbergart med en solfjäder av prismor, igenkännbar också på avstånd.
+			var slate := _matx(Color("456565"), "rock")
+			var salt := _matx(Color("c4dacc"), "rock")
+			var mint := _mat(Color("46e4ba"), 0.13, 0.27, 0.18)
+			var jade := _mat(Color("13a28f"), 0.03, 0.36, 0.12)
+			_rock(n, slate, Vector3(0, 0.1, 0), Vector3(0.38, 0.19, 0.35), 84 + s)
+			_rock(n, salt, Vector3(0.04 * sx, 0.17, 0.02), Vector3(0.31, 0.2, 0.31), 85 + s)
+			for i in 5:
+				var a := i * 2.4
+				var f := i * 0.052
+				_crystal(n, mint if i % 2 == 0 else jade, Vector3(f * cos(a), 0.14, f * sin(a)), 0.106 - f * 0.18, 0.59 - f, Vector3(sin(a) * 3 * f, a, -sx * (0.14 + cos(a) * 3 * f)))
+				_rock(n, salt if i % 2 == 0 else jade, Vector3(cos(a) * 0.345, 0.06, sin(a) * 0.36), Vector3(0.1, 0.095, 0.08), 92 + s + i)
 		"metall":
 			# grå berggrund med blanka järnklumpar som sticker fram
 			var stone := _matx(Color("6c6e74"), "rock", 0.9)
@@ -490,13 +519,13 @@ static func _ore(n: Node3D, kind: String, b: bool) -> void:
 				_crystal(n, pale, Vector3(-0.05, 0.06, -0.22), 0.065, 0.28, Vector3(-0.55, 0, -0.1))
 				_crystal(n, pale, Vector3(-0.27, 0.06, 0.18), 0.04, 0.18, Vector3(0.3, 0, 0.7))
 
-const NAMES := ["item_is", "item_manlandare", "slutmontering", "item_ved", "ore_kristall", "item_kristall", "item_lins", "item_laser", "item_navigator", "slipverk", "power_sol", "power_vedpanna", "funnel",
+const NAMES := ["raffinaderi", "laddare", "power_batteribank", "item_is", "item_manlandare", "slutmontering", "item_ved", "ore_kristall", "item_kristall", "item_lins", "item_laser", "item_navigator", "slipverk", "power_sol", "power_vedpanna", "funnel",
 	"item_savskott", "item_savbark", "item_harts", "plantskola", "odling", "savtrad",
 	"ror", "rorbro", "tank", "pump", "post", "extraktor", "destillator", "power_biokraft",
 	"smaltare", "fraktionator", "spjalkare", "ventil", "tappverk", "item_drivcell", "skordare"]
 
 static func has(name: String) -> bool:
-	return name in NAMES or name.begins_with("malm_") or name in PLANTS
+	return name in NAMES or name in CARGO or name.begins_with("malm_") or name in PLANTS
 
 const PLANTS := ["trad_gran_a", "trad_gran_b", "trad_tall", "trad_torr", "trad_bjork_a", "trad_bjork_b", "trad_lov",
 	"vaxt_buske", "vaxt_barbuske", "vaxt_stubbe", "vaxt_timmer", "sten_a", "sten_b"]
@@ -506,7 +535,7 @@ const PLANTS := ["trad_gran_a", "trad_gran_b", "trad_tall", "trad_torr", "trad_b
 # (_bake), och varje form byggs bara en gång och kopieras sedan, så att detaljerna inte kostar ritanrop.
 
 const FLUID_SHAPES := ["ror", "rorbro", "tank", "pump", "post", "extraktor", "destillator", "smaltare",
-	"fraktionator", "spjalkare", "ventil", "tappverk", "power_biokraft", "skordare"]
+	"fraktionator", "spjalkare", "ventil", "tappverk", "power_biokraft", "skordare", "raffinaderi", "laddare", "power_batteribank"]
 static var _fluid_tpl := {}
 
 static func _fluid_build(name: String) -> Node3D:
@@ -845,6 +874,13 @@ static func fitting(kind: String) -> MeshInstance3D:
 				for y in [0.17, 0.24]:
 					_part(n, _cyl(0.08, 0.095, 0.045, 10), light, Vector3(0, y, 0))
 				_part(n, _cyl(0.056, 0.056, 0.055, 10), gold, Vector3(0, 0.33, 0))
+			"marker":
+				_part(n, _box(0.79, 0.063, 0.54), dark, Vector3.ZERO)
+				var mint := _mat(Color("52f3b2"), 0.37, 0.32)
+				for sx in [-1, 1]:
+					_part(n, _box(0.351, 0.027, 0.122), mint, Vector3(0.129 * sx, 0.04, -0.01), Vector3(0, -0.61 * sx, 0))
+					for sz in [-1, 1]:
+						_part(n, _box(0.043, 0.032, 0.043), light, Vector3(sx * 0.339, 0.035, sz * 0.211))
 			"belt":
 				# Kort lastsluss: ett mörkt hål i väggen, ledare vid sidorna och överliggare.
 				_part(n, _box(0.89, 0.51, 0.28), dark, Vector3(0, 0.27, 0.08))
@@ -884,6 +920,114 @@ static func intake(offset: Vector2) -> MeshInstance3D:
 	m.mesh = _fittings[offset]
 	return m
 
+## Inmatningstratt, omrörare, tryckkärl och vattenledning på gemensamt fundament.
+static func _refinery(n: Node3D, dark: Material, deck: Material, steel: Material, lite: Material, yellow: Material, red: Material, copper: Material, glass: Material) -> void:
+	var oxide := _mat(Color("da512d"), 0.0, 0.48, 0.18)
+	_plinth(n, dark, deck, 2.93, 2.93)
+	_part(n, _box(2.62, 0.53, 2.66), dark, Vector3(0, 0.47, 0))
+	_part(n, _box(2.73, 0.1, 2.72), steel, Vector3(0, 0.77, 0))
+	for x in [-1.22, 1.22]:
+		for z in [-1.2, 1.2]:
+			_part(n, _box(0.19, 0.59, 0.19), oxide, Vector3(x, 0.48, z))
+	for z in [-1.36, 1.36]:
+		_stripes(n, yellow, dark, Vector3(-1.26, 0.78, z), Vector3(1.26, 0.78, z), 21, 0.09)
+	# Den öppna rostfärgade tratten.
+	var silo := Vector3(-0.66, 0, -0.46)
+	_part(n, _cyl(0.58, 0.28, 0.57, 14), oxide, silo + Vector3.UP * 1.09)
+	_part(n, _cyl(0.58, 0.58, 0.62, 14), oxide, silo + Vector3.UP * 1.68)
+	for y in [1.37, 1.98]:
+		_part(n, _cyl(0.62, 0.62, 0.08, 14), dark, silo + Vector3.UP * y)
+		_part(n, _cyl(0.602, 0.602, 0.038, 14), lite, silo + Vector3.UP * (y - 0.06))
+	_bolts(n, steel, silo + Vector3.UP * 2.025, 0.562, 12, 0.043)
+	var rock_red := _mat(Color("b53f26"), 0.0, 0.87)
+	var rock_tan := _mat(Color("e38443"), 0.0, 0.87)
+	for i in 9:
+		var a := i * 2.4
+		var r := 0.36 if i != 0 else 0.0
+		_rock(n, rock_red if i % 2 == 0 else rock_tan, silo + Vector3(r * cos(a), 2.01, r * sin(a)), Vector3(0.153, 0.121, 0.146), 12 + i)
+	_ladder(n, lite, Vector3(-1.24, 0.23, 0.21), 1.83, -0.6)
+	# Borstad aluminium, manometer och klämringar.
+	var vat := Vector3(0.7, 0, -0.52)
+	_part(n, _cyl(0.49, 0.49, 1.36, 18), lite, vat + Vector3.UP * 1.48)
+	_part(n, _cyl(0.29, 0.49, 0.16, 18), steel, vat + Vector3.UP * 2.24)
+	for y in [0.98, 1.86, 2.15]:
+		_part(n, _cyl(0.52, 0.52, 0.067, 18), deck, vat + Vector3.UP * y)
+	_part(n, _cyl(0.5, 0.5, 0.14, 18), oxide, vat + Vector3.UP * 1.99)
+	_flange(n, dark, steel, vat + Vector3.UP * 2.34, 0.28)
+	_part(n, _cyl(0.093, 0.093, 0.35, 10), copper, vat + Vector3.UP * 2.5)
+	_part(n, _cyl(0.092, 0.092, 0.93, 10), copper, Vector3(0.24, 2.67, -0.52), Vector3(0, 0, PI / 2))
+	_part(n, _cyl(0.09, 0.09, 1.24, 10), copper, Vector3(-0.22, 2.05, -0.52))
+	for x in [-0.22, 0.7]:
+		_part(n, _ball(0.095, 0.19), copper, Vector3(x, 2.67, -0.52))
+		_flange(n, deck, lite, Vector3(x, 2.47, -0.52), 0.155)
+	_gauge(n, dark, lite, red, Vector3(0.7, 1.58, -0.014), 0, 0.134)
+	# Omröraren rör sig bara under produktion.
+	var drum := Vector3(-0.17, 0, 0.71)
+	_part(n, _cyl(0.555, 0.55, 0.56, 16), steel, drum + Vector3.UP * 1.08)
+	_flange(n, deck, lite, drum + Vector3.UP * 1.37, 0.59)
+	_part(n, _cyl(0.414, 0.414, 0.024, 16), glass, drum + Vector3.UP * 1.41)
+	var spin := Node3D.new()
+	spin.name = "Spin"
+	spin.position = drum + Vector3.UP * 1.45
+	n.add_child(spin)
+	for j in 3:
+		_part(spin, _box(0.81, 0.054, 0.066), dark, Vector3.ZERO, Vector3(0, j * PI / 3, 0))
+	_part(spin, _cyl(0.12, 0.14, 0.093, 8), yellow, Vector3(0, 0.043, 0))
+	_part(n, _box(0.58, 0.36, 0.63), deck, Vector3(0.99, 1.0, 0.7))
+	for j in 5:
+		_part(n, _box(0.043, 0.202, 0.04), steel, Vector3(0.78 + j * 0.077, 1, 1.02))
+	_part(n, _box(0.38, 0.46, 0.49), oxide, Vector3(-1.01, 1.05, 0.88))
+	_part(n, _box(0.31, 0.18, 0.05), dark, Vector3(-1.01, 1.11, 1.14))
+	_part(n, _box(0.22, 0.055, 0.02), glass, Vector3(-1.01, 1.13, 1.17))
+
+## Laddaren har en öppen docka och kylfläkt. Banken har tre högre celler och en driftslampa.
+static func _battery_station(n: Node3D, charger: bool, dark: Material, deck: Material, lite: Material, yellow: Material, copper: Material) -> void:
+	var enamel := _mat(Color("248e9f" if charger else "35ae83"), 0.0, 0.37, 0.23)
+	var light := _mat(Color("66fbc7"), 0.64, 0.25)
+	_plinth(n, dark, deck, 1.95, 1.95)
+	_part(n, _box(1.72, 0.51, 1.72), deck, Vector3(0, 0.455, 0))
+	_part(n, _box(1.79, 0.08, 1.79), enamel, Vector3(0, 0.72, 0))
+	for x in [-0.8, 0.8]:
+		_part(n, _box(0.13, 0.55, 1.45), dark, Vector3(x, 0.48, -0.04))
+		_part(n, _box(0.126, 0.48, 0.12), yellow, Vector3(x, 0.47, 0.804))
+	for z in [-0.86, 0.86]:
+		_stripes(n, yellow, dark, Vector3(-0.68, 0.695, z), Vector3(0.68, 0.695, z), 11, 0.075)
+	var hood := Vector3(0, 0, -0.166)
+	_part(n, _box(1.59, 0.18, 1.19), dark, hood + Vector3.UP * 0.84)
+	if charger:
+		for x in [-0.563, 0.563]:
+			_part(n, _box(0.393, 0.55, 1.135), lite, Vector3(x, 1.08, -0.165))
+			_part(n, _box(0.409, 0.071, 1.151), enamel, Vector3(x, 1.314, -0.165))
+			for j in 7:
+				_part(n, _box(0.263, 0.028, 0.049), dark, Vector3(x, 1.366, -0.571 + j * 0.13))
+			_part(n, _box(0.053, 0.23, 0.042), copper, Vector3(x - signf(x) * 0.102, 1.13, 0.413))
+		_part(n, _cyl(0.338, 0.338, 0.081, 14), deck, hood + Vector3.UP * 0.97)
+		var rotor := Node3D.new()
+		rotor.name = "Spin"
+		rotor.position = hood + Vector3.UP * 1.038
+		n.add_child(rotor)
+		for j in 6:
+			var a := j * PI / 3
+			_part(rotor, _box(0.23, 0.033, 0.09), lite, Vector3(0.183 * cos(a), 0, -0.183 * sin(a)), Vector3(0.21, a, 0))
+		_part(rotor, _cyl(0.085, 0.085, 0.055, 8), yellow, Vector3.UP * 0.016)
+	else:
+		for j in 3:
+			var x := 0.492 * (j - 1)
+			_part(n, _box(0.44, 0.69, 0.99), enamel, Vector3(x, 1.226, -0.16))
+			_part(n, _box(0.46, 0.169, 1.02), lite, Vector3(x, 1.34, -0.16))
+			_part(n, _box(0.457, 0.09, 1.02), dark, Vector3(x, 1.582, -0.16))
+			for z in [-0.442, 0.12]:
+				_part(n, _cyl(0.086, 0.093, 0.105, 10), copper, Vector3(x, 1.67, z))
+		for z in [-0.442, 0.12]:
+			_part(n, _box(1.07, 0.036, 0.092), yellow, Vector3(0, 1.725, z))
+	_part(n, _box(1.11, 0.292, 0.282), lite, Vector3(-0.175, 0.905, 0.646))
+	_part(n, _box(0.94, 0.173, 0.29), dark, Vector3(-0.175, 0.948, 0.653))
+	var leds := Node3D.new()
+	leds.name = "Glow"
+	n.add_child(leds)
+	for j in 5:
+		_part(leds, _box(0.123, 0.091, 0.136), light, Vector3(-0.498 + 0.161 * j, 1.026, 0.75))
+
 static func _fluid_model(n: Node3D, name: String) -> void:
 	var dark := _mat(Color("23262d"), 0.0, 0.55)
 	var deck := _mat(Color("3b414c"), 0.0, 0.7)
@@ -900,6 +1044,10 @@ static func _fluid_model(n: Node3D, name: String) -> void:
 	shell.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	shell.albedo_color.a = 0.28
 	match name:
+		"raffinaderi":
+			_refinery(n, dark, deck, steel, lite, yellow, red, copper, glass)
+		"laddare", "power_batteribank":
+			_battery_station(n, name == "laddare", dark, deck, lite, yellow, copper)
 		"rorbro":
 			_part(n, _cyl(0.3, 0.34, 0.1, 12), dark, Vector3(0, 0.05, 0))
 			_part(n, _cyl(0.22, 0.25, 0.82, 12), yellow, Vector3(0, 0.5, 0))
@@ -1284,6 +1432,173 @@ static func _fluid_model(n: Node3D, name: String) -> void:
 			n.add_child(bglow)
 			_part(bglow, _box(0.8, 0.1, 0.05), _mat(Color("5dff8a"), 2.5, 0.3), Vector3(0.2, 0.75, 0.66))
 
+## Samma detaljer används på banden, i receptboken och i ryggsäcken.
+## Inga texturer på små varor. Då kan färg, glans och ljus ritas med en yta per sort.
+const CARGO := ["item_metall", "item_koppar", "item_kisel", "item_plat", "item_trad", "item_wafer",
+	"item_motor", "item_ram", "item_kretskort", "item_sensor", "item_servo", "item_sondmodul",
+	"item_kol", "item_folie", "item_grafit", "item_kolfiber", "item_stal", "item_tryckkarl",
+	"item_bauxit", "item_litium", "item_aluminium", "item_batteri", "item_laddat"]
+
+static func _cargo(n: Node3D, name: String) -> void:
+	var dark := _mat(Color("202937"), 0.0, 0.55, 0.22)
+	var rim := _mat(Color("66768d"), 0.0, 0.42, 0.35)
+	var metal := _mat(Color("c3d2e1"), 0.0, 0.34, 0.5)
+	var enamel := _mat(Color("e5eef5"), 0.0, 0.42, 0.14)
+	var brass := _mat(Color("f0ae3e"), 0.0, 0.35, 0.48)
+	var copper := _mat(Color("e17d3d"), 0.0, 0.28, 0.42)
+	var teal := _mat(Color("23bda8"), 0.04, 0.4)
+	var lamp := _mat(Color("65e9ff"), 0.52, 0.18)
+	var along_x := Vector3(0, 0, PI / 2)
+	match name:
+		"item_metall", "item_koppar", "item_kol", "item_bauxit":
+			var ore := metal
+			var accent := enamel
+			var stone := rim
+			if name == "item_koppar":
+				ore = copper
+				stone = _mat(Color("8e4834"))
+				accent = teal
+			elif name == "item_kol":
+				ore = _mat(Color("1d222b"), 0.0, 0.3)
+				stone = _mat(Color("0b0e16"))
+				accent = _mat(Color("46546b"), 0.0, 0.29)
+			elif name == "item_bauxit":
+				stone = _mat(Color("892e26"))
+				ore = _mat(Color("e75128"))
+				accent = _mat(Color("ffbb75"))
+			_rock(n, stone, Vector3(0, 0.073, 0), Vector3(0.155, 0.09, 0.133), 20)
+			_rock(n, ore, Vector3(0.018, 0.133, 0), Vector3(0.13, 0.096, 0.11), 24, Vector3(0.1, 0, -0.3))
+			_rock(n, ore, Vector3(-0.09, 0.09, 0.04), Vector3(0.075, 0.066, 0.08), 75)
+			_rock(n, accent, Vector3(-0.043, 0.162, 0.064), Vector3(0.051, 0.036, 0.049), 31)
+			_rock(n, accent, Vector3(0.078, 0.073, 0.105), Vector3(0.036, 0.03, 0.04), 52)
+		"item_kisel", "item_litium":
+			var green := name == "item_litium"
+			var tip := _mat(Color("53edbc" if green else "91acff"), 0.1, 0.2)
+			var base := _mat(Color("189e8e" if green else "5267cc"), 0.05, 0.35)
+			_rock(n, enamel if green else rim, Vector3(0, 0.05, 0), Vector3(0.14, 0.065, 0.12), 74)
+			_crystal(n, tip, Vector3(0, 0.052, 0), 0.07, 0.256, Vector3(-0.13, 0.2, 0.14))
+			_crystal(n, base, Vector3(-0.042, 0.04, 0.03), 0.047, 0.179, Vector3(0.1, 0, 0.59))
+			_crystal(n, tip, Vector3(0.05, 0.04, 0.02), 0.05, 0.188, Vector3(0.3, 0, -0.43))
+		"item_aluminium", "item_plat", "item_grafit":
+			if name == "item_aluminium":
+				# Tre korta gjuttackor med fasad överkant.
+				for i in 3:
+					var z := (i - 0.5) * 0.117 if i < 2 else 0.0
+					var y := 0.041 if i < 2 else 0.123
+					_part(n, _box(0.32, 0.054, 0.112), metal, Vector3(0, y - 0.014, z))
+					_part(n, _box(0.295, 0.028, 0.09), enamel, Vector3(0, y + 0.027, z))
+				for side in [-1, 1]:
+					_part(n, _box(0.026, 0.168, 0.106), teal, Vector3(0.09 * side, 0.084, 0))
+			elif name == "item_plat":
+				for i in 4:
+					_part(n, _box(0.28, 0.024, 0.255), metal, Vector3(0, 0.012 + 0.032 * i, 0))
+				for x in [-0.091, 0.091]:
+					_part(n, _box(0.022, 0.13, 0.261), rim, Vector3(x, 0.063, 0))
+				_part(n, _box(0.068, 0.006, 0.04), enamel, Vector3(-0.019, 0.124, 0.07))
+			else:
+				for i in 3:
+					_part(n, _cyl(0.137, 0.145, 0.056, 6), dark, Vector3(0, 0.03 + 0.061 * i, 0))
+					_part(n, _cyl(0.135, 0.135, 0.009, 6), rim, Vector3(0, 0.059 + 0.061 * i, 0))
+				_part(n, _box(0.051, 0.196, 0.26), metal, Vector3(0.02, 0.097, 0))
+		"item_trad", "item_kolfiber":
+			var wire := name == "item_trad"
+			var reel := copper if wire else dark
+			var thread := _mat(Color("ffae61") if wire else Color("4a5b71"), 0.0, 0.37, 0.35)
+			var edge := dark if wire else rim
+			for i in 7:
+				_part(n, _cyl(0.098, 0.105, 0.036, 10), reel, Vector3(0.036 * (i - 3), 0.125, 0), along_x)
+				if i % 2 == 0:
+					_part(n, _cyl(0.106, 0.106, 0.011, 10), thread, Vector3(0.036 * (i - 3), 0.125, 0), along_x)
+			for side in [-1, 1]:
+				_part(n, _cyl(0.126, 0.126, 0.023, 12), edge, Vector3(0.132 * side, 0.125, 0), along_x)
+				_part(n, _cyl(0.062, 0.062, 0.012, 10), brass if wire else teal, Vector3(0.148 * side, 0.125, 0), along_x)
+				_part(n, _cyl(0.032, 0.032, 0.014, 8), dark, Vector3(0.152 * side, 0.125, 0), along_x)
+		"item_folie":
+			_part(n, _box(0.27, 0.012, 0.23), copper, Vector3(0, 0.006, 0.04))
+			_part(n, _cyl(0.078, 0.078, 0.27, 12), copper, Vector3(0, 0.078, -0.064), along_x)
+			for side in [-1, 1]:
+				_part(n, _cyl(0.057, 0.057, 0.01, 12), brass, Vector3(0.136 * side, 0.078, -0.064), along_x)
+				_part(n, _cyl(0.032, 0.032, 0.01, 12), dark, Vector3(0.143 * side, 0.078, -0.064), along_x)
+		"item_stal":
+			var blue := _mat(Color("7f9ec4"), 0.0, 0.32, 0.42)
+			_part(n, _box(0.31, 0.17, 0.033), blue, Vector3(0, 0.1, 0))
+			for y in [0.016, 0.184]:
+				_part(n, _box(0.32, 0.032, 0.17), metal, Vector3(0, y, 0))
+				for x in [-0.1, 0.1]:
+					_part(n, _box(0.032, 0.037, 0.177), rim, Vector3(x, y, 0))
+		"item_wafer":
+			_part(n, _cyl(0.155, 0.155, 0.026, 20), metal, Vector3(0, 0.013, 0))
+			_part(n, _cyl(0.147, 0.147, 0.011, 20), _mat(Color("6388e4"), 0.1, 0.13, 0.3), Vector3(0, 0.031, 0))
+			for i in range(-2, 3):
+				var r := 0.274 - 0.023 * i * i
+				_part(n, _box(0.005, 0.003, r), lamp, Vector3(i * 0.052, 0.038, 0))
+				_part(n, _box(r, 0.003, 0.005), lamp, Vector3(0, 0.038, i * 0.052))
+		"item_motor", "item_tryckkarl":
+			var motor := name == "item_motor"
+			var coat := _mat(Color("36b67b"), 0.0, 0.46, 0.2) if motor else brass
+			_part(n, _cyl(0.103, 0.103, 0.212, 12), coat, Vector3(0, 0.11, 0), along_x)
+			for side in [-1, 1]:
+				var x := 0.098 * float(side)
+				if motor:
+					_part(n, _cyl(0.087, 0.087, 0.035, 10), rim, Vector3(x * 1.18, 0.11, 0), along_x)
+					_part(n, _box(0.046, 0.036, 0.194), dark, Vector3(x * 0.78, 0.018, 0))
+				else:
+					_part(n, _cyl(0.066, 0.102, 0.05, 12), brass, Vector3(x * 1.3, 0.11, 0), Vector3(0, 0, -side * PI / 2))
+				_part(n, _cyl(0.108, 0.108, 0.018, 12), dark, Vector3(x * 0.72, 0.11, 0), along_x)
+			_part(n, _cyl(0.031, 0.031, 0.075, 8), metal, Vector3(-0.15, 0.11, 0), along_x)
+			if motor:
+				for i in 4:
+					_part(n, _box(0.115, 0.021, 0.012), teal, Vector3(0, 0.209 - 0.006 * (i - 1.5) ** 2, 0.035 * (i - 1.5)))
+			else:
+				_part(n, _cyl(0.026, 0.026, 0.042, 8), dark, Vector3(0, 0.226, 0))
+				_part(n, _box(0.086, 0.02, 0.034), _mat(Color("ee593d")), Vector3(0, 0.249, 0))
+		"item_ram":
+			for side in [-1, 1]:
+				_part(n, _box(0.29, 0.054, 0.044), metal, Vector3(0, 0.027, 0.117 * side))
+				_part(n, _box(0.044, 0.054, 0.19), rim, Vector3(0.123 * side, 0.027, 0))
+				for end in [-1, 1]:
+					_part(n, _box(0.068, 0.014, 0.068), brass, Vector3(0.11 * side, 0.059, 0.105 * end))
+					_part(n, _cyl(0.014, 0.014, 0.016, 6), dark, Vector3(0.11 * side, 0.06, 0.105 * end))
+		"item_kretskort":
+			_part(n, _box(0.302, 0.028, 0.242), _mat(Color("22a467")), Vector3(0, 0.014, 0))
+			for i in 5:
+				_part(n, _box(0.017, 0.014, 0.163), metal, Vector3(i * 0.024 - 0.025, 0.032, -0.02))
+				_part(n, _box(0.027, 0.014, 0.041), brass, Vector3(i * 0.047 - 0.078, 0.03, 0.102))
+			_part(n, _box(0.133, 0.036, 0.112), dark, Vector3(0.02, 0.05, -0.02))
+			_part(n, _box(0.063, 0.008, 0.044), rim, Vector3(0.02, 0.071, -0.02))
+			for i in 3:
+				_part(n, _box(0.032, 0.028, 0.027), lamp if i == 0 else dark, Vector3(-0.1, 0.04, 0.029 - i * 0.05))
+		"item_sensor":
+			_part(n, _cyl(0.14, 0.144, 0.072, 12), dark, Vector3(0, 0.036, 0))
+			_part(n, _cyl(0.121, 0.13, 0.02, 12), metal, Vector3(0, 0.08, 0))
+			_part(n, _ball(0.103, 0.193), _mat(Color("d357bb"), 0.23, 0.16), Vector3(0, 0.092, 0))
+			_bolts(n, brass, Vector3(0, 0.093, 0), 0.112, 6, 0.017)
+		"item_servo":
+			_part(n, _box(0.23, 0.128, 0.153), brass, Vector3(0, 0.087, 0))
+			for y in [0.015, 0.164]:
+				_part(n, _box(0.244, 0.03, 0.166), dark, Vector3(0, y, 0))
+			_part(n, _cyl(0.049, 0.049, 0.045, 10), metal, Vector3(-0.047, 0.2, 0))
+			_part(n, _box(0.183, 0.021, 0.046), enamel, Vector3(0.022, 0.23, 0))
+			_part(n, _box(0.09, 0.049, 0.009), enamel, Vector3(-0.035, 0.092, 0.078))
+		"item_sondmodul":
+			_part(n, _cyl(0.094, 0.094, 0.194, 10), enamel, Vector3(0, 0.124, 0))
+			_part(n, _cyl(0.029, 0.099, 0.081, 10), _mat(Color("ec5347")), Vector3(0, 0.261, 0))
+			for y in [0.034, 0.2]:
+				_part(n, _cyl(0.098, 0.098, 0.022, 10), dark, Vector3(0, y, 0))
+			_part(n, _cyl(0.035, 0.035, 0.063, 8), lamp, Vector3(0, 0.125, 0.076), Vector3(PI / 2, 0, 0))
+			for side in [-1, 1]:
+				_part(n, _box(0.049, 0.118, 0.106), rim, Vector3(0.11 * side, 0.104, 0))
+		"item_batteri", "item_laddat":
+			var full := name == "item_laddat"
+			var status := _mat(Color("34f3a5"), 0.55, 0.2) if full else brass
+			_part(n, _box(0.26, 0.163, 0.155), dark, Vector3(0, 0.093, 0))
+			for y in [0.018, 0.18]:
+				_part(n, _box(0.274, 0.034, 0.169), status, Vector3(0, y, 0))
+			for side in [-1, 1]:
+				_part(n, _cyl(0.028, 0.028, 0.038, 8), metal if side < 0 else copper, Vector3(side * 0.08, 0.216, 0))
+				for i in 3:
+					_part(n, _box(0.048, 0.085, 0.012), status if full or i == 0 else rim, Vector3(0.062 * (i - 1), 0.102, 0.079 * side))
+
 static func build(name: String) -> Node3D:
 	if name == "ror":
 		return pipe(10) # rak sektion i verktygsraden
@@ -1296,6 +1611,9 @@ static func build(name: String) -> Node3D:
 	var steel := _mat(Color("aeb4bf"), 0.0, 0.4, 0.3)
 	var yellow := _mat(Color("f4b21a"))
 	var glass := _mat(Color("9fe8ff"), 0.5, 0.1)
+	if name in CARGO:
+		_cargo(n, name)
+		return n
 	if name in PLANTS:
 		_plant_model(n, name)
 		return n
@@ -1306,10 +1624,12 @@ static func build(name: String) -> Node3D:
 		return n
 	match name:
 		"item_is":
-			# ett isblock med en skärva bredvid
-			var iceb := _mat(Color("6fbfe4"), 0.0, 0.15, 0.1)
-			_part(n, _box(0.2, 0.16, 0.18), iceb, Vector3(0, 0.09, 0), Vector3(0, 0.3, 0))
-			_part(n, _box(0.09, 0.07, 0.08), _mat(Color("9fd8f0"), 0.0, 0.2, 0.1), Vector3(0.1, 0.045, 0.1), Vector3(0, 0.9, 0))
+			var frozen := _mat(Color("65bde6"), 0.09, 0.18, 0.14)
+			var frost := _mat(Color("dcf6fc"), 0.08, 0.27)
+			_rock(n, frozen, Vector3(0, 0.086, 0), Vector3(0.158, 0.133, 0.135), 19, Vector3.ZERO, 1, 0.11)
+			_rock(n, frost, Vector3(0, 0.177, -0.01), Vector3(0.121, 0.054, 0.097), 108)
+			_rock(n, glass, Vector3(-0.09, 0.055, 0.097), Vector3(0.074, 0.086, 0.077), 105)
+			_rock(n, frost, Vector3(0.065, 0.049, 0.115), Vector3(0.045, 0.048, 0.044), 416)
 		"item_manlandare":
 			# en liten landare: kapsel på fyra ben, med en guldfärgad kjol
 			var hull := _mat(Color("e8e2d0"), 0.0, 0.5, 0.3)
@@ -1317,6 +1637,10 @@ static func build(name: String) -> Node3D:
 			_part(n, _cyl(0.1, 0.13, 0.09, 8), gold, Vector3(0, 0.13, 0))
 			_part(n, _cyl(0.06, 0.1, 0.1, 8), hull, Vector3(0, 0.225, 0))
 			_part(n, _ball(0.06, 0.07), hull, Vector3(0, 0.275, 0))
+			_part(n, _cyl(0.097, 0.105, 0.022, 8), dark, Vector3(0, 0.18, 0))
+			for j in 4:
+				var a := j * PI * 0.5
+				_part(n, _box(0.06, 0.034, 0.018), _mat(Color("317eae"), 0.12, 0.1), Vector3(sin(a) * 0.076, 0.23, cos(a) * 0.076), Vector3(-0.35, a, 0))
 			for a in 4:
 				var ang := PI / 4 + a * PI / 2
 				var d := Vector3(cos(ang), 0, sin(ang))
@@ -1339,6 +1663,14 @@ static func build(name: String) -> Node3D:
 					_part(n, _box(0.22, 2.9, 0.22), steel, Vector3(1.6 * sx, 1.65, 1.6 * sz))
 				_part(n, _box(0.2, 0.2, 3.42), steel, Vector3(1.6 * sx, 3.0, 0))
 				_part(n, _box(3.42, 0.2, 0.2), steel, Vector3(0, 3.0, 1.6 * sx))
+			# Bultade hörn, ledstänger och arbetsbelysning.
+			_ladder(n, yellow, Vector3(-1.59, 0.235, 1.74), 2.85, 0)
+			for sx in [-1, 1]:
+				_stripes(n, yellow, dark, Vector3(-1.53, 3.11, 1.6 * sx), Vector3(1.53, 3.11, 1.6 * sx), 19, 0.035, 0.13)
+				for sz in [-1, 1]:
+					_part(n, _box(0.33, 0.41, 0.33), dark, Vector3(sx * 1.6, 0.445, sz * 1.6))
+					_part(n, _box(0.32, 0.09, 0.32), yellow, Vector3(sx * 1.6, 2.86, sz * 1.6))
+					_part(n, _box(0.21, 0.04, 0.21), glass, Vector3(sx * 1.6, 3.125, sz * 1.6))
 			# traversen med lyftblock: snurrar långsamt när maskinen går (Spin)
 			var spin := Node3D.new()
 			spin.name = "Spin"
@@ -1373,6 +1705,9 @@ static func build(name: String) -> Node3D:
 				n.add_child(piv)
 				_part(piv, _cyl(0.055, 0.055, 0.3, 6, false), vbark, Vector3.ZERO)
 				_part(piv, _cyl(0.05, 0.05, 0.305, 6), vwood, Vector3.ZERO)
+				_part(piv, _cyl(0.029, 0.029, 0.308, 6), _mat(Color("ac7343")), Vector3.ZERO)
+				_part(piv, _cyl(0.017, 0.017, 0.31, 6), vwood, Vector3.ZERO)
+				_part(piv, _cyl(0.057, 0.057, 0.025, 6), steel, Vector3(0, -0.02, 0))
 		"ore_kristall":
 			_part(n, _cyl(0.3, 0.4, 0.12, 7), _mat(Color("5d5868")), Vector3(0, 0.06, 0))
 			_crystal(n, violet, Vector3(0, 0.08, 0), 0.11, 0.62, Vector3(0.08, 0, -0.06))
@@ -1381,17 +1716,27 @@ static func build(name: String) -> Node3D:
 			_crystal(n, violet2, Vector3(0.02, 0.06, 0.22), 0.07, 0.3, Vector3(0.55, 0, 0.1))
 			_crystal(n, violet, Vector3(-0.05, 0.06, -0.22), 0.065, 0.28, Vector3(-0.55, 0, -0.1))
 		"item_kristall":
+			_rock(n, _mat(Color("594070")), Vector3(0, 0.035, 0), Vector3(0.117, 0.062, 0.092), 91)
+			_crystal(n, _mat(Color("f3bbff"), 0.18), Vector3(0.023, 0.023, 0.058), 0.042, 0.143, Vector3(0.31, 0, -0.5))
 			_crystal(n, violet, Vector3(0.03, 0.02, 0), 0.075, 0.3, Vector3(0, 0, -0.25))
 			_crystal(n, violet2, Vector3(-0.07, 0.02, 0.03), 0.055, 0.2, Vector3(0.2, 0, 0.45))
 		"item_lins":
+			_part(n, _cyl(0.153, 0.153, 0.017, 20), steel, Vector3(0, 0.108, 0))
+			_bolts(n, yellow, Vector3(0, 0.134, 0), 0.137, 6, 0.014)
 			_part(n, _cyl(0.15, 0.15, 0.06, 20), dark, Vector3(0, 0.1, 0))
 			_part(n, _ball(0.125, 0.13), glass, Vector3(0, 0.11, 0))
 		"item_laser":
+			for i in 4:
+				_part(n, _box(0.168, 0.106, 0.016), steel, Vector3(0, 0.114, -0.078 + 0.023 * i))
+			_part(n, _box(0.09, 0.037, 0.016), _mat(Color("ec3d71"), 0.6), Vector3(0, 0.096, 0.159))
 			_part(n, _box(0.16, 0.14, 0.26), dark, Vector3(0, 0.09, 0.03))
 			_part(n, _cyl(0.05, 0.05, 0.16, 12), steel, Vector3(0, 0.09, -0.16), Vector3(PI / 2, 0, 0))
 			_part(n, _cyl(0.035, 0.035, 0.04, 12), _mat(Color("ff4f7a"), 3.0), Vector3(0, 0.09, -0.25), Vector3(PI / 2, 0, 0))
 			_part(n, _box(0.17, 0.03, 0.08), _mat(Color("ff4f7a")), Vector3(0, 0.17, 0.06))
 		"item_navigator":
+			_bolts(n, steel, Vector3(0, 0.162, 0), 0.099, 8, 0.018)
+			_part(n, _box(0.168, 0.067, 0.014), dark, Vector3(0, 0.078, 0.131))
+			_part(n, _box(0.124, 0.024, 0.012), glass, Vector3(-0.005, 0.083, 0.14))
 			_part(n, _box(0.26, 0.12, 0.26), _mat(Color("ffd24a"), 0.0, 0.35, 0.5), Vector3(0, 0.07, 0))
 			_part(n, _cyl(0.1, 0.11, 0.04, 16), dark, Vector3(0, 0.15, 0))
 			_part(n, _ball(0.085, 0.12), glass, Vector3(0, 0.17, 0))
@@ -1404,6 +1749,11 @@ static func build(name: String) -> Node3D:
 			_part(n, _box(0.82, 0.08, 1.04), yellow, Vector3(0, 0.7, 0.35))
 			# tratten för kristall
 			_part(n, _cyl(0.34, 0.16, 0.34, 4), violet2, Vector3(0, 0.9, 0.5), Vector3(0, PI / 4, 0))
+			_part(n, _box(0.52, 0.04, 0.52), dark, Vector3(0, 1.061, 0.5))
+			_part(n, _box(0.414, 0.02, 0.414), violet, Vector3(0, 1.089, 0.5))
+			_gauge(n, dark, steel, yellow, Vector3(-0.2, 0.51, 0.865), 0, 0.105)
+			for i in 4:
+				_part(n, _box(0.044, 0.245, 0.035), dark, Vector3(0.035 + i * 0.078, 0.46, 0.86))
 			# slipskivan, stående tvärs över bandet
 			var wheel := Node3D.new()
 			wheel.name = "Wheel"
@@ -1460,31 +1810,50 @@ static func build(name: String) -> Node3D:
 			for ix in 4:
 				for iz in 3:
 					_part(panel, _box(0.4, 0.03, 0.42), cell, Vector3(-0.675 + ix * 0.45, 0.045, -0.47 + iz * 0.47))
+			var bus := _mat(Color("7699ca"), 0.05, 0.35, 0.32)
+			for i in 8:
+				_part(panel, _box(0.012, 0.008, 1.36), bus, Vector3(-0.7875 + i * 0.225, 0.063, 0))
+			for z in [-0.684, 0.684]:
+				_part(panel, _box(1.72, 0.053, 0.046), dark, Vector3(0, -0.057, z))
 			_part(n, _box(0.3, 0.3, 0.3), yellow, Vector3(0.5, 0.27, 0.5))
+			_part(n, _box(0.31, 0.043, 0.308), steel, Vector3(0.5, 0.431, 0.5))
+			_part(n, _box(0.145, 0.073, 0.02), dark, Vector3(0.5, 0.335, 0.65))
+			_part(n, _box(0.089, 0.023, 0.012), glass, Vector3(0.5, 0.337, 0.663))
+			_flange(n, steel, dark, Vector3(0, 0.156, 0.1), 0.204)
 		"item_savskott":
 			# ett skott med rotklump och två blad
-			var sgreen := _matx(Color("6fcf4f"), "leaf")
+			var sgreen := _mat(Color("68bd36"), 0.0, 0.87)
+			_part(n, _cyl(0.071, 0.051, 0.06, 9), _mat(Color("b45434")), Vector3(0, 0.036, 0))
+			_part(n, _cyl(0.078, 0.078, 0.017, 9), _mat(Color("ed9b69")), Vector3(0, 0.067, 0))
+			_part(n, _ball(0.05, 0.043), _mat(Color("b4de56")), Vector3(0.03, 0.173, 0.012), Vector3(0, 0, 0.2))
 			_part(n, _ball(0.07, 0.1), _mat(Color("5a4030"), 0.0, 0.95), Vector3(0, 0.05, 0))
 			_limb(n, _mat(Color("7a9a4a")), Vector3(0, 0.08, 0), Vector3(0.01, 0.24, 0), 0.02, 0.012)
 			_part(n, _ball(0.07, 0.05), sgreen, Vector3(0.06, 0.25, 0), Vector3(0, 0, 0.5))
 			_part(n, _ball(0.06, 0.045), sgreen, Vector3(-0.05, 0.21, 0.02), Vector3(0, 0, -0.6))
 		"item_savbark":
 			# två böjda barkflak med bärnstensgul sav på insidan
-			var bbark := _matx(Color("7a5230"), "bark", 0.95)
+			var bbark := _mat(Color("7a5230"), 0.0, 0.95)
 			var bsap := _mat(Color("e9a23a"), 0.25, 0.3)
 			for l in [[Vector3(-0.04, 0.05, 0.0), 0.3], [Vector3(0.05, 0.1, 0.02), -0.25]]:
 				_part(n, _box(0.12, 0.035, 0.26), bbark, l[0], Vector3(0, l[1], 0.15))
 				_part(n, _box(0.09, 0.012, 0.22), bsap, l[0] + Vector3(0, 0.022, 0), Vector3(0, l[1], 0.15))
+				for j in 3:
+					_part(n, _ball(0.02 - 0.003 * j, 0.027), _mat(Color("ffcc67"), 0.21, 0.15), l[0] + Basis(Vector3.UP, l[1]) * Vector3(0.022 * (j - 1), 0.031, (j - 1) * 0.062))
 		"item_drivcell":
+			for y in [0.024, 0.066, 0.15, 0.206]:
+				_part(n, _cyl(0.092, 0.092, 0.014, 10), dark, Vector3(0, y, 0))
+			_part(n, _box(0.1, 0.021, 0.046), steel, Vector3(0, 0.3, 0))
 			# ett litet tryckkärl med grön fyllning och en svart ventil
 			_part(n, _cyl(0.085, 0.085, 0.2, 10), _mat(Color("d8b04a"), 0.0, 0.35, 0.5), Vector3(0, 0.11, 0))
 			_part(n, _cyl(0.09, 0.09, 0.07, 10), _mat(Color("3fc46a"), 1.2, 0.2), Vector3(0, 0.11, 0))
 			_part(n, _ball(0.085, 0.08), _mat(Color("d8b04a"), 0.0, 0.35, 0.5), Vector3(0, 0.21, 0))
 			_part(n, _cyl(0.03, 0.03, 0.06, 6), dark, Vector3(0, 0.27, 0))
 		"item_harts":
-			# en gjuten klump harts, halvt genomskinlig
-			_part(n, _box(0.2, 0.11, 0.15), _mat(Color("f2b233"), 0.45, 0.15), Vector3(0, 0.06, 0), Vector3(0, 0.3, 0))
-			_part(n, _ball(0.05, 0.06), _mat(Color("ffd36a"), 0.6, 0.1), Vector3(0.05, 0.13, 0.02))
+			# Bärnstensfärgat harts med ljusa brottytor.
+			var resin := _mat(Color("ef9020"), 0.11, 0.19)
+			_rock(n, resin, Vector3(0.02, 0.082, 0), Vector3(0.144, 0.104, 0.114), 31)
+			_rock(n, _mat(Color("ffd24b"), 0.23, 0.17), Vector3(0.029, 0.147, -0.016), Vector3(0.11, 0.064, 0.082), 94)
+			_rock(n, _mat(Color("c66113"), 0.09, 0.22), Vector3(-0.09, 0.042, 0.07), Vector3(0.093, 0.049, 0.065), 54)
 		"savtrad":
 			# ett lågt savträd: bärnstensfärgad bark och ljus krona. Dropparna (Ripe) syns när trädet är moget.
 			var sbark := _matx(Color("b0702c"), "bark", 0.85)
@@ -1523,11 +1892,26 @@ static func build(name: String) -> Node3D:
 			lid.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 			lid.albedo_color.a = 0.35
 			_part(n, _box(0.84, 0.36, 1.54), lid, Vector3(0, 0.7, 0.1))
-			_part(n, _box(0.88, 0.05, 1.58), steel, Vector3(0, 0.9, 0.1))
+			# Taket är genomskinligt. Behåll smala spröjsar så att skotten syns uppifrån.
+			for x in [-0.415, 0.415]:
+				_part(n, _box(0.052, 0.049, 1.57), steel, Vector3(x, 0.889, 0.1))
+				for z in [-0.654, 0.1, 0.854]:
+					_part(n, _box(0.05, 0.414, 0.051), steel, Vector3(x, 0.697, z))
+			for z in [-0.654, 0.1, 0.854]:
+				_part(n, _box(0.852, 0.047, 0.05), steel, Vector3(0, 0.889, z))
+			_part(n, _box(0.66, 0.085, 0.055), dark, Vector3(0, 0.47, 0.868))
+			_part(n, _box(0.155, 0.033, 0.026), glass, Vector3(-0.18, 0.47, 0.904))
 			_part(n, _box(0.6, 0.3, 0.06), yellow, Vector3(0, 0.3, -0.93))
 		"funnel":
 			_part(n, _cyl(0.42, 0.2, 0.36, 4), violet2, Vector3(0, 0.78, 0), Vector3(0, PI / 4, 0))
 			_part(n, _box(0.62, 0.05, 0.62), yellow, Vector3(0, 0.97, 0))
+			_part(n, _box(0.5, 0.028, 0.5), dark, Vector3(0, 0.999, 0))
+			for x in [-0.273, 0.273]:
+				for z in [-0.273, 0.273]:
+					_part(n, _box(0.047, 0.03, 0.047), steel, Vector3(x, 1.0, z))
+			_stripes(n, yellow, dark, Vector3(-0.29, 0.971, 0.312), Vector3(0.29, 0.971, 0.312), 9, 0.056, 0.02)
+	if name in ["slutmontering", "slipverk", "plantskola", "power_sol", "funnel"]:
+		_bake(n)
 	return n
 
 ## Som merged(), men med förenklade versioner för långt håll (LOD), som motorn väljer efter storleken på skärmen.
