@@ -24,7 +24,7 @@ Spelets regel: **en färdig fabrik blir en maskin.** Det du bygger i arbetsbänk
 | `Prova-insyn.cmd` | öppnar två motorlinjer där den nedre saknar koppar. Autosparning är avstängd. |
 | `Prova-larlingar.cmd` | visar tre lärlingar som delar upp ett malmfält och går runt en solpanel. Autosparning är avstängd. |
 | `Prova-skaplastbil.cmd` | startar vid Verkstaden med en skåplastbil och en flakbil. Autosparning är avstängd. |
-| `Prova-centrallager.cmd` | visar tre centrallager, två bandutgångar och en bärare som levererar stål. Autosparning är avstängd. |
+| `Prova-centrallager.cmd` | visar en blå ingång för tråd, två utgångar för motorer och plåt samt en bärare som levererar stål. Autosparning är avstängd. |
 | `Prova-bilar.cmd` | visar fyra bilar på kartan och 24 lärlingar. Autosparning är avstängd. |
 | `Prova-expedition.cmd` | öppnar Jordens sista order med ett avbrott i batterileveransen. Autosparning är avstängd. |
 | `Prova-transport.cmd` | visar två bärare på aluminiumlinjen och en tredje som kör batterier i båda riktningarna. Autosparning är avstängd. |
@@ -32,7 +32,7 @@ Spelets regel: **en färdig fabrik blir en maskin.** Det du bygger i arbetsbänk
 | `Prova-produktion.cmd` | öppnar produktionsöversikten med två motorlinjer, vätskor och en bruten kopparförbindelse. Autosparning är avstängd. |
 | `Prova-ror.cmd` | öppnar fabriken vid sjön på svenska med vätskorna upplåsta och autosparning avstängd |
 | `redigera.cmd` | öppnar projektet i Godot-editorn (F5 kör spelet) |
-| `testa.cmd` | kör 1 058 tester utan fönster |
+| `testa.cmd` | kör 1 084 tester utan fönster |
 | `modeller.cmd` | genererar om modellerna i `models/` från `blender/make_models.py` |
 
 Vanliga spel sparas automatiskt var tionde sekund och när fönstret stängs. Filen heter `skala3d.sav` och ligger i Godots användarmapp. **Huvudmenyn** (Esc eller *Meny* i menyraden) visas när spelet startar. Den pausar enspelarläget. *Spara spel* skapar en namngiven kopia i mappen `sparade` bredvid `skala3d.sav`. När autosparning är på och speltiden har nått en minut lägger *Nytt spel* och *Ladda spel* först undan omgången under `Auto <datum>`.
@@ -64,6 +64,16 @@ Vanliga spel sparas automatiskt var tionde sekund och när fönstret stängs. Fi
 2. Välj **Stängd** på A. Motorerna som redan är ute på bandet rullar vidare och B fortsätter att leverera plåt. Välj **Motor** igen för att starta om.
 3. Klicka på **Namn** och skriv till exempel *Verkstaden*. Tryck **Enter**. Numret på kartan följer med även när du döper om lagret.
 4. Öppna [kartan med M](screenshots/centrallager-karta.png) och välj **Västberget** för att se utpostens bauxit, litium och aluminium. **Visa alla lager** tar dig tillbaka till totalsumman.
+
+### Dynamiska lagerportar
+
+På både små lager och centrallager öppnas en [blå port med vit pil](screenshots/lagerportar.png) där ett band pekar in mot väggen. Mörka pilar på färgade utgångar pekar utåt. **Band in** i lagerpanelen räknar anslutna ingångar även när lagret är fullt.
+
+1. Tryck på **2** i centrallagerdemot och peka på den lediga rutan intill trådbandet vid vänstra väggen. [Den andra porten syns redan innan du klickar](screenshots/lager-bygge.png). Även **Ctrl + dra** visar var porten hamnar.
+2. Klicka för att bygga. Riv den sista bandrutan så försvinner porten igen. **Ctrl + Z** återställer bandet och porten i enspelarläge.
+3. Prova framsidan. Rikta pilen med **R** och klicka på bandrutan vid A. När bandet går in i lagret visar A en blå ingång medan B fortsätter mata ut plåt. Vänd tillbaka bandet så återfår A sin vara och takt.
+
+Du kan även [placera lagret vid befintliga band](screenshots/lager-placering.png). Blå **IN** visar var varor kan komma in och de orange pilarna visar lediga utgångar. Delare, sorterare och båda nivåerna av en bandbro kan ansluta direkt till väggen.
 
 ### Bygg ett eget centrallager
 
@@ -235,7 +245,7 @@ Starta `Prova-ror.cmd` eller kör `spela.cmd -- --demo=rorbro --lang=sv`. I fabr
 - Band och lärlingar lämnar varor i lagret. De stannar där, de hamnar inte i ryggsäcken. Ett fullt lager stoppar bandet.
 - Klicka på lagret (verktyget *Välj*) för att öppna det. Panelen visar de tjugo platserna med en bunt på varje, och ryggsäcken under. Ett klick på en bunt tar den, ett klick på en vara i ryggsäcken lägger i en bunt om 20. *Ta allt* och *Lägg i allt* flyttar allt som får plats. Du måste stå inom räckhåll för att flytta något.
 - En ny sort behöver en tom plats. Är alla platser upptagna tar lagret bara emot varor som fyller på en påbörjad bunt.
-- Lagret har en framsida (pilen när du ställer ut det, **R** vrider). Leder ett band rakt bort från framsidan lämnar lagret ut sina varor på det, sorterna i tur och ordning. Så blir ett lager en buffert mitt i en linje, eller platsen där lärlingarnas kristall kommer in på bandet.
+- Dra ett band mot valfri sida så öppnas en [blå ingång](#dynamiska-lagerportar). **R** vrider lagrets framsida när du ställer ut det. Leder ett band rakt bort från framsidan lämnar lagret ut sina varor på det, sorterna i tur och ordning. Så blir ett lager en buffert mitt i en linje, eller platsen där lärlingarnas kristall kommer in på bandet.
 - River du lagret hamnar innehållet i ryggsäcken.
 
 **Ångra och gör om.** **Ctrl+Z** ångrar den senaste lokala placeringen, vridningen eller rivningen i enspelarläge. Ett sammanhängande drag räknas som ett steg. **Ctrl+Y** eller **Ctrl+Shift+Z** gör om det. Stå inom räckhåll och se till att du har plats och material. Produktionen fortsätter under tiden. Varor på rivna band återställs inte. När en bandbro ångras går bandet i den ursprungliga riktningen tillbaka med den vara som just då färdas på det.
@@ -599,7 +609,7 @@ scripts/junction_path.gd varans väg mellan inlopp och valt utlopp i delare och 
 scripts/path_planner.gd  placering, riktning, hinder och kostnad för ett drag
 scripts/supply_graph.gd  anslutningar till den valda containern eller ledningen
 scripts/routing_overlay.gd  förhandsvisning, markeringar och flödespilar
-tests/run_tests.gd       1 058 tester
+tests/run_tests.gd       1 084 tester
 tests/varor.gd           jämförelsebild av fyndigheter, varor och utpostens maskiner
 tests/frame_times.gd     bildtidsmätning i en separat demovärld
 tests/tio_platar.gd      isolerat designprov där en lärling bygger en andra plåtlinje
@@ -701,13 +711,13 @@ Den 13 december 2026 kördes `tests/frame_times.gd` med `--demo=arbetslag` på s
 
 ### Bildtider med tre centrallager
 
-Den 13 december 2026 kördes `tests/frame_times.gd` med `--demo=central` på en RTX 2070 SUPER i 1600 × 900. Provet mätte 600 bilder per vy efter uppvärmning. Simuleringen höll 20 steg per sekund i alla tre vyerna.
+Den 13 december 2026 kördes `tests/frame_times.gd` med `--demo=central` och dynamiska lagerportar på en RTX 2070 SUPER i 1600 × 900. Provet mätte 600 bilder per vy efter uppvärmning. Simuleringen höll cirka 20 steg per sekund i alla tre vyerna.
 
 | Vy | Bilder/s | p95 i ms | Längsta bild i ms | Bilder över 20 ms |
 | --- | ---: | ---: | ---: | ---: |
-| Öppen lagerpanel med två aktiva utgångar | 251,0 | 4,79 | 7,08 | 0 |
-| Karta med tre centrallager | 235,7 | 5,20 | 8,15 | 0 |
-| Karta med 5 303 byggdelar och 578 driftstopp | 98,2 | 13,53 | 15,87 | 0 |
+| Öppen lagerpanel med en ingång och två utgångar | 253,5 | 4,55 | 6,18 | 0 |
+| Karta med tre centrallager | 237,8 | 4,89 | 8,35 | 0 |
+| Karta med 5 303 byggdelar och 578 driftstopp | 96,9 | 14,02 | 17,00 | 0 |
 
 ### Bildtider för godsfordon
 
@@ -729,7 +739,7 @@ Spelets argument skrivs efter `--`:
 - `--demo=insyn --lang=sv --zoom=1.18 --compact` öppnar båda motorlinjerna och visar den övres mätare.
 - `--demo=produktion --lang=sv --zoom=1.1 --compact` öppnar produktionsöversikten med drygt två minuters mätvärden.
 - `--demo=skapbil --lang=sv --zoom=0.93 --yaw=-38 --compact` öppnar Verkstaden med båda godsfordonen och två centrallager.
-- `--demo=central --lang=sv --select=central --compact --zoom=0.96 --yaw=22` öppnar centrallager 1. Byt `--select=central` mot `--map` för att se alla tre på kartan.
+- `--demo=central --select=central --lang=sv --zoom=0.98 --yaw=-26 --compact` öppnar centrallager 1. Byt `--select=central` mot `--map` för att se alla tre på kartan.
 - `--demo=bilar --lang=sv --map --compact --zoom=0.94` öppnar kartan med fyra bilar. Byt `--map` mot `--larlingar` för att öppna lärlingslistan direkt. `--demo=arbetslag` sätter alla 24 i arbete i åtta lag.
 - `--demo=expedition --lang=sv --compact --zoom=0.94 --last` visar Jordens sista order. Välj `--last=stopp` för det trasiga bandet eller `--last=kaj` för att se landaren i världen.
 - `--demo=transport --lang=sv --linjer=2 --terminal=1` öppnar aluminiumlinjen vid gruvan. Välj `--linjer=1 --terminal=3` för att ändra batterireserven.

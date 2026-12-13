@@ -1263,6 +1263,10 @@ func belt_shape(e: Dictionary, ctx) -> int:
 	var r: int = e.rot
 	var back := c - Vector2i(DX[r], DY[r])
 	var bn = at(back.x, back.y)
+	# Lagret matar bara ett rakt utgående band. En sidomatning får
+	# inte böja bort bandets början från den fysiska lagerporten.
+	if bn != null and bn.kind == "sink" and bn.role == "depot" and bn.rot == r:
+		return 0
 	if bn != null and _feeds(bn, c, r, ctx):
 		return 0
 	var from_left := c + Vector2i(DX[left(r)], DY[left(r)])

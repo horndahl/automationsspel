@@ -881,6 +881,8 @@ static func fitting(kind: String) -> MeshInstance3D:
 					_part(n, _box(0.351, 0.027, 0.122), mint, Vector3(0.129 * sx, 0.04, -0.01), Vector3(0, -0.61 * sx, 0))
 					for sz in [-1, 1]:
 						_part(n, _box(0.043, 0.032, 0.043), light, Vector3(sx * 0.339, 0.035, sz * 0.211))
+			"store_in", "store_out", "hub_in", "store_high", "hub_high", "hub_a", "hub_b":
+				_loading_bay(n, kind, dark, steel, light)
 			"belt":
 				# Kort lastsluss: ett mörkt hål i väggen, ledare vid sidorna och överliggare.
 				_part(n, _box(0.89, 0.51, 0.28), dark, Vector3(0, 0.27, 0.08))
@@ -1611,6 +1613,57 @@ static func _cargo(n: Node3D, name: String) -> void:
 				for i in 3:
 					_part(n, _box(0.048, 0.085, 0.012), status if full or i == 0 else rim, Vector3(0.062 * (i - 1), 0.102, 0.079 * side))
 
+## Rutkanten är z = 0. Bandet kommer från -Z, in mot väggen.
+## En port delar ett enda nät med alla likadana portar, även i förhandsvisningen.
+static func _loading_bay(n: Node3D, kind: String, dark: Material, steel: Material, light: Material) -> void:
+	var hub := kind.begins_with("hub")
+	var raised := kind.ends_with("high")
+	var incoming := raised or kind.ends_with("in")
+	var deck := 0.65 if raised else 0.18
+	var cap := 1.28 if hub and incoming else (0.96 if hub else 0.70)
+	if raised and not hub:
+		cap = 1.15
+	var paint := _mat(Color("197bd6"), 0.1, 0.32, 0.26)
+	if not incoming:
+		paint = _mat(Color("18ccbe") if kind == "hub_a" else Color("ffa422"), 0.1)
+	var recess := _mat(Color("081525"))
+	var lamp := _mat(Color("b2edff") if incoming else Color("fff1ba"), 0.6)
+	# De båda ordinarie utgångarna har redan portar och rullar i fasaden.
+	if incoming or not hub:
+		var h := cap - deck - 0.085
+		# Vägglivet ligger innanför rutkanten. Dra karmen in i huset.
+		var depth := 0.19 if hub else 0.09
+		_part(n, _box(0.86, h, depth + 0.105), recess, Vector3(0, deck + h / 2.0, (depth - 0.105) / 2.0))
+		_part(n, _box(0.878, 0.116, depth + 0.01), dark, Vector3(0, cap - 0.071, depth / 2.0))
+		# En delvis upprullad jalusi lämnar fri höjd ovanför lasten.
+		var slats := maxi(0, floori((h - 0.40) / 0.087))
+		for j in slats:
+			_part(n, _box(0.697, 0.076, 0.035), steel, Vector3(0, cap - 0.175 - j * 0.087, -0.117))
+		if slats > 0:
+			_part(n, _box(0.69, 0.036, 0.055), paint, Vector3(0, cap - 0.145 - slats * 0.087, -0.13))
+		_part(n, _box(0.87, 0.12, 0.29), dark, Vector3(0, deck - 0.081, -0.12))
+		for j in 3:
+			_part(n, _cyl(0.027, 0.027, 0.68, 10), steel, Vector3(0, deck - 0.018, -0.13 - j * 0.06), Vector3(0, 0, PI / 2))
+		for side in [-1.0, 1.0]:
+			var x: float = side * 0.395
+			_part(n, _box(0.083, cap - 0.10, depth + 0.23), dark, Vector3(x, cap / 2.0, (depth - 0.23) / 2.0))
+			_part(n, _box(0.064, h, 0.044), steel, Vector3(x, deck + h / 2.0, -0.234))
+			_part(n, _box(0.092, 0.098, 0.248), paint, Vector3(x, deck + 0.04, -0.154))
+			_part(n, _box(0.027, 0.12, 0.025), lamp, Vector3(x, cap - 0.19, -0.262))
+		if raised:
+			_part(n, _box(0.77, deck - 0.14, 0.15), dark, Vector3(0, (deck - 0.14) * 0.5, -0.069))
+	# En utskjutande kåpa förblir läsbar uppifrån. Pilen följer godset.
+	var lip := -0.196
+	_part(n, _box(0.924, 0.12, 0.394), dark, Vector3(0, cap - 0.069, lip))
+	_part(n, _box(0.899, 0.065, 0.437), paint, Vector3(0, cap - 0.012, lip + 0.03))
+	_part(n, _box(0.86, 0.055, 0.031), paint, Vector3(0, cap - 0.054, lip - 0.195))
+	var ink := _mat(Color("e5faff"), 0.47) if incoming else recess
+	for side in [-1.0, 1.0]:
+		var yaw: float = side * (0.54 if incoming else -0.54)
+		_part(n, _box(0.303, 0.022, 0.095), ink, Vector3(side * 0.113, cap + 0.03, lip), Vector3(0, yaw, 0))
+		_part(n, _box(0.102, 0.034, 0.018), lamp, Vector3(side * 0.338, cap - 0.055, lip - 0.215))
+		_part(n, _box(0.044, 0.016, 0.224), light, Vector3(side * 0.396, cap + 0.023, lip))
+
 ## Lastportarna vetter mot -Z. De två färgerna följer A och B i panelen.
 static func _warehouse(n: Node3D) -> void:
 	var steel := _mat(Color("a3bacc"), 0.0, 0.43, 0.46)
@@ -1662,7 +1715,6 @@ static func _warehouse(n: Node3D) -> void:
 		_part(n, _box(0.74, 0.058, 0.106), gold, Vector3(x, 0.84, 0.924))
 	_part(n, _box(1.82, 0.09, 0.16), dark, Vector3(0, 1.403, -0.77))
 	_ladder(n, white, Vector3(0, 0.21, 0.926), 1.19, 0.0)
-	_bake(n)
 
 static func build(name: String) -> Node3D:
 	if name == "ror":
@@ -1689,7 +1741,13 @@ static func build(name: String) -> Node3D:
 		return n
 	match name:
 		"central":
-			_warehouse(n)
+			# Vid ändrad bandanslutning behövs bara de nya portarna.
+			if not _fittings.has("central"):
+				var body := Node3D.new()
+				_warehouse(body)
+				_fittings["central"] = merged(body)
+				body.free()
+			_part(n, _fittings["central"], null, Vector3.ZERO)
 		"item_is":
 			var frozen := _mat(Color("65bde6"), 0.09, 0.18, 0.14)
 			var frost := _mat(Color("dcf6fc"), 0.08, 0.27)

@@ -4589,6 +4589,7 @@ func refresh_context() -> void:
 		key += "|last%d|%d|%d|%d|%d" % [s.car_no, 0 if Game.is_box(cargo) else hash(cargo), hash(s.store), td.id if td != null else -1, hash(td.get("inv", {})) if td != null and not td.has("hub") else 0]
 	key += "|%s|%s|%s|%d|%d|%s|%s" % [str(s.sites_missing()) if not s.sites.is_empty() else "", lib_open, main.robot_key(), s.templates.size(), s.sites.size(), str(main.tool.get("tid", "")) + str(main.tool.get("module_id", "")), ",".join(main.bench_mates())]
 	if sel != null and sel.kind == "sink" and sel.get("role", "") == "depot":
+		key += "|ports%s" % GridView.inlets(main.world_view.nodes.get(sel.id))
 		key += "|%d|%d|%d|%d" % [0 if sel.has("hub") else hash(sel.get("inv", {})), hash(s.store), sel.get("per_min", 0), hash(sel.get("terminal", {}))]
 		for it in sel.get("want", {}):
 			key += "|" + str(s.haul_status(sel, it))
@@ -5304,7 +5305,14 @@ func _stock_cells(ui: Dictionary, inv: Dictionary, transfer: Callable) -> void:
 
 func _hub_lanes(parent: Container, depot: Dictionary) -> void:
 	var dir: String = [B.t("north"), B.t("east"), B.t("south"), B.t("west")][depot.rot]
-	parent.add_child(_grey(B.t("Belt outputs · %s") % dir))
+	var links := GridView.inlets(main.world_view.nodes.get(depot.id))
+	var heading := HBoxContainer.new()
+	var count := _small(B.t("Belt inputs · %d") % links.x)
+	count.modulate = Color("7fd4ff")
+	count.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	heading.add_child(count)
+	heading.add_child(_grey((B.t("Front · %s") if links.y else B.t("Belt outputs · %s")) % dir))
+	parent.add_child(heading)
 	var items := [["", B.t("All items")], ["off", B.t("Closed")]] + _item_options()
 	var rates := []
 	for rate in B.DEPOT_RATES:
@@ -5317,6 +5325,11 @@ func _hub_lanes(parent: Container, depot: Dictionary) -> void:
 		label.modulate = Color("28efd3") if i == 0 else ACCENT
 		label.custom_minimum_size.x = 24
 		row.add_child(label)
+		if links.y & (1 << lane):
+			label.modulate = Color("7fd4ff")
+			row.add_child(_small(B.t("Input · point the belt out to unload")))
+			parent.add_child(row)
+			continue
 		var choose := _options(items, rule.item, func(v): main.act("hub_output", [depot.x, depot.y, lane, v, rule.per_min]))
 		choose.name = "Gate" + str(lane)
 		choose.fit_to_longest_item = false
@@ -5363,10 +5376,15 @@ func _lager_block(sel: Dictionary) -> void:
 	r.add_child(_cta(B.t("Put in all"), func(): main.act("lager_put", [x, y, "", 0]), B.t("Everything in the backpack that fits")))
 	lb.add_child(r)
 	if not sel.has("hub"):
+		var links := GridView.inlets(main.world_view.nodes.get(sel.id))
+		if links.x:
+			var inputs := _small(B.t("Belt inputs · %d") % links.x)
+			inputs.modulate = Color("7fd4ff")
+			lb.add_child(inputs)
 		var delivery := HBoxContainer.new()
 		var direction: String = [B.t("north"), B.t("east"), B.t("south"), B.t("west")][int(sel.rot) % 4]
 		var label := Label.new()
-		label.text = B.t("Belt output · %s") % direction
+		label.text = B.t("Input · point the belt out to unload") if links.y else B.t("Belt output · %s") % direction
 		label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		delivery.add_child(label)
 		var rates := []
@@ -5374,6 +5392,7 @@ func _lager_block(sel: Dictionary) -> void:
 			rates.append([limit, B.t("Full speed") if limit == 0 else "%d/min" % limit])
 		var rate := _options(rates, int(sel.get("per_min", 0)), func(v): main.act("lager_rate", [x, y, int(v)]))
 		rate.tooltip_text = B.t("Run a belt away from the front. Lower the rate to make deliveries last between trips.")
+		rate.visible = not links.y
 		delivery.add_child(rate)
 		lb.add_child(delivery)
 	if s.has_unlock("barare"):
@@ -6457,12 +6476,9 @@ func _inspect() -> String:
 		"sink":
 			if e.role == "depot":
 				if e.has("hub"):
-					return "[b]" + Grid.hub_title(e) + "[/b]" + B.t("  ·  %d of %d slots") % [Grid.inv_slots(e), B.HUB_SLOTS] + "\n" + B.t("Click to set the item and speed for each belt.")
-				var tot := 0
-				for it in e.counts:
-					tot += int(e.counts[it])
-				return B.t("[b]Storage[/b] · %d of %d slots\nBelts and apprentices leave items here. Click to open it.\nIf a belt leads away from the front (%s), the storage hands the items out onto it.") % [
-					Grid.inv_slots(e), B.LAGER_SLOTS, [B.t("north"), B.t("east"), B.t("south"), B.t("west")][int(e.rot) % 4]]
+					return "[b]" + Grid.hub_title(e) + "[/b]" + B.t("  ·  %d of %d slots") % [Grid.inv_slots(e), B.HUB_SLOTS] + "\n" + B.t("Point a belt at any side to open a blue input.") + "\n" + B.t("Click to set the item and speed for each belt.")
+				var front: String = [B.t("north"), B.t("east"), B.t("south"), B.t("west")][int(e.rot) % 4]
+				return B.t("[b]Storage[/b] · %d of %d slots") % [Grid.inv_slots(e), B.LAGER_SLOTS] + "\n" + B.t("Point a belt at any side to open a blue input.") + "\n" + B.t("To unload, run a belt out of the front (%s).") % front
 			if main.view == "floor":
 				var o = s.current_order()
 				if s.expedition_open():

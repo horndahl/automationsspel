@@ -143,6 +143,11 @@ var car_hint: Label3D
 var car_lights := []
 var ghost_ports: Node3D # in- och utgångar på det man håller på att ställa ut
 var ghost_ports_key := ""
+var inlet_preview: MeshInstance3D
+var storage_gates := []
+var _storage_hover := []
+var _storage_layout := ""
+var _storage_part := {}
 var ghost_reach: MeshInstance3D # ytan en elstolpe eller ett kraftverk försörjer
 var wires: MeshInstance3D # elledningarna
 var wires_key := ""
@@ -3170,6 +3175,8 @@ func _footprint(frame: MeshInstance3D, at: Vector3, sz: Vector2i) -> void:
 ## och en skylt med varan och IN eller UT. Byggs om när verktyget eller rotationen ändras.
 func _rebuild_ghost_ports(sz: Vector2i) -> void:
 	var key := "%s:%s:%d:%s" % [tool.kind, str(tool.get("module_id", tool.get("mtype", ""))), rot, view]
+	if tool.kind in ["central", "lager"]:
+		key += ghost_key
 	if key == ghost_ports_key:
 		return
 	ghost_ports_key = key
@@ -3190,10 +3197,17 @@ func _rebuild_ghost_ports(sz: Vector2i) -> void:
 					item = f.item
 			if used:
 				marks.append({"cx": p.cx, "cy": p.cy, "outward": p.outward, "dir": p.dir, "item": item})
-	elif tool.kind == "central":
-		for lane in 2:
-			var c := Grid.hub_exit({"x": 0, "y": 0, "rot": rot}, lane)
-			marks.append({"cx": c.x - DX[rot], "cy": c.y - DY[rot], "outward": rot, "dir": "out", "item": "", "lane": "A" if lane == 0 else "B"})
+	elif tool.kind in ["central", "lager"]:
+		var receiving := GridView.inlets(ghost).y
+		for lane in sz.x:
+			if receiving & (1 << lane):
+				continue
+			var c: Vector2i = Grid.hub_exit({"x": 0, "y": 0, "rot": rot}, lane) if sz.x == 2 else Planner.STEP[rot]
+			marks.append({"cx": c.x - DX[rot], "cy": c.y - DY[rot], "outward": rot, "dir": "out", "item": "", "lane": "AB"[lane] if sz.x == 2 else B.t("OUT")})
+		for gate in storage_gates:
+			if gate.inlet:
+				var point: Vector2 = gate.at - Vector2(hover) - Vector2(Planner.STEP[gate.dir]) * 0.5
+				marks.append({"cx": floori(point.x), "cy": floori(point.y), "outward": gate.dir, "dir": "in", "item": ""})
 	elif tool.kind in ["machine", "drill"]:
 		var c := Grid.machine_output_cell({"x": 0, "y": 0, "w": sz.x, "h": sz.y, "rot": rot})
 		marks.append({"cx": c.x - DX[rot], "cy": c.y - DY[rot], "outward": rot, "dir": "out", "item": ""})
@@ -3398,6 +3412,24 @@ func _available_cost() -> Dictionary:
 		have[item] = s.have(item)
 	return have
 
+## Samma blå port vid pekning, Ctrl-drag och färdigt band.
+## Förhandsvisningen är fristående från rutnätet och följer sista bandrutan.
+func _preview_inlet(cell: Vector2i, direction: int, depot: Dictionary) -> void:
+	if inlet_preview == null:
+		inlet_preview = MeshInstance3D.new()
+		inlet_preview.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		inlet_preview.transparency = 0.24
+		add_child(inlet_preview)
+	var kind := "hub_in" if depot.has("hub") else "store_in"
+	if inlet_preview.get_meta("kind", "") != kind:
+		var bay := Models.Shapes.fitting(kind)
+		inlet_preview.mesh = Models.one_surface(bay.mesh)
+		inlet_preview.set_meta("kind", kind)
+		bay.free()
+	inlet_preview.position = GridView.cell_center(cell.x, cell.y) + Vector3(DX[direction], 0, DY[direction]) * 0.5
+	inlet_preview.rotation.y = GridView.rot_y(Grid.opposite(direction))
+	inlet_preview.visible = true
+
 func _update_ghost() -> void:
 	var o := _view_origin()
 	build_frame.visible = false
@@ -3417,6 +3449,16 @@ func _update_ghost() -> void:
 		hover_box.position = o + Vector3(hover.x + 0.5, 0.03, hover.y + 0.5)
 	if _manual_cell != null and hover != _manual_cell:
 		_manual_cell = null
+	if inlet_preview != null:
+		inlet_preview.visible = false
+	if view == "floor" and tool.kind == "belt" and hover != null and drag != null and drag.kind == "plan":
+		var plan: Dictionary = drag.plan
+		if plan.error == "" and not plan.cells.is_empty():
+			var cell: Vector2i = plan.cells[-1]
+			var d: int = plan.dirs[-1]
+			var target = g.at(cell.x + DX[d], cell.y + DY[d])
+			if target != null and target.kind == "sink" and target.role == "depot":
+				_preview_inlet(cell, d, target)
 	var model := _ghost_model(tool)
 	if model == "" or hover == null or drag != null:
 		if ghost:
@@ -3429,6 +3471,23 @@ func _update_ghost() -> void:
 			ghost_relay_ring.visible = false
 		return
 	var key := model + str(tool.get("module_id", ""))
+	var sz := Game.tool_size(tool, rot, s)
+	var storage: bool = view == "floor" and tool.kind in ["lager", "central"]
+	if storage:
+		# Samma väggar och portar kan flyttas utan att bygga om spöket.
+		var state := [g.get_instance_id(), g.rev, hover, rot, sz]
+		if state != _storage_hover:
+			_storage_hover = state
+			_storage_part = Grid.make_sink(hover.x, hover.y, rot, "depot")
+			if tool.kind == "central":
+				_storage_part.hub = 0
+				_storage_part.w = sz.x
+				_storage_part.h = sz.y
+			storage_gates = GridView.belt_gates(g, _storage_part, s)
+			_storage_layout = "|%d" % rot
+			for gate in storage_gates:
+				_storage_layout += "|%s:%s" % [gate.fitting, gate.at - Vector2(hover)]
+		key += _storage_layout
 	var plumbing: bool = view == "floor" and Grid.has_pipe_port(tool)
 	var part: Dictionary
 	var links := []
@@ -3440,9 +3499,11 @@ func _update_ghost() -> void:
 		if ghost:
 			ghost.queue_free()
 		ghost = GridView.pipe_model(part, links, true) if plumbing else Models.inst(model)
-		if plumbing:
-			for gate in GridView.belt_gates(s.world, part):
-				GridView._mount(ghost, "belt", GridView._local_contact(part, gate.at), gate.dir)
+		if storage:
+			ghost.rotation.y = GridView.rot_y(rot)
+			GridView.mount_gates(ghost, _storage_part, storage_gates)
+		elif plumbing:
+			GridView.mount_gates(ghost, part, GridView.belt_gates(s.world, part))
 			for link in links:
 				if link.span:
 					continue
@@ -3458,7 +3519,6 @@ func _update_ghost() -> void:
 				mi.set_meta("original", mi.material_override)
 		add_child(ghost)
 		ghost_key = key
-	var sz := Game.tool_size(tool, rot, s)
 	ghost.visible = true
 	ghost.position = o + Vector3(hover.x + sz.x / 2.0, 0.02, hover.y + sz.y / 2.0)
 	var direction := belt_heading(hover) if tool.kind == "belt" else rot
@@ -3479,7 +3539,10 @@ func _update_ghost() -> void:
 		var dest = g.at(hover.x + step.x, hover.y + step.y)
 		if dest != null and view == "floor" and (dest.kind == "sink" or (dest.kind == "belt" and dest.rot != Grid.opposite(direction)) or (dest.kind == "instance" and Grid.instance_ports(dest, s).any(func(p): return p.dir == "in" and p.outward == Grid.opposite(direction) and Vector2i(p.ax, p.ay) == hover + step))):
 			build_contacts.append(Vector3(hover.x + 0.5 + step.x * 0.5, 0.32, hover.y + 0.5 + step.y * 0.5))
-		if direction != rot:
+		if dest != null and dest.kind == "sink" and dest.role == "depot" and view == "floor":
+			_preview_inlet(hover, direction, dest)
+			build_hint = B.t("Storage input · R to rotate")
+		elif direction != rot:
 			build_hint = B.t("Auto-aligned · R to adjust")
 	if plumbing and not remote_site:
 		_pipe_preview(part, links)
@@ -3502,7 +3565,7 @@ func _update_ghost() -> void:
 				mi.material_override = (mi.get_meta("original") if mi.has_meta("original") else null) if mat == ghost_ok else mat
 			ghost.set_meta("tint", mat.get_instance_id())
 	# riktningspil: åt vilket håll varorna går eller kommer ut
-	ghost_arrow.visible = ghost.visible and (not (tool.kind in ["bridge", "copy", "machine", "drill", "central", "power", "rela", "odling", "vatska"]) or (tool.kind == "vatska" and tool.vt == "ventil"))
+	ghost_arrow.visible = ghost.visible and (inlet_preview == null or not inlet_preview.visible) and (not (tool.kind in ["bridge", "copy", "machine", "drill", "lager", "central", "power", "rela", "odling", "vatska"]) or (tool.kind == "vatska" and tool.vt == "ventil"))
 	# el: visa ytan som stolpen eller kraftverket försörjer
 	if ghost_reach == null:
 		ghost_reach = MeshInstance3D.new()
@@ -5429,6 +5492,48 @@ func _selftest(f: int) -> void:
 				hud._update_map()
 				_st("visa alla återställer totalen och hela kartan", mp.hub_id == 0 and not hud.map_zoom and mp.stock_buttons.plat.visible)
 				hud.show_map(false)
+		409:
+			if not saving:
+				var depot: Dictionary = s.world.at(41, 29)
+				var before: Array = depot.lanes.duplicate(true)
+				s.set_rot("floor", 42, 31, 0)
+				world_view.sync()
+				selected_id = depot.id
+				hud.refresh_context()
+				_st("inmatning på A visar ingång och utmatningen på B är kvar", GridView.inlets(world_view.nodes[depot.id]) == Vector2i(2, 1) and hud.context_box.find_child("Gate0", true, false) == null and hud.context_box.find_child("Gate1", true, false) != null)
+				s.set_rot("floor", 42, 31, 2)
+				world_view.sync()
+				hud.refresh_context()
+				_st("vänd tillbaka för att få samma utmatning på A", hud.context_box.find_child("Gate0", true, false) != null and depot.lanes == before)
+				selected_id = -1
+				set_tool({"kind": "belt"})
+				hover = Vector2i(40, 30)
+				rot = 0
+				_update_ghost()
+				_st("peka med bandet för en blå port utan att bygga", inlet_preview != null and inlet_preview.visible and not ghost_arrow.visible and inlet_preview.position.is_equal_approx(Vector3(41, 0, 30.5)) and s.world.at(40, 30) == null)
+				_manual_cell = hover
+				_update_ghost()
+				_st("manuell vridning visar bandpilen igen", inlet_preview != null and not inlet_preview.visible and ghost_arrow.visible)
+				start_plan(Vector2i(38, 30))
+				hover = Vector2i(41, 30)
+				plan_to(hover)
+				_update_ghost()
+				_st("Ctrl-drag visar porten i förväg", inlet_preview != null and inlet_preview.visible and s.world.at(40, 30) == null)
+				cancel_pointer()
+				set_tool({"kind": "central"})
+				s.world.remove(depot.id)
+				hover = Vector2i(41, 29)
+				rot = 2
+				_update_ghost()
+				_st("ett lager över fördragna band visar en ingång och A och B", GridView.inlets(ghost) == Vector2i(1, 0) and storage_gates.size() == 3 and not inlet_preview.visible)
+				rot = 3
+				_update_ghost()
+				_st("vridet lager visar inte en utpil över en ingång", GridView.inlets(ghost) == Vector2i(1, 2))
+				set_tool({"kind": "lager"})
+				hover = Vector2i(41, 29)
+				_update_ghost()
+				_st("litet lager visar samma ingång", GridView.inlets(ghost) == Vector2i(1, 1) and not ghost_arrow.visible)
+				set_tool({"kind": "select"})
 		410:
 			if not saving:
 				var yard = Demo.freight_yard()

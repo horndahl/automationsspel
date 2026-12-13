@@ -202,8 +202,16 @@ func sync() -> void:
 			for y in range(c[2] - 1, c[2] + c[4] + 1):
 				for x in range(c[1] - 1, c[1] + c[3] + 1):
 					var e = idx.get(Vector2i(x, y), null)
-					if e != null:
-						todo[e.id] = e
+					if e == null:
+						continue
+					todo[e.id] = e
+					if e.kind == "bridge":
+						# En ändring i ena änden av bron kan öppna en port i den andra.
+						var step := Vector2i(x - clampi(x, c[1], c[1] + c[3] - 1), y - clampi(y, c[2], c[2] + c[4] - 1))
+						if step.length_squared() == 1:
+							var end = idx.get(_bridge_end(grid, Vector2i(x, y), step) + step)
+							if end != null and end.kind == "sink" and end.role == "depot":
+								todo[end.id] = end
 		for id in todo:
 			# En ersatt granne kan ha en annan tur i simuleringen även om
 			# modell och riktning är desamma. Räkna då om överlämningen.
@@ -241,17 +249,16 @@ func _sync_one(e: Dictionary) -> void:
 	elif e.kind == "bridge":
 		key += "|%d:%d" % [Bridge.direction(grid, e, 0), Bridge.direction(grid, e, 1)]
 	var links: Array = grid.fluid_links(e) if Grid.has_pipe_port(e) else []
-	var gates := belt_gates(grid, e)
+	var gates := belt_gates(grid, e, ctx)
 	for port in links + gates:
-		key += "|%d:%s:%s" % [port.dir, port.at, port.get("span", false)]
+		key += "|%d:%s:%s" % [port.dir, port.at, port.get("fitting", port.get("span", false))]
 	if nodes.has(e.id) and nodes[e.id].get_meta("key") == key:
 		return
 	if nodes.has(e.id):
 		_turns.erase(e.id)
 		nodes[e.id].queue_free()
 	var n := _make(e, shape, links, track)
-	for gate in gates:
-		_mount(n, "belt", _local_contact(e, gate.at), gate.dir)
+	mount_gates(n, e, gates)
 	Models.one(n) # ett ritanrop per del i stället för ett per material: banden är tusentals
 	n.set_meta("key", key)
 	nodes[e.id] = n
@@ -300,8 +307,36 @@ static func _mount(n: Node3D, kind: String, pos: Vector3, dir: int) -> void:
 	m.rotation.y = rot_y(dir) - n.rotation.y
 	n.add_child(m)
 
+static func mount_gates(n: Node3D, e: Dictionary, gates: Array) -> void:
+	var count := 0
+	var occupied := 0
+	for gate in gates:
+		_mount(n, gate.get("fitting", "belt"), _local_contact(e, gate.at), gate.dir)
+		if not gate.get("inlet", false):
+			continue
+		count += 1
+		if gate.dir == e.rot:
+			occupied |= 1 << gate.lane
+			var label := n.get_node_or_null("Lane%d" % gate.lane)
+			if label != null:
+				label.visible = false
+	if count:
+		n.set_meta("inlets", Vector2i(count, occupied))
+
+## Antal blå ingångar och vilka främre portar som för tillfället tar emot.
+## Läs av samma anslutningar som modellen, även när lagret är fullt.
+static func inlets(n: Node3D) -> Vector2i:
+	return n.get_meta("inlets", Vector2i.ZERO) if n != null else Vector2i.ZERO
+
+static func _bridge_end(g, c: Vector2i, step: Vector2i) -> Vector2i:
+	var next = g.at(c.x + step.x, c.y + step.y)
+	while next != null and next.kind == "bridge":
+		c += step
+		next = g.at(c.x + step.x, c.y + step.y)
+	return c
+
 ## Slussar där ett band faktiskt leder in i eller ut ur en byggnad.
-static func belt_gates(g, e: Dictionary) -> Array:
+static func belt_gates(g, e: Dictionary, context = null) -> Array:
 	var takes: bool = e.kind in ["machine", "sink"] or (e.kind == "power" and e.ptype in B.BURNERS)
 	var gives: bool = e.kind == "machine" or (e.kind == "sink" and e.role == "depot")
 	if e.get("ptype") == "batteribank":
@@ -313,6 +348,7 @@ static func belt_gates(g, e: Dictionary) -> Array:
 		gives = not rc.get("items", {}).is_empty()
 	if not takes and not gives:
 		return []
+	var storage: bool = e.kind == "sink" and e.role == "depot"
 	var gates := []
 	for d in 4:
 		var step := Vector2i(DX[d], DY[d])
@@ -323,16 +359,31 @@ static func belt_gates(g, e: Dictionary) -> Array:
 			if o == null:
 				continue
 			var junction: bool = o.kind in ["splitter", "sorter"]
-			if o.kind != "belt" and not junction:
+			var bridge: bool = storage and o.kind == "bridge"
+			if o.kind != "belt" and not junction and not bridge:
 				continue
 			var feeds: bool = gives and o.rot == d and (not junction or e.kind == "machine")
 			if e.kind == "machine":
 				feeds = feeds and Grid.machine_output_cell(e) == c
-			elif e.kind == "sink":
-				feeds = feeds and e.rot == d
-			var accepts: bool = Grid.junction_output(o, Grid.opposite(d)) if junction else o.rot == Grid.opposite(d)
-			if feeds or (takes and accepts):
-				gates.append({"at": Vector2(c) + Vector2(0.5, 0.5) - Vector2(step) * 0.5, "dir": d})
+			elif storage:
+				feeds = feeds and e.rot == d and o.kind == "belt"
+			var into := Grid.opposite(d)
+			var accepts: bool = Grid.junction_output(o, into) if junction else o.rot == into
+			if bridge:
+				var last := _bridge_end(g, c, step)
+				var source = g.at(last.x + step.x, last.y + step.y)
+				accepts = g._feeds(source, last, into, context)
+			if not feeds and not (takes and accepts):
+				continue
+			var gate := {"at": Vector2(c) + Vector2(0.5, 0.5) - Vector2(step) * 0.5, "dir": d}
+			if storage:
+				gate.inlet = accepts
+				gate.lane = 1 if e.has("hub") and c == Grid.hub_exit(e, 1) else 0
+				if accepts:
+					gate.fitting = ("hub" if e.has("hub") else "store") + ("_high" if bridge and d % 2 else "_in")
+				else:
+					gate.fitting = ("hub_a" if gate.lane == 0 else "hub_b") if e.has("hub") else "store_out"
+			gates.append(gate)
 	return gates
 
 ## Rören har sin form redan i spökbilden. En båge ritas bara en gång per par.
@@ -488,6 +539,7 @@ func _make(e: Dictionary, shape: int, links: Array, track := -1) -> Node3D:
 					fill.name = "Level"
 					for lane in 2:
 						var mark := _label("AB"[lane], Vector3(lane - 0.5, 1.04, -0.98), 29)
+						mark.name = "Lane%d" % lane
 						mark.fixed_size = false
 						mark.pixel_size = 0.007
 						mark.visibility_range_end = 24.0
@@ -1499,13 +1551,18 @@ func _update_arrows() -> void:
 			"sink":
 				if e.role != "depot":
 					continue
+				var receiving := inlets(nodes.get(e.id)).y
 				if e.has("hub"):
 					for lane in 2:
+						if receiving & (1 << lane):
+							continue
 						var exit_cell := Grid.hub_exit(e, lane)
 						pos = cell_center(exit_cell.x, exit_cell.y) - Vector3(DX[r], 0, DY[r]) * 0.28 + Vector3(0, 0.37, 0)
 						am.set_instance_transform(n, Transform3D(Basis(Vector3.UP, rot_y(r)), pos))
 						am.set_instance_color(n, Color("28efd3") if lane == 0 else Color("ffac34"))
 						n += 1
+					continue
+				if receiving:
 					continue
 				pos = cell_center(e.x, e.y) + Vector3(DX[r], 0, DY[r]) * 0.45 + Vector3(0, 0.35, 0)
 				col = Color(0.4, 1, 0.6)
