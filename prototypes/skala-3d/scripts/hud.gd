@@ -2115,7 +2115,7 @@ func _update_watch() -> void:
 		return
 	if not main.issue_focus.is_empty():
 		watch_btn.visible = true
-		watch_btn.text = B.t("Back to me (Esc)")
+		watch_btn.text = B.t("Following carrier %d · back to me (Esc)") % main.issue_focus.carrier if main.issue_focus.has("carrier") else B.t("Back to me (Esc)")
 		return
 	var on: bool = main.watch_robot >= 0
 	watch_btn.visible = on
@@ -2130,7 +2130,36 @@ var lib_panel: PanelContainer
 var lib_box: VBoxContainer
 var lib_tab := "alla"
 var lib_key := "-"
-const LIB_TABS := [["alla", "All"], ["container", "Containers"], ["hall", "Halls"], ["mall", "Templates"]]
+const FreightPanel = preload("res://scripts/freight_panel.gd")
+const LIB_TABS := [["alla", "All"], ["container", "Containers"], ["hall", "Halls"], ["mall", "Templates"], ["linje", "Lines"]]
+var line_id := 0
+var line_page: FreightPanel
+var map_lines: Button
+var _freight_marks := {}
+
+func show_lines(id := 0) -> void:
+	lib_tab = "linje"
+	if id > 0:
+		line_id = id
+	show_library(true)
+
+func show_freight_stop(cell: Vector2i) -> void:
+	close_window()
+	end_flow()
+	if main.view == "bench":
+		main._leave_bench()
+	main.set_tool({"kind": "select"})
+	var e = main.s._depot_at(cell.x, cell.y)
+	main.selected_id = e.id if e != null else -1
+	main.selected_robot = -1
+	main.selected_carrier = -1
+	main.focus_issue({"kind": "freight", "id": main.selected_id, "x": cell.x + 0.5, "y": cell.y + 0.5})
+
+func terminal_updated() -> void:
+	if library_visible() and is_instance_valid(line_page) and line_page.active >= 0:
+		var i := line_page.active
+		line_page.active = -1
+		line_page.select_stop(i)
 
 func _build_library() -> void:
 	lib_panel = PanelContainer.new()
@@ -2162,12 +2191,19 @@ static func library_entries(s, tab: String) -> Array:
 func _update_library() -> void:
 	var s = main.s
 	var vp: Vector2 = root.get_viewport_rect().size if root.is_inside_tree() else Vector2(1600, 900)
+	if lib_tab == "linje" and not s.has_unlock("barare"):
+		lib_tab = "alla"
 	var key := "%s|%s|%d|%d|%d|%s|%s|%d|%d" % [lib_tab, str(s.library.map(func(m): return [m.id, m.name, m.versions.size()])), s.templates.size(), s.free_copies,
 		s.containers().size(), main.view, str(main.tool.get("tid", "")) + str(main.tool.get("module_id", "")), s.unlocks.size(), int(vp.x)]
+	key += "|%d" % s.lines.size()
+	if lib_tab == "linje":
+		key += "|%d|%d|%d|%d" % [s.get_instance_id(), s.world.rev, hash(s.lines.map(func(l): return [l.id, l.rev])), hash(s.carriers.map(func(c): return [c.id, c.line]))]
 	if key == lib_key:
 		return
 	lib_key = key
+	line_page = null
 	for c in lib_box.get_children():
+		lib_box.remove_child(c)
 		c.queue_free()
 	var cols := 2
 	var head := HBoxContainer.new()
@@ -2176,7 +2212,11 @@ func _update_library() -> void:
 	for tb0 in LIB_TABS:
 		var tb := [tb0[0], B.t(tb0[1])]
 		var id: String = tb[0]
-		var n: int = library_entries(s, id).size()
+		if id == "alla" and s.has_unlock("barare"):
+			tb[1] = B.t("Designs")
+		if id == "linje" and not s.has_unlock("barare"):
+			continue
+		var n: int = s.lines.size() if id == "linje" else library_entries(s, id).size()
 		if id == "mall" and not s.has_unlock("mall"):
 			continue
 		var b := _button("%s (%d)" % [tb[1], n], func():
@@ -2189,11 +2229,24 @@ func _update_library() -> void:
 	var gap := Control.new()
 	gap.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	head.add_child(gap)
-	if s.has_unlock("mall") and main.view == "floor":
+	if s.has_unlock("mall") and main.view == "floor" and lib_tab != "linje":
 		head.add_child(_cta(B.t("New template: mark area"), func():
 			show_library(false)
 			main.set_tool({"kind": "mall"}), B.t("Drag over what you want to save as a template")))
 	lib_box.add_child(head)
+	if lib_tab == "linje":
+		if s.lines.is_empty():
+			lib_box.add_child(_h(B.t("Record your first line")))
+			lib_box.add_child(_p(B.t("Get in the truck (G), record a route and pick up and drop off goods at two storages. Your line will appear here.")))
+			return
+		var entry = s.line_by_id(line_id)
+		if entry == null:
+			entry = s.lines[0]
+			line_id = entry.id
+		line_page = FreightPanel.new()
+		lib_box.add_child(line_page)
+		line_page.setup(self, entry)
+		return
 	var info := _small(B.t("Place: you build it yourself from the backpack and nearby storages. Apprentice builds: you lay a build site, and an idle apprentice fetches the material from the storages. Shift+click does the same with what you hold in your hand. A template is always stamped as build sites."))
 	info.add_theme_color_override("font_color", Color(0.7, 0.7, 0.7))
 	info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -2637,6 +2690,8 @@ func _build_map() -> void:
 	map_stock_box.add_theme_constant_override("h_separation", 5)
 	map_stock_box.add_theme_constant_override("v_separation", 4)
 	head.add_child(map_stock_box)
+	map_lines = _top(B.t("Transport"), "bil", func(): show_lines(), B.t("Show lines, cargo and arrivals"))
+	head.add_child(map_lines)
 	head.add_child(map_zoom_btn)
 	vb.add_child(head)
 	map_stock_label = _rich(MAP_PX)
@@ -2830,6 +2885,12 @@ func _on_map_input(ev: InputEvent) -> void:
 		return
 	if not dr.has_point(ev.position): # klick i kanten bredvid kartbilden
 		return
+	for key in _freight_marks:
+		if ev.position.distance_to(_freight_marks[key]) <= 11.0:
+			var c = s.carrier_by_id(key)
+			if c != null:
+				show_lines(c.line)
+				return
 	if s.relay_covering(wx, wy) != null or s.relay_dark_covering(wx, wy) != null:
 		main.play("click", -10.0)
 		main.enter_remote(Vector2(wx + 0.5, wy + 0.5))
@@ -3058,6 +3119,7 @@ func _map_image(s, small: int, item := "", reg := Rect2i(), draw_player := true)
 
 func _update_map() -> void:
 	var s = main.s
+	map_lines.visible = s.has_unlock("barare")
 	_map_base_ready(s)
 	_map_base_n += 1
 	var img := _map_image(s, 1 if map_zoom else 3, map_item, map_region(s))
@@ -3158,6 +3220,37 @@ func map_fields(s) -> Array:
 			_map_fields.append({"item": it, "at": sum / n, "n": n})
 	return _map_fields
 
+## Dämpade linjer bakom fyndigheterna. Klick på en bärare går direkt
+## till dess linje. Den stora linjekartan visar varje enskilt stopp.
+func _draw_freight(at: Callable, inside: Rect2) -> void:
+	var s = main.s
+	_freight_marks.clear()
+	if not map_item.is_empty():
+		return
+	var drawn := {}
+	for c in s.carriers:
+		if not map_zoom and not drawn.has(c.line):
+			drawn[c.line] = true
+			var entry = s.line_by_id(c.line)
+			var pts := PackedVector2Array()
+			for st in entry.route:
+				pts.append(at.call(st.p))
+			if not Game.route_open(entry.route):
+				pts.append(pts[0])
+			map_rect.draw_polyline(pts, Color("0d192bd9"), 5.0, true)
+			map_rect.draw_polyline(pts, Color("6cf6dbcc"), 2.0, true)
+		var pos := Vector2(c.x, c.y)
+		if inside.has_point(pos):
+			_freight_marks[c.id] = at.call(pos)
+
+func _draw_carrier_marks() -> void:
+	for id in _freight_marks:
+		var p: Vector2 = _freight_marks[id]
+		var ring := PackedVector2Array([p+Vector2(0,-11), p+Vector2(11,0), p+Vector2(0,11), p+Vector2(-11,0), p+Vector2(0,-11)])
+		map_rect.draw_colored_polygon(ring.slice(0, 4), Color("132130"))
+		map_rect.draw_polyline(ring, MINT, 1.8, true)
+		map_rect.draw_string(ThemeDB.fallback_font, p+Vector2(-10, 4), str(id), HORIZONTAL_ALIGNMENT_CENTER, 20, 12, Color.WHITE)
+
 ## Ikonerna ovanpå kartbilden: vad varje malmfält är, och var den valda varan ligger i lagren.
 func _draw_map_icons() -> void:
 	if map_rect.texture == null:
@@ -3168,6 +3261,7 @@ func _draw_map_icons() -> void:
 	var at := func(w: Vector2) -> Vector2:
 		return dr.position + (w - Vector2(reg.position)) / Vector2(reg.size) * dr.size
 	var inside := Rect2(Vector2(reg.position), Vector2(reg.size))
+	_draw_freight(at, inside)
 	for f in map_fields(s):
 		if not inside.has_point(f.at):
 			continue
@@ -3185,6 +3279,8 @@ func _draw_map_icons() -> void:
 			map_rect.draw_circle(p, 17.0, Color.WHITE)
 			map_rect.draw_circle(p, 15.0, Color(0.08, 0.09, 0.12))
 			map_rect.draw_texture_rect(tex, Rect2(p - Vector2(13, 13), Vector2(26, 26)), false)
+
+	_draw_carrier_marks()
 
 ## Läget i en odlingsbädd: träden och jorden.
 static func _bed_text(e: Dictionary) -> String:
@@ -4413,7 +4509,7 @@ func refresh_context() -> void:
 		key += "|flak%d|%d|%d|%d" % [hash(s.beds[s.me]), hash(s.store), td.id if td != null else -1, hash(td.get("inv", {})) if td != null else 0]
 	key += "|%s|%s|%s|%d|%d|%s|%s" % [str(s.sites_missing()) if not s.sites.is_empty() else "", lib_open, main.robot_key(), s.templates.size(), s.sites.size(), str(main.tool.get("tid", "")) + str(main.tool.get("module_id", "")), ",".join(main.bench_mates())]
 	if sel != null and sel.kind == "sink" and sel.get("role", "") == "depot":
-		key += "|%d|%d|%d" % [hash(sel.get("inv", {})), hash(s.store), sel.get("per_min", 0)]
+		key += "|%d|%d|%d|%d" % [hash(sel.get("inv", {})), hash(s.store), sel.get("per_min", 0), hash(sel.get("terminal", {}))]
 		for it in sel.get("want", {}):
 			key += "|" + str(s.haul_status(sel, it))
 	if sel != null and sel.kind == "sorter":
@@ -5027,6 +5123,8 @@ func _lager_block(sel: Dictionary) -> void:
 	rate.tooltip_text = B.t("Run a belt away from the front. Lower the rate to make deliveries last between trips.")
 	delivery.add_child(rate)
 	lb.add_child(delivery)
+	if s.has_unlock("barare"):
+		lb.add_child(FreightPanel.terminal_editor(self, sel))
 	_lager_wants(sel)
 	var bb := _block()
 	bb.add_child(_h(B.t("Backpack")))
@@ -5487,16 +5585,17 @@ func _route_block() -> void:
 	var rec = main.route_rec
 	if rec != null:
 		var id: int = int(rec.carrier)
-		context_box.add_child(_h(B.t("Recording a route") if id < 0 else B.t("Recording a new route for carrier %d") % id))
+		var editing: bool = rec.has("line") or id >= 0
+		context_box.add_child(_h(B.t("Recording line %d") % rec.line if rec.has("line") else (B.t("Recording a route") if id < 0 else B.t("Recording a new route for carrier %d") % id)))
 		context_box.add_child(_p(B.t("Drive the route now, and load and unload as usual. The carrier drives the same way and loads the same kinds.")))
 		var done: String = s.route_text(main.route_steps())
 		context_box.add_child(_p(B.t("[b]So far:[/b] %s") % (done if done != "" else B.t("no stops yet"))))
 		var row := HBoxContainer.new()
 		row.add_theme_constant_override("separation", 8)
-		if id < 0:
+		if not editing:
 			row.add_child(_cta(B.t("Done: build carrier"), func(): main.finish_route(), B.t("Costs %s. The carrier starts driving the route at once.") % B.cost_label(B.CARRIER_COST), true))
 		else:
-			row.add_child(_cta(B.t("Done: new route"), func(): main.finish_route(), B.t("The carrier switches to this route"), true))
+			row.add_child(_cta(B.t("Done: new route"), func(): main.finish_route(), B.t("All carriers on this line will switch at the next stop."), true))
 		row.add_child(_cta(B.t("Cancel"), func(): main.cancel_route()))
 		context_box.add_child(row)
 	elif s.in_car and s.beds.has(s.me):
@@ -5511,14 +5610,30 @@ func _context_carrier() -> void:
 	if cb == null or main.route_rec != null:
 		return
 	var id: int = int(cb.id)
-	context_box.add_child(_h(B.t("Carrier %d") % id))
-	context_box.add_child(_p(B.t("%s · carrying %d of %d\n[b]The route:[/b] %s") % [B.t(main.CARRIER_STATE.get(cb.state, "")).capitalize(), s.carrier_load(cb), B.CARRIER_SLOTS * B.STACK, s.route_text(cb.route)]))
+	var box := _block()
+	var line = s.line_by_id(cb.line)
+	var head := HBoxContainer.new()
+	var name := _h(B.t("Carrier %d") % id)
+	name.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	head.add_child(name)
+	head.add_child(_button(B.t("Follow"), func(): main.follow_carrier(id)))
+	head.add_child(_button(B.t("Lines"), func(): show_lines(cb.line)))
+	box.add_child(head)
+	box.add_child(_p(B.t("%s · carrying %d of %d") % [B.t(main.CARRIER_STATE.get(cb.state, "")).capitalize(), s.carrier_load(cb), B.CARRIER_SLOTS * B.STACK]))
 	if cb.state == "lost":
-		context_box.add_child(_p(B.t("[color=#ffd27a]The storage it is going to has been demolished. Place a storage on the same tile or record the route again.[/color]")))
+		box.add_child(_p(B.t("[color=#ffd27a]The storage it is going to has been demolished. Place a storage on the same tile or record the route again.[/color]")))
+	if cb.get("pending", false):
+		box.add_child(_p(B.t("Switch at stop")))
+	var names: Array = s.lines.map(func(l): return [l.id, FreightPanel.title(l)])
+	var pick := _options(names, cb.line, func(v): main.act("assign_line", [id, v]))
+	pick.tooltip_text = B.t("Change line at the next stop. The carrier keeps its cargo.")
+	box.add_child(pick)
+	if line != null:
+		box.add_child(_p(s.route_text(line.route)))
 	var row := HBoxContainer.new()
-	row.add_child(_button(B.t("Record the route again"), func(): main.start_route(id), B.t("Get in the truck and drive the new route. The cargo comes along.")))
+	row.add_child(_button(B.t("Record again"), func(): main.record_line(cb.line), B.t("Drive the new route in the truck. All carriers on the line switch at the next stop and keep their cargo.")))
 	row.add_child(_button(B.t("Scrap"), func(): main.act("scrap_carrier", [id]), B.t("Gives back %s. The cargo ends up in the backpack.") % B.cost_label(B.CARRIER_COST)))
-	context_box.add_child(row)
+	box.add_child(row)
 
 func _context_floor(sel) -> void:
 	var s = main.s

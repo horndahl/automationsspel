@@ -943,6 +943,8 @@ func _ensure_cache() -> void:
 			"sink":
 				if e.role == "depot":
 					p["count"] = n.get_node_or_null("Count")
+					if n.has_node("Terminal"):
+						p["item"] = "reset"
 			"source":
 				p["fill"] = n.find_child("Fill", true, false)
 				p["count"] = n.get_node_or_null("Count")
@@ -973,6 +975,53 @@ static func trouble_color(kind: String) -> Color:
 	return Color("ffb347") if kind == "starve" else Color("ff5a4a")
 
 var moving := true
+
+## Fästram och signallampor runt varuprovet på taket. Samma geometri
+## delas mellan alla terminaler för en vara, även efter filterbyte.
+static var _terminals := {}
+
+static func terminal_mesh(item: String) -> Mesh:
+	if _terminals.has(item):
+		return _terminals[item]
+	var top := Node3D.new()
+	var dark := Shapes._mat(Color("14212c"))
+	var brushed := Shapes._mat(Color("95afc0"), 0.0, 0.43, 0.34)
+	var tint := Shapes._mat(B.item_color(item), 0.3)
+	var white := Shapes._mat(Color("eefbff"), 0.46)
+	Shapes._part(top, Shapes._box(0.9, 0.12, 0.86), dark, Vector3(0, 0.62, 0))
+	Shapes._part(top, Shapes._box(0.68, 0.046, 0.60), brushed, Vector3(0, 0.688, 0))
+	Shapes._part(top, Shapes._box(0.58, 0.03, 0.50), dark, Vector3(0, 0.718, 0))
+	for side in [-1, 1]:
+		Shapes._part(top, Shapes._box(0.075, 0.088, 0.82), tint, Vector3(0.401 * side, 0.705, 0))
+		Shapes._part(top, Shapes._box(0.60, 0.055, 0.065), tint, Vector3(0, 0.646, 0.424 * side))
+		for edge in [-1, 1]:
+			Shapes._part(top, Shapes._box(0.10, 0.13, 0.117), brushed, Vector3(0.396 * side, 0.696, 0.354 * edge))
+			Shapes._part(top, Shapes._box(0.07, 0.024, 0.069), white, Vector3(0.396 * side, 0.77, 0.354 * edge))
+	_terminals[item] = Models.one_surface(Shapes.merged(top))
+	top.free()
+	return _terminals[item]
+
+func _terminal(e: Dictionary, node: Node3D, p: Dictionary) -> void:
+	var it: String = e.get("terminal", {}).get("item", "")
+	if p.get("item", "") == it:
+		return
+	p.item = it
+	var roof := node.get_node_or_null("Terminal") as MeshInstance3D
+	if it.is_empty():
+		if roof != null:
+			roof.hide()
+		return
+	if roof == null:
+		roof = MeshInstance3D.new()
+		roof.name = "Terminal"
+		node.add_child(roof)
+		var sample := MeshInstance3D.new()
+		sample.position = Vector3(0, 0.735, 0)
+		sample.scale = Vector3.ONE * 1.55
+		roof.add_child(sample)
+	roof.mesh = terminal_mesh(it)
+	roof.get_child(0).mesh = Models.one_surface(Models.cargo_mesh("item_" + it))
+	roof.show()
 
 func animate(dt: float, frac: float) -> void:
 	if grid == null:
@@ -1108,11 +1157,19 @@ func animate(dt: float, frac: float) -> void:
 						warn.text = txt
 			"sink":
 				if e.role == "depot":
+					if e.has("terminal") or p.has("item"):
+						_terminal(e, a[1], p)
 					var dl: Label3D = p.get("count")
 					if dl:
 						dl.visible = not (far_view and is_world)
 						if dl.visible:
 							var dt_txt := B.t("Storage %d") % Grid.inv_total(e)
+							dl.position.y = 1.0
+							if e.has("terminal"):
+								dl.position.y = 1.38
+								dt_txt = str(int(e.get("inv", {}).get(e.terminal.item, 0)))
+								if e.terminal.goal > 0:
+									dt_txt += " / %d" % e.terminal.goal
 							if dl.text != dt_txt:
 								dl.text = dt_txt
 			"source":

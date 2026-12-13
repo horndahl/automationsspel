@@ -38,6 +38,8 @@ var _state: Label
 var _hint: Label
 var _locate: Button
 var _recipe: Button
+var _freight: Button
+const Freight = preload("res://scripts/sim/freight.gd")
 
 func _label(text: String, px := 14, color := TEXT) -> Label:
 	var l := Label.new()
@@ -204,6 +206,13 @@ func _setup_detail() -> void:
 	_recipe = hud._button(B.t("Recipes"), func(): hud.show_book(true, selected))
 	actions.add_child(_locate)
 	actions.add_child(_recipe)
+	_freight = hud._button(B.t("Follow cargo"), func():
+		var c = Freight.carrier_for(hud.main.s, selected)
+		if c != null:
+			hud.main.follow_carrier(c.id)
+		else:
+			refresh(true), B.t("Follow the carrier for this item."))
+	actions.add_child(_freight)
 
 func refresh(force := false) -> void:
 	var s = hud.main.s
@@ -404,6 +413,7 @@ func _show_detail(row: Report.Row) -> void:
 		_state.text = B.t("Balanced")
 		_hint.text = B.t("Production matches use and deliveries over this period.")
 	_recipe.visible = not row.liquid
+	_freight.visible = not row.liquid and Freight.carrier_for(hud.main.s, selected) != null
 	_locate.visible = not row.target.is_empty() or not row.consumer.is_empty()
 	_locate.text = B.t("Show stop") if not row.target.is_empty() else B.t("Show consumer")
 

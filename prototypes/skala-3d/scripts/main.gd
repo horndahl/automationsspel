@@ -282,6 +282,12 @@ func _ready() -> void:
 		hud.map_item = args.get("vara", "") # för skärmbilder: varan som märks ut bland lagren
 	if args.has("bibliotek"):
 		hud.show_library(true)
+	if args.has("linjer") and args.has("demo"):
+		hud.show_lines(int(args.linjer))
+		if args.has("terminal") and hud.line_page != null:
+			var idx := int(args.terminal) - 1
+			if idx >= 0 and idx < hud.line_page.stops.size():
+				hud.line_page.select_stop(idx)
 	if args.has("larlingar"):
 		hud.show_robots(true)
 	if args.get("demo") == "produktion" or args.has("produktion"):
@@ -710,6 +716,33 @@ func start_route(id := -1) -> void:
 	hud.push_message(B.t("Drive the route now: load at one storage and unload at another. Press Done when you are finished. If you end far from the start, the carrier drives the same way back."))
 	hud.refresh_context()
 
+func record_line(id: int) -> void:
+	if not (s.in_car and s.beds.has(s.me)):
+		err(B.t("Get in the truck first (G). The route is recorded while you drive it."))
+		return
+	hud.close_window()
+	stop_watch()
+	stop_remote()
+	start_route(-1)
+	route_rec.line = id
+	hud.refresh_context()
+
+func follow_carrier(id: int) -> void:
+	var c = s.carrier_by_id(id)
+	if c == null:
+		return
+	hud.close_window()
+	hud.end_flow()
+	if view == "bench":
+		_leave_bench()
+	set_tool({"kind": "select"})
+	selected_id = -1
+	selected_robot = -1
+	selected_carrier = id
+	focus_issue({"kind": "freight", "id": "b%d" % id, "x": c.x, "y": c.y})
+	issue_focus.carrier = id
+	hud.refresh_context()
+
 func cancel_route() -> void:
 	route_rec = null
 	hud.refresh_context()
@@ -728,7 +761,12 @@ func route_steps() -> Array:
 func finish_route() -> void:
 	if route_rec == null:
 		return
-	if int(route_rec.carrier) < 0:
+	if route_rec.get("overflow", false):
+		err(B.t("The recording is full. Cancel and record a shorter route."))
+		return
+	if route_rec.has("line"):
+		act("teach_line", [route_rec.line, route_steps()])
+	elif int(route_rec.carrier) < 0:
 		act("buy_carrier", [route_steps()])
 	else:
 		act("teach_carrier", [int(route_rec.carrier), route_steps()])
@@ -739,6 +777,7 @@ func _route_stop(k: String, x: int, y: int, item: String) -> void:
 	if e == null:
 		return
 	var c := Vector2i(e.x, e.y)
+	route_rec.changes = int(route_rec.get("changes", 0)) + 1
 	var st: Array = route_rec.steps
 	if not st.is_empty() and st[-1].k == k and st[-1].c == c:
 		if item == "":
@@ -747,6 +786,8 @@ func _route_stop(k: String, x: int, y: int, item: String) -> void:
 			st[-1].items.append(item)
 	elif st.size() < B.CARRIER_STEPS:
 		st.append({"k": k, "p": s.player, "c": c, "items": [] if item == "" else [item], "all": item == ""})
+	else:
+		route_rec.overflow = true
 	route_rec.last = s.player
 	hud.refresh_context()
 
@@ -754,21 +795,26 @@ func _route_stop(k: String, x: int, y: int, item: String) -> void:
 func _route_sample() -> void:
 	if route_rec == null or not s.in_car or route_rec.steps.is_empty():
 		return
-	if s.player.distance_to(route_rec.last) >= 3.0 and route_rec.steps.size() < B.CARRIER_STEPS - 6:
+	if s.player.distance_to(route_rec.last) >= 3.0:
+		if route_rec.steps.size() >= B.CARRIER_STEPS - 1:
+			if not route_rec.get("overflow", false):
+				route_rec.overflow = true
+				err(B.t("The recording is full. Cancel and record a shorter route."))
+			return
 		route_rec.steps.append({"k": "go", "p": s.player})
 		route_rec.last = s.player
 
 func carrier_key() -> String:
 	var k := "%d|%d" % [selected_carrier, s.carriers.size()]
 	if route_rec != null:
-		k += "|rec%d|%d|%s" % [route_rec.carrier, route_rec.steps.size(), Game.route_text(route_steps())]
+		k += "|rec%d|%d|%d" % [route_rec.carrier, route_rec.get("line", 0), route_rec.get("changes", 0)]
 	var cb = s.carrier_by_id(selected_carrier) if selected_carrier >= 0 else null
 	if cb != null:
-		k += "|%s|%d|%d" % [cb.state, Game.carrier_load(cb), hash(cb.route)]
+		k += "|%s|%d|%d|%s|%d" % [cb.state, hash(cb.carry), cb.line, cb.get("pending", false), s.lines.size()]
 	return k
 
 const CARRIER_STATE := {"go": "driving", "load": "loading", "unload": "unloading", "wait_load": "waiting for items", "wait_full": "waiting, the storage is full",
-	"lost": "can't find the storage", "idle": "has no route"}
+	"lost": "can't find the storage", "idle": "has no route", "wait_goal": "target reached", "wait_filter": "check terminal filter", "wait_reserve": "stock reserved"}
 
 func _update_carriers(dt: float) -> void:
 	_route_sample()
@@ -811,11 +857,11 @@ func _update_carriers(dt: float) -> void:
 			var stacks: Array = Grid.inv_stacks({"inv": c.carry})
 			Carrier.set_load(n, stacks, stacks.map(func(st): return B.item_color(st[0])), B.STACK)
 		var busy: bool = c.state == "load" or c.state == "unload"
-		var mood := "sad" if c.state == "lost" else ("happy" if busy or Game.carrier_load(c) > 0 else "idle")
+		var mood := "sad" if c.state in ["lost", "wait_filter", "wait_full"] else ("happy" if busy or Game.carrier_load(c) > 0 else "idle")
 		Carrier.animate(n, Time.get_ticks_msec() / 1000.0 + id * 0.7, dt, {"speed": speed, "busy": busy, "mood": mood})
 		var tag: Label3D = n.get_node("Tag")
 		var txt := B.t("Carrier %d · %s") % [id, B.t(CARRIER_STATE.get(c.state, ""))]
-		if Game.carrier_load(c) > 0:
+		if Game.carrier_load(c) > 0 and not hud.compact:
 			txt += B.t(" · carrying %d") % Game.carrier_load(c)
 		if tag.text != txt:
 			tag.text = txt
@@ -827,7 +873,10 @@ func _update_carriers(dt: float) -> void:
 			carrier_nodes.erase(id)
 	_update_route_marks()
 
-## Rutten på marken: den jag spelar in just nu, annars den valda bärarens. Stoppen är större.
+## Tre delade ytor för hela rutten. Vägen är oföränderlig tills en ny
+## version antas, även om fordonet kör flera varv.
+var _marked_steps: Array = []
+
 func _update_route_marks() -> void:
 	var steps: Array = []
 	if route_rec != null:
@@ -836,9 +885,10 @@ func _update_route_marks() -> void:
 		var cb = s.carrier_by_id(selected_carrier)
 		if cb != null:
 			steps = cb.route
-	var key := "%d|%d" % [steps.size(), hash(steps)]
-	if key == route_key:
+	var key := "%d|%s" % [steps.size(), route_rec != null]
+	if key == route_key and (steps.is_empty() or is_same(steps, _marked_steps)):
 		return
+	_marked_steps = steps
 	route_key = key
 	if route_root != null:
 		route_root.queue_free()
@@ -847,39 +897,46 @@ func _update_route_marks() -> void:
 		return
 	route_root = Node3D.new()
 	add_child(route_root)
-	var m := StandardMaterial3D.new()
-	m.albedo_color = Color("ffb347")
-	m.emission_enabled = true
-	m.emission = Color("ffb347")
-	m.emission_energy_multiplier = 0.8
+	var markers := [[], [], []]
 	for i in steps.size():
 		var a: Vector2 = steps[i].p
-		var stop: bool = steps[i].k != "go"
-		var dot := MeshInstance3D.new()
-		var cm := CylinderMesh.new()
-		cm.top_radius = 0.42 if stop else 0.14
-		cm.bottom_radius = cm.top_radius
-		cm.height = 0.04
-		dot.mesh = cm
-		dot.material_override = m
-		dot.position = Vector3(a.x, 0.04, a.y)
-		route_root.add_child(dot)
-		# streck till nästa steg; en färdig rutt går runt, en som spelas in är öppen
+		markers[0 if steps[i].k == "go" else 1].append(Transform3D(Basis.IDENTITY, Vector3(a.x, 0.045, a.y)))
 		if i == steps.size() - 1 and (route_rec != null or Game.route_open(steps)):
-			continue # en öppen rutt körs samma väg tillbaka: inget streck rakt hem
-		var b: Vector2 = steps[(i + 1) % steps.size()].p
-		var len := a.distance_to(b)
-		if len < 0.3:
 			continue
-		var bar := MeshInstance3D.new()
-		var bm := BoxMesh.new()
-		bm.size = Vector3(0.07, 0.02, len)
-		bar.mesh = bm
-		bar.material_override = m
-		var mid := (a + b) / 2.0
-		bar.position = Vector3(mid.x, 0.03, mid.y)
-		bar.rotation.y = atan2(b.x - a.x, b.y - a.y)
-		route_root.add_child(bar)
+		var b: Vector2 = steps[(i + 1) % steps.size()].p
+		var length := a.distance_to(b)
+		if length < 0.3:
+			continue
+		var mid := (a + b) * 0.5
+		var basis := Basis(Vector3.UP, atan2(b.x - a.x, b.y - a.y)).scaled_local(Vector3(0.085, 0.023, length))
+		markers[2].append(Transform3D(basis, Vector3(mid.x, 0.03, mid.y)))
+	for i in 3:
+		if markers[i].is_empty():
+			continue
+		var mm := MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		if i == 2:
+			mm.mesh = BoxMesh.new()
+		else:
+			var dot := CylinderMesh.new()
+			dot.top_radius = 0.42 if i == 1 else 0.14
+			dot.bottom_radius = dot.top_radius
+			dot.radial_segments = 16
+			dot.height = 0.04
+			mm.mesh = dot
+		mm.instance_count = markers[i].size()
+		for j in markers[i].size():
+			mm.set_instance_transform(j, markers[i][j])
+		var m := StandardMaterial3D.new()
+		m.albedo_color = Color("53dbbb") if i == 1 else Color("ffb347")
+		m.emission_enabled = true
+		m.emission = m.albedo_color
+		m.emission_energy_multiplier = 0.8
+		var batch := MultiMeshInstance3D.new()
+		batch.multimesh = mm
+		batch.material_override = m
+		batch.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		route_root.add_child(batch)
 
 ## Namnen på de andra spelarna som står vid ritbordet just nu (nätspel). Alla delar samma ritbord.
 func bench_mates() -> Array:
@@ -1234,7 +1291,9 @@ func _done(c: Dictionary, r) -> void:
 					play("click", -10.0)
 					if teach != null:
 						_teach_coal(c.a[0], c.a[1])
-		"lager_want", "lager_rate":
+		"lager_want", "lager_rate", "set_terminal":
+			if c.op == "set_terminal":
+				hud.terminal_updated()
 			if own:
 				err(msg)
 			hud.context_key = ""
@@ -1315,7 +1374,7 @@ func _done(c: Dictionary, r) -> void:
 					if route_rec != null and (c.op == "truck_load" or c.op == "truck_unload"):
 						_route_stop("load" if c.op == "truck_load" else "unload", c.a[0], c.a[1], c.a[2])
 			hud.refresh_all()
-		"buy_carrier", "teach_carrier":
+		"buy_carrier", "teach_carrier", "teach_line":
 			if own:
 				err(msg)
 				if msg == null:
@@ -1325,7 +1384,13 @@ func _done(c: Dictionary, r) -> void:
 						selected_carrier = s.next_carrier_id - 1
 						hud.push_message(B.t("The carrier is built and drives the route by itself. Click it to see what it is doing, give it a new route or scrap it."))
 					else:
-						hud.push_message(B.t("The carrier has got the new route."))
+						hud.push_message(B.t("Line updated. Each carrier switches at its next stop."))
+			hud.refresh_all()
+		"assign_line", "buy_for_line", "delete_line":
+			if own:
+				err(msg)
+				if msg == null and c.op == "buy_for_line":
+					play("build", -6.0)
 			hud.refresh_all()
 		"scrap_carrier":
 			if own:
@@ -2325,6 +2390,33 @@ func _update_trailer_pose() -> void:
 	truck_bed.position = Vector3(h.x, 0, h.y)
 	truck_bed.rotation.y = atan2(d.x, d.y)
 
+## Halkskydd, spännen, reflexer och bakljus bakas ihop med underredet.
+func _finish_trailer(bed: Node3D) -> void:
+	var steel := Color("778a9a")
+	var deck := Color("384657")
+	var dark := Color("182130")
+	var yellow := Color("ffc24a")
+	for i in B.TRUCK_SLOTS:
+		var x := 0.4 * (2 * (i % 2) - 1)
+		var z := -0.82 + 0.55 * (i / 2)
+		bed.add_child(_bed_box(Vector3(0.75, 0.025, 0.503), Vector3(x, 0.631, z), deck))
+		for j in 4:
+			bed.add_child(_bed_box(Vector3(0.54, 0.018, 0.038), Vector3(x, 0.649, z + (j-1.5)*0.111), dark))
+	for side in [-1, 1]:
+		bed.add_child(_bed_box(Vector3(0.13, 0.062, 2.32), Vector3(side * 0.849, 0.912, 0), steel))
+		bed.add_child(_bed_box(Vector3(0.25, 0.117, 0.06), Vector3(side * 0.61, 0.774, 1.21), Color("ff3825")))
+		bed.add_child(_bed_box(Vector3(0.12, 0.127, 0.06), Vector3(side * 0.393, 0.774, 1.21), yellow))
+		for k in 5:
+			bed.add_child(_bed_box(Vector3(0.187, 0.32, 0.095), Vector3(side * 0.854, 0.802, -1.08 + k*0.54), dark))
+			bed.add_child(_bed_box(Vector3(0.11, 0.022, 0.078), Vector3(side * 0.854, 0.969, -1.08 + k*0.54), yellow))
+	for i in 16:
+		bed.add_child(_bed_box(Vector3(0.1, 0.04, 0.11), Vector3(-0.75 + i*0.1, 0.92, 1.146), dark if i % 2 else yellow))
+	var mesh := MeshInstance3D.new()
+	mesh.mesh = Models.one_surface(Models.Shapes.merged(bed))
+	for part in bed.get_children():
+		part.free()
+	bed.add_child(mesh)
+
 ## Flaket: ett släp bakom bilen med en låda per bunt. Byggs om när lasten ändras.
 func _update_truck_bed() -> void:
 	var b = s.beds.get(s.me, null)
@@ -2356,6 +2448,7 @@ func _update_truck_bed() -> void:
 			wh.material_override = wm
 			bed.add_child(wh)
 		bed.add_child(_bed_box(Vector3(1.7, 0.3, 0.08), Vector3(0, 0.75, 1.15), steel))
+		_finish_trailer(bed)
 		var crates := Node3D.new()
 		crates.name = "Crates"
 		bed.add_child(crates)
@@ -2375,7 +2468,12 @@ func _update_truck_bed() -> void:
 		var hgt: float = 0.22 + 0.4 * float(stacks[i][1]) / B.STACK
 		var px: float = -0.4 + 0.8 * (i % 2)
 		var pz: float = -0.82 + 0.55 * (i / 2)
-		cr.add_child(_bed_box(Vector3(0.66, hgt, 0.46), Vector3(px, 0.62 + hgt / 2.0, pz), B.item_color(stacks[i][0])))
+		cr.add_child(_bed_box(Vector3(0.66, hgt, 0.46), Vector3(px, 0.65 + hgt / 2.0, pz), B.item_color(stacks[i][0])))
+		cr.add_child(_bed_box(Vector3(0.69, 0.03, 0.48), Vector3(px, 0.65 + hgt, pz), Color("283545")))
+		var cargo := MeshInstance3D.new()
+		cargo.mesh = Models.one_surface(Models.cargo_mesh("item_" + str(stacks[i][0])))
+		cargo.position = Vector3(px, 0.667 + hgt, pz)
+		cr.add_child(cargo)
 
 ## Bilen: står där gubben lämnade den, eller följer gubben när han kör. Hjulen snurrar med farten,
 ## framhjulen styr mot körriktningen, karossen gungar och det dammar om bakhjulen på gräs.
@@ -3527,7 +3625,13 @@ func _update_camera(dt: float) -> void:
 		elif hud.flow_focus != null:
 			target = hud.flow_focus
 		elif not issue_focus.is_empty():
-			target = issue_focus.pos
+			if issue_focus.has("carrier"):
+				var c = s.carrier_by_id(issue_focus.carrier)
+				if c == null:
+					stop_watch()
+				else:
+					issue_focus.pos = Vector3(c.x, 0, c.y)
+			target = issue_focus.get("pos", _player_pos())
 		else:
 			target = _player_pos()
 			var wr = s.robot_by_id(watch_robot) if watch_robot >= 0 else null
@@ -4951,6 +5055,43 @@ func _selftest(f: int) -> void:
 				_st("ångrad gratiscontainer ger bara kopian tillbaka", used and s.free_copies == 1 and s.store == bag and s.world.at(38, 24) == null)
 				undo_remove(true)
 				_st("gör om förbrukar gratiskopian en gång", s.free_copies == 0 and s.world.at(38, 24) != null and s.store == bag)
+		398:
+			if not saving:
+				var transport = Demo.build("transport")
+				transport.events.clear()
+				adopt(transport)
+				hud.show_map(true)
+				hud._update_map()
+				hud.map_lines.pressed.emit()
+				var lp = hud.line_page
+				_st("kartan öppnar linjebiblioteket med fyra numrerade stopp", hud.library_visible() and lp != null and lp.stops.size() == 4 and lp.vehicles.size() == 1)
+				lp.stops[1].button.pressed.emit()
+				var picks: Array = lp._config.find_children("*", "OptionButton", true, false)
+				_st("terminalen öppnas från ett stopp med filter, mål och reserv", lp.active == 1 and picks.size() == 3 and picks[0].text == B.item_name("laddat"))
+				if picks.size() == 3:
+					picks[1].item_selected.emit(2)
+					_st("ett ändrat mål påverkar rätt terminal", s.world.at(-498, -162).terminal.goal == 2 and s.world.at(-481, -161).terminal.goal == 4)
+				hud.show_lines(2)
+				lp = hud.line_page
+				_st("två fordon visar varsin last och ankomst på samma linje", lp.vehicles.size() == 2 and not lp.vehicles[0].eta.text.is_empty() and not lp.vehicles[1].eta.text.is_empty())
+				var before: Vector2 = s.player
+				hud.show_freight_stop(Vector2i(-513, -163))
+				_st("visa terminal ändrar inte spelarens position", s.player == before and selected_id == s.world.at(-513, -163).id and not is_remote())
+				stop_watch()
+				hud.show_production(true)
+				var panel = hud.production_panel
+				panel._rows.aluminium.button.pressed.emit()
+				_st("aluminium har en genväg till frakten", panel._freight.visible)
+				panel._freight.pressed.emit()
+				_st("Följ last hittar fordonet med aluminium", not hud.window_visible() and selected_carrier == 3 and issue_focus.get("carrier") == 3 and s.player == before)
+				stop_watch()
+				hud.show_lines(1)
+				s.toggle_car()
+				record_line(1)
+				_st("Biblioteket kan starta ominspelning för en hel linje", route_rec != null and route_rec.get("line") == 1 and not hud.window_visible())
+				cancel_route()
+				s.toggle_car()
+				hud.close_window()
 		400:
 			for l in selftest_log:
 				print("SJÄLVTEST ", l)

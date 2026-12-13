@@ -301,7 +301,8 @@ static func _near(s, ptype: String, x: int, y: int) -> void:
 
 ## Två separata elnät. Gruvan får 40 kW från vind och resten från batterier
 ## som går i en slinga till den soldrivna laddaren i öster.
-static func outpost(freight := true):
+static func outpost(freight := true, network := false):
+	var shift := 17 if network else 0
 	var s = floor_phase()
 	s.unlocks.append_array(["kol", "sol", "vatska", "aluminium", "batteri", "recipe:batteri", "batteribank"])
 	s.store = {"plat": 700, "trad": 350, "motor": 60, "stal": 200, "lins": 30, "kretskort": 50,
@@ -309,27 +310,45 @@ static func outpost(freight := true):
 	s.side_idx = 4
 	s.player = Vector2(-501.5, -164.5)
 	for p in [["pump", -508, -169], ["tank", -506, -168], ["ror", -505, -166], ["ror", -505, -165],
-			["raffinaderi", -506, -164], ["laddare", -494, -162]]:
+			["raffinaderi", -506, -164], ["laddare", -494 + shift, -162]]:
 		s.build("floor", {"kind": "vatska", "vt": p[0]}, p[1], p[2], 0, false)
-	for p in [["vind", -510, -166], ["pole", -505, -160], ["batteribank", -502, -162], ["sol", -491, -162]]:
+	for p in [["vind", -510, -166], ["pole", -505, -160], ["batteribank", -502, -162], ["sol", -491 + shift, -162]]:
 		s.build("floor", {"kind": "power", "ptype": p[0]}, p[1], p[2], 0, false)
 	for x in [-506, -504]:
 		s.build("floor", {"kind": "drill"}, x, -159, 0, false)
 		line(s, [Vector2i(x, -160), Vector2i(x, -161)])
 	line(s, [Vector2i(-507, -163), Vector2i(-512, -163)])
 	s.build("floor", {"kind": "lager"}, -513, -163, 3, false)
-	line(s, [Vector2i(-495, -162), Vector2i(-500, -162)])
-	line(s, [Vector2i(-500, -161), Vector2i(-495, -161)])
+	if network:
+		# Fyra separata terminaler. Ett helt varv med stopp även för returen.
+		s.unlocks.append_array(["lastbil", "barare"])
+		for t in [[-498, -162, 3, "laddat", 4], [-498, -161, 1, "batteri", 0],
+				[-481, -162, 3, "laddat", 0], [-481, -161, 1, "batteri", 4]]:
+			s.build("floor", {"kind": "lager"}, t[0], t[1], t[2], false)
+			s.set_terminal(t[0], t[1], t[3], t[4], 0)
+		line(s, [Vector2i(-499, -162), Vector2i(-500, -162)])
+		line(s, [Vector2i(-500, -161), Vector2i(-499, -161)])
+		line(s, [Vector2i(-478, -162), Vector2i(-480, -162)])
+		line(s, [Vector2i(-480, -161), Vector2i(-478, -161)])
+		s.buy_carrier([
+			{"k": "load", "p": Vector2(-482.5, -161.5), "c": Vector2i(-481, -162), "items": ["laddat"]},
+			{"k": "unload", "p": Vector2(-495.5, -161.5), "c": Vector2i(-498, -162), "items": ["laddat"]},
+			{"k": "load", "p": Vector2(-495.5, -159.5), "c": Vector2i(-498, -161), "items": ["batteri"]},
+			{"k": "unload", "p": Vector2(-482.5, -159.5), "c": Vector2i(-481, -161), "items": ["batteri"]}])
+	else:
+		line(s, [Vector2i(-495, -162), Vector2i(-500, -162)])
+		line(s, [Vector2i(-500, -161), Vector2i(-495, -161)])
 	s.load_coal(-502, -162, 2)
-	s.player = Vector2(-493.5, -163.5)
-	s.fluid_load(-494, -162)
+	s.player = Vector2(-493.5 + shift, -163.5)
+	s.fluid_load(-494 + shift, -162)
 	s.player = Vector2(-501.5, -163.15)
 	for i in 59 * B.TPS + 18:
 		s.tick()
 	if freight:
 		# Första lasset har brytits under uppvärmningen. Bäraren följer mark
 		# runt fältet, bergen och sjöarna och tar samma väg tillbaka.
-		s.unlocks.append_array(["lastbil", "barare"])
+		if not network:
+			s.unlocks.append_array(["lastbil", "barare"])
 		s.build("floor", {"kind": "lager"}, 52, 23, 0, false)
 		line(s, [Vector2i(52, 22), Vector2i(52, 20)])
 		s.lager_rate(52, 23, 12)
@@ -340,12 +359,26 @@ static func outpost(freight := true):
 			route.append({"k": "go", "p": wp})
 		route.append({"k": "unload", "p": Vector2(52.5, 25.5), "c": Vector2i(52, 23), "items": []})
 		s.buy_carrier(route)
+		if network:
+			s.set_terminal(-513, -163, "aluminium", 0, 2)
+			s.set_terminal(52, 23, "aluminium", 40, 0)
+			for i in 102 * B.TPS:
+				s.tick()
+			s.buy_for_line(2)
+			s.place_car(Vector2(-492.5, -165.5))
+			s.car.dir = PI / 2.0
+			s.buy_truck()
+			s.player = Vector2(-491.5, -163.5)
+			for i in 20 * B.TPS:
+				s.tick()
 	return s
 
 static func build(name: String):
 	match name:
 		"utpost":
 			return outpost()
+		"transport":
+			return outpost(true, true)
 		"sortering":
 			# Koppar svänger av först. Motorerna fördelas på de tre andra lagren.
 			var s = floor_phase()

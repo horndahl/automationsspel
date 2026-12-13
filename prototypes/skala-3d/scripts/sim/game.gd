@@ -6,6 +6,7 @@ const Grid = preload("res://scripts/sim/grid.gd")
 const Game = preload("res://scripts/sim/game.gd")
 const RobotPath = preload("res://scripts/sim/robot_path.gd")
 const Production = preload("res://scripts/sim/production.gd")
+const Freight = preload("res://scripts/sim/freight.gd")
 
 const SAVE_VERSION := 3
 const SOLID := {"drill": true, "instance": true, "workbench": true, "sink": true, "power": true, "rela": true, "odling": true}
@@ -51,6 +52,7 @@ var chores := [] # sysslor: {id, name, steps: [{k, c, p, n, it}]}. Flera lärlin
 var next_robot_id := 1
 var carriers := [] # bärare: {id, x, y, route: [{k, p, c, items}], step, prog, state, carry}
 var next_carrier_id := 1
+var lines := [] # {id, route, rev, drops}. Bevaras även om sista bäraren skrotas.
 var beds := {} # flaken: spelarens nummer -> {"inv": {vara: antal}}. Den som har ett flak kör lastbil.
 var cmd_from := 0 # vem som skickade kommandot som körs just nu
 var templates := [] # mallar: {id, name, w, h, parts: [{t, x, y, rot}]}. x och y räknas från mallens hörn.
@@ -1671,6 +1673,11 @@ const CMD_ARGS := {
 	"buy_truck": [],
 	"buy_carrier": [TYPE_ARRAY],
 	"teach_carrier": [TYPE_INT, TYPE_ARRAY],
+	"teach_line": [TYPE_INT, TYPE_ARRAY],
+	"assign_line": [TYPE_INT, TYPE_INT],
+	"buy_for_line": [TYPE_INT],
+	"delete_line": [TYPE_INT],
+	"set_terminal": [TYPE_INT, TYPE_INT, TYPE_STRING, TYPE_INT, TYPE_INT],
 	"scrap_carrier": [TYPE_INT],
 	"truck_load": [TYPE_INT, TYPE_INT, TYPE_STRING, TYPE_INT],
 	"truck_unload": [TYPE_INT, TYPE_INT, TYPE_STRING, TYPE_INT],
@@ -1748,7 +1755,8 @@ static func valid_cmd(c) -> bool:
 		"reseal": return a[0] in ["update", "fork"]
 		"teach_robot": return _valid_steps(a[1])
 		"buy_carrier": return _valid_route(a[0])
-		"teach_carrier": return _valid_route(a[1])
+		"teach_carrier", "teach_line": return _valid_route(a[1])
+		"set_terminal": return Freight.valid_terminal(a[2], a[3], a[4])
 		"lager_take", "lager_put", "truck_load", "truck_unload": return (a[2] == "" or a[2] in B.ITEMS) and a[3] >= 0
 		"lager_rate": return a[2] in B.DEPOT_RATES
 		"lager_want": return a[2] in B.ITEMS and a[3] >= -1 and a[3] <= B.LAGER_CAP
@@ -1772,6 +1780,8 @@ static func _valid_route(steps: Array) -> bool:
 		return false
 	for st in steps:
 		if typeof(st) != TYPE_DICTIONARY or not (st.get("k") in ["go", "load", "unload"]) or typeof(st.get("p")) != TYPE_VECTOR2:
+			return false
+		if not st.p.is_finite() or not B.in_world(floori(st.p.x), floori(st.p.y)):
 			return false
 		if st.k == "go":
 			continue
@@ -1814,7 +1824,7 @@ func _net_state() -> Dictionary:
 		"ore_used": ore_used, "research": [research_done, research_active, research_paid],
 		"library": library.map(func(m): return [m.id, m.name, m.versions.size()]), "next_module": next_module_id,
 		"free_copies": free_copies, "craft": [craft, craft_prog], "robots": [robots, chores, next_robot_id, next_chore_id],
-		"flak": beds, "barare": [carriers, next_carrier_id],
+		"flak": beds, "barare": [carriers, next_carrier_id, lines],
 		"mallar": [templates, next_template_id, sites, next_site_id],
 		"bench_meta": [bench.frame, bench.ports, bench.editing, bench.name, bench_level()],
 		"world": world.to_data(), "bench": bench.grid.to_data()}
@@ -3457,39 +3467,112 @@ func _route_error(clean: Array) -> String:
 		return B.t("The route never unloads. Unload at a storage while you record.")
 	return ""
 
-## Bygger en bärare som kör rutten. Den börjar där rutten börjar.
-func buy_carrier(steps: Array):
+func line_by_id(id: int):
+	for freight_line in lines:
+		if int(freight_line.id) == id:
+			return freight_line
+	return null
+
+func line_members(id: int) -> Array:
+	return carriers.filter(func(c): return c.line == id)
+
+## Äldre fabriker har en egen inspelning per bärare, även om två råkar
+## ha samma väg. Nya linjer får den första bärarens unika nummer.
+func _new_line(id: int, route: Array) -> Dictionary:
+	var entry := {"id": id, "route": route, "rev": 1, "drops": []}
+	lines.append(entry)
+	return entry
+
+func _carrier_error() -> String:
 	if not has_unlock("barare"):
 		return B.t("Research the Carrier first (F).")
 	if carriers.size() >= B.CARRIER_MAX:
 		return B.t("You can have at most %d carriers.") % B.CARRIER_MAX
+	if not can_pay(B.CARRIER_COST):
+		return B.t("The carrier costs %s. That is not in the backpack.") % cost_text(B.CARRIER_COST)
+	return ""
+
+func _build_carrier(entry: Dictionary) -> void:
+	pay(B.CARRIER_COST)
+	var route: Array = entry.route
+	carriers.append({"id": next_carrier_id, "line": entry.id, "x": route[0].p.x, "y": route[0].p.y, "route": route, "step": 0, "prog": 0, "state": "go", "carry": {}})
+	next_carrier_id += 1
+	log_event("carrier_built", {"steps": route.size()})
+	events.append({"kind": "carrier_built"})
+
+func buy_carrier(steps: Array):
 	var clean := _clean_route(steps)
 	var bad := _route_error(clean)
 	if bad != "":
 		return bad
-	if not can_pay(B.CARRIER_COST):
-		return B.t("The carrier costs %s. That is not in the backpack.") % cost_text(B.CARRIER_COST)
-	pay(B.CARRIER_COST)
-	carriers.append({"id": next_carrier_id, "x": clean[0].p.x, "y": clean[0].p.y, "route": clean, "step": 0, "prog": 0, "state": "go", "carry": {}})
-	next_carrier_id += 1
-	log_event("carrier_built", {"steps": clean.size()})
-	events.append({"kind": "carrier_built"})
+	bad = _carrier_error()
+	if bad != "":
+		return bad
+	_build_carrier(_new_line(next_carrier_id, clean))
 	return null
 
-## Ger bäraren en ny rutt. Lasten följer med.
+func buy_for_line(id: int):
+	var entry = line_by_id(id)
+	if entry == null:
+		return B.t("This line no longer exists.")
+	var bad := _carrier_error()
+	if bad != "":
+		return bad
+	_build_carrier(entry)
+	return null
+
+func assign_line(carrier_id: int, id: int):
+	var c = carrier_by_id(carrier_id)
+	var entry = line_by_id(id)
+	if c == null:
+		return B.t("The carrier doesn't exist.")
+	if entry == null:
+		return B.t("This line no longer exists.")
+	if c.line != id:
+		Freight.connect_line(c, entry)
+	return null
+
+func delete_line(id: int):
+	var entry = line_by_id(id)
+	if entry == null:
+		return B.t("This line no longer exists.")
+	if not line_members(id).is_empty():
+		return B.t("Move the carriers to another line first.")
+	lines.erase(entry)
+	return null
+
 func teach_carrier(id: int, steps: Array):
 	var c = carrier_by_id(id)
 	if c == null:
 		return B.t("The carrier doesn't exist.")
+	return teach_line(c.line, steps)
+
+func teach_line(id: int, steps: Array):
+	var entry = line_by_id(id)
+	if entry == null:
+		return B.t("This line no longer exists.")
 	var clean := _clean_route(steps)
 	var bad := _route_error(clean)
 	if bad != "":
 		return bad
-	c.route = clean
-	c.step = 0
-	c.prog = 0
-	c.state = "go"
-	c.back = false
+	entry.route = clean
+	entry.rev += 1
+	for c in line_members(id):
+		Freight.connect_line(c, entry)
+	return null
+
+func set_terminal(x: int, y: int, item: String, goal: int, reserve: int):
+	if not has_unlock("barare"):
+		return B.t("Research the Carrier first (F).")
+	var e = _depot_at(x, y)
+	if e == null:
+		return B.t("That is not a storage.")
+	if not Freight.valid_terminal(item, goal, reserve):
+		return B.t("The reserve cannot exceed the target.")
+	if item == "":
+		e.erase("terminal")
+	else:
+		e.terminal = {"item": item, "goal": goal, "reserve": reserve}
 	return null
 
 ## Skrotar bäraren. Lasten hamnar i ryggsäcken och materialet kommer tillbaka.
@@ -3564,45 +3647,33 @@ func _tick_carriers() -> void:
 		if st.k == "go" or (c.get("back", false) and int(c.step) % c.route.size() > 0):
 			_carrier_next(c)
 			continue
+		if c.get("pending", false):
+			Freight.adopt(c, line_by_id(c.line), st)
+			continue
 		if c.get("back", false):
 			c["back"] = false # hemma vid första stoppet igen
 		var e = _depot_at(st.c.x, st.c.y)
 		if e == null:
+			if c.state != "lost":
+				c.waiting = tick_n
 			c.state = "lost" # lagret är rivet: väntar här tills det står ett lager där igen eller rutten visas om
 			continue
 		if not e.has("inv"):
 			e["inv"] = {}
 		c.prog = int(c.prog) + 1
 		if int(c.prog) < B.CARRIER_ACT_TICKS:
-			if not (c.state in ["wait_load", "wait_full"]):
+			if not c.state in Freight.WAIT or c.state == "lost":
 				c.state = st.k
+				c.erase("waiting")
 			continue
 		c.prog = 0
-		var done := false
-		if st.k == "load":
-			if st.items.is_empty():
-				_move(e.inv, c.carry, "", 0, B.CARRIER_SLOTS, true)
-			else:
-				for it in st.items:
-					_move(e.inv, c.carry, it, 0, B.CARRIER_SLOTS, true)
-			done = carrier_load(c) > 0
-			if not done:
-				c.state = "wait_load" # inget att hämta: väntar hellre än att köra tom
-		else:
-			var left := 0
-			if st.items.is_empty():
-				_move(c.carry, e.inv, "", 0, B.LAGER_SLOTS, true)
-				left = carrier_load(c)
-			else:
-				for it in st.items:
-					_move(c.carry, e.inv, it, 0, B.LAGER_SLOTS, true)
-					left += int(c.carry.get(it, 0))
-			done = left == 0
-			if not done:
-				c.state = "wait_full"
-		if done:
+		var state := Freight.pickup(self, c, st, e) if st.k == "load" else Freight.unload(self, c, st, e)
+		if state == "go":
 			_carrier_next(c)
-			c.state = "go"
+			c.erase("waiting")
+		elif c.state != state:
+			c.waiting = tick_n
+		c.state = state
 
 # ---------- ritningsstämpeln: mallar och byggplatser ----------
 
@@ -4716,7 +4787,7 @@ func bench_has_content() -> bool:
 
 const FIELDS := ["tick_n", "play_ms", "phase", "store", "unlocks", "order_idx", "order_count", "flow_hold", "flow_buckets",
 	"flow_cur", "side_idx", "side_count", "side_hold", "ice_idx", "ice_count", "ice_hold", "ore_used", "research_done", "research_active", "research_paid", "research_queue", "library", "next_module_id", "player", "car", "in_car", "mined_total", "free_copies", "records", "log", "last_action_ms", "messages", "craft", "craft_prog", "crew", "tree", "robots", "chores", "next_robot_id", "next_chore_id",
-	"templates", "next_template_id", "sites", "next_site_id", "beds", "carriers", "next_carrier_id", "felled", "chop_hits"]
+	"templates", "next_template_id", "sites", "next_site_id", "beds", "carriers", "next_carrier_id", "lines", "felled", "chop_hits"]
 
 func to_text() -> String:
 	return var_to_str(to_dict())
@@ -4761,6 +4832,10 @@ static func from_dict(d):
 			s.set(f, d[f])
 	s.bench = {"frame": d.bench.frame, "grid": Grid.from_data(d.bench.grid), "ports": d.bench.ports, "editing": d.bench.editing, "name": d.bench.name, "level": int(d.bench.get("level", 1))}
 	s.world = Grid.from_data(d.world)
+	if not d.has("lines"):
+		for c in s.carriers:
+			c.line = c.id
+			s._new_line(c.id, c.route)
 	if not d.has("tree"):
 		# sparning från före forskningsträdet: det som redan är byggt räknas som upplåst
 		var had := []

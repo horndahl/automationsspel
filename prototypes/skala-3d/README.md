@@ -23,11 +23,12 @@ Spelets regel: **en färdig fabrik blir en maskin.** Det du bygger i arbetsbänk
 | `Prova-sortering.cmd` | visar koppar och motorer på väg genom en sorterare och en delare. Autosparning är avstängd. |
 | `Prova-insyn.cmd` | öppnar två motorlinjer där den nedre saknar koppar. Autosparning är avstängd. |
 | `Prova-larlingar.cmd` | visar tre lärlingar som delar upp ett malmfält och går runt en solpanel. Autosparning är avstängd. |
+| `Prova-transport.cmd` | visar två bärare på aluminiumlinjen och en tredje som kör batterier i båda riktningarna. Autosparning är avstängd. |
 | `Prova-utpost.cmd` | öppnar bauxitgruvan med raffinaderi, batterislinga och en bärare på väg till kajen. Autosparning är avstängd. |
 | `Prova-produktion.cmd` | öppnar produktionsöversikten med två motorlinjer, vätskor och en bruten kopparförbindelse. Autosparning är avstängd. |
 | `Prova-ror.cmd` | öppnar fabriken vid sjön på svenska med vätskorna upplåsta och autosparning avstängd |
 | `redigera.cmd` | öppnar projektet i Godot-editorn (F5 kör spelet) |
-| `testa.cmd` | kör 938 tester utan fönster |
+| `testa.cmd` | kör 965 tester utan fönster |
 | `modeller.cmd` | genererar om modellerna i `models/` från `blender/make_models.py` |
 
 Vanliga spel sparas automatiskt var tionde sekund och när fönstret stängs. Filen heter `skala3d.sav` och ligger i Godots användarmapp. **Huvudmenyn** (Esc eller *Meny* i menyraden) visas när spelet startar. Den pausar enspelarläget. *Spara spel* skapar en namngiven kopia i mappen `sparade` bredvid `skala3d.sav`. När autosparning är på och speltiden har nått en minut lägger *Nytt spel* och *Ladda spel* först undan omgången under `Auto <datum>`.
@@ -40,6 +41,24 @@ Vanliga spel sparas automatiskt var tionde sekund och när fönstret stängs. Fi
 - **Ctrl+F** öppnar [receptboken](screenshots/fonster-recept.png) och ställer markören i sökrutan. Sök på varans namn. **Enter** lämnar sökrutan och låter dig använda kortkommandona igen.
 - **F** öppnar [forskningsträdet](screenshots/fonster-forskning.png). Använd pilarna eller håll **Shift** och rulla för att se fler projekt i sidled. Du kan läsa kostnaderna även på låsta projekt.
 - **J** visar meddelanden med ett filter för varningar. **H** eller **F1** visar kortkommandon efter aktivitet.
+
+## Följ frakten från gruvan till kajen
+
+Starta **Prova-transport.cmd**. På linje 2 kör två bärare mellan gruvan i nordväst och kajen. Klicka på **Följ** vid bäraren som har aluminium på flaket. **Esc** lämnar kameravyn. Du hittar linjerna under **B → Linjer** eller **M → Transport**. I produktionsöversikten (**T**) kan du välja en vara och trycka på **Följ last**.
+
+![Aluminiumlinjen med två bärare, nästa ankomst och lager vid båda stoppen](screenshots/transport.png)
+
+Välj [linje 1 och stopp 3](screenshots/batterilinje.png). Här hämtar en bärare [tomma batterier för att köra tillbaka dem till laddaren](screenshots/returfrakt.png). Ändra **Reserv** från 0 till 4 så stannar de kvar vid gruvan. Kör på ×4 och följ aluminium i **T**. När de laddade batterierna tar slut orkar vindkraften hålla i gång 6 av de vanliga 15 tackorna per minut. Sänk reserven till 0 igen. Bäraren hämtar batterierna och produktionen återhämtar sig av sig själv.
+
+### Styr hur mycket bärarna ska hämta och lämna
+
+Klicka på ett stopp eller öppna lagret i världen. Välj en vara under **Terminal**. Symbolen på taket visar vilken vara bärarna får hämta och lämna. Inställningen gäller alla linjer vid lagret. Band, lärlingar och handlastning fungerar som förut.
+
+- **Målsaldo** anger hur mycket som ska finnas hos mottagaren. Om målet är 100 och en bärare redan är på väg dit med 80 hämtar nästa högst 20 till. Välj **∞** för att använda allt ledigt utrymme.
+- **Reserv** anger hur många varor bärarna ska lämna kvar för lokalt bruk.
+- **Alla varor** tar bort terminalens begränsningar. Då gäller bara varuvalen från inspelningen.
+
+Kartan visar tiden till nästa stopp i spelsekunder, orsaken till eventuell väntan och hur många varor som faktiskt lossats under den senaste spelminuten. Omlastning räknas varken som produktion eller försäljning.
 
 ## Ge en gruva el och skicka hem aluminium
 
@@ -252,8 +271,12 @@ Lager och ryggsäck är skilda saker, och de stora fälten ligger långt bort. *
 - Den lastar de sorter du lastade vid stoppet. Använde du **Lasta på allt** tar den allt som finns. Detsamma gäller när den lossar.
 - Finns det inget att hämta väntar den vid lagret i stället för att köra tom. Är lagret fullt där den ska lossa väntar den där med lasten.
 - Rivs ett lager på rutten står den kvar vid stoppet och säger det. Ställ ett lager på samma ruta eller spela in rutten på nytt.
-- Klicka på en bärare med Välj för att se vad den gör och rutten utritad på marken. Därifrån kan du **spela in om rutten** (sätt dig i lastbilen först) eller **skrota** den. Skrotning ger tillbaka materialet, och lasten hamnar i ryggsäcken.
+- Klicka på en bärare med Välj för att se vad den gör och rutten utritad på marken. Välj en annan linje i listan, byt väg med **Kör om linjen** eller **skrota** bäraren. Skrotning ger tillbaka materialet, och lasten hamnar i ryggsäcken.
 - Du kan ha högst 6 bärare. De kör rakt mellan vägpunkterna och krockar inte med något.
+
+Den inspelade vägen sparas i **B → Linjer**. Med **Bygg bärare** får du ytterligare ett fordon på samma linje till samma kostnad. Vill du ändra vägen för alla, sätt dig i lastbilen med **G** och välj **Kör om linjen**. När du har spelat in den nya vägen byter varje bärare vid sitt nästa stopp och behåller sin last. Om linjerna saknar gemensamma stopp kör den därifrån till närmaste nya stopp.
+
+I äldre sparningar får varje bärare en egen linje. En linje finns kvar även när det sista fordonet skrotas. Du kan använda den igen eller ta bort den från biblioteket.
 
 `spela.cmd -- --demo=barare` visar en bärare som kör motorer mellan två lager.
 
@@ -483,6 +506,8 @@ scripts/instance_view.gd återskapar insidan från kopians portmätare och arbet
 scripts/daylight.gd      dygnet: solens gång, himlens färger och natten
 scripts/scenery.gd       gräs, buskar, träd, stenar, berg och vatten, byggda i bitar runt det kameran ser
 scripts/main.gd          kamera, gubbe, inmatning, bänkens bord, insyn, ljud, sparning, självtest
+scripts/sim/freight.gd   linjebyten, ankomsttid, reservering och lossning
+scripts/freight_panel.gd linjekarta, bärare och terminalernas inställningar
 scripts/hud.gd           verktygsrad, ryggsäck, beställning, bänk/ritbord, bibliotek, granskare, förhandsvisning
 scripts/models.gd        modellregister
 scripts/icons.gd         ikoner av modellerna (varor, verktyg) och receptskyltar
@@ -500,7 +525,7 @@ scripts/junction_path.gd varans väg mellan inlopp och valt utlopp i delare och 
 scripts/path_planner.gd  placering, riktning, hinder och kostnad för ett drag
 scripts/supply_graph.gd  anslutningar till den valda containern eller ledningen
 scripts/routing_overlay.gd  förhandsvisning, markeringar och flödespilar
-tests/run_tests.gd       938 tester
+tests/run_tests.gd       965 tester
 tests/varor.gd           jämförelsebild av fyndigheter, varor och utpostens maskiner
 tests/frame_times.gd     bildtidsmätning i en separat demovärld
 tests/tio_platar.gd      isolerat designprov där en lärling bygger en andra plåtlinje
@@ -568,6 +593,16 @@ Jämför färg, belysning och silhuett hos alla varor med spelets egna modeller.
 godot --path . --resolution 1680x1050 -s res://tests/varor.gd -- --output=screenshots/varor.png
 ```
 
+### Transportnätet
+
+Mätning 13 december 2026 i Godot 4.7.2 med GeForce RTX 2070 SUPER i 1600 × 900. Bildtidsprovet med `--demo=transport` mätte 600 bilder per scen efter uppvärmning med fri bildfrekvens. Simuleringen höll sin tidsbudget i alla tre scenerna.
+
+| Scen | Bilder/s | p95 i ms | Längsta bild i ms | Bilder över 20 ms |
+| --- | ---: | ---: | ---: | ---: |
+| Gruvan och batteritransporterna | 213,4 | 5,63 | 7,52 | 0 |
+| Batterilinjen med fyra stopp och terminalreglage | 201,8 | 5,91 | 9,05 | 0 |
+| Aluminiumlinjens karta med 5 320 byggdelar och 576 driftstopp | 105,3 | 13,02 | 15,77 | 0 |
+
 ### Startargument
 
 Spelets argument skrivs efter `--`:
@@ -577,7 +612,8 @@ Spelets argument skrivs efter `--`:
 - `--demo=sortering --lang=sv --zoom=0.55 --compact` visar sorteraren och delaren. Lägg till `--select=sorter` eller `--select=splitter` för att visa utloppen.
 - `--demo=insyn --lang=sv --zoom=1.18 --compact` öppnar båda motorlinjerna och visar den övres mätare.
 - `--demo=produktion --lang=sv --zoom=1.1 --compact` öppnar produktionsöversikten med drygt två minuters mätvärden.
-- `--default-lang=sv` används av Windows-paketet den 12 december. Det väljer svenska om spelaren ännu inte valt språk i inställningarna.
+- `--demo=transport --lang=sv --linjer=2 --terminal=1` öppnar aluminiumlinjen vid gruvan. Välj `--linjer=1 --terminal=3` för att ändra batterireserven.
+- `--default-lang=sv` används av Windows-paketet. Det väljer svenska om spelaren ännu inte valt språk i inställningarna.
 - `--demo=fel --select=instance --flow` öppnar motorlinjens flödesvy. Prova `--demo=rorbro --select=tank --flow` för vattenledningen.
 
 - `--demo[=golv|bank|bryt|ga|kol|stal|skar|bil|el]` startar ett demoläge (`bryt`: gubben bryter malm, `ga`: gubben går österut, `kol`: gubben bryter kol, `stal`: bänken med en stållinje, `skar`: gubben bryter på avstånd med malmskäraren, `bil`: gubben kör bilen, `el`: en fabrik med vindsnurra, kolkraftverk och stolpar).

@@ -78,7 +78,7 @@ static func clean_name(nm: String, fallback := "Guest") -> String:
 ## Reglernas version: båda måste köra samma regler, annars går världarna isär.
 static func version() -> int:
 	var t := ""
-	for f in ["balance", "game", "grid"]:
+	for f in ["balance", "game", "grid", "freight"]:
 		t += FileAccess.get_file_as_string("res://scripts/sim/%s.gd" % f).replace("\r", "")
 	return t.hash()
 
