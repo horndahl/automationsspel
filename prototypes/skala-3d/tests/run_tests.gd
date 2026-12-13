@@ -88,6 +88,7 @@ func _init() -> void:
 	_tree_tests()
 	_bag_tests()
 	_lander_tests()
+	_expedition_tests()
 	_ice_tests()
 	_trouble_tests()
 	_site_copy_tests()
@@ -1999,7 +2000,7 @@ func _speed_tests() -> void:
 ## Dygnet och malmens modeller. Dygnet är bara stämning: reglerna ska inte märka det.
 func _lander_tests() -> void:
 	print("månlandaren och slutmonteringen")
-	check("månlandaren är sista beställningen och kräver slutmonteringen", B.ORDERS[-1].item == "manlandare" and B.MACHINES.slutmontering.fixed == "manlandare" and B.research_def("slutmontering").needs == "hall")
+	check("månlandaren är sjunde beställningen och kräver slutmonteringen", B.ORDERS[6].item == "manlandare" and B.MACHINES.slutmontering.fixed == "manlandare" and B.research_def("slutmontering").needs == "hall")
 	var f = Demo.floor_phase()
 	f.unlocks.append_array(["hall", "slutmontering"])
 	f.store = {"plat": 400, "trad": 300, "stal": 100, "motor": 60, "kretskort": 40}
@@ -2019,8 +2020,104 @@ func _lander_tests() -> void:
 	for e in w.depots():
 		got += int(e.get("inv", {}).get("manlandare", 0))
 	check("hallen i världen bygger månlandare av delarna", got >= 2, got)
-	w.order_idx = B.ORDERS.size() - 1
-	check("sista beställningen mäter månlandare", w.current_order().item == "manlandare" and w.current_order().kind == "flow")
+	w.order_idx = 6
+	check("sjunde beställningen mäter månlandare", w.current_order().item == "manlandare" and w.current_order().kind == "flow")
+
+func _expedition_tests() -> void:
+	print("Jordens sista order")
+	var s = Demo.floor_phase()
+	s.order_idx = 6
+	var dock: Dictionary = s.world.at(52, 16)
+	s.on_deliver(dock, "is")
+	check("last före sjunde ordern räknas inte i efterhand", s.payload.is_empty() and not s.expedition_open() and not s.has_unlock("recipe:kraftmodul"))
+	s.flow_buckets.manlandare = [1]
+	s.flow_hold = 3 * B.TICKS_PER_MIN - 2
+	s._tick_orders()
+	check("tre minuters månlandare krävs fortfarande", s.current_order().id == 7)
+	s._tick_orders()
+	check("sjunde ordern ger kraftmodul och öppnar lastkajen", s.current_order().kind == "expedition" and s.has_unlock("recipe:kraftmodul") and s.loading_ticks() == 0)
+	var legacy = s.snapshot()
+	legacy.erase("payload")
+	legacy.unlocks.erase("recipe:kraftmodul")
+	var resumed = Game.from_dict(legacy)
+	check("äldre slutspel fortsätter med en tom last och upplåst recept", resumed.expedition_open() and not resumed.loaded() and resumed.has_unlock("recipe:kraftmodul") and resumed.received("is") == 0)
+	check("kraftmodulen görs i monteringen och förbrukar ett laddat batteri", B.MACHINES.montering.recipes.has("kraftmodul") and not B.HAND_RECIPES.has("kraftmodul") and B.RECIPES.kraftmodul.inputs == {"aluminium": 2, "kretskort": 1, "laddat": 1})
+	var raw := {}
+	load("res://scripts/hud.gd").raw_need("kraftmodul", 1.0, raw)
+	check("receptboken räknar bauxit, vatten och ett helt batteri per kraftmodul", raw == {"bauxit": 8.0, "vatten": 4.0, "koppar": 2.0, "kisel": 2.0, "litium": 1.0, "kol": 1.0}, raw)
+	var m := Grid.make_machine("montering", 2, 1, 1, "kraftmodul")
+	m.inbuf = B.RECIPES.kraftmodul.inputs.duplicate()
+	var grid := Grid.new()
+	grid.add(m)
+	gticks(grid, 12 * B.TPS + 2)
+	check("ingen tom förpackning frigörs vid monteringen", m.out == 1 and m.inbuf.get("laddat", 0) == 0 and not m.inbuf.has("batteri"), m)
+	s.on_deliver({"role": "store", "port_id": "bench"}, "kraftmodul")
+	s.on_deliver({"role": "depot"}, "kraftmodul")
+	s.on_deliver({"role": "store"}, "kraftmodul")
+	check("bara världens lastkaj kan bygga upp lasten", s.payload.is_empty())
+	s.unlocks.append("frostviken")
+	s.ice_idx = 0
+	s.ice_count = 0
+	s.production = Production.new()
+	for i in 51:
+		s.world.offer(s, 52, 16, "is", 1)
+	for i in 30:
+		s.world.offer(s, 53, 19, "drivcell", 0)
+	ticks(s, B.TPS)
+	check("två flöden kan komma i förväg men lastningen inväntar det tredje", s.received("is") == 50 and s.received("drivcell") == 30 and s.waiting_for() == "kraftmodul" and s.loading_ticks() == 0)
+	check("bara den överflödiga isen säljs till Frostviken och inget dubbelräknas", s.ice_count == 1 and is_equal_approx(s.production.rates(1)["is"].z, 51.0 * 60.0) and s.arrival_rate("is") == 50, [s.ice_count, s.production.rates(1)["is"], s.arrival_rate("is")])
+	s.world.offer(s, 52, 18, "kraftmodul", 1)
+	ticks(s, 15 * B.TPS + 13)
+	check("en modul ger exakt femton sekunder, sedan står klockan still", s.loading_ticks() == 15 * B.TPS and s.aboard("is") == 3 and s.aboard("drivcell") == 2 and s.aboard("kraftmodul") == 1)
+	var copy = Game.from_text(s.to_text())
+	check("tid, kö, ankomsttakt och last överlever sparning under avbrott", copy.payload == s.payload and copy.loading_ticks() == s.loading_ticks() and copy.reserve_ticks("is") == 285 * B.TPS and copy.arrival_rate("drivcell") == 30)
+	ticks(s, 65 * B.TPS)
+	check("taktfönstret töms utan att tidigare leveranser försvinner", s.arrival_rate("is") == 0 and s.received("is") == 50 and s.loading_ticks() == 15 * B.TPS)
+	var guest = Game.from_bytes(s.to_bytes())
+	var old_hash: int = guest.checksum()
+	guest.world.offer(guest, 52, 18, "kraftmodul", 1)
+	check("leveranser påverkar nätets kontrollsumma", guest.checksum() != old_hash)
+	for i in 19:
+		s.world.offer(s, 52, 18, "kraftmodul", 1)
+		if i > 0:
+			guest.world.offer(guest, 52, 18, "kraftmodul", 1)
+	ticks(s, 70)
+	ticks(guest, 70)
+	check("värd och nätkopia fortsätter lika efter leveransstopp", guest.checksum() == s.checksum() and guest.payload == s.payload)
+	ticks(s, B.LOAD_TICKS - s.loading_ticks() - 1)
+	check("ett fullt mellanlager kan inte hoppa över lastningstiden", not s.loaded() and s.loading_ticks() == B.LOAD_TICKS - 1)
+	ticks(s, 2)
+	check("efter fem aktiva minuter är tre laster säkrade en gång", s.loaded() and s.current_order() == null and s.loading_ticks() == B.LOAD_TICKS and s.aboard("is") == 50 and s.aboard("drivcell") == 30 and s.aboard("kraftmodul") == 20 and s.log.filter(func(e): return e.type == "goal_reached").size() == 1)
+	var finished = Game.from_bytes(s.to_bytes())
+	finished.world.offer(finished, 52, 17, "is", 1)
+	check("fritt spel efter omladdning behåller full last och nya varor säljs", finished.loaded() and finished.received("is") == 50 and finished.ice_count == 2)
+	for it in B.EXPEDITION:
+		var paced = Game.from_bytes(resumed.to_bytes())
+		for other in B.EXPEDITION:
+			if other != it:
+				for n in paced.payload_goal(other):
+					paced.world.offer(paced, 52, 18, other, 1)
+		# Varje ström provas som flaskhals, med leveranser i rätt intervall.
+		var step: int = B.TICKS_PER_MIN / int(B.EXPEDITION[it])
+		for i in B.EXPEDITION[it]:
+			paced.world.offer(paced, 52, 18, it, 1)
+			ticks(paced, step)
+		ticks(paced, 17)
+		check("en minut med rätt takt följd av stopp för " + it, paced.waiting_for() == it and paced.loading_ticks() == B.TICKS_PER_MIN and paced.aboard(it) == B.EXPEDITION[it])
+	var factory = Demo.build("expedition")
+	var report := Report.new()
+	report.read(factory, 60)
+	var row = report.rows.kraftmodul
+	var producer = factory.world.at(39, 28)
+	check("tre linjer från gruvan, isfältet och tappverket", factory.lines.size() == 3 and factory.arrival_rate("is") == 10 and factory.arrival_rate("drivcell") == 6 and factory.arrival_rate("kraftmodul") == 0)
+	check("bristfiltret hittar kraftmodulen och den saknade batteriförbindelsen", row.shortage() and row.dock_wait and is_same(row.source, producer) and producer.flow.reason == "laddat" and factory.world.input_gap(producer, "laddat", factory).get("cell") == Vector2i(38, 30))
+	check("lastningen går att reparera från spelarens position", factory.build("floor", {"kind": "belt"}, 38, 30, 1) == null)
+	ticks(factory, 22 * B.TPS)
+	report.read(factory, 60)
+	check("reparation ger nya moduler och automatisk återstart", factory.received("kraftmodul") > 7 and factory.loading_ticks() > 105 * B.TPS and not report.rows.kraftmodul.dock_wait)
+	ticks(factory, 210 * B.TPS)
+	check("demots band och tre transportslingor kan avsluta hela ordern", factory.loaded() and factory.payload.kraftmodul.size() == 20 and factory.world.at(52, 16).counts["is"] >= 50)
+	Game.new_game().sync_locks()
 
 func _site_copy_tests() -> void:
 	print("lärlingen bygger ur biblioteket")

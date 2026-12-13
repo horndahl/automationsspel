@@ -10,7 +10,7 @@ func _initialize() -> void:
 
 func _run() -> void:
 	var args := OS.get_cmdline_user_args()
-	var demos := ["fel", "rorbro", "sortering", "insyn", "lagarbete", "produktion", "utpost", "transport"]
+	var demos := ["fel", "rorbro", "sortering", "insyn", "lagarbete", "produktion", "utpost", "transport", "expedition"]
 	if not demos.any(func(name): return args.has("--demo=" + name)):
 		push_error("Välj demo med --demo=" + " | ".join(demos))
 		quit(2)
@@ -29,6 +29,22 @@ func _run() -> void:
 		game.s.build("floor", {"kind": "belt"}, 37, 22, 0, false)
 		await _measure("restarted", 1.18)
 		assert(game.insyn[game.s.world.at(38, 19).id].meter.steps > 0)
+	elif args.has("--demo=expedition"):
+		game.hud.toggle_compact()
+		game.hud.show_expedition(true)
+		var page = game.hud.expedition_panel
+		assert(page.action.visible and game.s.waiting_for() == "kraftmodul")
+		await _measure("manifest", 0.94)
+		page.location.pressed.emit()
+		await _measure("lander", 1.3)
+		game.stop_watch()
+		game.s.build("floor", {"kind": "belt"}, 38, 30, 1)
+		for i in 24 * 20:
+			game.s.tick()
+		assert(game.s.waiting_for().is_empty())
+		_add_load(0, 24)
+		game.hud.show_expedition(true)
+		await _measure("loading5k", 2.45)
 	elif args.has("--demo=transport"):
 		game.hud.toggle_compact()
 		await _measure("freight", 1.88)

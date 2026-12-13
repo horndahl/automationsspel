@@ -22,6 +22,9 @@ var unlocks := ["belt"]
 var order_idx := 0
 var order_count := 0
 var flow_hold := 0
+# En tidsstämpel per mottagen enhet, högst 100 totalt. Last, kö och takt
+# kan då återskapas även om spelaren sparar mitt i en leverans.
+var payload := {}
 var flow_buckets := {}
 var flow_cur := {}
 var bench := {} # frame, grid, ports, editing, name, level (1 = container, 2 = hall)
@@ -187,6 +190,12 @@ func on_deliver(sink: Dictionary, item: String) -> void:
 			say(bag_full_text(item))
 	else:
 		production.shipped(item)
+		if phase == "floor" and order_idx == B.ORDERS.size() - 1 and B.EXPEDITION.has(item) and is_same(sink, world.at(B.DELIVERY.position.x, B.DELIVERY.position.y)):
+			if not payload.has(item):
+				payload[item] = []
+			if payload[item].size() < payload_goal(item):
+				payload[item].append(tick_n)
+				return # reserverat för landaren. Bara överskott säljs till Frostviken.
 	var o = B.ORDERS[order_idx] if order_idx < B.ORDERS.size() else null
 	if o != null and o.kind == "count" and o.item == item:
 		order_count += 1
@@ -1224,6 +1233,43 @@ func flow_rate(item: String) -> float:
 func current_order():
 	return B.ORDERS[order_idx] if order_idx < B.ORDERS.size() else null
 
+func expedition_open() -> bool:
+	return order_idx >= B.ORDERS.size() - 1
+
+func loaded() -> bool:
+	return order_idx >= B.ORDERS.size()
+
+func loading_ticks() -> int:
+	return B.LOAD_TICKS if loaded() else (flow_hold if expedition_open() else 0)
+
+static func payload_goal(item: String) -> int:
+	return B.EXPEDITION[item] * B.LOAD_MINUTES
+
+func received(item: String) -> int:
+	return payload[item].size() if payload.has(item) else 0
+
+func arrival_rate(item: String) -> int:
+	var n := 0
+	for tick in payload.get(item, []):
+		if tick > tick_n - B.TICKS_PER_MIN:
+			n += 1
+	return n
+
+# Vid första steget i varje intervall läggs nästa enhet ombord.
+# Heltalsräkning ger samma sista steg på värd och gäst.
+func aboard(item: String) -> int:
+	return (loading_ticks() * int(B.EXPEDITION[item]) + B.TICKS_PER_MIN - 1) / B.TICKS_PER_MIN
+
+func reserve_ticks(item: String) -> int:
+	return received(item) * B.TICKS_PER_MIN / int(B.EXPEDITION[item]) - loading_ticks()
+
+func waiting_for() -> String:
+	if expedition_open() and not loaded():
+		for item in B.EXPEDITION:
+			if reserve_ticks(item) <= 0:
+				return item
+	return ""
+
 func _complete_order() -> void:
 	var o: Dictionary = B.ORDERS[order_idx]
 	for u in o.unlocks:
@@ -1243,7 +1289,7 @@ func _complete_order() -> void:
 		say(B.t("Done: %s. %s") % [B.t(o.text), B.t(nxt.flavor)])
 	if nxt == null:
 		log_event("goal_reached")
-		say(B.t("Norrsken Rymdteknik has got its probe modules. Play on if you like – the records count."))
+		say(B.t("The lander is fully loaded. Norrsken has secured the cargo. You can keep building."))
 
 ## Bergslagets beställning just nu, eller null om kolet inte är hittat eller stegen är klar.
 func current_side_order():
@@ -1492,6 +1538,12 @@ func _tick_orders() -> void:
 			_complete_order()
 		return
 	if phase != "floor":
+		return
+	if o.kind == "expedition":
+		if waiting_for().is_empty():
+			flow_hold += 1
+			if flow_hold == B.LOAD_TICKS:
+				_complete_order()
 		return
 	if flow_rate(o.item) >= o.amount:
 		flow_hold += 1
@@ -1820,7 +1872,7 @@ func net_state() -> Dictionary:
 
 func _net_state() -> Dictionary:
 	return {"tick": tick_n, "phase": phase, "store": store, "unlocks": unlocks,
-		"orders": [order_idx, order_count, flow_hold, side_idx, side_count, side_hold, ice_idx, ice_count, ice_hold],
+		"orders": [order_idx, order_count, flow_hold, payload, side_idx, side_count, side_hold, ice_idx, ice_count, ice_hold],
 		"ore_used": ore_used, "research": [research_done, research_active, research_paid],
 		"library": library.map(func(m): return [m.id, m.name, m.versions.size()]), "next_module": next_module_id,
 		"free_copies": free_copies, "craft": [craft, craft_prog], "robots": [robots, chores, next_robot_id, next_chore_id],
@@ -4582,7 +4634,7 @@ func seal(name := "") -> Dictionary:
 
 static func default_name(v: Dictionary) -> String:
 	var names := {"plat": "Plate line", "trad": "Wire line", "wafer": "Wafer line", "motor": "Motor line", "ram": "Frame line", "lins": "Lens line",
-		"kretskort": "Circuit board line", "sensor": "Sensor line", "servo": "Servo line", "sondmodul": "Probe line"}
+		"kretskort": "Circuit board line", "sensor": "Sensor line", "servo": "Servo line", "sondmodul": "Probe line", "kraftmodul": "Power module line"}
 	var hall: bool = int(v.get("level", 1)) >= 2
 	if v.card.outputs.size() > 0:
 		if hall:
@@ -4785,7 +4837,7 @@ func bench_has_content() -> bool:
 
 # ---------- sparning ----------
 
-const FIELDS := ["tick_n", "play_ms", "phase", "store", "unlocks", "order_idx", "order_count", "flow_hold", "flow_buckets",
+const FIELDS := ["tick_n", "play_ms", "phase", "store", "unlocks", "order_idx", "order_count", "flow_hold", "payload", "flow_buckets",
 	"flow_cur", "side_idx", "side_count", "side_hold", "ice_idx", "ice_count", "ice_hold", "ore_used", "research_done", "research_active", "research_paid", "research_queue", "library", "next_module_id", "player", "car", "in_car", "mined_total", "free_copies", "records", "log", "last_action_ms", "messages", "craft", "craft_prog", "crew", "tree", "robots", "chores", "next_robot_id", "next_chore_id",
 	"templates", "next_template_id", "sites", "next_site_id", "beds", "carriers", "next_carrier_id", "lines", "felled", "chop_hits"]
 
@@ -4832,6 +4884,11 @@ static func from_dict(d):
 			s.set(f, d[f])
 	s.bench = {"frame": d.bench.frame, "grid": Grid.from_data(d.bench.grid), "ports": d.bench.ports, "editing": d.bench.editing, "name": d.bench.name, "level": int(d.bench.get("level", 1))}
 	s.world = Grid.from_data(d.world)
+	# Sista steget i äldre sparningar var den sjunde beställningen.
+	if not d.has("payload") and s.expedition_open():
+		s.flow_hold = 0
+		if not s.has_unlock("recipe:kraftmodul"):
+			s.unlocks.append("recipe:kraftmodul")
 	if not d.has("lines"):
 		for c in s.carriers:
 			c.line = c.id

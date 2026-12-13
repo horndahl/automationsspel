@@ -13,6 +13,8 @@ class Row:
 	var waiting := 0
 	var target := {}
 	var consumer := {}
+	var dock_wait := false
+	var source := {}
 
 	func _init(key: String):
 		item = key
@@ -20,7 +22,7 @@ class Row:
 		title = B.fluid_name(key) if liquid else B.item_name(key)
 
 	func shortage() -> bool:
-		return waiting > 0 or net < 0
+		return dock_wait or waiting > 0 or net < 0
 
 	func use_at(e: Dictionary, missing: bool) -> void:
 		if consumer.is_empty():
@@ -79,6 +81,12 @@ func read(s, period: int) -> void:
 			_row(it).use_at(e, e.st == "wait" and not rc.get("harvest", false) and e.buf.get(it, 0) < rc.solid[it])
 		for it in rc.ins:
 			_row(it).use_at(e, e.st == "wait" and s._fluid_source(e, it, rc.ins[it]) == null)
+	if s.expedition_open() and not s.loaded():
+		for it in B.EXPEDITION:
+			var r := _row(it)
+			r.dock_wait = s.reserve_ticks(it) <= 0
+			if r.dock_wait:
+				r.source = stalled_source(s, it)
 	if s.phase == "bench":
 		for e in s.bench.grid.entities:
 			if e.kind == "machine" and e.recipe != null:
@@ -90,6 +98,29 @@ func read(s, period: int) -> void:
 							var wb = s.world.at(B.WORKBENCH_POS.x, B.WORKBENCH_POS.y)
 							if wb != null and wb.kind == "workbench":
 								row.target = wb
+
+## En stillastående utleverans kan ha noll i alla kolumner. Koppla
+## bristen vid kajen till en stoppad producent av just den varan.
+static func stalled_source(s, item: String) -> Dictionary:
+	for e in s.containers():
+		if e.pending != null or e.flow.status not in ["starve", "noel", "block"]:
+			continue
+		var version = s.get_version(e.module_id, e.version)
+		if version != null:
+			for port in version.card.outputs:
+				if port.item == item:
+					return e
+	if item == "drivcell":
+		for e in s._fluid_active:
+			if e.kind == "vatska" and e.vt == "tappverk" and e.st != "work":
+				return e
+	if item == "is":
+		for t in s.troubles():
+			if t.what == "drill":
+				var e = s.world.find_id(t.id)
+				if e != null and e.item == item:
+					return e
+	return {}
 
 static func number(v: float, signed := false) -> String:
 	if absf(v) < 0.005:

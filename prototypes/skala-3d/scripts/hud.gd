@@ -373,6 +373,9 @@ var msg_box: VBoxContainer
 var help_panel: PanelContainer
 const ProductionPanel = preload("res://scripts/production_panel.gd")
 var production_panel: ProductionPanel
+const ExpeditionPanel = preload("res://scripts/expedition_panel.gd")
+var expedition_panel: ExpeditionPanel
+var expedition_btn: Button
 var preview_panel: PanelContainer
 var preview_label: RichTextLabel
 var confirm: ConfirmationDialog
@@ -415,6 +418,8 @@ func _ready() -> void:
 	_build_log()
 	production_panel = ProductionPanel.new()
 	production_panel.setup(self)
+	expedition_panel = ExpeditionPanel.new()
+	expedition_panel.hud = self
 	_build_map()
 	_build_minimap()
 	_build_book()
@@ -584,6 +589,14 @@ static func ui_icon(name: String) -> ImageTexture:
 			dot.call(c + Vector2.from_angle(j * TAU / 120.0) * r, w * 0.5)
 	var clear := Color(1, 1, 1, 0)
 	match name:
+		"expedition":
+			# Landarkapsel med siktglas, motorring och två ben.
+			line.call([Vector2(6, 14), Vector2(8, 5), Vector2(16, 5), Vector2(18, 14), Vector2(6, 14)], 2.2)
+			line.call([Vector2(3, 21), Vector2(7, 14), Vector2(17, 14), Vector2(21, 21)], 2)
+			box.call(9, 15, 15, 18)
+			dot.call(Vector2(12, 9.5), 1.8)
+			box.call(1, 20, 6, 22)
+			box.call(18, 20, 23, 22)
 		"produktion":
 			line.call([Vector2(3, 3), Vector2(3, 21), Vector2(22, 21)], 2.0)
 			box.call(6, 12, 9.5, 18)
@@ -765,6 +778,8 @@ func _fit_top() -> void:
 	for b in top_bar.get_children():
 		if b == _compact_stop:
 			b.visible = not main.s.troubles().is_empty()
+		elif b == expedition_btn:
+			b.visible = main.s.expedition_open()
 		else:
 			b.visible = b != robots_btn or main.s.has_unlock("robot")
 		if not b.visible:
@@ -775,7 +790,7 @@ func _fit_top() -> void:
 			if b.text != "" and not b.tooltip_text.begins_with(b.text):
 				b.tooltip_text = b.text + "\n" + b.tooltip_text
 		width += b.get_combined_minimum_size().x + 4
-	for action in ["hjalp", "logg", "bil", "karta", "larlingar", "bibliotek", "produktion", "recept", "meny", "forskning"]:
+	for action in ["hjalp", "logg", "bil", "karta", "larlingar", "bibliotek", "produktion", "expedition", "recept", "meny", "forskning"]:
 		if width <= space or not actions.has(action):
 			continue
 		var b: Button = actions[action]
@@ -811,6 +826,9 @@ func refresh_top() -> void:
 	research_btn = _top(_research_short(), "forskning", func(): show_research(not research_visible()), B.t("F: the research tree and the queue"))
 	top_bar.add_child(research_btn)
 	top_bar.add_child(_top(B.t("Production"), "produktion", func(): show_production(not production_panel.visible), B.t("T  ·  Production, consumption and shortages")))
+	expedition_btn = _top(B.t("Expedition"), "expedition", func(): show_expedition(true), B.t("O  ·  Cargo and supplies for the lander"))
+	expedition_btn.add_theme_color_override("icon_normal_color", ACCENT)
+	top_bar.add_child(expedition_btn)
 	top_bar.add_child(_top(B.t("Map"), "karta", func(): show_map(not map_visible()), B.t("M: the whole world, with what has stopped")))
 	top_bar.add_child(_top(B.t("Car"), "bil", func(): main.car_button(), B.t("Build a car, or get in and out of it (G)")))
 	top_bar.add_child(_top(B.t("Log"), "logg", func(): show_log(not log_visible()), B.t("J: the messages that have faded away")))
@@ -1248,6 +1266,7 @@ func _build_windows() -> void:
 		[lib_panel, "bibliotek", B.t("Library"), "B", show_library],
 		[rob_panel, "larlingar", B.t("Apprentices"), "L", show_robots],
 		[production_panel, "produktion", B.t("Production"), "T", show_production, B.t("Overview")],
+		[expedition_panel, "expedition", B.t("Expedition"), "O", show_expedition],
 		[map_panel, "karta", B.t("Map"), "M", show_map],
 		[log_panel, "logg", B.t("Messages"), "J", show_log],
 		[net_panel, "nat", B.t("Multiplayer"), "P", show_net],
@@ -1315,6 +1334,8 @@ func page_shortcut(k: Key) -> bool:
 	var entry = page_keys.get(KEY_H if k == KEY_F1 else k)
 	if entry == null:
 		return false
+	if entry.panel == expedition_panel and not main.s.expedition_open():
+		return false
 	if entry.panel != rob_panel or main.s.has_unlock("robot"):
 		entry.open.call(active_page != entry.panel)
 		main.play("click", -14.0)
@@ -1348,7 +1369,10 @@ func _set_window(panel: Control, v: bool) -> void:
 	for p in page_tabs:
 		page_tabs[p].set_pressed_no_signal(p == panel)
 	page_tabs[rob_panel].visible = main.s.has_unlock("robot") or panel == rob_panel
+	page_tabs[expedition_panel].visible = main.s.expedition_open()
 	page_title.text = B.t("Production overview") if panel == production_panel else page_tabs[panel].get_meta("caption")
+	if panel == expedition_panel:
+		page_title.text = B.t("Earth's final order")
 	page_icon.texture = page_tabs[panel].icon
 	_update_window_speed()
 
@@ -1422,6 +1446,7 @@ func _build_help() -> void:
 		["I", B.t("Look inside a container")],
 		["V", B.t("Trace a container or pipe network")],
 		["T", B.t("Production, use and deliveries per minute")],
+		["O", B.t("Earth's final order")],
 		["F2", B.t("Toggle compact interface")],
 		["Q / K", B.t("Make items by hand or look up a recipe")],
 		["F / B", B.t("Research or open your library")],
@@ -1860,12 +1885,19 @@ func _build_bag() -> void:
 
 ## Fönstret som är öppet, eller "".
 func open_window() -> String:
-	var names := {"ryggsäck": bag_panel, "forskning": research_panel, "bibliotek": lib_panel, "lärlingar": rob_panel, "logg": log_panel, "karta": map_panel, "recept": book_panel, "nät": net_panel, "hjälp": help_panel, "produktion": production_panel}
+	var names := {"ryggsäck": bag_panel, "forskning": research_panel, "bibliotek": lib_panel, "lärlingar": rob_panel, "logg": log_panel, "karta": map_panel, "recept": book_panel, "nät": net_panel, "hjälp": help_panel, "produktion": production_panel, "expedition": expedition_panel}
 	var out := []
 	for k in names:
 		if names[k] != null and names[k].visible:
 			out.append(k)
 	return ",".join(out)
+
+func show_expedition(v: bool) -> void:
+	if v and not main.s.expedition_open():
+		return
+	_set_window(expedition_panel, v)
+	if v:
+		expedition_panel.refresh()
 
 func show_production(v: bool) -> void:
 	_set_window(production_panel, v)
@@ -2318,7 +2350,7 @@ func _update_research_btn(dt: float) -> void:
 		return
 	_research_btn_t = 0.3
 	var t := _research_short()
-	if research_btn.get_meta("caption") != t or robots_btn.visible != main.s.has_unlock("robot"):
+	if research_btn.get_meta("caption") != t or robots_btn.visible != main.s.has_unlock("robot") or expedition_btn.visible != main.s.expedition_open():
 		research_btn.set_meta("caption", t)
 		research_btn.tooltip_text = t + "\n" + B.t("F: the research tree and the queue")
 		_fit_top()
@@ -3372,8 +3404,19 @@ func recipe_known(rid: String) -> bool:
 		return false
 	return true
 
+## Produktionssteg som sker i världen och därför inte finns i B.RECIPES.
+const BOOK_STATIONS := {"laddat": "laddare", "aluminium": "raffinaderi", "drivcell": "tappverk"}
+
 ## Råvaror som går åt för `qty` av varan, hela vägen ner.
 static func raw_need(item: String, qty: float, totals: Dictionary) -> void:
+	if BOOK_STATIONS.has(item):
+		var part: Dictionary = B.FLUID_PARTS[BOOK_STATIONS[item]]
+		var runs: float = qty / part.items[item]
+		for it in part.solid:
+			raw_need(it, runs * part.solid[it], totals)
+		for f in part.ins:
+			totals[f] = totals.get(f, 0.0) + runs * part.ins[f]
+		return
 	var rid := main_recipe(item)
 	if rid == "":
 		totals[item] = totals.get(item, 0.0) + qty
@@ -3479,7 +3522,7 @@ func _item_button(it: String, selected := false, in_list := false) -> Button:
 	b.toggle_mode = in_list
 	b.button_pressed = selected
 	var rid := main_recipe(it)
-	var station := str({"laddat": "laddare", "aluminium": "raffinaderi", "drivcell": "tappverk"}.get(it, ""))
+	var station := str(BOOK_STATIONS.get(it, ""))
 	if (rid != "" and not recipe_known(rid)) or (station != "" and not main.s.tool_unlocked({"kind": "vatska", "vt": station})):
 		if in_list:
 			_locked_marker(b, false)
@@ -3531,6 +3574,16 @@ func _book_tree_add(tree: Tree, parent: TreeItem, item: String, count: int) -> v
 	ti.set_icon(0, item_icon(item))
 	ti.set_icon_max_width(0, 26)
 	ti.set_selectable(0, false)
+	if BOOK_STATIONS.has(item):
+		var part: Dictionary = B.FLUID_PARTS[BOOK_STATIONS[item]]
+		var runs: int = ceili(float(count) / part.items[item])
+		var title := "%d × %s   ·   %s, %d s" % [count, B.item_name(item), B.t(part.name).to_lower(), part.seconds]
+		for f in part.ins:
+			title += "   ·   " + B.t("%d L %s") % [runs * part.ins[f], B.fluid_name(f).to_lower()]
+		ti.set_text(0, title)
+		for it in part.solid:
+			_book_tree_add(tree, ti, it, runs * part.solid[it])
+		return
 	var rid := main_recipe(item)
 	if rid == "":
 		ti.set_text(0, (B.t("%d × %s   ·   harvested in a planter bed") if item == "savbark" else B.t("%d × %s   ·   raw material: mined by hand or with a drill")) % [count, B.item_name(item)])
@@ -3671,6 +3724,9 @@ func _rebuild_book() -> void:
 			if totals.has(it):
 				var q: float = totals[it]
 				parts.append("%s %s %s" % [dot(it), ("%d" % int(q)) if is_equal_approx(q, round(q)) else ("%.1f" % q).replace(".", ","), B.item_name(it).to_lower()])
+		for f in B.FLUIDS:
+			if totals.has(f):
+				parts.append(B.t("%d L %s") % [int(totals[f]), B.fluid_name(f).to_lower()])
 		book_right.add_child(_p(B.t("[b]Raw materials each:[/b]  ") + "   ".join(parts)))
 	# ritningar
 	for alt in alt_recipes(item):
@@ -3678,6 +3734,8 @@ func _rebuild_book() -> void:
 		book_right.add_child(Models.icons.recipe_row(alt, 32, 17))
 	if item == "batteri":
 		_book_station("laddare")
+	if item == "kraftmodul":
+		book_right.add_child(_p(B.t("Complete the moon lander order to unlock this assembler recipe. Each power module keeps its battery. Two chargers can supply one assembly line.")))
 	# vad varan används till
 	var uses := []
 	for vt in ["raffinaderi", "laddare", "tappverk"]:
@@ -3690,11 +3748,11 @@ func _rebuild_book() -> void:
 		var rr: Dictionary = B.RECIPES[r2]
 		if rr.inputs.has(item) and not uses.has(rr.output):
 			uses.append(rr.output)
-	book_right.add_child(_group_label(B.t("Returned after use") if item == "laddat" else B.t("Used for")))
+	book_right.add_child(_group_label(B.t("Used for")))
 	if uses.is_empty():
 		var use := B.t("Nothing yet.")
 		match item:
-			"manlandare", "sondmodul": use = B.t("Delivered to Norrsken Rymdteknik.")
+			"manlandare", "sondmodul", "kraftmodul": use = B.t("Delivered to Norrsken Rymdteknik.")
 			"tryckkarl": use = B.t("Delivered to Bergslaget.")
 			"aluminium": use = B.t("Battery research, chargers, battery banks and orders from Bergslaget.")
 			"drivcell": use = B.t("Delivered to Frostviken Drivmedel.")
@@ -3705,6 +3763,8 @@ func _rebuild_book() -> void:
 		for u in uses:
 			flow.add_child(_item_button(u))
 		book_right.add_child(flow)
+	if B.EXPEDITION.has(item):
+		book_right.add_child(_p(B.t("Expedition cargo  ·  %d in total at %d per minute.") % [main.s.payload_goal(item), B.EXPEDITION[item]]))
 	if item == "plat" or item == "trad" or item == "motor" or item == "stal" or item == "kretskort":
 		var extra := {"plat": B.t("builds: machines, belts, drills and containers"), "trad": B.t("builds: machines and drills"),
 			"motor": B.t("Research").to_lower(), "stal": B.t("Research").to_lower(), "kretskort": B.t("Sorter").to_lower()}
@@ -5772,6 +5832,9 @@ func update(dt: float) -> void:
 		return
 	if window_visible():
 		_update_window_speed()
+		page_tabs[expedition_panel].visible = main.s.expedition_open()
+		if expedition_panel.visible:
+			expedition_panel.refresh()
 		if production_panel.visible:
 			production_panel.refresh()
 		page_tabs[rob_panel].visible = main.s.has_unlock("robot") or robots_visible()
@@ -5941,11 +6004,20 @@ func _update_texts() -> void:
 			order_btn.text = ob
 	if o == null:
 		var r: Dictionary = s.records
-		order_label.text = B.t("[b]All orders done![/b]\nProbe modules: %.0f/min\nRecords: best %.1f/min · smallest area %s · lowest cost %s") % [
+		order_label.text = B.t("[b]Lander fully loaded  ·  O[/b]\nProbe modules: %.0f/min\nRecords: best %.1f/min · smallest area %s · lowest cost %s") % [
 			s.flow_rate("sondmodul"), r.best_rate, str(r.min_area if r.min_area != null else "–"), str(r.min_cost if r.min_cost != null else "–")]
 	else:
 		var prog := ""
-		if o.kind == "count":
+		if o.kind == "expedition":
+			var missing: String = s.waiting_for()
+			prog = (B.t("Loading lander") if missing == "" else B.t("Waiting for %s") % B.item_name(missing).to_lower())
+			prog += "   ·   %s / %s\n" % [ExpeditionPanel.duration(s.loading_ticks()), ExpeditionPanel.duration(B.LOAD_TICKS)]
+			prog += _bar(float(s.loading_ticks()) / B.LOAD_TICKS)
+			var manifest := []
+			for it in B.EXPEDITION:
+				manifest.append("%s %d/%d" % [dot(it), s.aboard(it), s.payload_goal(it)])
+			prog += "\n" + "    ".join(manifest) + "   " + B.t("O  ·  Cargo")
+		elif o.kind == "count":
 			prog = "%d / %d" % [s.order_count, o.amount]
 			prog += "\n" + _bar(float(s.order_count) / o.amount)
 		else:
@@ -6116,6 +6188,8 @@ func _inspect() -> String:
 					Grid.inv_slots(e), B.LAGER_SLOTS, [B.t("north"), B.t("east"), B.t("south"), B.t("west")][int(e.rot) % 4]]
 			if main.view == "floor":
 				var o = s.current_order()
+				if s.expedition_open():
+					return B.t("[b]Expedition dock[/b]  ·  O\nClick to inspect the lander. Extra items are sold.")
 				return B.t("[b]The loading dock[/b] to Norrsken Rymdteknik\nWhat is delivered is sold. Lead some of it to a storage if you want to keep anything.%s") % (B.t("\n%s: %.0f/min") % [B.item_name(o.item), s.flow_rate(o.item)] if o != null else "")
 			return B.t("[b]Stores[/b] → the backpack") if e.role == "store" else B.t("[b]Out port[/b] (test run)")
 		"workbench":

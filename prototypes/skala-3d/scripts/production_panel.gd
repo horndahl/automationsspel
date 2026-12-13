@@ -353,8 +353,10 @@ func _update_row(row: Report.Row) -> void:
 	ui.button.set_pressed_no_signal(row.item == selected)
 	ui.title.text = row.title
 	ui.title.add_theme_color_override("font_color", hud.ACCENT if row.item == selected else TEXT)
-	ui.alert.text = "!" if row.waiting > 0 else ""
+	ui.alert.text = "!" if row.waiting > 0 or row.dock_wait else ""
 	ui.button.tooltip_text = row.title + ("  ·  " + B.t("Waiting for input") if row.waiting > 0 else "")
+	if row.dock_wait:
+		ui.button.tooltip_text += "  ·  " + B.t("Loading paused")
 	for i in 4:
 		var value: float = _value(row, i + 1)
 		var field: Label = ui.fields[i]
@@ -374,7 +376,12 @@ func _show_detail(row: Report.Row) -> void:
 	_summary.text = B.t("Net")
 	_chart.update_series(hud.main.s.production.trend(row.item, period), report.elapsed)
 	_state.add_theme_color_override("font_color", RED if row.shortage() else Chart.MADE)
-	if row.waiting > 0:
+	if row.dock_wait:
+		_state.text = B.t("Loading paused")
+		_hint.text = B.t("The lander needs %s at the dock. Check the last belt and the delivery route.") % row.title.to_lower()
+		if not row.source.is_empty() and row.source.kind == "instance" and row.source.flow.status == "starve":
+			_hint.text = B.t("%s  ·  Waiting for %s.") % [row.title, B.item_name(row.source.flow.reason).to_lower()]
+	elif row.waiting > 0:
 		_state.text = B.t("Waiting for input")
 		if row.waiting > 1:
 			_state.text += "  ×%d" % row.waiting
@@ -414,13 +421,22 @@ func _show_detail(row: Report.Row) -> void:
 		_hint.text = B.t("Production matches use and deliveries over this period.")
 	_recipe.visible = not row.liquid
 	_freight.visible = not row.liquid and Freight.carrier_for(hud.main.s, selected) != null
-	_locate.visible = not row.target.is_empty() or not row.consumer.is_empty()
+	_locate.visible = row.dock_wait or not row.target.is_empty() or not row.consumer.is_empty()
 	_locate.text = B.t("Show stop") if not row.target.is_empty() else B.t("Show consumer")
+	if row.dock_wait:
+		_locate.text = B.t("Expedition") if row.source.is_empty() else B.t("Show stop")
 
 func locate() -> void:
 	var main = hud.main
 	var row: Report.Row = report.rows.get(selected)
 	if row == null:
+		return
+	if row.dock_wait:
+		var source := Report.stalled_source(main.s, selected)
+		if source.is_empty():
+			hud.show_expedition(true)
+		else:
+			hud.expedition_panel.show_stop(source)
 		return
 	var e := row.target if not row.target.is_empty() else row.consumer
 	if e.is_empty() or not is_same(main.s.world.at(e.x, e.y), e):

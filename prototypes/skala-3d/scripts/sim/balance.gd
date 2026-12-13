@@ -21,7 +21,7 @@ static func t(s: String) -> String:
 ## Namn som spelaren har skrivit finns inte i tabellen och visas som de är.
 ## Äldre sparningar har svenska standardnamn: på engelska översätts de tillbaka.
 const NAME_KEYS := ["Plate line", "Wire line", "Wafer line", "Motor line", "Frame line", "Lens line", "Circuit board line",
-	"Sensor line", "Servo line", "Probe line", "Module", "Hall", "Chore %d", "Template %d"]
+	"Sensor line", "Servo line", "Probe line", "Power module line", "Module", "Hall", "Chore %d", "Template %d"]
 
 static func tname(s: String) -> String:
 	var tab: Dictionary = _tab
@@ -46,14 +46,14 @@ const BELT_STEP := 10 # ticks per ruta -> 120/min
 const ITEMS := ["metall", "koppar", "kisel", "kol", "plat", "trad", "wafer", "folie", "grafit", "kolfiber", "stal",
 	"motor", "ram", "kretskort", "tryckkarl", "sensor", "servo", "sondmodul",
 	"kristall", "lins", "laser", "navigator", "ved", "manlandare", "is", "savskott", "savbark", "harts", "drivcell",
-	"bauxit", "litium", "aluminium", "batteri", "laddat"]
+	"bauxit", "litium", "aluminium", "batteri", "laddat", "kraftmodul"]
 const RAW := ["metall", "koppar", "kisel", "kol", "kristall", "is", "bauxit", "litium"]
 ## Grupper som ryggsäcks- och lagerpanelerna visas i, så att en full ryggsäck går att läsa.
 ## Samma indelning i Q-panelen och i lager- och flakrutorna.
 const ITEM_GROUPS := [
 	["Raw materials", ["metall", "koppar", "kisel", "kol", "kristall", "is", "bauxit", "litium", "ved", "savskott", "savbark"]],
 	["Materials", ["plat", "trad", "wafer", "stal", "aluminium", "kolfiber", "grafit", "folie", "lins", "harts"]],
-	["Components", ["motor", "ram", "kretskort", "tryckkarl", "sensor", "servo", "sondmodul", "laser", "navigator", "manlandare", "drivcell", "batteri", "laddat"]],
+	["Components", ["motor", "ram", "kretskort", "tryckkarl", "sensor", "servo", "sondmodul", "laser", "navigator", "manlandare", "drivcell", "batteri", "laddat", "kraftmodul"]],
 ]
 ## Det som inte går att borra. Det bryts för hand eller av en lärling.
 const HAND_ONLY := ["kristall"]
@@ -93,6 +93,7 @@ const ITEM_INFO := {
 	"aluminium": {"name": "Aluminium", "color": Color("c5eaf7")},
 	"batteri": {"name": "Empty battery", "color": Color("eea74a")},
 	"laddat": {"name": "Charged battery", "color": Color("44ebad")},
+	"kraftmodul": {"name": "Power module", "color": Color("ffac4a")},
 }
 
 # vätskor. De går i rör, inte på band, och mäts i liter. Rör, tankar, pumpar och poster som hänger ihop
@@ -163,6 +164,7 @@ const RECIPES := {
 	"sensor": {"inputs": {"kretskort": 1, "wafer": 1}, "output": "sensor", "count": 1, "seconds": 6},
 	"servo": {"inputs": {"motor": 1, "kretskort": 1}, "output": "servo", "count": 1, "seconds": 6},
 	"sondmodul": {"inputs": {"ram": 1, "servo": 2, "sensor": 1}, "output": "sondmodul", "count": 1, "seconds": 10},
+	"kraftmodul": {"inputs": {"aluminium": 2, "kretskort": 1, "laddat": 1}, "output": "kraftmodul", "count": 1, "seconds": 12},
 	# kolgrenen
 	"folie": {"inputs": {"koppar": 1}, "output": "folie", "count": 1, "seconds": 2},
 	"grafit": {"inputs": {"kol": 1}, "output": "grafit", "count": 1, "seconds": 2},
@@ -200,7 +202,7 @@ const MACHINES := {
 	"slutmontering": {"name": "Final assembly", "w": 4, "h": 4, "fixed": "manlandare", "hall_only": true,
 		"cost": {"plat": 60, "stal": 40, "motor": 20, "kretskort": 10}},
 	"montering": {"name": "Assembler", "w": 2, "h": 2, "fixed": "",
-		"recipes": ["motor", "motor_stal", "ram", "kretskort", "kretskort_harts", "tryckkarl", "sensor", "servo", "sondmodul", "laser", "navigator", "batteri"], "cost": {"plat": 6, "trad": 6}},
+		"recipes": ["motor", "motor_stal", "ram", "kretskort", "kretskort_harts", "tryckkarl", "sensor", "servo", "sondmodul", "laser", "navigator", "batteri", "kraftmodul"], "cost": {"plat": 6, "trad": 6}},
 }
 
 const LOGISTICS_COST := {
@@ -215,7 +217,7 @@ const LOGISTICS_COST := {
 	"rela": {"plat": 20, "stal": 10, "kretskort": 10, "trad": 20},
 }
 const FEEDER_CAP := 40
-const DEPOT_RATES := [0, 12, 15, 30, 60] # varor/min, 0 följer bandets fulla fart
+const DEPOT_RATES := [0, 4, 6, 10, 12, 15, 30, 60] # varor/min, 0 följer bandets fulla fart
 const LAGER_SLOTS := 20 # platser i ett lager
 ## Så mycket av varje vara ryggsäcken rymmer. Det som redan ligger över taket får ligga kvar,
 ## men mer går inte att plocka upp. Lager, flak och bärare är till för resten.
@@ -463,6 +465,11 @@ const DEFAULT_PORTS := [
 	{"edge": 1, "offset": 3, "dir": "out", "item": null},
 ]
 
+# Lastkajen försörjer monteringen i fem aktiva minuter. Varje vara har sin egen takt.
+const EXPEDITION := {"is": 10, "drivcell": 6, "kraftmodul": 4}
+const LOAD_MINUTES := 5
+const LOAD_TICKS := LOAD_MINUTES * TICKS_PER_MIN
+
 const ORDERS := [
 	{"id": 1, "text": "Make 10 plate", "kind": "count", "item": "plat", "amount": 10,
 		"unlocks": ["drill"], "reward": {"plat": 10},
@@ -483,8 +490,10 @@ const ORDERS := [
 		"unlocks": [], "reward": {},
 		"flavor": "The probe module is going to the moon lander. It needs a frame, two servos and a sensor. Research Sensor, Servo and Probe module (F)."},
 	{"id": 7, "text": "Moon lander 1/min for 3 min", "kind": "flow", "item": "manlandare", "amount": 1, "minutes": 3,
-		"unlocks": [], "reward": {},
+		"unlocks": ["recipe:kraftmodul"], "reward": {},
 		"flavor": "Now it all becomes a spacecraft. Moon lander = 2 probe modules + 1 navigator + 4 frames, and it is put together in the Final assembly, which only stands in a hall. Research the Hall and the Final assembly (F), make a New hall on the drawing board (Tab), place your containers and the final assembly there and run belts between them. The navigator comes from Bergslaget's branch."},
+	{"id": 8, "text": "Earth's final order", "kind": "expedition", "item": "kraftmodul", "unlocks": [], "reward": {},
+		"flavor": "Route ice, fuel cells and power modules to the dock. Open the expedition (O) to check supplies. If a delivery stops, loading pauses and all cargo stays here."},
 ]
 
 ## Forskningsträdet. Roten är förseglingen (beställning 3). Varje projekt betalas med varor ur ryggsäcken

@@ -107,12 +107,13 @@ func _rebuild(mode: String, far_away: bool, focus_id, hover_id: int) -> void:
 	if selected_input != "":
 		_add_gap(focus_id, selected_input, true)
 	for t in _issues:
-		var focus: bool = t.id == focus_id or t.id == hover_id
-		if t.kind == "starve" and (focus or (not far_away and _issues.size() <= 12)) and (t.id != focus_id or t.item != selected_input):
+		# Bärare har sträng-id och byggnader har heltals-id.
+		var focus: bool = is_same(t.id, focus_id) or is_same(t.id, hover_id)
+		if t.kind == "starve" and (focus or (not far_away and _issues.size() <= 12)) and (not is_same(t.id, focus_id) or t.item != selected_input):
 			_add_gap(t.id, t.item, focus)
 		if main.insyn.has(t.id):
 			continue
-		inspected = inspected or t.id == hover_id
+		inspected = inspected or is_same(t.id, hover_id)
 		var group := ""
 		if grouped and not focus:
 			group = "%d/%d/%s/%s" % [floori(t.x / 16.0), floori(t.y / 12.0), t.kind, t.item]

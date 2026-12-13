@@ -8,7 +8,7 @@ const ROWS := [
 	["Fyndigheter", B.RAW],
 	["Från gruvan", B.RAW],
 	["Material", ["plat", "stal", "aluminium", "trad", "folie", "wafer", "grafit", "kolfiber", "lins"]],
-	["Skog och el", ["ved", "savskott", "savbark", "harts", "drivcell", "batteri", "laddat"]],
+	["Skog och el", ["ved", "savskott", "savbark", "harts", "drivcell", "batteri", "laddat", "kraftmodul"]],
 	["Komponenter", ["motor", "ram", "kretskort", "tryckkarl", "sensor", "servo", "sondmodul", "laser", "navigator", "manlandare"]],
 ]
 
@@ -25,7 +25,7 @@ func _show() -> void:
 	_text("SKALA 3D", 47, 28, 190, 31, "ffb447")
 	_rect(222, 29, 2, 39, "384b5c")
 	_text("Varor och fyndigheter", 254, 28, 760, 31, "eff7ff")
-	_text("UTPOSTEN", 1248, 35, 385, 19, "9ec7dd", HORIZONTAL_ALIGNMENT_RIGHT)
+	_text("JORDENS SISTA ORDER", 1248, 35, 385, 19, "9ec7dd", HORIZONTAL_ALIGNMENT_RIGHT)
 	var seen := {}
 	for row in ROWS.size():
 		var y := 94 + 151 * row

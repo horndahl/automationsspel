@@ -1437,7 +1437,7 @@ static func _fluid_model(n: Node3D, name: String) -> void:
 const CARGO := ["item_metall", "item_koppar", "item_kisel", "item_plat", "item_trad", "item_wafer",
 	"item_motor", "item_ram", "item_kretskort", "item_sensor", "item_servo", "item_sondmodul",
 	"item_kol", "item_folie", "item_grafit", "item_kolfiber", "item_stal", "item_tryckkarl",
-	"item_bauxit", "item_litium", "item_aluminium", "item_batteri", "item_laddat"]
+	"item_bauxit", "item_litium", "item_aluminium", "item_batteri", "item_laddat", "item_kraftmodul"]
 
 static func _cargo(n: Node3D, name: String) -> void:
 	var dark := _mat(Color("202937"), 0.0, 0.55, 0.22)
@@ -1588,6 +1588,18 @@ static func _cargo(n: Node3D, name: String) -> void:
 			_part(n, _cyl(0.035, 0.035, 0.063, 8), lamp, Vector3(0, 0.125, 0.076), Vector3(PI / 2, 0, 0))
 			for side in [-1, 1]:
 				_part(n, _box(0.049, 0.118, 0.106), rim, Vector3(0.11 * side, 0.104, 0))
+		"item_kraftmodul":
+			# Avskärmat effektsteg med orange bärskenor och tre kylflänsar.
+			var orange := _mat(Color("ff891e"), 0.06, 0.3)
+			_part(n, _box(0.304, 0.17, 0.235), dark, Vector3(0, 0.10, 0))
+			for side in [-1, 1]:
+				_part(n, _box(0.066, 0.21, 0.265), orange, Vector3(side * 0.113, 0.11, 0))
+				_part(n, _box(0.044, 0.03, 0.14), enamel, Vector3(side * 0.113, 0.222, 0))
+				_part(n, _box(0.108, 0.05, 0.016), lamp, Vector3(0, 0.125, side * 0.12))
+				for term in [-1, 1]:
+					_part(n, _cyl(0.019, 0.019, 0.02, 6), metal, Vector3(side * 0.113, 0.219, 0.1 * term))
+			for i in 3:
+				_part(n, _box(0.125, 0.052, 0.031), lamp if i == 1 else metal, Vector3(0, 0.197, (i - 1) * 0.061))
 		"item_batteri", "item_laddat":
 			var full := name == "item_laddat"
 			var status := _mat(Color("34f3a5"), 0.55, 0.2) if full else brass

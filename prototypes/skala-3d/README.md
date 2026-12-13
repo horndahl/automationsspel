@@ -23,12 +23,13 @@ Spelets regel: **en färdig fabrik blir en maskin.** Det du bygger i arbetsbänk
 | `Prova-sortering.cmd` | visar koppar och motorer på väg genom en sorterare och en delare. Autosparning är avstängd. |
 | `Prova-insyn.cmd` | öppnar två motorlinjer där den nedre saknar koppar. Autosparning är avstängd. |
 | `Prova-larlingar.cmd` | visar tre lärlingar som delar upp ett malmfält och går runt en solpanel. Autosparning är avstängd. |
+| `Prova-expedition.cmd` | öppnar Jordens sista order med ett avbrott i batterileveransen. Autosparning är avstängd. |
 | `Prova-transport.cmd` | visar två bärare på aluminiumlinjen och en tredje som kör batterier i båda riktningarna. Autosparning är avstängd. |
 | `Prova-utpost.cmd` | öppnar bauxitgruvan med raffinaderi, batterislinga och en bärare på väg till kajen. Autosparning är avstängd. |
 | `Prova-produktion.cmd` | öppnar produktionsöversikten med två motorlinjer, vätskor och en bruten kopparförbindelse. Autosparning är avstängd. |
 | `Prova-ror.cmd` | öppnar fabriken vid sjön på svenska med vätskorna upplåsta och autosparning avstängd |
 | `redigera.cmd` | öppnar projektet i Godot-editorn (F5 kör spelet) |
-| `testa.cmd` | kör 965 tester utan fönster |
+| `testa.cmd` | kör 991 tester utan fönster |
 | `modeller.cmd` | genererar om modellerna i `models/` från `blender/make_models.py` |
 
 Vanliga spel sparas automatiskt var tionde sekund och när fönstret stängs. Filen heter `skala3d.sav` och ligger i Godots användarmapp. **Huvudmenyn** (Esc eller *Meny* i menyraden) visas när spelet startar. Den pausar enspelarläget. *Spara spel* skapar en namngiven kopia i mappen `sparade` bredvid `skala3d.sav`. När autosparning är på och speltiden har nått en minut lägger *Nytt spel* och *Ladda spel* först undan omgången under `Auto <datum>`.
@@ -41,6 +42,30 @@ Vanliga spel sparas automatiskt var tionde sekund och när fönstret stängs. Fi
 - **Ctrl+F** öppnar [receptboken](screenshots/fonster-recept.png) och ställer markören i sökrutan. Sök på varans namn. **Enter** lämnar sökrutan och låter dig använda kortkommandona igen.
 - **F** öppnar [forskningsträdet](screenshots/fonster-forskning.png). Använd pilarna eller håll **Shift** och rulla för att se fler projekt i sidled. Du kan läsa kostnaderna även på låsta projekt.
 - **J** visar meddelanden med ett filter för varningar. **H** eller **F1** visar kortkommandon efter aktivitet.
+
+## Jordens sista order
+
+Starta **Prova-expedition.cmd**. Lastningen har stannat vid **1:45**. Is från norr och drivceller från sjön fortsätter komma in, men ingen kraftmodul når kajen.
+
+![Expeditionen visar tre lastfack, leveranserna den senaste minuten och var batteribandet är avbrutet](screenshots/expedition.png)
+
+1. Klicka på **Visa stopp**. Kameran visar [luckan framför monteringen](screenshots/expedition-stopp.png). Prova också **T → Kraftmodul** för att hitta samma stopp i produktionsöversikten.
+2. Tryck **2** och klicka på den orange rutan **(38, 30)**. Bandet ska peka åt höger. **R** vrider det.
+3. Öppna **O**. När nästa modul når kajen går klockan igen. Välj **Följ last** för att följa en bärare eller **Visa landare** för att [se lasten vid kajen](screenshots/expedition-kaj.png). **Esc** tar dig tillbaka. Vill du snabba på kan du välja **×4** i menyraden.
+
+### I din egen fabrik
+
+När Norrsken har fått en månlandare per minut i tre minuter öppnas expeditionen. Har du redan klarat den beställningen i en äldre sparning börjar du med tomma lastfack och receptet upplåst. Klicka på lastkajen eller tryck **O** för att se hur länge varorna räcker.
+
+| Vara | Lastning per minut | Totalt | Tillverkning |
+| --- | ---: | ---: | --- |
+| Is | 10 | 50 | Bryt på isfältet i norr. |
+| Drivcell | 6 | 30 | Fyll ett tryckkärl med 6 L biodrivmedel i tappverket. |
+| Kraftmodul | 4 | 20 | Kör 2 aluminium, 1 kretskort och 1 laddat batteri till monteringen. |
+
+En montering gör fem kraftmoduler per minut. Två laddare räcker för att hålla den i gång. Batteriet sitter kvar i modulen, så om du använder batteribanker behöver de en egen returväg. I demot finns kretskort, laddade batterier, tryckkärl och biodrivmedel i lager för en hel expedition.
+
+Låt banden gå direkt till kajen eller bygg ett mellanlager och ställ in **Band ut**. Kajen reserverar det som behövs till landaren och säljer överskottet. Varje vara räknas en gång. Lastningen tar fem spelminuter med tillgång till alla tre varorna. Tar en vara slut står klockan still tills en ny leverans kommer. Köerna och lasten finns kvar även när du sparar och laddar om. När [allt är ombord](screenshots/expedition-klar.png) kan du bygga vidare på jorden. Själva avfärden kommer i en senare etapp.
 
 ## Följ frakten från gruvan till kajen
 
@@ -66,12 +91,12 @@ Starta **Prova-utpost.cmd**. Två borrar matar det röda raffinaderiet. Pumpen h
 
 ![Utposten med två elnät, lastning och returbana](screenshots/utpost.png)
 
-Jämför [alla 34 varor, de åtta fyndighetstyperna och utpostens tre nya maskiner](screenshots/varor.png). Fyndigheten och det som rullar på bandet står ovanför varandra.
+Jämför [alla 35 varor, de åtta fyndighetstyperna och utpostens tre nya maskiner](screenshots/varor.png). Fyndigheten och det som rullar på bandet står ovanför varandra.
 
 1. Öppna **M** i din egen fabrik. Bauxit finns i nordväst. Forska på **Aluminium** efter **Vätskor** och välj raffinaderiet i rörmenyn. Det drar 40 kW. 4 bauxit och 2 L vatten blir en tacka på 4 s. Två vanliga borrar räcker för 15 tackor/min.
 2. Leta efter små mängder mintgrönt litium i söder och ett stort fält i sydväst. Forska på **Batterilogistik**. 1 litium, 1 grafit och 1 koppar blir ett tomt batteri för hand eller i monteringen. **K** visar också [vilka maskiner som laddar och tömmer batteriet](screenshots/batterier.png).
 3. Anslut laddaren till ett elnät med 100 kW över. Efter 20 s kan batteriet ge högst 120 kW i 15 s. Ett underskott på 60 kW ger 30 s drift. Ta hand om tomma batterier med returband eller klicka på banken. Vid åtta tomma väntar den tills det finns plats.
-4. Skicka tackorna till ett lager vid kajen. Under **Band ut** kan du välja full fart, 12, 15, 30 eller 60 varor/min. Takten gäller sammanlagt för alla varor på utgående band. Ett fullt band gör att utmatningen väntar. Ett nytt lass ger ingen tillfällig rusning.
+4. Skicka tackorna till ett lager vid kajen. Under **Band ut** kan du välja full fart, 4, 6, 10, 12, 15, 30 eller 60 varor/min. Takten gäller sammanlagt för alla varor på utgående band. Ett fullt band gör att utmatningen väntar. Ett nytt lass ger ingen tillfällig rusning.
 
 I demot kör en bärare hela sträckan till lagret vid **52, 23**. Den åker så fort första lasset är hämtat. Efter några turer klarar fabriken båda aluminiumbeställningarna automatiskt. Prova att bryta returbandet och följ vad som händer med elen när de laddade batterierna tar slut. Lägg tillbaka bandet för att starta om slingan.
 
@@ -164,7 +189,7 @@ Starta `Prova-ror.cmd` eller kör `spela.cmd -- --demo=rorbro --lang=sv`. I fabr
 
 **Tillverka för hand** i ryggsäcken. Varje rad visar vilka råvaror som krävs och hur många omgångar som går att göra. *+5* beställer upp till fem omgångar och *Allt* så många råvarorna räcker till. Knappen *×* tömmer kön för varan. Materialet dras först när en omgång är klar. Från början kan du göra plåt och tråd. Fler recept tillkommer när du låser upp maskiner och recept. Det du gör för hand räknas inte till beställningarna.
 
-**Lager och ryggsäck är skilda saker.** Ryggsäcken rymmer **200 av varje vara**. När den är full av en vara går det inte att bryta, hugga, ta ur lager eller ta emot mer av den från bänkens Förråd (bandet dit stannar). Det som redan låg över taket i en äldre sparning ligger kvar. Du förädlar för hand ur ryggsäcken. Byggen och köp betalas ur ryggsäcken först, sedan ur lager inom räckhåll och ur flaket om du sitter i lastbilen. Forskningen dras ur ryggsäcken och ur alla lager, var de än står. Det som når **lastkajen** är sålt: det räknas som levererat men hamnar inte i ryggsäcken. Vill du ha motorer att forska för leder du en del av dem till ett lager med en delare och hämtar dem där. Verktyget **Lager** (6 plåt) ställer ut en låda i världen med **20 platser**. På varje plats ligger en bunt om högst 20 av samma vara, så ett lager rymmer 400 av en sort men bara 20 sorter:
+**Lager och ryggsäck är skilda saker.** Ryggsäcken rymmer **200 av varje vara**. När den är full av en vara går det inte att bryta, hugga, ta ur lager eller ta emot mer av den från bänkens Förråd (bandet dit stannar). Det som redan låg över taket i en äldre sparning ligger kvar. Du förädlar för hand ur ryggsäcken. Byggen och köp betalas ur ryggsäcken först, sedan ur lager inom räckhåll och ur flaket om du sitter i lastbilen. Forskningen dras ur ryggsäcken och ur alla lager, var de än står. Det som når **lastkajen** räknas som levererat och går till expeditionen eller säljs. Vill du ha motorer att forska för leder du en del av dem till ett lager med en delare och hämtar dem där. Verktyget **Lager** (6 plåt) ställer ut en låda i världen med **20 platser**. På varje plats ligger en bunt om högst 20 av samma vara, så ett lager rymmer 400 av en sort men bara 20 sorter:
 
 - Band och lärlingar lämnar varor i lagret. De stannar där, de hamnar inte i ryggsäcken. Ett fullt lager stoppar bandet.
 - Klicka på lagret (verktyget *Välj*) för att öppna det. Panelen visar de tjugo platserna med en bunt på varje, och ryggsäcken under. Ett klick på en bunt tar den, ett klick på en vara i ryggsäcken lägger i en bunt om 20. *Ta allt* och *Lägg i allt* flyttar allt som får plats. Du måste stå inom räckhåll för att flytta något.
@@ -176,7 +201,7 @@ Starta `Prova-ror.cmd` eller kör `spela.cmd -- --demo=rorbro --lang=sv`. I fabr
 
 **Biblioteket** i panelen till höger visar varje modul med bilder av vad den ger, vad den drar och vad den kostar. Knappen *Dölj* fäller ihop det, *Visa* fäller ut det.
 
-Beställningarna 1–6 leder fram till sondmodulen. Efter det räknas rekord: bästa takt, minsta yta och lägsta kostnad.
+Beställningarna 1–6 leder fram till sondmodulen. Den sjunde kräver månlandare och den åttonde fyller expeditionens lastfack. I fritt spel räknas rekord för takt, yta och kostnad.
 
 ### Recept och skyltar
 
@@ -203,7 +228,7 @@ Forskningen öppnas med **F** när du har förseglat din första container. Den 
 
 Klicka på ett projekt för att se vad det ger och vad det kostar, och tryck *Forska*. Ett projekt är aktivt i taget, och varorna dras ur ryggsäcken medan det pågår. Avbryter du eller byter projekt kommer varorna tillbaka.
 
-Beställningarna 1–3 låser fortfarande upp borren, monteringen, delaren och förseglingen. Efter det ger beställningarna varor, och allt nytt kommer ur forskningen.
+Beställningarna 1–3 låser fortfarande upp borren, monteringen, delaren och förseglingen. Därefter öppnar forskningen nya maskiner och recept. Beställning 7 låser upp kraftmodulen.
 
 | Gren | Projekt (uppifrån och ner) | Ger |
 | --- | --- | --- |
@@ -239,7 +264,7 @@ En container är en fabrik av maskiner. **Hallen** är nästa nivå: en fabrik a
 
 - **Vågen går genom nivåerna.** Ändrar du en container och förseglar om den får varje hall som innehåller den en ny version, mäts om, och hallarna i världen uppgraderas mot mellanskillnaden. Fungerar hallen inte med den nya containern (den får inte plats, eller portarna har flyttat så att inget kommer ut) står hallen kvar på sin gamla version, och du får ett besked.
 - **Insyn (I)** i en hall visar containrarna och banden mellan dem.
-- **Slutmonteringen** är hallens egen maskin (forskning under Hallen: 40 sondmoduler, 20 navigatorer). Den står bara i en hall, tar 4 × 4 rutor och sätter ihop en **månlandare** av 2 sondmoduler, 1 navigator och 4 ramar på 30 s. Sista beställningen, Månlandare 1/min i 3 min, går därför bara att klara med en hall. `spela.cmd -- --demo=landare --insyn` visar en.
+- **Slutmonteringen** är hallens egen maskin (forskning under Hallen: 40 sondmoduler, 20 navigatorer). Den står bara i en hall, tar 4 × 4 rutor och sätter ihop en **månlandare** av 2 sondmoduler, 1 navigator och 4 ramar på 30 s. Sjunde beställningen, Månlandare 1/min i 3 min, går därför bara att klara med en hall. `spela.cmd -- --demo=landare --insyn` visar en.
 - En hall kan inte stå i en hall. **Nytt utkast** ger ett vanligt ritbord för en container igen.
 
 `spela.cmd -- --demo=hall` visar en hall med två motorcontainrar som matas från lager. Lägg till `--ritbord` för hallen på ritbordet eller `--insyn` för insynen.
@@ -477,7 +502,7 @@ Designen bakom står i `coordination/projects/automationsspel/design/foradlingss
   - Himlen har moln som driver, berg ligger vid horisonten och gräs och blommor vajar i vinden.
   - Borrar dammar, monteringen gnistrar, pressen ångar, ugnen glöder och containrarna släpper ut ånga när de arbetar.
   - Lastbilen vid lastkajen kör iväg efter var tjugonde leverans och kommer tillbaka.
-  - Öster om lastkajen ligger Norrsken Rymdtekniks uppskjutningsplats. Raketen skjuts upp varje gång en beställning blir klar.
+  - Öster om lastkajen ligger Norrsken Rymdtekniks uppskjutningsplats. De första beställningarna firas med en raket. Efter månlandarordern står expeditionens landare vid kajen och fylls med last.
   - Där finns också en radarantenn och vindkraftverk.
   - Gubben har knän och armbågar. Han svajar med höfterna när han går, andas och ser sig omkring när han står still, och dammet yr om stegen. Hackslaget går i takt med brytningen: han lyfter långsamt och slår snabbt. När han bygger gör han en kort rörelse.
   - Ljuset använder ACES och indirekt ljus (SSIL), skuggorna är mjuka och kameran har en lätt tilt-shift-oskärpa.
@@ -498,6 +523,8 @@ scripts/sim/grid.gd      rutnätssimulering, geometri, mätning vid försegling,
 scripts/sim/robot_path.gd lärlingarnas gångvägar, hinder och ståplatser
 scripts/sim/production.gd fem minuters lokal historik för varor och vätskor
 scripts/production_report.gd takter, lager och maskiner som väntar på råvaror
+scripts/expedition_panel.gd expeditionens last, leveranstakt och genvägar till stopp
+scripts/lander.gd        landaren och de tre lastfacken i världen och i expeditionens fönster
 scripts/production_panel.gd produktionsöversikt med sökning och väg till stoppet
 scripts/production_chart.gd diagram över tillverkning och åtgång
 scripts/sim/game.gd      spelets tillstånd: bänk, värld, gubbe, beställningar, försegling, våg, sparning
@@ -525,7 +552,7 @@ scripts/junction_path.gd varans väg mellan inlopp och valt utlopp i delare och 
 scripts/path_planner.gd  placering, riktning, hinder och kostnad för ett drag
 scripts/supply_graph.gd  anslutningar till den valda containern eller ledningen
 scripts/routing_overlay.gd  förhandsvisning, markeringar och flödespilar
-tests/run_tests.gd       965 tester
+tests/run_tests.gd       991 tester
 tests/varor.gd           jämförelsebild av fyndigheter, varor och utpostens maskiner
 tests/frame_times.gd     bildtidsmätning i en separat demovärld
 tests/tio_platar.gd      isolerat designprov där en lärling bygger en andra plåtlinje
@@ -603,6 +630,16 @@ Mätning 13 december 2026 i Godot 4.7.2 med GeForce RTX 2070 SUPER i 1600 × 900
 | Batterilinjen med fyra stopp och terminalreglage | 201,8 | 5,91 | 9,05 | 0 |
 | Aluminiumlinjens karta med 5 320 byggdelar och 576 driftstopp | 105,3 | 13,02 | 15,77 | 0 |
 
+### Expeditionen
+
+Mätning 13 december 2026 i Godot 4.7.2 med GeForce RTX 2070 SUPER i 1600 × 900. Bildtidsprovet med `--demo=expedition` mätte 600 bilder per scen efter uppvärmning med fri bildfrekvens. Simuleringen höll sin tidsbudget i alla tre scenerna.
+
+| Scen | Bilder/s | p95 i ms | Längsta bild i ms | Bilder över 20 ms |
+| --- | ---: | ---: | ---: | ---: |
+| Lastfönstret med ett stopp | 234,4 | 5,12 | 14,40 | 0 |
+| Landaren vid kajen | 265,5 | 4,59 | 8,21 | 0 |
+| Pågående lastning med 5 382 byggdelar och 576 driftstopp | 105,9 | 13,10 | 17,11 | 0 |
+
 ### Startargument
 
 Spelets argument skrivs efter `--`:
@@ -612,6 +649,7 @@ Spelets argument skrivs efter `--`:
 - `--demo=sortering --lang=sv --zoom=0.55 --compact` visar sorteraren och delaren. Lägg till `--select=sorter` eller `--select=splitter` för att visa utloppen.
 - `--demo=insyn --lang=sv --zoom=1.18 --compact` öppnar båda motorlinjerna och visar den övres mätare.
 - `--demo=produktion --lang=sv --zoom=1.1 --compact` öppnar produktionsöversikten med drygt två minuters mätvärden.
+- `--demo=expedition --lang=sv --compact --zoom=0.94 --last` visar Jordens sista order. Välj `--last=stopp` för det trasiga bandet eller `--last=kaj` för att se landaren i världen.
 - `--demo=transport --lang=sv --linjer=2 --terminal=1` öppnar aluminiumlinjen vid gruvan. Välj `--linjer=1 --terminal=3` för att ändra batterireserven.
 - `--default-lang=sv` används av Windows-paketet. Det väljer svenska om spelaren ännu inte valt språk i inställningarna.
 - `--demo=fel --select=instance --flow` öppnar motorlinjens flödesvy. Prova `--demo=rorbro --select=tank --flow` för vattenledningen.

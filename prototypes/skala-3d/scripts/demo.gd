@@ -352,11 +352,8 @@ static func outpost(freight := true, network := false):
 		s.build("floor", {"kind": "lager"}, 52, 23, 0, false)
 		line(s, [Vector2i(52, 22), Vector2i(52, 20)])
 		s.lager_rate(52, 23, 12)
-		var route := [{"k": "load", "p": Vector2(-512.5, -160.5), "c": Vector2i(-513, -163), "items": ["aluminium"]}]
-		for wp in [Vector2(-515.5, -157.5), Vector2(-515.5, -142.5), Vector2(-511.5, -139.5),
-				Vector2(-485.5, -139.5), Vector2(-414.5, -71.5), Vector2(-342.5, -36.5),
-				Vector2(-171.5, -5.5), Vector2(-152.5, 13.5), Vector2(-127.5, 18.5), Vector2(0.5, 36.5), Vector2(52.5, 38.5)]:
-			route.append({"k": "go", "p": wp})
+		var route := _aluminium_route()
+		route.append({"k": "go", "p": Vector2(52.5, 38.5)})
 		route.append({"k": "unload", "p": Vector2(52.5, 25.5), "c": Vector2i(52, 23), "items": []})
 		s.buy_carrier(route)
 		if network:
@@ -373,8 +370,99 @@ static func outpost(freight := true, network := false):
 				s.tick()
 	return s
 
+## Tre försörjningslinjer möts i Norrskens åttonde order.
+static func _aluminium_route() -> Array:
+	var route := [{"k": "load", "p": Vector2(-512.5, -160.5), "c": Vector2i(-513, -163), "items": ["aluminium"]}]
+	for wp in [Vector2(-515.5, -157.5), Vector2(-515.5, -142.5), Vector2(-511.5, -139.5),
+			Vector2(-485.5, -139.5), Vector2(-414.5, -71.5), Vector2(-342.5, -36.5),
+			Vector2(-171.5, -5.5), Vector2(-152.5, 13.5), Vector2(-127.5, 18.5), Vector2(0.5, 36.5)]:
+		route.append({"k": "go", "p": wp})
+	return route
+
+static func _depot(s, cell: Vector2i, rot: int, item: String, n := 0, rate := 0) -> void:
+	s.build("floor", {"kind": "lager"}, cell.x, cell.y, rot, false)
+	s.set_terminal(cell.x, cell.y, item, 0, 0)
+	if n > 0:
+		Grid.inv_add(s.world.at(cell.x, cell.y), item, n)
+	if rate > 0:
+		s.lager_rate(cell.x, cell.y, rate)
+
+static func _module_factory(s) -> void:
+	s.new_design()
+	s.bench.ports = []
+	for row in [[1, "aluminium"], [3, "kretskort"], [5, "laddat"]]:
+		s.place_port(-1, row[0], "in", row[1])
+	s.place_port(s.bench.frame.x, 3, "out", null)
+	s.build("bench", {"kind": "machine", "mtype": "montering", "recipe": "kraftmodul"}, 5, 3, 1, false)
+	line(s, [Vector2i(0, 1), Vector2i(5, 1), Vector2i(5, 3)], "bench")
+	line(s, [Vector2i(0, 3), Vector2i(5, 3)], "bench")
+	line(s, [Vector2i(0, 5), Vector2i(5, 5), Vector2i(5, 4)], "bench")
+	line(s, [Vector2i(7, 3), Vector2i(s.bench.frame.x - 1, 3)], "bench")
+	var r: Dictionary = s.seal()
+	s.place_copy(r.module_id, 39, 28, 0, false)
+	_depot(s, Vector2i(33, 28), 1, "aluminium", 20)
+	_depot(s, Vector2i(33, 29), 1, "kretskort", 32)
+	_depot(s, Vector2i(33, 30), 1, "laddat", 32)
+	for y in range(28, 31):
+		line(s, [Vector2i(34, y), Vector2i(39, y)])
+	line(s, [Vector2i(44, 29), Vector2i(50, 29), Vector2i(50, 18), Vector2i(52, 18)])
+	var route := _aluminium_route()
+	route.append({"k": "go", "p": Vector2(30.5, 37.5)})
+	route.append({"k": "unload", "p": Vector2(31.5, 28.5), "c": Vector2i(33, 28), "items": ["aluminium"]})
+	s.buy_carrier(route)
+
+static func expedition():
+	var s = outpost(false)
+	s.unlocks.append_array(["lastbil", "barare", "frostviken", "recipe:kraftmodul", "ugn", "recipe:kretskort", "recipe:ram",
+		"recipe:sensor", "recipe:servo", "recipe:sondmodul", "hall", "slutmontering"])
+	s.order_idx = B.ORDERS.size() - 1
+	s.side_idx = B.SIDE_ORDERS.size()
+	s.ice_idx = B.ICE_ORDERS.size()
+	s.store = {"plat": 900, "trad": 350, "motor": 60, "stal": 200, "lins": 30, "kretskort": 50}
+	s.player = Vector2(37.5, 32.5)
+	_module_factory(s)
+	# Is från snöfältet. Lasten från lagret ovanför kajen går ut med tio per minut.
+	var ice := Vector2i(B.ICE_FIELD)
+	s.build("floor", {"kind": "drill"}, ice.x, ice.y, 1, false)
+	line(s, [ice + Vector2i(2, 0), ice + Vector2i(5, 0)])
+	var mine := ice + Vector2i(6, 0)
+	_depot(s, mine, 1, "is")
+	_depot(s, Vector2i(52, 11), 2, "is", 16, 10)
+	line(s, [Vector2i(52, 12), Vector2i(52, 16)])
+	s.buy_carrier([{"k": "load", "p": Vector2(mine) + Vector2(2.5, 0.5), "c": mine, "items": ["is"]},
+		{"k": "go", "p": Vector2(26.5, -127.5)}, {"k": "go", "p": Vector2(53.5, -38.5)},
+		{"k": "unload", "p": Vector2(53.5, 9.5), "c": Vector2i(52, 11), "items": ["is"]}])
+	# Vid sjön finns biodrivmedel och tryckkärl för en hel expedition.
+	var o: Vector2i = lake_site(s, 13, 8)
+	s.build("floor", {"kind": "vatska", "vt": "tank"}, o.x, o.y, 0, false)
+	var tank = s.world.at(o.x, o.y)
+	tank.fk = "biodrivmedel"
+	tank.fl = 300
+	s.build("floor", {"kind": "vatska", "vt": "tappverk"}, o.x + 2, o.y, 0, false)
+	s.build("floor", {"kind": "power", "ptype": "vind"}, o.x, o.y + 3, 0, false)
+	_depot(s, o + Vector2i(2, 5), 0, "tryckkarl", 50)
+	line(s, [o + Vector2i(2, 4), o + Vector2i(2, 1)])
+	var plant := o + Vector2i(8, 1)
+	_depot(s, plant, 1, "drivcell")
+	line(s, [o + Vector2i(4, 1), plant])
+	_depot(s, Vector2i(52, 24), 0, "drivcell", 9, 6)
+	line(s, [Vector2i(52, 23), Vector2i(52, 19)])
+	s.buy_carrier([{"k": "load", "p": Vector2(plant) + Vector2(2.5, 0.5), "c": plant, "items": ["drivcell"]},
+		{"k": "go", "p": Vector2(24.5, 39.5)}, {"k": "go", "p": Vector2(53.5, 37.5)},
+		{"k": "unload", "p": Vector2(53.5, 25.5), "c": Vector2i(52, 24), "items": ["drivcell"]}])
+	power_all(s)
+	# Bryt ett riktigt band. Det som redan hunnit in i containern förbrukas först.
+	for i in 74 * B.TPS:
+		s.tick()
+	s.remove_at("floor", 38, 30, false)
+	for i in 105 * B.TPS:
+		s.tick()
+	return s
+
 static func build(name: String):
 	match name:
+		"expedition":
+			return expedition()
 		"utpost":
 			return outpost()
 		"transport":

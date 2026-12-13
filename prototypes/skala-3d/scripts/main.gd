@@ -166,6 +166,8 @@ var grass_rev := -1
 var truck: Node3D
 var truck_home := Vector3.ZERO
 var truck_state := {"phase": "parked", "t": 0.0, "count": 0}
+const Lander = preload("res://scripts/lander.gd")
+var lander: Lander
 var dock_key := ""
 var dock_ent = null
 var rocket: Node3D
@@ -282,6 +284,12 @@ func _ready() -> void:
 		hud.map_item = args.get("vara", "") # för skärmbilder: varan som märks ut bland lagren
 	if args.has("bibliotek"):
 		hud.show_library(true)
+	if args.has("last") and args.has("demo"):
+		hud.show_expedition(true)
+		if args.last == "kaj" and s.expedition_open():
+			hud.expedition_panel.show_pad()
+		elif args.last == "stopp" and s.expedition_open():
+			hud.expedition_panel._investigate()
 	if args.has("linjer") and args.has("demo"):
 		hud.show_lines(int(args.linjer))
 		if args.has("terminal") and hud.line_page != null:
@@ -970,7 +978,7 @@ func watch_trouble() -> void:
 	var idx := 0
 	if not issue_focus.is_empty():
 		for i in issues.size():
-			if issues[i].id == issue_focus.id:
+			if is_same(issues[i].id, issue_focus.id):
 				idx = (i + 1) % issues.size()
 				break
 	focus_issue(issues[idx])
@@ -1721,7 +1729,7 @@ func _build_decor() -> void:
 		trees.append(Vector2(x, y))
 	# inga träd på vägen eller på uppskjutningsplatsen
 	var rz: float = B.DELIVERY.position.y + B.DELIVERY.size.y / 2.0
-	trees = trees.filter(func(v): return not (v.x > 55.0 and absf(v.y - rz) < 5.0) and Vector2(v.x - 72.0, v.y - 17.0).length() > 9.0)
+	trees = trees.filter(func(v): return not (v.x > 55.0 and absf(v.y - rz) < 5.0) and Vector2(v.x - 72.0, v.y - 17.0).length() > 9.0 and not Rect2(56, 2, 13, 11).has_point(v))
 	# var tredje träd i skogen är en björk
 	var birches := []
 	var pines := []
@@ -2047,6 +2055,15 @@ func launch_rocket() -> void:
 	rocket_state = {"phase": "countdown", "t": 0.0}
 
 func _animate_landmarks(dt: float) -> void:
+	if s.expedition_open():
+		if lander == null:
+			lander = Lander.new()
+			lander.position = Lander.SITE
+			add_child(lander)
+		lander.visible = true
+		lander.sync(s)
+	elif lander != null:
+		lander.visible = false
 	for sp in spinners:
 		var n: Node3D = sp[0]
 		if is_instance_valid(n):
@@ -2938,10 +2955,13 @@ func _handle_events() -> void:
 					audio.play_at("remove", Vector3(ev.at.x, 0.5, ev.at.y), -8.0)
 			"seal":
 				play("seal", -3.0)
-			"order_done", "goal_reached":
+			"order_done":
 				play("order", -2.0)
 				audio.play_jingle()
-				launch_rocket()
+				# Forskningsraketerna hör till de tidiga beställningarna.
+				# Landaren inväntar spelarens egen avfärd.
+				if not s.expedition_open():
+					launch_rocket()
 			"upgrade":
 				var e = s.world.find_id(ev.data.get("id", -1))
 				if e != null:
@@ -3632,6 +3652,9 @@ func _update_camera(dt: float) -> void:
 				else:
 					issue_focus.pos = Vector3(c.x, 0, c.y)
 			target = issue_focus.get("pos", _player_pos())
+			if is_same(issue_focus.get("id"), "pad"):
+				target.y = 0.78
+				z = maxf(z, 1.24 if hud.streamlined() else 1.47)
 		else:
 			target = _player_pos()
 			var wr = s.robot_by_id(watch_robot) if watch_robot >= 0 else null
@@ -4141,6 +4164,9 @@ func left_press(c: Vector2i) -> void:
 			selected_robot = -1
 			selected_carrier = -1
 			if view == "floor" and teach == null:
+				if e != null and e.kind == "sink" and e.role == "store" and s.expedition_open():
+					hud.show_expedition(true)
+					return
 				for cb in s.carriers:
 					if Vector2(cb.x, cb.y).distance_to(Vector2(c.x + 0.5, c.y + 0.5)) < 1.0:
 						selected_carrier = int(cb.id)
@@ -5091,6 +5117,53 @@ func _selftest(f: int) -> void:
 				_st("Biblioteket kan starta ominspelning för en hel linje", route_rec != null and route_rec.get("line") == 1 and not hud.window_visible())
 				cancel_route()
 				s.toggle_car()
+				hud.close_window()
+		399:
+			if not saving:
+				_st("expeditionen är dold före månlandarordern", not hud.page_shortcut(KEY_O) and not hud.expedition_btn.visible)
+				var factory = Demo.build("expedition")
+				factory.events.clear()
+				adopt(factory)
+				var prev: Vector2 = s.player
+				var page = hud.expedition_panel
+				_st("O öppnar Jordens sista order", hud.page_shortcut(KEY_O) and page.visible and page.rows.size() == 3)
+				_st("lastfacken visar verklig last och paustid", page.model.bins.kraftmodul.visible_instance_count == 7 and page.model.bins["is"].visible_instance_count == 18 and page.clock.text == "1:45  /  5:00" and page.action.visible)
+				page.action.pressed.emit()
+				_st("stoppet visar den saknade rutan på batteribandet", not hud.window_visible() and issue_focus.get("pos") == Vector3(38.5, 0, 30.5) and issue_focus.get("input") == "laddat" and s.player == prev)
+				stop_watch()
+				left_press(Vector2i(52, 16))
+				_st("klick på lastkajen visar lasten", page.visible)
+				page.production("kraftmodul")
+				var pp = hud.production_panel
+				_st("kraftmodulen är en brist även när allt står still", pp.visible and pp.selected == "kraftmodul" and pp.report.rows.kraftmodul.shortage() and pp._locate.visible)
+				pp._locate.pressed.emit()
+				_st("produktionsöversikten hittar samma bandlucka", not hud.window_visible() and issue_focus.get("pos") == Vector3(38.5, 0, 30.5))
+				hud.show_expedition(true)
+				page.location.pressed.emit()
+				_st("Visa landare byter kamera utan att flytta spelaren", is_same(issue_focus.get("id"), "pad") and prev == s.player and not is_remote())
+				hud.flow_overlay.refresh(1.0)
+				hud.show_expedition(true)
+				page.rows["is"].follow.pressed.emit()
+				_st("Följ last visar isbäraren medan monteringen står still", selected_carrier == 2 and issue_focus.get("carrier") == 2 and not hud.window_visible())
+				hud.flow_overlay.refresh(1.0)
+				stop_watch()
+				hud.show_book(true, "kraftmodul")
+				_st("receptet kan öppnas i boken", hud.book_item == "kraftmodul" and hud.recipe_known("kraftmodul"))
+				hud.close_window()
+				hud.show_expedition(true)
+				page.action.pressed.emit()
+				var build_key := InputEventKey.new()
+				build_key.keycode = KEY_2
+				rot = 1
+				_key(build_key)
+				left_press(Vector2i(38, 30))
+				cancel_pointer()
+				var fixed = s.world.at(38, 30)
+				_st("2 och ett klick på stoppet bygger ett band åt höger", fixed != null and fixed.kind == "belt" and fixed.rot == 1)
+				for i in 22 * B.TPS:
+					s.tick()
+				hud.show_expedition(true)
+				_st("lastningen fortsätter när bandet är lagat", not page.action.visible and page.timeline.value > 105 * B.TPS)
 				hud.close_window()
 		400:
 			for l in selftest_log:
