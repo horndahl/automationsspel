@@ -500,7 +500,7 @@ func input_gap(inst: Dictionary, item: String, ctx) -> Dictionary:
 		return {}
 	var ports := instance_ports(inst, ctx)
 	for inp in version.card.inputs:
-		if inp.item != item or inst.flow.inbuf.get(inp.port, 0.0) >= inp.rate / B.TICKS_PER_MIN - 1e-9:
+		if inp.item != item or inst.flow.inbuf.get(inp.port, 0.0) >= inp.rate / B.TICKS_PER_MIN - FLOW_EPS:
 			continue
 		for p in ports:
 			if p.dir != "in" or p.id != inp.port:
@@ -545,6 +545,10 @@ func _trace_gap(port: Vector2i, direction: int, item: String, ctx) -> Dictionary
 			direction = incoming
 		pos -= Vector2i(DX[direction], DY[direction])
 	return {}
+
+## Samma marginal på båda sidor av containern. Annars kan t.ex. den
+## sista wafern stanna i utbufferten som 0,99999999999989 när kislet tar slut.
+const FLOW_EPS := 1e-9
 
 static func in_cap(rate: float) -> float: return max(3.0, rate * B.FLOW_BUFFER_SECONDS / 60.0)
 static func out_cap(rate: float) -> float: return max(2.0, rate * B.FLOW_BUFFER_SECONDS / 60.0)
@@ -728,7 +732,7 @@ func offer(ctx, x: int, y: int, item: String, dir: int) -> bool:
 				if inp == null:
 					return false # porten används inte
 				var buf: float = e.flow.inbuf.get(p.id, 0.0)
-				if buf + 1.0 > in_cap(inp.rate):
+				if buf + 1.0 > in_cap(inp.rate) + FLOW_EPS:
 					return false
 				e.flow.inbuf[p.id] = buf + 1.0
 				if meters.has(e.id):
@@ -798,6 +802,15 @@ func _ports_of(inst: Dictionary, ctx, v) -> Array:
 	_t_ports[inst.id] = [v, inst.x, inst.y, inst.rot, ports]
 	return ports
 
+## Fördela hela tick över minuten. Vid 45/min blir intervallen 26, 27,
+## 27 tick. Spara resten i porten så att även omladdning håller takten.
+static func _meter(out: Dictionary) -> void:
+	var rate := int(out.per_min)
+	var total := B.TICKS_PER_MIN + int(out.get("rate_rest", 0))
+	out["cooldown"] = total / rate - 1
+	if B.TICKS_PER_MIN % rate != 0:
+		out["rate_rest"] = total % rate
+
 func _hub_outputs(ctx, e: Dictionary) -> void:
 	for i in 2:
 		var lane: Dictionary = e.lanes[i]
@@ -821,7 +834,7 @@ func _hub_outputs(ctx, e: Dictionary) -> void:
 			if remaining > 0:
 				e.inv[item] = remaining
 			if lane.per_min > 0:
-				lane.cooldown = B.TICKS_PER_MIN / int(lane.per_min) - 1
+				_meter(lane)
 
 func tick(ctx) -> void:
 	if _t_rev != rev or _t_bs != belt_step:
@@ -966,7 +979,7 @@ func tick(ctx) -> void:
 				var it: String = e.inv.keys()[0]
 				if offer(ctx, fx, fy, it, e.rot):
 					if e.get("per_min", 0) > 0:
-						e["cooldown"] = B.TICKS_PER_MIN / int(e.per_min) - 1
+						_meter(e)
 					var left: int = int(e.inv[it]) - 1
 					e.inv.erase(it)
 					if left > 0:
@@ -1053,17 +1066,17 @@ func _tick_instance(ctx, inst: Dictionary) -> void:
 	if ok:
 		for inp in card.inputs:
 			var need: float = inp.rate / B.TICKS_PER_MIN
-			if f.inbuf.get(inp.port, 0.0) < need - 1e-9:
+			if f.inbuf.get(inp.port, 0.0) < need - FLOW_EPS:
 				ok = false; f.status = "starve"; f.reason = inp.item
 				break
 		if ok:
 			for o in card.outputs:
-				if f.outacc.get(o.port + "|" + o.item, 0.0) >= out_cap(o.rate):
+				if f.outacc.get(o.port + "|" + o.item, 0.0) >= out_cap(o.rate) - FLOW_EPS:
 					ok = false; f.status = "block"; f.reason = o.item
 					break
 		if ok:
 			for inp in card.inputs:
-				f.inbuf[inp.port] = f.inbuf.get(inp.port, 0.0) - inp.rate / B.TICKS_PER_MIN
+				f.inbuf[inp.port] = maxf(0.0, f.inbuf.get(inp.port, 0.0) - inp.rate / B.TICKS_PER_MIN)
 			if _t_in:
 				_wake(_t_cur) # containern har dragit av sitt förråd: banden som väntade vid portarna försöker igen
 			for o in card.outputs:
@@ -1085,7 +1098,7 @@ func _tick_instance(ctx, inst: Dictionary) -> void:
 		if used.has(o.port):
 			continue
 		var k: String = o.port + "|" + o.item
-		if f.outacc.get(k, 0.0) < 1.0:
+		if f.outacc.get(k, 0.0) < 1.0 - FLOW_EPS:
 			continue
 		var p = null
 		for pp in ports:
@@ -1095,7 +1108,7 @@ func _tick_instance(ctx, inst: Dictionary) -> void:
 			continue
 		used[o.port] = true
 		if offer(ctx, p.ax + DX[p.outward], p.ay + DY[p.outward], o.item, p.outward):
-			f.outacc[k] -= 1.0
+			f.outacc[k] = maxf(0.0, f.outacc[k] - 1.0)
 			if meters.has(inst.id):
 				var counts: Dictionary = meters[inst.id].shipped
 				counts[k] = counts.get(k, 0) + 1

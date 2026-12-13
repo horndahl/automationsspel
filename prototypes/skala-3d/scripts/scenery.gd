@@ -398,7 +398,7 @@ func _rows(job: Dictionary, y_from: int, y_to: int) -> void:
 				# tät skog med fullvuxna träd, och undervegetation emellan
 				if h < 0.14:
 					lists.tree_big.append(cc)
-				elif h < 0.21:
+				elif h < Game.TREE_LIMIT:
 					lists.birch_big.append(cc)
 				elif h < 0.3:
 					pass # gläntor mellan träden
@@ -492,7 +492,8 @@ func _plant_as(job: Dictionary, kind: String, model: String, cells: Array) -> vo
 			else:
 				var h1 := Game.hash01(cc.x, cc.y, 73)
 				var h2 := Game.hash01(cc.x, cc.y, 74)
-				t = Transform3D(Basis(Vector3.UP, h1 * TAU).scaled(Vector3.ONE * (sc0 + h2 * sc1)), Vector3(cc.x + 0.3 + h1 * 0.4, 0, cc.y + 0.3 + h2 * 0.4))
+				var pos := Game.plant_offset(cc.x, cc.y, h1, h2)
+				t = Transform3D(Basis(Vector3.UP, h1 * TAU).scaled(Vector3.ONE * (sc0 + h2 * sc1)), Vector3(pos.x, 0, pos.y))
 			mm.set_instance_transform(i, t)
 			if kind in Game.TREE_KINDS:
 				ch.trees[cc] = [mm, i, t]

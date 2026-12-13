@@ -606,6 +606,15 @@ static func build(name: String):
 	match name:
 		"skapbil":
 			return freight_yard()
+		"behov":
+			var yard = warehouse()
+			# Två vanliga lager strax innanför och utanför radien från centrallager 1.
+			_depot(yard, Vector2i(-18, 29), 1, "kristall", 40)
+			_depot(yard, Vector2i(-19, 22), 1, "litium", 40)
+			yard.buy_robot(44, 28)
+			yard.lager_want(41, 29, "ram", 40)
+			yard.lager_want(41, 29, "litium", 20)
+			return yard
 		"central":
 			return warehouse()
 		"bilar":

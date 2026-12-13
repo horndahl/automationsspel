@@ -1,0 +1,884 @@
+extends SceneTree
+## Genomspelning utan demofabrik. Inga ändringar av lager, order, forskning,
+## tidsteg eller spelarkoordinater. Spelaren går, bär, bygger och forskar.
+## --capture=<befintlig katalog> skriver frivilliga kontrollpunkter utanför
+## spelarens sparfiler. --resume=N fortsätter därifrån vid felsökning.
+const B = preload("res://scripts/sim/balance.gd")
+const Game = preload("res://scripts/sim/game.gd")
+const Grid = preload("res://scripts/sim/grid.gd")
+var s
+var capture := ""
+var failed := false
+var recipes := {}
+var stage := 0
+var until := 99
+var started := 0
+var driven := 0.0
+var walked := 0.0
+var actions := 0
+var last_order := 0
+
+func _init() -> void:
+	started = Time.get_ticks_msec()
+	B.set_lang("sv")
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--capture="):
+			capture = a.trim_prefix("--capture=")
+		if a.begins_with("--resume="):
+			stage = int(a.trim_prefix("--resume="))
+		if a.begins_with("--until="):
+			until = int(a.trim_prefix("--until="))
+	if stage < 0 or stage > 11 or until < stage or (stage > 0 and capture.is_empty()):
+		printerr("Ange en giltig etapp och en katalog för kontrollpunkter")
+		quit(1)
+		return
+	if stage > 0:
+		var file := FileAccess.open(checkpoint(), FileAccess.READ)
+		if file == null:
+			printerr("Kontrollpunkten saknas ", checkpoint())
+			quit(1)
+			return
+		var data = file.get_var()
+		file.close()
+		if not data is Dictionary or not data.has_all(["state", "recipes", "walked", "actions"]):
+			printerr("Skadad kontrollpunkt")
+			quit(1)
+			return
+		s = Game.from_dict(data.state)
+		if s == null:
+			printerr("Kunde inte läsa kampanjen")
+			quit(1)
+			return
+		recipes = data.recipes
+		walked = data.walked
+		driven = data.get("driven", 0.0)
+		actions = data.actions
+	else:
+		s = Game.new_game()
+		check(s.store.is_empty() and s.order_idx == 0 and s.research_done.is_empty() and s.library.is_empty(), "nytt garage")
+	last_order = s.order_idx
+	note("start")
+	var chapters := [
+		["Garaget", garage],
+		["Borrar och motorer", startup],
+		["Kretskort och stål", circuits],
+		["Bergslaget och utbyggnad", second_factory],
+		["Sondmoduler", probes],
+		["Optik och navigering", navigation],
+		["Hallen och månlandare", landers],
+		["Odling och biodrivmedel", cultivate],
+		["Bauxit och aluminium", outpost],
+		["Is, litium och kraftmoduler", frost],
+		["Tio plåtar till", landing],
+	]
+	while stage < mini(until, chapters.size()) and not failed:
+		chapters[stage][1].call()
+		if failed:
+			break
+		stage += 1
+		note(chapters[stage - 1][0])
+		if stage in [1, 2, 7, 9, 10, 11]:
+			save_view("stage-%02d" % stage)
+		if capture != "":
+			var dest := FileAccess.open(checkpoint(), FileAccess.WRITE)
+			if dest == null:
+				check(false, "Kan inte skriva kontrollpunkt")
+				break
+			dest.store_var({"state": s.snapshot(), "recipes": recipes, "walked": walked, "driven": driven, "actions": actions})
+			dest.close()
+	print("KAMPANJ ", "FEL" if failed else "OK", " etapp ", stage, "  ", s.tick_n, " steg, ", roundi(walked), " rutor till fots, ",
+		roundi(driven), " med bil, ", actions, " handlingar, ", s.research_done.size(), " projekt, ",
+		s.mined_total, " handbrutna, ", s.world.entities.size(), " byggdelar")
+	quit(1 if failed else 0)
+
+func checkpoint() -> String:
+	return capture.path_join("campaign-%02d.bin" % stage)
+
+func note(what: String) -> void:
+	if failed and not what.begins_with("STOPP"):
+		return
+	print("%02d:%02d:%02d  +%.1f s  " % [s.tick_n / 72000, s.tick_n / 1200 % 60, s.tick_n / 20 % 60,
+		(Time.get_ticks_msec() - started) / 1000.0], what)
+
+func check(ok: bool, issue: String) -> void:
+	if not ok and not failed:
+		failed = true
+		note("STOPP " + issue)
+		print("Spelare ", s.player, "  ryggsäck ", s.store, "  lagren ", s.depots().map(func(e): return [e.x, e.y, e.get("inv", {})]))
+		push_error(issue)
+
+func expect(msg, where: String) -> void:
+	actions += 1
+	if msg != null and msg != "":
+		check(false, where + " " + str(msg))
+
+func tick(n := 1) -> void:
+	if failed:
+		return
+	for i in n:
+		s.tick()
+		s.events.clear()
+		if s.order_idx != last_order:
+			last_order = s.order_idx
+			note("Order %d klar" % last_order)
+
+func wait_for(predicate: Callable, seconds: int, why: String) -> void:
+	for i in seconds * 4:
+		if failed or predicate.call():
+			return
+		tick(B.TPS / 4)
+	check(predicate.call(), "Väntar på " + why)
+
+func walk(goal: Vector2i) -> void:
+	if failed:
+		return
+	var start := Vector2i(s.player.floor())
+	if start == goal:
+		return
+	var path: Array[Vector2i] = []
+	for margin in [6, 48, 130]:
+		var nav := AStarGrid2D.new()
+		nav.region = Rect2i(start, Vector2i.ONE).expand(goal).grow(margin)
+		nav.diagonal_mode = AStarGrid2D.DIAGONAL_MODE_NEVER
+		nav.default_estimate_heuristic = AStarGrid2D.HEURISTIC_MANHATTAN
+		nav.update()
+		for y in range(nav.region.position.y, nav.region.end.y):
+			for x in range(nav.region.position.x, nav.region.end.x):
+				var e = s.world.at(x, y)
+				if not B.in_world(x, y) or Game.terrain_at(x, y) != "" or (e != null and Game.SOLID.has(e.kind)):
+					nav.set_point_solid(Vector2i(x, y))
+		path = nav.get_id_path(start, goal)
+		if not path.is_empty():
+			break
+	check(not path.is_empty(), "Ingen väg till " + str(goal))
+	for cell in path:
+		var target := Vector2(cell) + Vector2(0.5, 0.5)
+		for j in 12:
+			var dir: Vector2 = target - s.player
+			if dir.length() < 0.001:
+				break
+			var before: Vector2 = s.player
+			s.move_player(dir, minf(1.0 / B.TPS, dir.length() / float(s.fx("speed", B.PLAYER_SPEED))))
+			walked += before.distance_to(s.player)
+			tick()
+		check(target.distance_to(s.player) < 0.001, "Fastnade vid " + str(cell))
+		if failed:
+			return
+
+func near(c: Vector2i) -> void:
+	if failed or s.in_reach(c.x, c.y):
+		return
+	for r in range(1, 8):
+		for dir in [Vector2i.DOWN, Vector2i.LEFT, Vector2i.RIGHT, Vector2i.UP]:
+			var p: Vector2i = c + r * dir
+			if not s._blocked(Vector2(p) + Vector2(0.5, 0.5)):
+				walk(p)
+				return
+	check(false, "Ingen ståplats vid " + str(c))
+
+func bag(it: String) -> int:
+	return int(s.store.get(it, 0))
+
+func mine(it: String, target: int, field: Vector2i) -> void:
+	if failed or bag(it) >= target:
+		return
+	check(target <= B.BAG_CAP, "Över ryggsäckens kapacitet " + it)
+	for r in 15:
+		for y in range(field.y - r, field.y + r + 1):
+			for x in range(field.x - r, field.x + r + 1):
+				if failed or bag(it) >= target:
+					return
+				var p := Vector2i(x, y)
+				if s.ore_at(x, y) != it or s.world.at(x, y) != null:
+					continue
+				near(p)
+				expect(s.set_mining(p), "Bryt " + it)
+				var amount := mini(target - bag(it), s.ore_left(x, y))
+				tick(amount * s.mine_ticks())
+				s.set_mining(null)
+	check(bag(it) >= target, "Hittar inte " + it)
+
+func make(view: String, tool: Dictionary, x: int, y: int, rot := 1) -> void:
+	if failed:
+		return
+	if view == "floor":
+		near(Vector2i(x, y))
+	expect(s.build(view, tool, x, y, rot), str([view, tool, x, y]))
+
+func bench(tool: Dictionary, x: int, y: int, rot := 1) -> void:
+	make("bench", tool, x, y, rot)
+
+func machine(kind: String, x: int, y: int, recipe := "") -> void:
+	var tool := {"kind": "machine", "mtype": kind}
+	if not recipe.is_empty():
+		tool.recipe = recipe
+	bench(tool, x, y)
+
+func strip_bench() -> void:
+	for e in s.bench.grid.entities.duplicate():
+		if e.kind not in ["source", "sink"]:
+			expect(s.remove_at("bench", e.x, e.y), "Rensa arbetsbänken")
+
+func seal(it: String, label: String) -> void:
+	if failed:
+		return
+	var r: Dictionary = s.seal(label)
+	check(r.has("module_id"), label + " " + str(r))
+	if failed:
+		return
+	recipes[it] = r.module_id
+	var card: Dictionary = s.get_version(r.module_id, 1).card
+	check(card.outputs.size() == 1 and card.outputs[0].item == it, "Ritning " + it)
+	note("%s  %.2f/min  %s" % [it, card.outputs[0].rate, card.cost])
+	s.new_design()
+
+func garage() -> void:
+	mine("metall", 50, Vector2i(26, 9))
+	mine("koppar", 50, Vector2i(28, 26))
+	walk(Vector2i(12, 16))
+	check(s.near_workbench() and s.load_hatch(-1, 1), "Öppna metalluckan")
+	wait_for(func(): return bag("plat") >= 50, 150, "första plåten")
+	check(s.order_idx == 1, "första ordern")
+	strip_bench()
+	for x in 10:
+		if x == 2:
+			machine("dragverk", x, 3)
+		else:
+			bench({"kind": "belt"}, x, 3)
+	check(s.load_hatch(-1, 3), "Kopparluckan")
+	wait_for(func(): return bag("trad") >= 100, 150, "tråd")
+	check(s.order_idx == 2, "andra ordern")
+	strip_bench()
+	for x in 10:
+		if x == 1:
+			machine("press", x, 1)
+			machine("dragverk", x, 3)
+		elif x == 4:
+			machine("montering", 4, 1, "motor")
+		elif x != 5:
+			bench({"kind": "belt"}, x, 1, 2 if x == 9 else 1)
+			if x<4:
+				bench({"kind": "belt"}, x, 3, 0 if x == 3 else 1)
+	bench({"kind": "belt"}, 3, 2)
+	bench({"kind": "belt"}, 9, 2, 2)
+	bench({"kind": "belt"}, 9, 3)
+	mine("metall", 30, Vector2i(26, 9))
+	mine("koppar", 45, Vector2i(28, 26))
+	walk(Vector2i(12, 16))
+	check(s.near_workbench() and s.load_hatch(-1, 1) and s.load_hatch(-1, 3), "Mata motorlinjen")
+	wait_for(func(): return s.order_idx == 3, 210, "motorer")
+	seal("motor", "Startmotorn")
+
+const PLATE := Vector2i(50, 28)
+const WIRE := Vector2i(12, 29)
+const MOTOR := Vector2i(41, 16)
+const SILICON := Vector2i(45, 8)
+const METAL := Vector2i(-9, 11)
+const COAL := Vector2i(18, 2)
+const COPPER := Vector2i(-7, 42)
+const DOCK := Vector2i(50, 17)
+const DEPOTS := {"kristall": Vector2i(18, 23), "plat": PLATE, "trad": WIRE,
+	"motor": MOTOR, "kisel": SILICON, "metall": METAL, "kol": COAL, "koppar": COPPER}
+
+func stock(p: Vector2i, it: String) -> int:
+	var e = s.world.at(p.x, p.y)
+	return int(e.get("inv", {}).get(it, 0)) if e != null else 0
+
+func fetch(p: Vector2i, it: String, n: int) -> void:
+	if failed or n <= 0:
+		return
+	near(p)
+	var start := bag(it)
+	expect(s.lager_take(p.x, p.y, it, n), "Hämta " + it)
+	check(bag(it) == start + n, "Fel antal hämtade " + it)
+
+func supply(it: String, total: int) -> void:
+	if failed or bag(it) >= total:
+		return
+	check(DEPOTS.has(it) and total <= B.BAG_CAP, "Behöver %d %s" % [total, it])
+	if failed:
+		return
+	var sources := [DEPOTS[it]]
+	if EXTRA.has(it):
+		sources.append(EXTRA[it])
+	var need := total - bag(it)
+	wait_for(func():
+		var n := 0
+		for p in sources:
+			n += stock(p, it)
+		return n >= need, 1200, "lager %s %d" % [it, need])
+	for p in sources:
+		fetch(p, it, mini(total - bag(it), stock(p, it)))
+
+func deposit(p: Vector2i, it: String, n: int) -> void:
+	if failed:
+		return
+	supply(it, n)
+	near(p)
+	var before := bag(it)
+	expect(s.lager_put(p.x, p.y, it, n), "Lägg i " + it)
+	check(bag(it) == before - n, "Kunde inte lägga i " + it)
+
+func research(id: String) -> void:
+	if failed:
+		return
+	expect(s.start_research(id), "Forska " + id)
+	wait_for(func(): return s.research_is_done(id), 900, "forskning " + id)
+	if not failed:
+		note("F " + id)
+
+func build(tool: Dictionary, p: Vector2i, rot := 1) -> void:
+	if failed:
+		return
+	var size := Game.tool_size(tool, rot, s)
+	if not s.in_reach(p.x, p.y, size.x, size.y) or s.covers_player(p.x, p.y, size.x, size.y):
+		var spot := p + Vector2i(0, size.y + 1)
+		for a in [spot, p + Vector2i(-2, 0), p + Vector2i(0, -2), p + Vector2i(size.x + 1, 0)]:
+			if not s._blocked(Vector2(a) + Vector2(0.5, 0.5)):
+				walk(a)
+				break
+	make("floor", tool, p.x, p.y, rot)
+
+func belt(p: Vector2i, rot:=1) -> void:
+	make("floor", {"kind": "belt"}, p.x, p.y, rot)
+
+func depot(p: Vector2i, rot:=1) -> void:
+	build({"kind": "lager"}, p, rot)
+
+func wind(p: Vector2i) -> void:
+	build({"kind": "power", "ptype": "vind"}, p)
+
+func ports(w: int, h: int, inputs: Array) -> void:
+	for p in s.bench.ports.duplicate():
+		expect(s.remove_port(Grid.port_id(p)), "Ta bort port")
+	expect(s.set_frame(w, h), "Ramen")
+	var cells := [Vector2i(-1, 1), Vector2i(2, -1), Vector2i(2, h)]
+	for i in inputs.size():
+		expect(s.place_port(cells[i].x, cells[i].y, "in", inputs[i]), "Ingång")
+	expect(s.place_port(w, 1, "out", null), "Utgång")
+
+func design(it: String) -> void:
+	if failed or recipes.has(it):
+		return
+	s.new_design()
+	var required: Array = B.RECIPES[it].inputs.keys()
+	var kind: String = {"plat": "press", "trad": "dragverk", "wafer": "ugn", "grafit": "ugn",
+		"stal": "smaltverk", "kolfiber": "dragverk", "lins": "slipverk"}.get(it, "montering")
+	ports(4, 4, required)
+	bench({"kind": "belt"}, 0, 1)
+	machine(kind, 1, 1, it)
+	if kind in ["press", "dragverk"]:
+		bench({"kind": "belt"}, 2, 1)
+	bench({"kind": "belt"}, 3, 1)
+	if required.size() > 1:
+		bench({"kind": "belt"}, 2, 0, 2)
+	if required.size() > 2:
+		bench({"kind": "belt"}, 2, 3, 0)
+	seal(it, B.item_name(it))
+
+func line(it: String, p: Vector2i) -> void:
+	build({"kind": "copy", "module_id": recipes[it]}, p, 0)
+
+func mill(p: Vector2i, it: String, dest = null) -> void:
+	build({"kind": "drill"}, p)
+	belt(p + Vector2i(2, 0))
+	if it in ["plat", "trad"]:
+		design(it)
+		line(it, p + Vector2i(3, 0))
+		belt(p + Vector2i(5, 0))
+	depot(DEPOTS[it] if dest == null else dest)
+	wind(p + Vector2i(1, -2))
+
+func connect_motor(end: Vector2i, metal: Vector2i, copper: Vector2i) -> void:
+	wind(end + Vector2i(-6, -3))
+	depot(end)
+	belt(end + Vector2i.LEFT)
+	for i in 2:
+		var p := metal if i == 0 else copper
+		var goal := end.y - 1 + i
+		var step := 1 if i == 0 else -1
+		build({"kind": "drill"}, p)
+		wind(p + Vector2i(-1, 2))
+		for x in range(p.x + 2, end.x - 7):
+			belt(Vector2i(x, p.y))
+		for y in range(p.y, goal, step):
+			belt(Vector2i(end.x - 7, y), 2 if i == 0 else 0)
+		belt(Vector2i(end.x - 7, goal))
+
+func startup() -> void:
+	research("bro")
+	research("lager")
+	# Den första kopian är gratis. Två borrar matar den med metall och koppar.
+	line("motor", Vector2i(35, 15))
+	mill(Vector2i(44, 28), "plat")
+	mill(Vector2i(6, 29), "trad")
+	supply("plat", 70)
+	connect_motor(MOTOR, Vector2i(26, 11), Vector2i(26, 27))
+	wait_for(func(): return stock(MOTOR, "motor") >= 2, 45, "första motorn i lager")
+	supply("plat", 65)
+	depot(DOCK)
+	belt(Vector2i(51, 17))
+	for it in ["kisel", "metall", "kol", "koppar"]:
+		supply("plat", 25)
+		supply("trad", 18)
+		supply("motor", 4)
+		mill(DEPOTS[it] - Vector2i(3, 0), it)
+	fetch(COAL, "kol", 1)
+	tick()
+	check(s.has_unlock("kol"), "upptäcka kol")
+	research("ugn")
+	research("borr1")
+	research("verktyg")
+	research("stovlar")
+	supply("motor", 138)
+	expect(s.lager_rate(DOCK.x, DOCK.y, 45), "Motorer till kajen")
+	deposit(DOCK, "motor", 138)
+	wait_for(func(): return s.flow_hold >= B.TPS * 25, 100, "starta motortakten")
+	save_view("motors")
+	wait_for(func(): return s.order_idx == 4, 190, "45 motorer/min")
+
+const WORK := Vector2i(18, 18)
+const FEEDS := [Vector2i(16, 18), Vector2i(19, 16), Vector2i(19, 21)]
+const OUT := Vector2i(21, 18)
+
+func workshop() -> void:
+	supply("plat", 90)
+	supply("trad", 60)
+	supply("motor", 6)
+	wind(Vector2i(16, 16))
+	for i in 3:
+		depot(FEEDS[i], [1, 2, 0][i])
+		belt(FEEDS[i]+[Vector2i.RIGHT, Vector2i.DOWN, Vector2i.UP][i], [1, 2, 0][i])
+	belt(Vector2i(20, 18))
+	depot(OUT)
+
+func batch(it: String, n: int) -> void:
+	if failed:
+		return
+	design(it)
+	if failed:
+		return
+	var inputs: Dictionary = B.RECIPES[it].inputs
+	supply("plat", 30)
+	supply("trad", 30)
+	line(it, WORK)
+	var i := 0
+	for raw in inputs:
+		deposit(FEEDS[i], raw, n * int(inputs[raw]))
+		i += 1
+	var deadline: int = s.tick_n + (n * int(B.RECIPES[it].seconds) + 35) * B.TPS
+	while not failed and stock(OUT, it)<n and s.tick_n<deadline:
+		tick(5)
+	if not failed and stock(OUT, it) != n:
+		var inst = s.world.at(WORK.x, WORK.y)
+		print("Stannad ", inst, " kort ", s.get_version(recipes[it], 1).card)
+		check(false, "Tillverkade %d av %d %s" % [stock(OUT, it), n, it])
+	fetch(OUT, it, n)
+	if not failed:
+		near(WORK)
+		expect(s.remove_at("floor", WORK.x, WORK.y), "Byt ritning")
+
+func ship(p: Vector2i, it: String, n: int, rate: int) -> void:
+	if failed:
+		return
+	near(p)
+	check(Grid.inv_total(s.world.at(p.x, p.y)) == 0, "Kajen har kvar gods")
+	expect(s.lager_rate(p.x, p.y, rate), "Leveranstakt")
+	deposit(p, it, n)
+
+func circuits() -> void:
+	workshop()
+	batch("wafer", 80)
+	check(bag("wafer") == 80, "Alla 80 wafers från 160 kisel ska komma ut")
+	batch("kretskort", 80)
+	ship(DOCK, "kretskort", 32, 10)
+	research("sensor")
+	research("servo")
+	research("smaltverk")
+	batch("stal", 90)
+	wait_for(func(): return s.order_idx >= 5, 200, "kretskort till kajen")
+	ship(DOCK, "stal", 20, 60)
+	research("tryck")
+	research("robot")
+	supply("motor", 6)
+	supply("plat", 50)
+	supply("trad", 40)
+	near(Vector2i(17, 24))
+	expect(s.buy_robot(17, 24), "Bygg första lärlingen")
+	mine("kristall", 30, Vector2i(18, 26))
+	tick()
+	check(s.has_unlock("kristall"), "upptäcka kristall")
+	wait_for(func(): return s.side_idx == 1, 60, "stål till Bergslaget")
+
+const EXTRA := {"motor": Vector2i(1, 26), "kisel": Vector2i(-22, -12), "kol": Vector2i(-27, 30), "plat": Vector2i(26, -30)}
+const CRYSTAL := Vector2i(18, 23)
+
+func second_factory() -> void:
+	supply("plat", 195)
+	supply("trad", 180)
+	supply("motor", 40)
+	# Den andra fabriken använder samma motorritning vid två rikare fält.
+	line("motor", Vector2i(-5, 25))
+	connect_motor(EXTRA.motor, Vector2i(-14, 15), Vector2i(-11, 44))
+	wait_for(func(): return stock(EXTRA.motor, "motor")>0, 80, "motorfabriken i väster")
+	for it in ["plat", "kisel", "kol"]:
+		supply("plat", 40)
+		mill(EXTRA[it] - Vector2i(6 if it == "plat" else 3, 0), it, EXTRA[it])
+	depot(CRYSTAL)
+	walk(Vector2i(17, 25))
+	expect(s.teach_robot(1, [{"k": "mine", "c": Vector2i(18, 26), "p": s.player, "n": 10},
+		{"k": "feed", "c": CRYSTAL, "p": s.player}]), "Visa kristallbrytning")
+	# Forska och leverera till Bergslaget medan lärlingen samlar kristall.
+	batch("kolfiber", 20)
+	batch("tryckkarl", 20)
+	ship(DOCK, "tryckkarl", 20, 6)
+	batch("wafer", 80)
+	batch("kretskort", 80)
+	check(s.side_idx == 2 and stock(CRYSTAL, "kristall")>0, "tryckkärl och kristallbrytning")
+	batch("stal", 90)
+	research("slipverk")
+	supply("kretskort", 4)
+	supply("kristall", 130)
+	batch("lins", 65)
+	ship(DOCK, "lins", 20, 60)
+	research("sol")
+	research("laser")
+	research("bil")
+	research("bil2")
+	research("lastbil")
+	research("barare")
+	research("ram1")
+	check(s.side_idx == 3, "linser till Bergslaget")
+	note("Lager " + str(s.store))
+
+func probes() -> void:
+	# Sondmoduler till både kund och forskning. Kör serier på samma yta.
+	batch("wafer", 80)
+	batch("kretskort", 80)
+	batch("wafer", 85)
+	batch("sensor", 85)
+	batch("wafer", 50)
+	batch("kretskort", 50)
+	batch("servo", 60)
+	research("sond")
+	for i in 2:
+		batch("wafer", 50)
+		batch("kretskort", 50)
+		batch("servo", 50)
+	batch("ram", 95)
+	batch("sondmodul", 75)
+	ship(DOCK, "sondmodul", 25, 6)
+	batch("stal", 94)
+	research("ram2")
+	check(s.order_idx == 6, "sondmoduler till kajen")
+	note("Lager " + str(s.store))
+
+func navigation() -> void:
+	batch("stal", 90)
+	batch("wafer", 90)
+	batch("kretskort", 90)
+	batch("wafer", 48)
+	batch("sensor", 48)
+	supply("kristall", 100)
+	batch("lins", 50)
+	batch("laser", 48)
+	research("navigator")
+	batch("kolfiber", 68)
+	batch("tryckkarl", 38)
+	batch("navigator", 38)
+	ship(DOCK, "navigator", 13, 4)
+	research("hall")
+	research("slutmontering")
+	batch("stal", 50)
+	check(s.side_idx == 4, "navigatorer till Bergslaget")
+	note("Lager " + str(s.store))
+
+func landers() -> void:
+	expect(s.new_hall(), "Ny hall")
+	ports(6, 6, ["sondmodul", "navigator", "ram"])
+	machine("slutmontering", 1, 1)
+	bench({"kind": "belt"}, 0, 1)
+	bench({"kind": "belt"}, 2, 0, 2)
+	bench({"kind": "belt"}, 2, 5, 0)
+	bench({"kind": "belt"}, 5, 1)
+	seal("manlandare", "Norrsken")
+	supply("plat", 155)
+	supply("motor", 40)
+	supply("trad", 80)
+	line("manlandare", Vector2i(25, 17))
+	wind(Vector2i(23, 15))
+	var input := [Vector2i(23, 17), Vector2i(26, 15), Vector2i(26, 21)]
+	for i in 3:
+		depot(input[i], [1, 2, 0][i])
+		belt(input[i]+[Vector2i.RIGHT, Vector2i.DOWN, Vector2i.UP][i], [1, 2, 0][i])
+	belt(Vector2i(28, 17))
+	var output := Vector2i(29, 17)
+	depot(output)
+	deposit(input[0], "sondmodul", 10)
+	deposit(input[1], "navigator", 5)
+	deposit(input[2], "ram", 20)
+	wait_for(func(): return stock(output, "manlandare") >= 5, 210, "fem verkliga månlandare")
+	fetch(output, "manlandare", 5)
+	ship(DOCK, "manlandare", 5, 1)
+	wait_for(func(): return s.expedition_open(), 240, "månlandarordern")
+	check(s.order_idx == 7 and not s.loaded() and s.has_unlock("recipe:kraftmodul"), "tom last efter order 7")
+	note("Lager " + str(s.store))
+
+const BARK := Vector2i(28, 36)
+const FUEL := Vector2i(40, 36)
+
+func fluid(vt: String, x: int, y: int) -> void:
+	build({"kind": "vatska", "vt": vt}, Vector2i(x, y), 0)
+
+func craft(it: String, batches: int) -> void:
+	if failed:
+		return
+	expect(s.queue_craft(it, batches), "Tillverka " + it)
+	wait_for(func(): return s.craft.is_empty(), 150, it)
+
+func cultivate() -> void:
+	for y in range(24, 78):
+		for x in range(-48, 49):
+			if failed or bag("savskott") >= 34:
+				break
+			if s.tree_at(x, y) == "small" and s.world.at(x, y) == null:
+				var p := Vector2i(x, y)
+				near(p)
+				expect(s.set_mining(p), "Hugg träd")
+				tick(s.mine_ticks() * int(B.CHOP_HITS.small))
+				s.set_mining(null)
+		if bag("savskott") >= 34:
+			break
+	supply("plat", 195)
+	deposit(OUT, "savskott", 2)
+	research("odling")
+	var beds := []
+	for i in 8:
+		var p := Vector2i(6 + 4 * (i % 4), 36 + 4 * (i / 4))
+		build({"kind": "odling"}, p)
+		beds.append(p)
+		expect(s.tend(p.x, p.y), "Plantera")
+	for cycle in 14:
+		if failed:
+			return
+		wait_for(func(): return s.odlingar().all(func(e): return Game.bed_ripe(e) == 4), 130, "skörd")
+		for p in beds:
+			near(p + Vector2i.ONE)
+			expect(s.tend(p.x, p.y), "Skörda")
+		if cycle == 0:
+			craft("harts", 20)
+			research("vatskor")
+			supply("plat", 195)
+			supply("motor", 60)
+			supply("trad", 80)
+			depot(BARK)
+			belt(Vector2i(29, 36))
+			fluid("extraktor", 30, 36)
+			fluid("ror", 32, 36)
+			fluid("ror", 33, 36)
+			fluid("destillator", 34, 36)
+			fluid("tank", 36, 36)
+			fluid("tappverk", 38, 36)
+			wind(Vector2i(34, 34))
+			depot(FUEL)
+			depot(Vector2i(38, 39), 0)
+			belt(Vector2i(38, 38), 0)
+		if cycle < 13:
+			craft("savskott", 16)
+			wait_for(func(): return s.odlingar().all(func(e): return e.fert == B.FERT_MAX), 110, "jorden återhämtar sig")
+			for p in beds:
+				near(p + Vector2i.ONE)
+				expect(s.tend(p.x, p.y), "Återplantera")
+		deposit(BARK, "savbark", bag("savbark"))
+		if cycle == 0:
+			batch("stal", 80)
+			batch("kolfiber", 56)
+			batch("tryckkarl", 86)
+			deposit(Vector2i(38, 39), "tryckkarl", 86)
+	wait_for(func(): return stock(FUEL, "drivcell") == 86, 600, "tappverk")
+	research("aluminium")
+	batch("stal", 94)
+	batch("wafer", 50)
+	batch("kretskort", 50)
+	batch("grafit", 28)
+	note("Lager " + str(s.store))
+
+const ALU := Vector2i(52, 23)
+const ICE := Vector2i(52, 11)
+
+# Följ vägen med gas och ratt. Sampla rutten med samma tre rutors
+# avstånd som när en spelare visar den för en bärare från flaket.
+func drive(stops: Array, target: Vector2, close: float) -> void:
+	var stuck := 0
+	for i in 800:
+		if failed or s.player.distance_to(target)<close:
+			return
+		var forward := -Vector2(sin(s.car.dir), cos(s.car.dir))
+		var angle := forward.angle_to(target - s.player)
+		var prev: Vector2 = s.player
+		s.drive_car(7.0 / float(s.fx("car_speed", B.CAR_SPEED)), clampf(-angle * 2.7, -1.0, 1.0), 1.0 / B.TPS)
+		driven += prev.distance_to(s.player)
+		stuck = stuck + 1 if prev.distance_to(s.player)<0.02 else 0
+		if s.player.distance_to(stops.back().p) >= 3.0:
+			stops.append({"k": "go", "p": s.player})
+		tick()
+		if stuck>8:
+			break
+	check(false, "Fastnade vid %s mot %s" % [s.player, target])
+
+func route(src: Vector2i, dst: Vector2i, it: String) -> void:
+	if failed:
+		return
+	walk(src + Vector2i(-5 if it == "aluminium" else 1, 1))
+	expect(s.build_car(), "Bygg bil")
+	expect(s.buy_truck(), "Koppla flak")
+	expect(s.toggle_car(), "Kliv i")
+	if failed:
+		return
+	expect(s.truck_load(src.x, src.y, it, 0), "Lastning")
+	var trees: int = s.felled.size()
+	var stops := [{"k": "load", "p": s.player, "c": src, "items": [it]}]
+	var way := [Vector2(-526, -159), Vector2(-523, -147), Vector2(-515, -142), Vector2(-508, -139), Vector2(-485, -139),
+		Vector2(-414, -71), Vector2(-342, -36), Vector2(-171, -5), Vector2(-152, 13),
+		Vector2(-127, 18), Vector2(-28, 37), Vector2(-16, 49), Vector2(6, 51),
+		Vector2(26, 44), Vector2(46, 45), Vector2(54, 39)] if it == "aluminium" else [
+		Vector2(10, -163), Vector2(10, -144), Vector2(19, -132), Vector2(48, -129), Vector2(53, -119), Vector2(52, -28), Vector2(54, 1)]
+	for p in way:
+		drive(stops, p, 3.8)
+	drive(stops, Vector2(dst) + Vector2(1.5, 0.5), 2.5)
+	if failed:
+		return
+	for i in 7:
+		s.drive_car(0.0, 0.0, 1.0 / B.TPS)
+		tick()
+	expect(s.truck_unload(dst.x, dst.y, it, 0), "Lossning")
+	stops.append({"k": "unload", "p": s.player, "c": dst, "items": [it]})
+	check(stops.size() <= B.CARRIER_STEPS, "För många vägval")
+	expect(s.buy_carrier(stops), "Linje " + it)
+	expect(s.toggle_car(), "Kliv ur")
+	note("Transport %s, %d vägpunkter, %d fällda träd" % [it, stops.size(), s.felled.size() - trees])
+
+func receiving(p: Vector2i, rot: int, rate: int) -> void:
+	depot(p, rot)
+	for i in range(1, 4 if rot == 0 else 5):
+		belt(p + Vector2i(0, -i if rot == 0 else i), rot)
+	expect(s.lager_rate(p.x, p.y, rate), "Utlastning")
+
+func outpost() -> void:
+	supply("plat", 200)
+	supply("trad", 125)
+	supply("motor", 60)
+	receiving(ALU, 0, 12)
+	receiving(ICE, 2, 30)
+	fluid("pump", -508, -169)
+	fluid("tank", -506, -168)
+	fluid("ror", -505, -166)
+	fluid("ror", -505, -165)
+	fluid("raffinaderi", -506, -164)
+	for y in [-166, -162, -160]:
+		wind(Vector2i(-510, y))
+	build({"kind": "power", "ptype": "pole"}, Vector2i(-505, -160))
+	for x in [-506, -504]:
+		build({"kind": "drill"}, Vector2i(x, -159), 0)
+		belt(Vector2i(x, -160), 0)
+		belt(Vector2i(x, -161), 0)
+	var src := Vector2i(-513, -163)
+	for x in range(-507, -513, -1):
+		belt(Vector2i(x, -163), 3)
+	depot(src, 3)
+	wait_for(func(): return stock(src, "aluminium") >= 60, 400, "raffinaderiet")
+	route(src, ALU, "aluminium")
+	wait_for(func(): return s.side_idx == B.SIDE_ORDERS.size(), 740, "Bergslaget")
+	near(ALU)
+	expect(s.remove_at("floor", 52, 22), "Spara resten till kraftmoduler")
+	wait_for(func(): return stock(ALU, "aluminium") >= 38, 500, "nästa lass aluminium")
+	fetch(ALU, "aluminium", 38)
+	check(bag("aluminium") >= 58, "Aluminium för batterier och kraftmoduler")
+	note("Bergslaget klart")
+
+func frost() -> void:
+	supply("plat", 170)
+	supply("motor", 40)
+	supply("koppar", 40)
+	craft("trad", 40)
+	var src := Vector2i(-3, -165)
+	mill(src - Vector2i(3, 0), "is", src)
+	wait_for(func(): return stock(src, "is") >= 70, 170, "isborren")
+	route(src, ICE, "is")
+	wait_for(func(): return s.ice_idx >= 2, 1300, "Frostviken och expeditionsis")
+	fetch(FUEL, "drivcell", 86)
+	ship(DOCK, "drivcell", 86, 6)
+	mine("litium", 21, Vector2i(-488, 188))
+	research("batteri")
+	batch("batteri", 20)
+	for x in [30, 32, 34]:
+		wind(Vector2i(x, 45))
+	fluid("laddare", 32, 48)
+	depot(Vector2i(30, 48))
+	belt(Vector2i(31, 48))
+	depot(Vector2i(34, 48))
+	deposit(Vector2i(30, 48), "batteri", 20)
+	wait_for(func(): return stock(Vector2i(34, 48), "laddat") == 20, 450, "laddaren")
+	fetch(Vector2i(34, 48), "laddat", 20)
+	batch("kraftmodul", 20)
+	wait_for(func(): return s.ice_idx == B.ICE_ORDERS.size(), 920, "Frostviken")
+	note("Frostviken klar")
+	ship(DOCK, "kraftmodul", 20, 4)
+	wait_for(func(): return s.loading_ticks() >= 90 * B.TPS, 180, "påbörjad lastning")
+	save_view("loading")
+	reload_game()
+	wait_for(func(): return s.loaded(), 400, "lasten till månen")
+	note("Allt lastat")
+
+func reload_game() -> void:
+	if failed:
+		return
+	var restored = Game.from_text(s.to_text())
+	check(restored != null and restored.tick_n == s.tick_n and restored.payload == s.payload
+		and restored.loading_ticks() == s.loading_ticks() and restored.first_landing == s.first_landing, "Omladdning")
+	if not failed:
+		s = restored
+		note("Laddade textsparning")
+
+func landing() -> void:
+	check(s.side_idx == B.SIDE_ORDERS.size() and s.ice_idx == B.ICE_ORDERS.size() and s.loaded(), "Alla kundorder")
+	for it in B.EXPEDITION:
+		check(s.aboard(it) == Game.payload_goal(it), "Saknar " + it)
+	var pilot: int = s.robots[0].id
+	expect(s.rehearse(recipes.plat, 1, pilot, "short"), "Provkör plåtlinjen")
+	if failed:
+		return
+	wait_for(func(): return s.flight.finished(), 200, "jordprovet")
+	check(s.first_landing.is_empty() and not s.flight.lunar, "Provet räknas inte som landning")
+	note("Jordprovet klart")
+	var serial: int = s.flight.plan.serial
+	expect(s.flight_control("launch", serial), "Uppskjutning")
+	wait_for(func(): return s.flight.plates(1) >= 3, 150, "första månplåtarna")
+	expect(s.flight_control("pause", serial), "Pausa månen")
+	reload_game()
+	tick(2 * B.TPS)
+	check(s.flight.lunar and s.flight.paused and s.flight.plates(1) == 3, "Pågående landning")
+	expect(s.flight_control("pause", serial), "Återuppta")
+	wait_for(func(): return s.flight.finished(), 120, "tio plåtar till")
+	check(s.flight.plates(1) == 10 and s.first_landing.get("pilot") == pilot, "Landningsbevis")
+	note("Tio plåtar på månen med lärling %d" % pilot)
+	save_view("moon")
+	expect(s.flight_control("return", serial), "Tillbaka till jorden")
+	reload_game()
+	check(s.flight == null and not s.first_landing.is_empty(), "Minnet av första landningen")
+	var count: int = s.world.entities.size()
+	belt(Vector2i(48, 21))
+	tick(5 * B.TPS)
+	check(s.world.entities.size() == count + 1 and s.current_order() == null, "Bygg vidare på jorden")
+	near(Vector2i(48, 21))
+	expect(s.remove_at("floor", 48, 21), "Riv testband")
+
+func save_view(label: String) -> void:
+	if capture.is_empty() or failed:
+		return
+	var file := FileAccess.open(capture.path_join(label+".txt"), FileAccess.WRITE)
+	if file == null:
+		check(false, "Kunde inte spara provet")
+		return
+	file.store_string(s.to_text())
+	file.close()

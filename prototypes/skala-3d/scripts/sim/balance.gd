@@ -218,7 +218,7 @@ const LOGISTICS_COST := {
 	"rela": {"plat": 20, "stal": 10, "kretskort": 10, "trad": 20},
 }
 const FEEDER_CAP := 40
-const DEPOT_RATES := [0, 4, 6, 10, 12, 15, 30, 60] # varor/min, 0 följer bandets fulla fart
+const DEPOT_RATES := [0, 1, 4, 6, 10, 12, 15, 30, 45, 60] # varor/min, 0 följer bandets fulla fart
 const LAGER_SLOTS := 20 # platser i ett lager
 const HUB_SLOTS := 100 # centrallager, två oberoende utgångar
 ## Så mycket av varje vara ryggsäcken rymmer. Det som redan ligger över taket får ligga kvar,
@@ -320,6 +320,9 @@ const CARRIER_STEPS := 768 # tur och retur över hela kartan med tre rutor mella
 const CARRIER_LOOP_GAP := 6.0 # slutar rutten längre än så från starten kör bäraren samma väg tillbaka
 const CAR_SPEED := 16.0 # rutor per sekund; gubben går 6
 const CAR_R := 0.7
+const HITCH := 1.2 # dragkrok bakom bilen
+const TRAILER_L := 2.15 # dragkrok till bakaxel
+const TRAILER_MAX := 0.9 # största vinkel mot bilen i radianer
 const CAR_REVERSE := 7.0 # backfart
 const CAR_ACCEL := 22.0 # rutor per sekund i kvadrat
 const CAR_BRAKE := 34.0
@@ -485,22 +488,22 @@ const ORDERS := [
 		"flavor": "Go to the metal field (WASD) and hold the left mouse button on the ore. Then go to the workbench in the garage, press E and click the metal hatch."},
 	{"id": 2, "text": "Make 30 wire", "kind": "count", "item": "trad", "amount": 30,
 		"unlocks": ["montering", "recipe:motor", "splitter"], "reward": {"plat": 10},
-		"flavor": "The drill is unlocked: place it on ore and run belts to the bench's hatches (on the left side of the bench in the garage). Hook up the wire drawer inside the bench."},
+		"flavor": "Mine 15 copper by hand. At the bench (E), run a belt from the copper hatch through a wire drawer to Stores. Load the copper hatch."},
 	{"id": 3, "text": "Deliver 20 motors", "kind": "count", "item": "motor", "amount": 20,
 		"unlocks": ["floor"], "reward": {"plat": 80, "trad": 40},
 		"flavor": "The assembler is unlocked. One motor = 1 plate + 3 wire. Lead both plate and wire into the assembler, and lay a belt from the green arrow to Stores. That is where the motors are counted."},
 	{"id": 4, "text": "Motors 45/min for 2 min", "kind": "flow", "item": "motor", "amount": 45, "minutes": 2,
 		"unlocks": [], "reward": {"plat": 120, "trad": 80},
-		"flavor": "One assembler gives 12 motors/min. Don't just build more containers – open the original on the drawing board (Tab) and give it more assemblers and wire drawers. When you seal again, all copies are upgraded. Research (F) is open: there you unlock the belt bridge, the car and new buildings. What goes to the loading dock is sold, so research the Storage and lead some of the motors there with a splitter. You fetch those when you are going to research."},
+		"flavor": "Power your drills and containers with wind. Research Belt bridge and Storage (F). Research can use stored goods. The dock sells every delivery."},
 	{"id": 5, "text": "Circuit boards 10/min for 2 min", "kind": "flow", "item": "kretskort", "amount": 10, "minutes": 2,
 		"unlocks": [], "reward": {"plat": 150, "trad": 100, "kretskort": 10},
-		"flavor": "Research the Furnace (F). It makes wafer from silicon. Circuit board = 1 wafer + 2 wire."},
+		"flavor": "Save 20 motors for the Furnace (F). Smelt 2 silicon into 1 wafer. Assemble each wafer with 2 wire to make a circuit board."},
 	{"id": 6, "text": "Probe module 6/min for 3 min", "kind": "flow", "item": "sondmodul", "amount": 6, "minutes": 3,
 		"unlocks": [], "reward": {},
-		"flavor": "The probe module is going to the moon lander. It needs a frame, two servos and a sensor. Research Sensor, Servo and Probe module (F)."},
+		"flavor": "Research Sensor, Servo and Probe module (F). Feed 1 frame, 2 servos and 1 sensor into an assembler. Keep 40 probe modules for Final assembly."},
 	{"id": 7, "text": "Moon lander 1/min for 3 min", "kind": "flow", "item": "manlandare", "amount": 1, "minutes": 3,
 		"unlocks": ["recipe:kraftmodul"], "reward": {},
-		"flavor": "Now it all becomes a spacecraft. Moon lander = 2 probe modules + 1 navigator + 4 frames, and it is put together in the Final assembly, which only stands in a hall. Research the Hall and the Final assembly (F), make a New hall on the drawing board (Tab), place your containers and the final assembly there and run belts between them. The navigator comes from Bergslaget's branch."},
+		"flavor": "Choose New hall on the drawing board (Tab). Feed 2 probe modules, 1 navigator and 4 frames into Final assembly. Seal the hall and power it on the floor."},
 	{"id": 8, "text": "Earth's final order", "kind": "expedition", "item": "kraftmodul", "unlocks": [], "reward": {},
 		"flavor": "Route ice, fuel cells and power modules to the dock. Open the expedition (O) to check supplies. If a delivery stops, loading pauses and all cargo stays here."},
 ]
@@ -540,7 +543,7 @@ const RESEARCH := [
 	{"id": "sond", "name": "Probe module", "icon": "item:sondmodul", "cost": {"servo": 10, "sensor": 10}, "needs": "servo",
 		"text": "New recipe in the assembler: probe module = 1 frame + 2 servos + 1 sensor.", "fx": {}, "unlocks": ["recipe:sondmodul"]},
 	{"id": "smaltverk", "name": "Smelter", "icon": "machine:smaltverk", "cost": {"motor": 30}, "when": "kol",
-		"when_text": "Find coal first: mine it by hand or place a drill on it.",
+		"when_text": "Put coal in your backpack. Mine it or collect it from storage.",
 		"text": "New building: the smelter, which makes steel from 2 metal and 1 coal.", "fx": {}, "unlocks": ["smaltverk"]},
 	{"id": "kolkraft", "name": "Coal plant", "icon": "power:kolkraft", "cost": {"stal": 20, "motor": 10}, "needs": "smaltverk",
 		"text": "New building: the coal plant. It is fired with coal and gives 240 kW, six times as much as a wind turbine.", "fx": {},

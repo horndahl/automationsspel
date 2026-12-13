@@ -24,6 +24,7 @@ Spelets regel: **en färdig fabrik blir en maskin.** Det du bygger i arbetsbänk
 | `Prova-insyn.cmd` | öppnar två motorlinjer där den nedre saknar koppar. Autosparning är avstängd. |
 | `Prova-larlingar.cmd` | visar tre lärlingar som delar upp ett malmfält och går runt en solpanel. Autosparning är avstängd. |
 | `Prova-skaplastbil.cmd` | startar vid Verkstaden med en skåplastbil och en flakbil. Autosparning är avstängd. |
+| `Prova-lagerbehov.cmd` | visar lärlingarnas räckvidd med två lager på var sin sida om gränsen. Autosparning är avstängd. |
 | `Prova-centrallager.cmd` | visar en blå ingång för tråd, två utgångar för motorer och plåt samt en bärare som levererar stål. Autosparning är avstängd. |
 | `Prova-bilar.cmd` | visar fyra bilar på kartan och 24 lärlingar. Autosparning är avstängd. |
 | `Prova-tio-platar.cmd` | öppnar [Tio plåtar till](#tio-plåtar-till) med en fullastad landare och två lärlingar. Autosparning är avstängd. |
@@ -33,7 +34,7 @@ Spelets regel: **en färdig fabrik blir en maskin.** Det du bygger i arbetsbänk
 | `Prova-produktion.cmd` | öppnar produktionsöversikten med två motorlinjer, vätskor och en bruten kopparförbindelse. Autosparning är avstängd. |
 | `Prova-ror.cmd` | öppnar fabriken vid sjön på svenska med vätskorna upplåsta och autosparning avstängd |
 | `redigera.cmd` | öppnar projektet i Godot-editorn (F5 kör spelet) |
-| `testa.cmd` | kör 1 114 tester utan fönster |
+| `testa.cmd` | kör 1 158 tester utan fönster |
 | `modeller.cmd` | genererar om modellerna i `models/` från `blender/make_models.py` |
 
 Vanliga spel sparas automatiskt var tionde sekund och när fönstret stängs. Filen heter `skala3d.sav` och ligger i Godots användarmapp. **Huvudmenyn** (Esc eller *Meny* i menyraden) visas när spelet startar. Den pausar enspelarläget. *Spara spel* skapar en namngiven kopia i mappen `sparade` bredvid `skala3d.sav`. När autosparning är på och speltiden har nått en minut lägger *Nytt spel* och *Ladda spel* först undan omgången under `Auto <datum>`.
@@ -47,7 +48,15 @@ Vanliga spel sparas automatiskt var tionde sekund och när fönstret stängs. Fi
 - **F** öppnar [forskningsträdet](screenshots/fonster-forskning.png). Använd pilarna eller håll **Shift** och rulla för att se fler projekt i sidled. Du kan läsa kostnaderna även på låsta projekt.
 - **J** visar meddelanden med ett filter för varningar. **H** eller **F1** visar kortkommandon efter aktivitet.
 
+## Från garaget till månen
+
+[Genomspelningen](GENOMSPELNING.md) följer alla 18 beställningar från en ny värld till tio plåtar på månen och fortsatt byggande på jorden. Där finns även provresultat och instruktioner för att köra om kampanjen.
+
+**Visa uppdragstexten** visar råd för nästa steg. För en order som kräver jämn takt visar den övre mätaren vad som nått kajen under de senaste 60 avslutade sekunderna. Den undre visar hur länge takten har hållits. Sjunker takten under målet börjar den tiden om. Vid jordens sista order får du i stället behålla det som redan är lastat.
+
 ## Flakbil och skåplastbil
+
+Kör du på en stam med bilen, släpet eller skåplastbilen faller trädet i färdriktningen. Det gäller även när du backar. Trädet växer upp igen efter ett speldygn om rutan är fri. För att få ved och skott behöver du hugga trädet eller låta en lärling göra det.
 
 **Prova-skaplastbil.cmd** öppnar [Verkstaden med båda fordonen](screenshots/godsfordon.png) utan autosparning. Du sitter i skåplastbil 2 med 14 av 24 platser fyllda. Flakbil 1 står intill med egen last.
 
@@ -56,6 +65,14 @@ Vanliga spel sparas automatiskt var tionde sekund och när fönstret stängs. Fi
 3. Backa med **S** till Verkstaden. Kliv ur med **G**, gå fram till flakbilen och tryck på **G** igen. Motorerna, tråden och kretskorten ligger kvar på flaket.
 
 [Se båda fordonen i närbild med sänkt kamera](screenshots/skaplastbil.png) eller [se byggkostnaden på kartan](screenshots/fordonskop.png).
+
+## Lagerbehov och räckvidd
+
+**Prova-lagerbehov.cmd** öppnar [lagerpanelen](screenshots/behov-liten.png) i en separat provfabrik. En lärling hämtar ramar. Litium ligger 61 rutor bort. Prova att lägga till ett behov av kristall som ligger precis innanför gränsen.
+
+- Välj ett lager eller centrallager och klicka på **Behov**. **60 rutor** öppnar [kartan över området](screenshots/behov-karta.png). Fyllda gröna punkter är lager inom räckvidd och tomma ringar ligger utanför. Gränsen syns även på marken och minikartan när du väljer eller placerar lager.
+- Avståndet räknas fågelvägen från mitt till mitt. Exakt 60 rutor fungerar. Lärlingen måste dessutom vara högst 60 rutor från lagret där den ska hämta varan.
+- Siffrorna under **Lägg till behov** visar vad andra lager inom cirkeln kan avvara. Egna behov och bokade hämtningar är avdragna. Du kan välja en vara även om siffran är noll.
 
 ## Centrallager
 
@@ -97,7 +114,7 @@ Lärlingarna står i nummerordning. **Ctrl+F** söker på nummer, syssla, status
 
 ## Jordens sista order
 
-Starta **Prova-expedition.cmd**. Lastningen har stannat vid **1:45**. Is från norr och drivceller från sjön fortsätter komma in, men ingen kraftmodul når kajen.
+Starta **Prova-expedition.cmd**. Lastningen har stannat vid **2:00**. Is från norr och drivceller från sjön fortsätter komma in, men ingen kraftmodul når kajen.
 
 ![Expeditionen visar tre lastfack, leveranserna den senaste minuten och var batteribandet är avbrutet](screenshots/expedition.png)
 
@@ -169,7 +186,7 @@ Jämför [alla 35 varor, de åtta fyndighetstyperna och utpostens tre nya maskin
 1. Öppna **M** i din egen fabrik. Bauxit finns i nordväst. Forska på **Aluminium** efter **Vätskor** och välj raffinaderiet i rörmenyn. Det drar 40 kW. 4 bauxit och 2 L vatten blir en tacka på 4 s. Två vanliga borrar räcker för 15 tackor/min.
 2. Leta efter små mängder mintgrönt litium i söder och ett stort fält i sydväst. Forska på **Batterilogistik**. 1 litium, 1 grafit och 1 koppar blir ett tomt batteri för hand eller i monteringen. **K** visar också [vilka maskiner som laddar och tömmer batteriet](screenshots/batterier.png).
 3. Anslut laddaren till ett elnät med 100 kW över. Efter 20 s kan batteriet ge högst 120 kW i 15 s. Ett underskott på 60 kW ger 30 s drift. Ta hand om tomma batterier med returband eller klicka på banken. Vid åtta tomma väntar den tills det finns plats.
-4. Skicka tackorna till ett lager vid kajen. Under **Band ut** kan du välja full fart, 4, 6, 10, 12, 15, 30 eller 60 varor/min. Takten gäller sammanlagt för alla varor på utgående band. Ett fullt band gör att utmatningen väntar. Ett nytt lass ger ingen tillfällig rusning.
+4. Skicka tackorna till ett lager vid kajen. Under **Band ut** kan du välja full fart, 1, 4, 6, 10, 12, 15, 30, 45 eller 60 varor/min. Varuikoner visar vilka takter som passar aktiva beställningar. Takten gäller sammanlagt för alla varor på utgående band. Ett fullt band gör att utmatningen väntar. Ett nytt lass ger ingen tillfällig rusning.
 
 I demot kör en bärare hela sträckan till lagret vid **52, 23**. Den åker så fort första lasset är hämtat. Efter några turer klarar fabriken båda aluminiumbeställningarna automatiskt. Prova att bryta returbandet och följ vad som händer med elen när de laddade batterierna tar slut. Lägg tillbaka bandet för att starta om slingan.
 
@@ -634,7 +651,8 @@ scripts/routing_overlay.gd  förhandsvisning, markeringar och flödespilar
 scripts/sim/moon.gd      provkörning, avfärd, självbygge och slutresultat
 scripts/moon_view.gd     kamera och byggyta för provet och månen
 scripts/finale_panel.gd  val av last och uppföljning av båda linjerna
-tests/run_tests.gd       1 114 tester
+tests/run_tests.gd       1 158 tester
+tests/campaign.gd        från ett nytt spel till tio plåtar på månen och fritt spel
 tests/varor.gd           jämförelsebild av fyndigheter, varor och utpostens maskiner
 tests/frame_times.gd     bildtidsmätning i en separat demovärld
 tests/tio_platar.gd      isolerat designprov där en lärling bygger en andra plåtlinje

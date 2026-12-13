@@ -820,6 +820,8 @@ func drive_car(throttle: float, steer: float, dt: float) -> void:
 	v = move_toward(v, target, dt * (B.CAR_BRAKE if braking else accel))
 	var wheelbase := B.BOX_WHEELBASE if box else B.CAR_WHEELBASE
 	var omega := clampf(v / wheelbase * tan(st * B.CAR_STEER_MAX), -B.CAR_TURN_MAX, B.CAR_TURN_MAX)
+	var start := player
+	var initial_dir: float = car.dir
 	var dir: float = wrapf(car.dir + omega * dt, -PI, PI)
 	if not box or dir == car.dir or _box_clear(player, dir, car_no):
 		car.dir = dir
@@ -844,6 +846,70 @@ func drive_car(throttle: float, steer: float, dt: float) -> void:
 	car.y = player.y
 	car.v = v
 	car.steer = st
+	if player != start:
+		_sweep_trees(start, initial_dir, box)
+
+# Dela långa bildsteg så att även en stam mellan start och slut träffas.
+# Kör på den faktiska förflyttningen efter kollisioner, aldrig på gaspådrag.
+func _sweep_trees(start: Vector2, angle: float, box: bool) -> void:
+	var travel := player - start
+	var direction := travel.normalized()
+	var flatbed := not box and has_truck()
+	var axis_length := B.BOX_HALF_LENGTH if box else 1.24
+	var width := B.BOX_HALF_WIDTH if box else B.CAR_R
+	var steps := maxi(1, ceili((travel.length() + absf(angle_difference(angle, car.dir)) * (4.4 if flatbed else axis_length)) / 0.55))
+	var axle: Vector2 = car.get("axle", Vector2.INF)
+	for i in range(1, steps + 1):
+		var f := float(i) / steps
+		var p := start.lerp(player, f)
+		var a := lerp_angle(angle, car.dir, f)
+		var back := Vector2(sin(a), cos(a))
+		_hit_trees(p, back, axis_length, width, direction)
+		if flatbed:
+			var hitch := p + back * B.HITCH
+			var d := back if axle == Vector2.INF else Grid.trailer_dir(hitch, axle, back, B.TRAILER_MAX)
+			axle = hitch + d * B.TRAILER_L
+			_hit_trees(axle - d * 0.25, d, 1.15, 0.89, direction)
+
+# Samma förskjutning som den synliga stammen. Under byggnader är träden dolda.
+static func plant_position(x: int, y: int) -> Vector2:
+	return plant_offset(x, y, hash01(x, y, 73), hash01(x, y, 74))
+
+static func plant_offset(x: int, y: int, h1: float, h2: float) -> Vector2:
+	return Vector2(x + 0.3 + h1 * 0.4, y + 0.3 + h2 * 0.4)
+
+func _hit_trees(p: Vector2, axis: Vector2, half_len: float, width: float, direction: Vector2) -> void:
+	var side := Vector2(axis.y, -axis.x)
+	var extent := axis.abs() * half_len + side.abs() * width
+	for y in range(floori(p.y - extent.y), ceili(p.y + extent.y)):
+		for x in range(floori(p.x - extent.x), ceili(p.x + extent.x)):
+			# Även i tät skog står alla träd i de första 21 procenten av urvalet.
+			if hash01(x, y, 71) >= TREE_LIMIT:
+				continue
+			var delta := plant_position(x, y) - p
+			if absf(delta.dot(axis)) > half_len or absf(delta.dot(side)) > width:
+				continue
+			var cell := Vector2i(x,y)
+			if not net_mode:
+				run_over(cell, direction)
+			elif not felled.has(cell) and world.at(x, y) == null and tree_at(x, y) != "":
+				# Själva fällningen sker på samma steg för alla förare.
+				if not outbox.any(func(c): return c.op == "run_over" and c.a[0] == cell):
+					outbox.append({"op":"run_over", "a":[cell, direction]})
+
+func run_over(cell: Vector2i, direction: Vector2) -> void:
+	if not in_car or not direction.is_finite() or not B.in_world(cell.x, cell.y):
+		return
+	var trunk := plant_position(cell.x, cell.y)
+	if (net_mode and player.distance_to(trunk) > 5.5) or world.at(cell.x, cell.y) != null:
+		return
+	var size := tree_at(cell.x, cell.y)
+	if size.is_empty():
+		return
+	chop_hits.erase(cell)
+	felled[cell] = tick_n
+	events.append({"kind": "tree_fell", "cell": cell, "big": size == "big", "impact": true,
+		"n": 0, "skott": 0, "from": trunk - direction})
 
 func _drive_clear(p: Vector2, box := false) -> bool:
 	if box:
@@ -1095,6 +1161,7 @@ func _tick_mining() -> void:
 # Träden står inte i någon lista: vad som växer på en ruta räknas fram ur rutans koordinater, med samma
 # regler som Scenery ritar efter. Det enda som sparas är vilka träd som är fällda och när.
 
+const TREE_LIMIT := 0.21
 const TREE_KINDS := ["tree", "birch", "tree_big", "birch_big"]
 const SCENERY_CHUNK := 32 # samma som Scenery.CHUNK
 const SCENERY_EDGE := 6 # samma som Scenery.EDGE
@@ -1141,7 +1208,7 @@ func plant_kind(x: int, y: int) -> String:
 	var h := hash01(x, y, 71)
 	if bio == "skog":
 		if h < 0.14: return "tree_big"
-		if h < 0.21: return "birch_big"
+		if h < TREE_LIMIT: return "birch_big"
 		if h < 0.3: return "" # gläntor mellan träden
 		if h < 0.38: return "bush"
 		if h < 0.4: return "stump"
@@ -1864,6 +1931,7 @@ const CMD_ARGS := {
 	"set_rot": [TYPE_STRING, TYPE_INT, TYPE_INT, TYPE_INT],
 	"mine": [TYPE_VECTOR2I],
 	"chop": [TYPE_VECTOR2I],
+	"run_over": [TYPE_VECTOR2I, TYPE_VECTOR2],
 	"queue_craft": [TYPE_STRING, TYPE_INT],
 	"clear_craft": [TYPE_STRING],
 	"start_research": [TYPE_STRING],
@@ -1973,6 +2041,7 @@ static func valid_cmd(c) -> bool:
 		if ty == TYPE_STRING and a[i].length() > 40:
 			return false
 	match c.op:
+		"run_over": return c.car and a[1].is_finite() and a[1].length_squared() <= 1.01 and B.in_world(a[0].x, a[0].y)
 		"flight_control": return a[0] in ["launch", "return", "pause", "speed"]
 		"build": return a[0] in VIEWS and a[4] >= 0 and a[4] <= 3 and _valid_tool(a[1])
 		"remove_at": return a[0] in VIEWS
@@ -3098,6 +3167,7 @@ func hub_output(x: int, y: int, lane: int, item: String, rate: int):
 		out.item = item
 		out.per_min = rate
 		out.cooldown = 0
+		out.erase("rate_rest")
 	return null
 
 ## Dosera ut varorna på bandet mellan två transporter. Vanliga lager är obegränsade.
@@ -3110,6 +3180,7 @@ func lager_rate(x: int, y: int, per_min: int):
 	if int(e.get("per_min", 0)) != per_min:
 		e["per_min"] = per_min
 		e["cooldown"] = 0
+		e.erase("rate_rest")
 	return null
 
 ## Sätter hur mycket av en vara lagret vill ha. `n` under noll tar bort önskemålet. null om det gick.
@@ -3149,6 +3220,20 @@ func haul_spare(e: Dictionary, item: String, except = null) -> int:
 			out -= int(h.n)
 	return out
 
+## Vad andra lager i cirkeln kan avvara. Önskemål och pågående
+## hämtningar är redan avdragna. Bara den öppna lagerpanelen frågar.
+func nearby_surplus(target: Dictionary) -> Dictionary:
+	var center := Grid.storage_center(target)
+	var out := {}
+	for src in depots():
+		if is_same(src, target) or center.distance_to(Grid.storage_center(src)) > B.HAUL_RANGE:
+			continue
+		for it in src.get("inv", {}):
+			var spare := haul_spare(src, it)
+			if spare > 0:
+				out[it] = int(out.get(it, 0)) + spare
+	return out
+
 ## Så mycket av varan lagret saknar, utöver det som redan är på väg dit. Aldrig mer än det får plats.
 func haul_short(e: Dictionary, item: String, except = null) -> int:
 	var w: int = int(e.get("want", {}).get(item, 0))
@@ -3163,8 +3248,8 @@ func haul_short(e: Dictionary, item: String, except = null) -> int:
 	return mini(out, Grid.inv_room(e, item))
 
 ## Vad som händer med ett önskemål: hur många lärlingar som är på väg med varan och hur mycket de bär,
-## och annars varför ingen kommer ("ok" fullt upp, "full" ingen plats, "nosource" inget lager inom räckvidd
-## har över, "noidle" ingen lärling utan syssla, "wait" de lediga har annat för sig).
+## och annars varför ingen kommer ("ok" fullt upp, "full" ingen plats, "nosource" inget överskott,
+## "far" för långt till närmaste överskott, "noidle" ingen lärling utan syssla, "wait" de lediga har annat för sig).
 func haul_status(e: Dictionary, item: String) -> Dictionary:
 	var at := Vector2i(e.x, e.y)
 	var coming := 0
@@ -3181,12 +3266,24 @@ func haul_status(e: Dictionary, item: String) -> Dictionary:
 			why = "ok"
 		elif Grid.inv_room(e, item) <= 0:
 			why = "full"
-		elif not depots().any(func(o): return not is_same(o, e) and Grid.storage_center(o).distance_to(dp) <= B.HAUL_RANGE and haul_spare(o, item) > 0):
-			why = "nosource"
-		elif not robots.any(func(r): return str(r.get("chore", "")) == ""):
-			why = "noidle"
 		else:
-			why = "wait"
+			var nearest := INF
+			for source in depots():
+				if is_same(source, e):
+					continue
+				var distance := Grid.storage_center(source).distance_to(dp)
+				if distance < nearest and haul_spare(source, item) > 0:
+					nearest = distance
+					if nearest <= B.HAUL_RANGE:
+						break
+			if nearest == INF:
+				why = "nosource"
+			elif nearest > B.HAUL_RANGE:
+				return {"coming":0, "amount":0, "why":"far", "distance":nearest}
+			elif not robots.any(func(r): return str(r.get("chore", "")) == ""):
+				why = "noidle"
+			else:
+				why = "wait"
 	return {"coming": coming, "amount": amount, "why": why}
 
 ## Den flytt som ger kortast väg för lärlingen, eller null om inget lager saknar något som ett annat har över.

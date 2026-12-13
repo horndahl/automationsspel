@@ -996,11 +996,48 @@ var order_open := false # uppdragstexterna utfällda
 var order_btn: Button
 var _order_init := false
 
-## Takten mot en beställning. Kort: en rad och mätaren. Långt: som förut.
-func _rate_text(rate: float, amount: int, hold: float, minutes: int, full: bool) -> String:
+## Kajen räknar de senaste 60 avslutade sekunderna. Visa återstående
+## tid avrundad uppåt, så att sista sekunden aldrig ser färdig ut.
+func _rate_text(rate: float, amount: int, hold: int, minutes: int, full: bool) -> String:
+	var total := minutes * B.TICKS_PER_MIN
+	var left := ExpeditionPanel.duration(maxi(0, total - hold))
+	var on_track := rate >= amount
 	if full:
-		return B.t("At the loading dock: [b]%.0f/min[/b] of %d/min\n%s\nTime held: %.1f of %d min") % [rate, amount, _bar(rate / amount), hold / 1200.0, minutes]
-	return B.t("[b]%.0f[/b] of %d/min · held %.1f of %d min\n%s") % [rate, amount, hold / 1200.0, minutes, _bar(rate / amount)]
+		var timing := (B.t("%s left at this rate") if on_track else B.t("Hold the target rate for %s")) % left
+		return B.t("Last 60 s at the dock   [b]%.0f / %d[/b]") % [rate, amount] + "\n" + _bar(rate / amount) + "\n" + timing + "\n" + _bar(float(hold) / total)
+	var short_time := (B.t("%s left") % left) if on_track else left
+	return "[b]%.0f / %d[/b] /min   ·   %s\n%s" % [rate, amount, short_time, _bar(float(hold) / total if on_track else rate / amount)]
+
+static func order_guide(s, o: Dictionary) -> String:
+	if o.item == "manlandare":
+		if not s.has_unlock("kol") or not s.research_is_done("tryck"):
+			return B.t("Mine coal or take some from storage. Research Smelter and Pressure vessel (F) for the navigator.")
+		if not s.has_unlock("kristall"):
+			return B.t("Mine a purple crystal by hand to unlock the Grinder (F). Use the lenses for lasers and navigators.")
+		if not s.research_is_done("navigator"):
+			return B.t("Research Grinder, Solar panel, Laser and Navigator (F). Assemble a laser, a sensor and a pressure vessel into a navigator.")
+		if not s.has_unlock("hall"):
+			return B.t("Research Bigger frame I and II, then The Hall (F). Reserve 40 probe modules and 20 navigators for Final assembly.")
+		if not s.has_unlock("slutmontering"):
+			return B.t("Research Final assembly (F) with 40 probe modules and 20 navigators.")
+	if o.kind == "expedition":
+		match s.waiting_for():
+			"is":
+				return B.t("Mine ice far north of the garage (M). Run a belt from storage to the loading dock. The lander reserves the first 50 ice.")
+			"drivcell":
+				if not s.has_unlock("savskott"):
+					return B.t("Chop a tree by hand for a sapling. Research Cultivation (F) and grow sap bark for fuel cells.")
+				if not s.has_unlock("vatska"):
+					return B.t("Grow sap bark in planter beds. Make 20 resin from 40 bark and research Liquids (F).")
+				return B.t("Extract raw sap from bark and distil it. Fill pressure vessels with biofuel at a bottling plant.")
+			"kraftmodul":
+				if not s.has_unlock("batteri"):
+					return B.t("Find bauxite in the northwest and lithium in the southwest (M). Research Aluminium and Battery logistics (F).")
+				return B.t("A power module needs 2 aluminium, 1 circuit board and a charged battery. The charger needs 100 kW.")
+	var hint := B.t(o.flavor)
+	if o.kind == "flow" and s.has_unlock("lager") and s.flow_hold == 0:
+		hint += "\n[color=#81dfcb]" + B.t("Set storage output to %d/min.") % o.amount + "[/color]"
+	return hint
 
 func _build_order() -> void:
 	right_col = VBoxContainer.new()
@@ -2771,7 +2808,11 @@ func _build_minimap() -> void:
 	mini_rect.gui_input.connect(func(ev):
 		if ev is InputEventMouseButton and ev.pressed and ev.button_index == MOUSE_BUTTON_LEFT:
 			main.play("click", -12.0)
-			show_map(true))
+			var center = main.haul_center()
+			if center != null:
+				show_haul_map(center)
+			else:
+				show_map(true))
 	mini_rect.clip_contents = true
 	mini_overlay = Control.new()
 	mini_overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -2784,10 +2825,70 @@ func _build_minimap() -> void:
 
 ## Rutorna minikartan visar: trakten runt kameran (gubben, eller platsen man fjärrstyr).
 func _mini_region() -> Rect2i:
-	var cen := Vector2(main.focus.x, main.focus.z)
-	var x: int = clampi(floori(cen.x) - MINI_TILES.x / 2, B.WORLD_X0, B.WORLD_X1 - MINI_TILES.x)
-	var y: int = clampi(floori(cen.y) - MINI_TILES.y / 2, B.WORLD_Y0, B.WORLD_Y1 - MINI_TILES.y)
-	return Rect2i(x, y, MINI_TILES.x, MINI_TILES.y)
+	var focus = main.haul_center()
+	var cen: Vector2 = focus if focus != null else Vector2(main.focus.x, main.focus.z)
+	var tiles := HAUL_TILES if focus != null else MINI_TILES
+	var x := clampi(floori(cen.x) - tiles.x / 2, B.WORLD_X0, B.WORLD_X1 - tiles.x)
+	var y := clampi(floori(cen.y) - tiles.y / 2, B.WORLD_Y0, B.WORLD_Y1 - tiles.y)
+	return Rect2i(Vector2i(x, y), tiles)
+
+func show_haul_map(center: Vector2) -> void:
+	map_vehicle = 0
+	map_panel.hub_id = 0
+	map_panel.ore = ""
+	map_item = ""
+	map_zoom = true
+	map_focus = center
+	show_map(true)
+	_update_map()
+
+# Samma cirkel och lagerpunkter på båda kartorna. Klipp vid kartkanten,
+# även när spelaren är intill östra kanten och kartan har tomma marginaler.
+const HAUL_COLOR := Color("b4f894")
+
+func _draw_haul_area(canvas: Control, rect: Rect2, region: Rect2i, small: bool) -> void:
+	var center = main.haul_center()
+	if center == null:
+		return
+	var step := rect.size / Vector2(region.size)
+	var origin := Vector2(region.position)
+	var pos: Vector2 = rect.position + (center - origin) * step
+	var radius := step * B.HAUL_RANGE
+	if not rect.intersects(Rect2(pos - radius, radius * 2)):
+		return
+	var line := PackedVector2Array()
+	for i in 129:
+		var p := pos + Vector2.from_angle(i * TAU / 128.0) * radius
+		if rect.has_point(p):
+			line.append(p)
+		if i==128 or not rect.has_point(p):
+			if line.size() >= 2:
+				canvas.draw_polyline(line, Color("0d211ee5"), 4.0 if small else 6.0, true)
+				canvas.draw_polyline(line, HAUL_COLOR, 1.8 if small else 2.8, true)
+			line.clear()
+	for d in main.s.depots():
+		var at := Grid.storage_center(d)
+		var point := rect.position + (at - origin) * step
+		if not rect.has_point(point) or at == center:
+			continue
+		var inside := at.distance_to(center) <= B.HAUL_RANGE
+		var r := 2.6 if small else 4.2
+		canvas.draw_circle(point, r + 1.4, INK, true, -1, true)
+		canvas.draw_circle(point, r, HAUL_COLOR if inside else Color("afbdcc"), inside, -1.0 if inside else 1.4, true)
+	if rect.has_point(pos):
+		var r := 5.0 if small else 7.0
+		canvas.draw_circle(pos, r + 2.0, INK, true, -1, true)
+		canvas.draw_circle(pos, r, HAUL_COLOR, false, 2.0, true)
+		canvas.draw_circle(pos, r * 0.48, Color.WHITE, true, -1, true)
+	var label := B.t("%d tiles") % int(B.HAUL_RANGE) if small else B.t("Apprentices · %d tiles") % int(B.HAUL_RANGE)
+	if not small and rect.size.x >= 355:
+		label += "    ● " + B.t("In range") + "    ○ " + B.t("Out of range")
+	var font := canvas.get_theme_default_font()
+	var fs := 12 if small else 14
+	var size := font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, fs)
+	var badge := rect.position + Vector2(5,5)
+	canvas.draw_rect(Rect2(badge, size+Vector2(14,4)), Color("0d211eeb"))
+	canvas.draw_string(font, badge+Vector2(7,2+font.get_ascent(fs)), label, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, HAUL_COLOR)
 
 ## Rita kamerans fyra hörn och spelaren oftare än terrängen. Utgå från samma kartutsnitt
 ## tills nästa bild är klar, även när spelaren kör bil eller flyttar kameran till ett relä.
@@ -2796,12 +2897,13 @@ func _draw_minimap() -> void:
 		return
 	var c := mini_overlay
 	var sz := c.size
-	var step := sz / Vector2(MINI_TILES)
+	var tiles := mini_rect.texture.get_size()
+	var step := sz / tiles
 	var origin := Vector2(mini_origin)
 	var grid_col := Color(0.8, 0.98, 1, 0.09)
-	for x in range(posmod(-mini_origin.x, 16), MINI_TILES.x, 16):
+	for x in range(posmod(-mini_origin.x, 16), int(tiles.x), 16):
 		c.draw_line(Vector2(x * step.x, 0), Vector2(x * step.x, sz.y), grid_col)
-	for y in range(posmod(-mini_origin.y, 16), MINI_TILES.y, 16):
+	for y in range(posmod(-mini_origin.y, 16), int(tiles.y), 16):
 		c.draw_line(Vector2(0, y * step.y), Vector2(sz.x, y * step.y), grid_col)
 	if main.ground_corners.size() == 4:
 		var pts := PackedVector2Array()
@@ -2812,6 +2914,7 @@ func _draw_minimap() -> void:
 		c.draw_polyline(pts, Color("101e2d99"), 3, true)
 		c.draw_polyline(pts, Color("d6f5ffd9"), 1.3, true)
 		c.draw_line(pts[0], pts[1], ACCENT, 2, true)
+	_draw_haul_area(c, Rect2(Vector2.ZERO, sz), Rect2i(mini_origin,Vector2i(tiles)), true)
 	var dot: Vector2 = (main.s.player - origin) * step
 	c.draw_circle(dot, 5, INK, true, -1, true)
 	c.draw_circle(dot, 3.5, Color.WHITE, true, -1, true)
@@ -2846,6 +2949,11 @@ func _update_minimap(dt: float) -> void:
 		inspector_panel.offset_bottom = bottom
 	if not show:
 		return
+	var show_range: bool = main.haul_center() != null
+	if show_range != _mini_haul:
+		_mini_haul = show_range
+		mini_t = 0.0
+		mini_rect.tooltip_text = B.t("Green dots mark storages within range. The apprentice must also be within %d tiles of the pickup.") % int(B.HAUL_RANGE) if show_range else B.t("The area around you. Click to open the map (M).")
 	mini_overlay.queue_redraw()
 	mini_t -= dt
 	if mini_t > 0.0:
@@ -2862,7 +2970,7 @@ func _update_minimap(dt: float) -> void:
 	_mini_key = key
 	mini_origin = reg.position
 	var img := _map_image(s, 1, "", reg, false)
-	if mini_rect.texture == null:
+	if mini_rect.texture == null or mini_rect.texture.get_size() != Vector2(reg.size):
 		mini_rect.texture = ImageTexture.create_from_image(img)
 	else:
 		(mini_rect.texture as ImageTexture).update(img)
@@ -2972,6 +3080,9 @@ var mini_overlay: Control
 var mini_origin := Vector2i.ZERO
 var mini_t := 0.0
 const MINI_TILES := Vector2i(96, 76) # rutor minikartan visar
+# Samma bildförhållande som MINI_TILES med plats för hela räckvidden.
+const HAUL_TILES := Vector2i(168, 133)
+var _mini_haul := false
 const MINI_W := 230.0 # bredd på skärmen
 var _map_base: Image = null
 var _map_ore: Image
@@ -3225,6 +3336,7 @@ static func haul_status_text(hs: Dictionary) -> String:
 		return "[color=#8fe08f]" + (B.t("1 apprentice is on its way with %d") % int(hs.amount) if int(hs.coming) == 1 else B.t("%d apprentices are on their way with %d") % [int(hs.coming), int(hs.amount)]) + "[/color]"
 	match hs.why:
 		"full": return "[color=#ffb347]" + B.t("Nobody delivers: the storage is full") + "[/color]"
+		"far": return "[color=#ffb347]" + B.t("Nearest surplus is %d tiles away. The limit is %d.") % [ceili(hs.distance),int(B.HAUL_RANGE)] + "[/color]"
 		"nosource": return "[color=#ffb347]" + B.t("Nobody delivers: no storage within %d tiles has any to spare") % int(B.HAUL_RANGE) + "[/color]"
 		"noidle": return "[color=#ffb347]" + B.t("Nobody delivers: every apprentice has a chore. Only those without one carry between storages") + "[/color]"
 	return "[color=#aaaaaa]" + B.t("Nobody is on the way yet: the idle apprentices are busy or too far away") + "[/color]"
@@ -3323,6 +3435,7 @@ func _draw_map_icons() -> void:
 			map_rect.draw_circle(p, 15.0, Color(0.08, 0.09, 0.12))
 			map_rect.draw_texture_rect(tex, Rect2(p - Vector2(13, 13), Vector2(26, 26)), false)
 
+	_draw_haul_area(map_rect, dr, reg, false)
 	_draw_carrier_marks()
 	map_panel.draw_vehicles(at, inside, dr)
 	map_panel.draw_hubs(at, inside, dr)
@@ -4590,7 +4703,7 @@ func refresh_context() -> void:
 		key += "|last%d|%d|%d|%d|%d" % [s.car_no, 0 if Game.is_box(cargo) else hash(cargo), hash(s.store), td.id if td != null else -1, hash(td.get("inv", {})) if td != null and not td.has("hub") else 0]
 	key += "|%s|%s|%s|%d|%d|%s|%s" % [str(s.sites_missing()) if not s.sites.is_empty() else "", lib_open, main.robot_key(), s.templates.size(), s.sites.size(), str(main.tool.get("tid", "")) + str(main.tool.get("module_id", "")), ",".join(main.bench_mates())]
 	if sel != null and sel.kind == "sink" and sel.get("role", "") == "depot":
-		key += "|ports%s" % GridView.inlets(main.world_view.nodes.get(sel.id))
+		key += "|ports%s|%d|%d|%d|%d" % [GridView.inlets(main.world_view.nodes.get(sel.id)), s.depots().size(), s.order_idx, s.side_idx, s.ice_idx]
 		key += "|%d|%d|%d|%d" % [0 if sel.has("hub") else hash(sel.get("inv", {})), hash(s.store), sel.get("per_min", 0), hash(sel.get("terminal", {}))]
 		for it in sel.get("want", {}):
 			key += "|" + str(s.haul_status(sel, it))
@@ -4611,9 +4724,10 @@ func refresh_context() -> void:
 	key += "|%d|%s" % [flow_id, streamlined()]
 	if sel != null and sel.kind == "instance" and main.view == "floor":
 		key += "|%d|%s|%s" % [sel.version, sel.stale, main.insyn.has(sel.id)]
+	if not _wish_ui.is_empty() and _wish_ui.depot.id == main.selected_id:
+		_update_wishes(s)
 	if not _hub_ui.is_empty():
 		_update_hub_totals()
-		_update_hub_wishes(s)
 		# En inleverans får inte stänga en öppen varu- eller taktmeny.
 		if key != context_key and main.selected_id == _hub_ui.depot.id:
 			if _hub_ui.has("editor") and _hub_ui.editor.visible:
@@ -4636,6 +4750,7 @@ func refresh_context() -> void:
 		return
 	context_key = key
 	_hub_ui.clear()
+	_wish_ui.clear()
 	_box_ui.clear()
 	_fluid_id = -1
 	_robot_readout = null
@@ -5181,6 +5296,7 @@ func _backpack_groups(into: Container, tip: Callable, cb: Callable) -> void:
 ## I centrallagret visas en summa per vara i fast ordning. Bara räknarna
 ## ändras när banden går, så panelens väljare kan stå öppna under tiden.
 var _hub_ui := {}
+var _wish_ui := {}
 var _box_ui := {}
 
 func _hub_stock(parent: Container, depot: Dictionary, truck: bool) -> void:
@@ -5193,6 +5309,8 @@ func _hub_stock(parent: Container, depot: Dictionary, truck: bool) -> void:
 	var count := _small("")
 	count.modulate = MINT
 	head.add_child(count)
+	if not truck:
+		head.add_child(_wish_shortcut())
 	parent.add_child(head)
 	var bar := _stock_bar(B.HUB_SLOTS)
 	parent.add_child(bar)
@@ -5240,19 +5358,24 @@ func _hub_stock(parent: Container, depot: Dictionary, truck: bool) -> void:
 
 ## Summera även övriga lager fyra gånger per spelsekund. Behåll knapparna
 ## så länge samma varuslag är valbara.
-func _update_hub_wishes(s) -> void:
-	if not _hub_ui.has("available") or _hub_ui.tick == s.tick_n / 5:
+func _update_wishes(s) -> void:
+	if _wish_ui.tick == s.tick_n / 5:
 		return
-	_hub_ui.tick = s.tick_n / 5
+	_wish_ui.tick = s.tick_n / 5
 	var totals: Dictionary = s.stock_totals()
-	var want: Dictionary = _hub_ui.depot.get("want", {})
+	var local: Dictionary = s.nearby_surplus(_wish_ui.depot)
+	var want: Dictionary = _wish_ui.depot.get("want", {})
 	for item in B.ITEMS:
 		var available: bool = not want.has(item) and (totals.get(item, 0) > 0 or s.store.get(item, 0) > 0)
-		if available != _hub_ui.available.has(item):
+		if available != _wish_ui.available.has(item):
 			context_key = ""
 			return
 		if available:
-			_hub_ui.available[item].text = str(totals.get(item, 0))
+			_set_spare(_wish_ui.available[item], int(local.get(item, 0)))
+
+func _set_spare(label: Label, n: int) -> void:
+	label.text = str(n)
+	label.modulate = HAUL_COLOR if n > 0 else Color("c2d0db")
 
 func _update_hub_totals() -> void:
 	var d: Dictionary = _hub_ui.depot
@@ -5304,6 +5427,23 @@ func _stock_cells(ui: Dictionary, inv: Dictionary, transfer: Callable) -> void:
 		slot.get_child(0).text = str(count)
 		slot.tooltip_text = "%s  × %d" % [B.item_name(item), count]
 
+# Varans ikon visar vilken av de aktiva beställningarna som passar takten.
+func _delivery_rates(current: int, cb: Callable) -> OptionButton:
+	var s = main.s
+	var rates := []
+	for limit in B.DEPOT_RATES:
+		rates.append([limit, B.t("Full speed") if limit == 0 else "%d/min" % limit])
+	var menu := _options(rates, current, cb)
+	menu.add_theme_constant_override("icon_max_width", 20)
+	for order in [s.current_order(), s.current_side_order(), s.current_ice_order()]:
+		if order == null or order.kind != "flow":
+			continue
+		var idx := B.DEPOT_RATES.find(order.amount)
+		if idx >= 0:
+			menu.set_item_icon(idx, item_icon(order.item))
+			menu.get_popup().set_item_tooltip(idx, B.t("Order · %s · %d/min") % [B.item_name(order.item), order.amount])
+	return menu
+
 func _hub_lanes(parent: Container, depot: Dictionary) -> void:
 	var dir: String = [B.t("north"), B.t("east"), B.t("south"), B.t("west")][depot.rot]
 	var links := GridView.inlets(main.world_view.nodes.get(depot.id))
@@ -5315,9 +5455,6 @@ func _hub_lanes(parent: Container, depot: Dictionary) -> void:
 	heading.add_child(_grey((B.t("Front · %s") if links.y else B.t("Belt outputs · %s")) % dir))
 	parent.add_child(heading)
 	var items := [["", B.t("All items")], ["off", B.t("Closed")]] + _item_options()
-	var rates := []
-	for rate in B.DEPOT_RATES:
-		rates.append([rate, B.t("Full speed") if rate == 0 else "%d/min" % rate])
 	for i in 2:
 		var lane: int = i
 		var rule: Dictionary = depot.lanes[i]
@@ -5340,11 +5477,19 @@ func _hub_lanes(parent: Container, depot: Dictionary) -> void:
 			choose.set_item_icon(j, item_icon(items[j][0]))
 		choose.tooltip_text = B.t("Run a belt straight out of this gate. Other items stay in storage.")
 		row.add_child(choose)
-		var speed := _options(rates, rule.per_min, func(v): main.act("hub_output", [depot.x, depot.y, lane, rule.item, v]))
+		var speed := _delivery_rates(rule.per_min, func(v): main.act("hub_output", [depot.x, depot.y, lane, rule.item, v]))
 		speed.name = "Rate" + str(lane)
 		speed.disabled = rule.item == "off"
 		row.add_child(speed)
 		parent.add_child(row)
+
+func _wish_shortcut() -> Button:
+	var jump := _top(B.t("Requests"), "larlingar", func():
+		var wishes = context_box.find_child("Wishes", false, false)
+		if wishes != null:
+			context_scroll.scroll_vertical = roundi(wishes.position.y), B.t("Keep in this storage"))
+	jump.name = "JumpToWishes"
+	return jump
 
 func _lager_block(sel: Dictionary) -> void:
 	var s = main.s
@@ -5356,7 +5501,12 @@ func _lager_block(sel: Dictionary) -> void:
 		_hub_stock(lb, sel, false)
 	else:
 		var stacks: Array = Grid.inv_stacks(sel)
-		lb.add_child(_h(B.t("Storage · %d of %d slots") % [stacks.size(), B.LAGER_SLOTS]))
+		var head := HBoxContainer.new()
+		var title := _h(B.t("Storage · %d of %d slots") % [stacks.size(), B.LAGER_SLOTS])
+		title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		head.add_child(title)
+		head.add_child(_wish_shortcut())
+		lb.add_child(head)
 		lb.add_child(_grey(B.t("Click a stack to take it.")))
 		var g := _slot_grid()
 		# bara så många rader som behövs (minst två), så att önskemålen får plats under
@@ -5388,10 +5538,7 @@ func _lager_block(sel: Dictionary) -> void:
 		label.text = B.t("Input · point the belt out to unload") if links.y else B.t("Belt output · %s") % direction
 		label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		delivery.add_child(label)
-		var rates := []
-		for limit in B.DEPOT_RATES:
-			rates.append([limit, B.t("Full speed") if limit == 0 else "%d/min" % limit])
-		var rate := _options(rates, int(sel.get("per_min", 0)), func(v): main.act("lager_rate", [x, y, int(v)]))
+		var rate := _delivery_rates(int(sel.get("per_min", 0)), func(v): main.act("lager_rate", [x, y, int(v)]))
 		rate.tooltip_text = B.t("Run a belt away from the front. Lower the rate to make deliveries last between trips.")
 		rate.visible = not links.y
 		delivery.add_child(rate)
@@ -5413,8 +5560,23 @@ func _lager_wants(sel: Dictionary) -> void:
 	var y: int = sel.y
 	var want: Dictionary = sel.get("want", {})
 	var wb := _block()
-	wb.add_child(_h(B.t("Keep in this storage")))
-	wb.add_child(_p("[color=#aaaaaa]" + B.t("Idle apprentices fill it up from other storages within %d tiles. Only what lies above the wish is given away.") % int(B.HAUL_RANGE) + "[/color]"))
+	wb.get_parent().name = "Wishes"
+	var heading := HBoxContainer.new()
+	var title := _h(B.t("Keep in this storage"))
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	heading.add_child(title)
+	var target := Grid.storage_center(sel)
+	var reach := _top(B.t("%d tiles") % int(B.HAUL_RANGE), "karta", func(): show_haul_map(target), B.t("Show the apprentice range on the map") + "\n" + B.t("Green dots mark storages within range. The apprentice must also be within %d tiles of the pickup.") % int(B.HAUL_RANGE))
+	reach.name = "HaulRange"
+	reach.add_theme_color_override("font_color", HAUL_COLOR)
+	heading.add_child(reach)
+	wb.add_child(heading)
+	var count := 0
+	for d in s.depots():
+		if not is_same(d, sel) and Grid.storage_center(d).distance_to(target) <= B.HAUL_RANGE:
+			count += 1
+	var explanation := B.t("[color=#b4f894]1 other storage within %d tiles[/color] · Measured between centres. Idle apprentices fetch surplus within the green circle.") % int(B.HAUL_RANGE) if count == 1 else B.t("[color=#b4f894]%d other storages within %d tiles[/color] · Measured between centres. Idle apprentices fetch surplus within the green circle.") % [count, int(B.HAUL_RANGE)]
+	wb.add_child(_p("[color=#b8cbd9]" + explanation + "[/color]"))
 	for it in B.ITEMS:
 		if not want.has(it):
 			continue
@@ -5457,21 +5619,20 @@ func _lager_wants(sel: Dictionary) -> void:
 	# nya önskemål läggs till med varurutor (samma rutor som i lagret), inte med textknappar
 	var totals: Dictionary = s.stock_totals()
 	var ag := _slot_grid()
-	if sel.has("hub"):
-		_hub_ui.available = {}
-		_hub_ui.tick = s.tick_n / 5
+	var local: Dictionary = s.nearby_surplus(sel)
+	_wish_ui = {"depot":sel, "available":{}, "tick":s.tick_n / 5}
 	for grp in B.ITEM_GROUPS:
 		for it in grp[1]:
 			if want.has(it) or (int(totals.get(it, 0)) <= 0 and int(s.store.get(it, 0)) <= 0):
 				continue
 			var item2: String = it
-			var slot := _slot(item2, int(totals.get(item2, 0)), B.t("Keep %s here. The number is what all storages hold together.") % B.item_name(item2).to_lower(),
+			var slot := _slot(item2, 0, B.t("Request %s. The number shows the surplus in other storages within %d tiles.") % [B.item_name(item2).to_lower(), int(B.HAUL_RANGE)],
 				func(): main.act("lager_want", [x, y, item2, B.STACK]))
 			ag.add_child(slot)
-			if sel.has("hub"):
-				_hub_ui.available[item2] = slot.get_child(0)
+			_wish_ui.available[item2] = slot.get_child(0)
+			_set_spare(slot.get_child(0), int(local.get(item2, 0)))
 	if ag.get_child_count() > 0:
-		wb.add_child(_grey(B.t("Add: ")))
+		wb.add_child(_grey(B.t("Add a request · surplus in range")))
 		wb.add_child(ag)
 
 ## Från förarplatsen i lastbilen: flaket, lagret intill och ryggsäcken.
@@ -6329,7 +6490,7 @@ func _update_texts() -> void:
 		for u in o.unlocks:
 			un.append(B.t("recipe ") + B.recipe_name(u.substr(7)).to_lower() if u.begins_with("recipe:") else B.t(B.UNLOCK_NAMES.get(u, u)))
 		order_label.text = B.t("[color=#aaaaaa]ORDER %d OF %d · NORRSKEN RYMDTEKNIK[/color]\n%s [b]%s[/b]\n%s%s%s") % [
-			o.id, B.ORDERS.size(), dot(o.item), B.t(o.text), prog, "\n[color=#bbbbbb]%s[/color]" % B.t(o.flavor) if full else "",
+			o.id, B.ORDERS.size(), dot(o.item), B.t(o.text), prog, "\n[color=#bbbbbb]%s[/color]" % order_guide(s, o) if full else "",
 			(B.t("\n[color=#aaaaaa]Unlocks: %s[/color]") % ", ".join(un)) if un.size() > 0 and full else ""]
 	# Bergslagets beställning (kolgrenen)
 	var so = s.current_side_order()

@@ -72,6 +72,8 @@ func _init() -> void:
 	_kol_tests()
 	_map_tests()
 	_car_tests()
+	_drive_tree_tests()
+	_delivery_tests()
 	_fleet_tests()
 	_box_truck_tests()
 	_warehouse_tests()
@@ -111,6 +113,7 @@ func _init() -> void:
 	_outpost_tests()
 	_tend_full_tests()
 	_haul_status_tests()
+	_haul_range_tests()
 	_skordare_tests()
 	_overflow_tests()
 	_lang_tests()
@@ -342,6 +345,103 @@ func _car_tests() -> void:
 	s = Game.new_game()
 	var s3 = Game.from_text(s.to_text())
 	check("en sparning utan bil laddas utan bil", s3 != null and s3.car == null and not s3.in_car)
+
+func _drive_tree_tests() -> void:
+	print("påkörda träd")
+	var cell := Vector2i(-50, -60)
+	var trunk := Game.plant_position(cell.x, cell.y)
+	for kind in ["bil", "flak", "skåp"]:
+		var s = Game.new_game()
+		var box: bool = kind == "skåp"
+		# Skåpets högra hörn når längre ut än personbilen. Flaket backar.
+		var at := trunk + (Vector2(-0.95, 3.2) if box else (Vector2(0,-4.8) if kind=="flak" else Vector2(0,1.8)))
+		s.player = at
+		s.place_car(at)
+		if kind != "bil":
+			s.beds[Game.bed_key(s.garage, 1)] = {"inv":{"motor":3}, "box":box}
+		s.toggle_car()
+		s.chop_hits[cell] = 2
+		s.store = {"ved":B.BAG_CAP}
+		s.events.clear()
+		s.drive_car(0, 1, 0.1)
+		check(kind + " fäller inget stillastående", s.tree_at(cell.x, cell.y)=="small")
+		for i in 12:
+			s.drive_car(-1 if kind=="flak" else 1, 0, 0.05)
+		var hits: Array = s.events.filter(func(e): return e.kind=="tree_fell" and e.cell==cell)
+		check(kind + " fäller en gång och rensar gamla hugg", hits.size()==1 and hits[0].impact and s.felled.has(cell) and not s.chop_hits.has(cell))
+		check(kind + " lämnar last och ryggsäck ifred", s.store=={"ved":B.BAG_CAP} and (kind=="bil" or s.bed().inv=={"motor":3}))
+		var restored = Game.from_text(s.to_text())
+		check(kind + " sparar stubben", restored.tree_at(cell.x,cell.y)=="")
+		restored.tick_n += B.REGROW_TICKS
+		restored._tick_regrow()
+		check(kind + " ger återväxt som vid huggning", restored.tree_at(cell.x,cell.y)=="small")
+	var s = Game.new_game()
+	s.player = trunk + Vector2(1.05,2.0)
+	s.place_car(s.player)
+	s.toggle_car()
+	s.drive_car(1,0,0.42)
+	check("en nära passage lämnar stammen hel", not s.felled.has(cell))
+	var guest = Game.new_game()
+	guest.player = trunk + Vector2(0,2.0)
+	guest.place_car(guest.player)
+	guest.toggle_car()
+	guest.net_mode = true
+	guest.drive_car(1,0,0.42)
+	var reports: Array = guest.outbox.filter(func(c): return c.a[0]==cell)
+	check("ingen lokal förhandsfällning och en träff även vid långa bildsteg", not guest.felled.has(cell) and reports.size()==1)
+	if reports.size()==1:
+		var c := cmd("run_over", reports[0].a, guest.player, 2, true)
+		var host = Game.new_game()
+		check("nätet kräver en förare och en giltig riktning", Game.valid_cmd(c) and not Game.valid_cmd(cmd("run_over", c.a, guest.player)) and not Game.valid_cmd(cmd("run_over", [cell, Vector2.INF], guest.player, 2, true)))
+		host.exec_cmd(c)
+		guest.exec_cmd(c)
+		guest.exec_cmd(c)
+		check("värd och gäst fäller på samma steg utan dubbel belöning", host.felled.has(cell) and guest.felled==host.felled and guest.checksum()==host.checksum())
+	var hidden = Game.new_game()
+	hidden.player = trunk
+	hidden.place_car(trunk)
+	hidden.toggle_car()
+	hidden.world.add(Grid.make_belt(cell.x, cell.y, 0))
+	hidden.drive_car(1,0,0.1)
+	check("inget osynligt träd under ett band", not hidden.felled.has(cell))
+
+func _delivery_tests() -> void:
+	print("exakta leveranser")
+	var s = Game.new_game()
+	var depot := Grid.make_sink(30, 30, 1, "depot")
+	depot.inv = {"motor":200}
+	var hub := Grid.make_sink(29, 34, 1, "depot")
+	hub.merge({"inv":{"motor":200, "manlandare":6}, "hub":1, "lanes":[{"item":"", "per_min":0, "cooldown":0},{"item":"", "per_min":0, "cooldown":0}]})
+	hub.w = 2
+	hub.h = 2
+	s.world.add(depot)
+	s.world.add(hub)
+	for y in [30,34,35]:
+		s.world.add(Grid.make_belt(31, y, 1))
+		s.world.add(Grid.make_sink(32, y, 1, "depot"))
+	check("lager och centrallager tar emot båda ordertakterna", s.lager_rate(30,30,45)==null and s.hub_output(29,34,0,"motor",45)==null and s.hub_output(29,34,1,"manlandare",1)==null)
+	s.world.tick(s)
+	var backup = Game.from_text(s.to_text())
+	check("resttick överlever textsparning mitt i första perioden", backup.world.at(30,30).get("rate_rest")==30 and backup.world.at(29,34).lanes[0].get("rate_rest")==30)
+	for minute in range(1,5):
+		for step in B.TICKS_PER_MIN:
+			backup.world.tick(backup)
+		check("minut %d har exakt rätt antal även efter omladdning" % minute, backup.world.at(32,30).counts.get("motor",0)==minute*45 and backup.world.at(32,34).counts.get("motor",0)==minute*45 and backup.world.at(32,35).counts.get("manlandare",0)==minute)
+	backup.lager_rate(30,30,1)
+	backup.hub_output(29,34,0,"motor",0)
+	check("taktbyte nollställer väntetid och rest", not backup.world.at(30,30).has("rate_rest") and not backup.world.at(29,34).lanes[0].has("rate_rest") and backup.world.at(30,30).cooldown==0)
+	s = Demo.build("insyn")
+	var unit: Dictionary = s.world.at(38,19)
+	unit.flow.inbuf = {}
+	var p: Dictionary = s.world.instance_ports(unit,s).filter(func(port):return port.id=="1:3")[0]
+	var dest = s.world.at(p.ax+1,p.ay)
+	dest.item = null
+	unit.flow.outacc["1:3|motor"] = 0.99999
+	s.world._tick_instance(s, unit)
+	check("en ofullständig vara stannar i bufferten", dest.item==null)
+	unit.flow.outacc["1:3|motor"] = 0.99999999999989
+	s.world._tick_instance(s, unit)
+	check("avrundningsfel får inte låsa sista varan eller ge negativt saldo", dest.item=="motor" and unit.flow.outacc["1:3|motor"]==0.0)
 
 func _fleet_tests() -> void:
 	print("bilparken och lärlingslistan")
@@ -2476,7 +2576,7 @@ func _expedition_tests() -> void:
 	check("lastningen går att reparera från spelarens position", factory.build("floor", {"kind": "belt"}, 38, 30, 1) == null)
 	ticks(factory, 22 * B.TPS)
 	report.read(factory, 60)
-	check("reparation ger nya moduler och automatisk återstart", factory.received("kraftmodul") > 7 and factory.loading_ticks() > 105 * B.TPS and not report.rows.kraftmodul.dock_wait)
+	check("reparation ger nya moduler och automatisk återstart", factory.received("kraftmodul") > 8 and factory.loading_ticks() > 120 * B.TPS and not report.rows.kraftmodul.dock_wait)
 	ticks(factory, 210 * B.TPS)
 	check("demots band och tre transportslingor kan avsluta hela ordern", factory.loaded() and factory.payload.kraftmodul.size() == 20 and factory.world.at(52, 16).counts["is"] >= 50)
 	Game.new_game().sync_locks()
@@ -2903,6 +3003,22 @@ func _tree_tests() -> void:
 			if big.x == -999 and s.tree_at(x, y) == "big" and s.terrain_at(x + 1, y) == "":
 				big = Vector2i(x, y)
 	check("det finns stora träd i skogen", big.x != -999, big)
+	var drive = Game.new_game()
+	drive.player = Game.plant_position(big.x, big.y) + Vector2(1.4, 0)
+	drive.place_car(drive.player)
+	drive.car.dir = PI / 2.0
+	drive.toggle_car()
+	drive.drive_car(1.0, 0.0, 0.13)
+	check("även en stor stam faller när bilen kommer från sidan", drive.felled.has(big))
+	var turn = Game.new_game()
+	turn.player = Game.plant_position(-50, -60) - Vector2(1.12, 2.25)
+	turn.place_car(turn.player)
+	turn.beds[Game.bed_key(turn.garage, 1)] = {"inv":{}, "box":true}
+	turn.toggle_car()
+	turn.car.v = 7.0
+	turn.car.steer = 1.0
+	turn.drive_car(1.0, 1.0, 0.05)
+	check("skåpets bakhörn träffar stammen i en sväng", turn.felled.has(Vector2i(-50,-60)))
 	s.player = Vector2(big.x + 1.5, big.y + 0.5)
 	s.exec_cmd({"op": "chop", "a": [big], "pos": s.player})
 	check("ett hugg över nätet räknas", int(s.chop_hits.get(big, 0)) == 1)
@@ -4159,6 +4275,56 @@ func _smart_robot_tests() -> void:
 	check("en isolerad ståplats får lärlingen att leta efter samma malm intill", r.tc != null and r.tc != ore and int(r.carry.get("metall", 0)) > 0, r)
 
 ## Andreas 2026-12-11: lagerrutan ska säga om någon levererar dit.
+func _haul_range_tests() -> void:
+	print("räckvidd för lagerbehov")
+	var Hud = load("res://scripts/hud.gd")
+	var s = Game.new_game()
+	var target := Grid.make_sink(-70, 5, 0, "depot")
+	target.inv = {}
+	target.want = {"plat":20}
+	var near := Grid.make_sink(-34, 53, 0, "depot")
+	near.inv = {"plat":21}
+	near.want = {"plat":20}
+	var far := Grid.make_sink(-9, 5, 0, "depot")
+	far.inv = {"plat":60}
+	for d in [target, near, far]:
+		s.world.add(d)
+	check("varurutan räknar bara ledigt överskott inom räckvidd", s.nearby_surplus(target)=={"plat":1})
+	var here := {"x":-34.5,"y":53.5}
+	var job = s._find_haul(here)
+	check("36 på bredden och 48 på höjden ger precis 60 och tillåter ett överskott på en", job != null and job.from==Vector2i(-34,53) and job.n==1 and s.haul_status(target,"plat").why=="noidle")
+	check("lärlingens egen väg till hämtningen har också en gräns", s._find_haul({"x":-120,"y":40})==null)
+	s.robots.append({"haul":{"from":Vector2i(-34,53),"it":"plat","n":1,"got":false}})
+	check("en redan reserverad vara räknas inte två gånger", s.nearby_surplus(target).is_empty())
+	s.robots.clear()
+	near.inv.plat = 20
+	var state: Dictionary = s.haul_status(target,"plat")
+	check("61 rutor är utanför, överskottets avstånd förklarar stoppet", state.why=="far" and Hud.haul_status_text(state).contains("61") and s._find_haul(here)==null)
+	far.want = {"plat":60}
+	check("lager som själva behöver allt räknas inte som källa", s.haul_status(target,"plat").why=="nosource")
+	var hub := Grid.make_sink(-11, 5, 0, "depot")
+	hub.w = 2
+	hub.h = 2
+	hub.inv = {"plat":2}
+	s.world.add(hub)
+	check("centrallagrets mitt är inom ringen", Grid.storage_center(hub)==Vector2(-10,6) and s._find_haul(here)!=null)
+	var yard = Demo.build("behov")
+	var main = yard.world.at(41, 29)
+	var nearby: Dictionary = yard.nearby_surplus(main)
+	check("demot visar kristall innanför cirkeln och litium utanför", nearby.get("kristall") == 40 and not nearby.has("litium") and ceili(yard.haul_status(main,"litium").get("distance",0)) == 61)
+	ticks(yard, 90 * B.TPS)
+	check("i demot levererar lärlingen ramar medan litium står kvar", main.inv.get("ram") == 40 and main.inv.get("litium", 0) == 0)
+	var late = Game.new_game()
+	late.order_idx = 6
+	check("huvudordern hjälper till att hitta kolet", Hud.order_guide(late,late.current_order()).contains("kol"))
+	late.unlocks.append("kol")
+	late.research_done.append("tryck")
+	check("nästa ledtråd visar kristall", Hud.order_guide(late,late.current_order()).contains("kristall"))
+	late.order_idx = 7
+	check("lastningen vägleder till första saknade varan", Hud.order_guide(late,late.current_order()).contains("norr"))
+	late.payload["is"] = [late.tick_n]
+	check("när isen kommit är det skotten som behövs", Hud.order_guide(late,late.current_order()).contains("skott"))
+
 func _haul_status_tests() -> void:
 	print("vem levererar till lagret")
 	var Hud = load("res://scripts/hud.gd")

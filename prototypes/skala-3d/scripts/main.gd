@@ -65,6 +65,7 @@ var selected_robot := -1 # lärlingen som är vald i världen
 var issue_focus := {} # separat kameramål, ger aldrig rätt att bygga på distans
 var watch_robot := -1 # lärlingen som kameran följer i stället för gubben (från lärlingsfönstret)
 var remote_cam = null # Vector2 när kameran tittar på en utpost via fältrelä (gubben står kvar)
+var haul_ring: MeshInstance3D
 var relay_rings_root: Node3D = null
 var relay_rings_key := ""
 var ghost_relay_ring: MeshInstance3D = null
@@ -295,7 +296,7 @@ func _ready() -> void:
 		hud.map_item = args.get("vara", "") # för skärmbilder: varan som märks ut bland lagren
 	if args.has("bibliotek"):
 		hud.show_library(true)
-	if args.has("last") and args.has("demo"):
+	if args.has("last") and (args.has("demo") or args.has("load")):
 		hud.show_expedition(true)
 		if args.last == "tio" and s.loaded():
 			hud.expedition_panel.show_finale(true)
@@ -369,6 +370,10 @@ func _ready() -> void:
 				selected_id = e.id
 				break
 		hud.refresh_context()
+	if args.has("range") and haul_center() != null:
+		hud.show_haul_map(haul_center())
+	if args.has("orders"):
+		hud.order_open = true
 	if args.has("compact"):
 		hud.toggle_compact()
 	if args.get("demo") == "lagarbete":
@@ -2423,9 +2428,9 @@ func _bed_box(size: Vector3, pos: Vector3, col: Color) -> MeshInstance3D:
 	mi.position = pos
 	return mi
 
-const HITCH := 1.2 # dragkroken, bakom bilens mitt
-const TRAILER_L := 2.15 # från dragkroken till släpets axel
-const TRAILER_MAX := 0.9 # så långt kan släpet vika sig innan det slår i bilen (radianer)
+const HITCH := B.HITCH
+const TRAILER_L := B.TRAILER_L
+const TRAILER_MAX := B.TRAILER_MAX
 var trailer_axle := Vector2.INF
 
 ## Släpet hänger i dragkroken och följer efter: det viker sig i svängarna och åt fel håll när bilen backar.
@@ -3066,15 +3071,17 @@ func _handle_events() -> void:
 				audio.play_at("chop", bark_at, -3.0)
 			"tree_fell":
 				var fc: Vector2i = ev.cell
-				if teach != null and ev.get("own", true) and not ev.get("robot", false):
+				var impact: bool = ev.get("impact", false)
+				if not impact and teach != null and ev.get("own", true) and not ev.get("robot", false):
 					_teach_chop(fc)
 				var fell_at := Vector3(fc.x + 0.5, 0.4, fc.y + 0.5)
 				_spawn_particles(fell_at, Color(0.82, 0.68, 0.45), 14)
 				_spawn_particles(fell_at + Vector3(0, 1.2, 0), Color(0.35, 0.55, 0.25), 18) # löv och barr
 				scenery.tree_changed(fc, ev.get("from"))
-				audio.play_at("chop", fell_at, -3.0)
-				audio.play_at("treefall", fell_at, -2.0)
-				if ev.get("from") == s.player:
+				if not impact:
+					audio.play_at("chop", fell_at, -3.0)
+				audio.play_at("treefall", fell_at, -5.0 if impact else -2.0)
+				if not impact and ev.get("from") == s.player:
 					hud.push_message(B.t("+%d wood") % int(ev.n))
 			"tree_grew":
 				scenery.tree_changed(ev.cell)
@@ -3681,6 +3688,32 @@ static func _make_circle_ring(radius: float, col: Color, thick := 0.34, segs := 
 	mi.material_override = m
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	return mi
+
+# Lärlingarnas avstånd mellan två lager räknas från mitten av båda husen.
+# Låt både kartorna och markringen följa markören redan vid utplacering.
+func haul_center():
+	if view != "floor" or s.phase != "floor":
+		return null
+	if tool.kind in ["lager", "central"] and hover != null:
+		return Vector2(hover) + Vector2.ONE * (1.0 if tool.kind=="central" else 0.5)
+	if selected_id < 0 or tool.kind != "select":
+		return null
+	var e = s.world.find_id(selected_id)
+	if e == null or e.get("role","") != "depot":
+		return null
+	return Grid.storage_center(e)
+
+func _update_haul_ring() -> void:
+	var center = haul_center()
+	if center == null:
+		if haul_ring:
+			haul_ring.hide()
+		return
+	if haul_ring == null:
+		haul_ring = _make_circle_ring(B.HAUL_RANGE, Color("a4f575d9"), 0.32, 192)
+		add_child(haul_ring)
+	haul_ring.position = Vector3(center.x, 0.11, center.y)
+	haul_ring.show()
 
 ## Ritar fältreläernas 40-rutors täckningsringar i 3D i fjärrvy, med reläverktyg eller valt relä.
 func _update_relay_rings() -> void:
@@ -4726,6 +4759,7 @@ func _process(dt: float) -> void:
 	_update_mall()
 	_update_ghost()
 	_update_relay_rings()
+	_update_haul_ring()
 	_pf("ghost+rings")
 	_update_camera(dt)
 	_pf("camera")
@@ -4758,6 +4792,10 @@ func _process(dt: float) -> void:
 				pick = e
 		if pick != null:
 			toggle_insyn(pick)
+	if frame_n == 42 and (args.get("demo") == "behov" or (args.has("shot") and args.has("wishes"))):
+		var jump = hud.context_box.find_child("JumpToWishes",true,false)
+		if jump != null:
+			jump.pressed.emit()
 	if args.has("shot") and frame_n == int(args.get("frames", "90")):
 		print("PRESTANDA: %d bilder/s, %d ritanrop, %d trianglar" % [Performance.get_monitor(Performance.TIME_FPS), Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME), Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME)])
 		print("FÖNSTER: %s" % hud.open_window())
@@ -5359,7 +5397,7 @@ func _selftest(f: int) -> void:
 				var prev: Vector2 = s.player
 				var page = hud.expedition_panel
 				_st("O öppnar Jordens sista order", hud.page_shortcut(KEY_O) and page.visible and page.rows.size() == 3)
-				_st("lastfacken visar verklig last och paustid", page.model.bins.kraftmodul.visible_instance_count == 7 and page.model.bins["is"].visible_instance_count == 18 and page.clock.text == "1:45  /  5:00" and page.action.visible)
+				_st("lastfacken visar verklig last och paustid", page.model.bins.kraftmodul.visible_instance_count == s.aboard("kraftmodul") and page.model.bins["is"].visible_instance_count == s.aboard("is") and page.clock.text == "2:00  /  5:00" and page.action.visible)
 				page.action.pressed.emit()
 				_st("stoppet visar den saknade rutan på batteribandet", not hud.window_visible() and issue_focus.get("pos") == Vector3(38.5, 0, 30.5) and issue_focus.get("input") == "laddat" and s.player == prev)
 				stop_watch()
@@ -5395,7 +5433,7 @@ func _selftest(f: int) -> void:
 				for i in 22 * B.TPS:
 					s.tick()
 				hud.show_expedition(true)
-				_st("lastningen fortsätter när bandet är lagat", not page.action.visible and page.timeline.value > 105 * B.TPS)
+				_st("lastningen fortsätter när bandet är lagat", not page.action.visible and page.timeline.value > 120 * B.TPS)
 				hud.close_window()
 		400:
 			if not saving:
@@ -5466,6 +5504,9 @@ func _selftest(f: int) -> void:
 				var depot = s.world.at(41, 29)
 				selected_id = depot.id
 				hud.refresh_context()
+				_update_haul_ring()
+				_st("behov markerar 60 rutor från centrallagrets mitt", haul_ring != null and haul_ring.visible and haul_center() == Vector2(42,30) and hud._mini_region().size.y > 2 * B.HAUL_RANGE)
+				_st("genväg från lagrets rubrik till behov", hud.context_box.find_child("JumpToWishes", true, false) != null)
 				_st("ett centrallager visar alla fem varuslag som summor", hud._hub_ui.cells.size() == 5 and hud._hub_ui.bar.max_value == 100)
 				var first = hud.context_box.find_child("Gate0", true, false)
 				Grid.inv_add(depot, "plat", 1)
@@ -5475,6 +5516,7 @@ func _selftest(f: int) -> void:
 				_st("stäng port A och behåll vara och takt på B", depot.lanes[0].item == "off" and depot.lanes[1].item == "plat" and depot.lanes[1].per_min == 30)
 				var rate = hud.context_box.find_child("Rate1", true, false)
 				rate.item_selected.emit(B.DEPOT_RATES.find(6))
+				_st("uppdragstiden visar sista sekunden ända till målet", hud._rate_text(45.0,45,2*B.TICKS_PER_MIN-1,2,true).contains("0:01") and hud._rate_text(44.0,45,0,2,false).contains("2:00"))
 				_st("port B kan gå med egen takt", depot.lanes[1].per_min == 6 and depot.lanes[0].per_min == 60)
 				act("lager_want", [depot.x, depot.y, "plat", B.STACK])
 				var wish = hud.context_box.find_child("Wish_plat", true, false)
@@ -5487,8 +5529,9 @@ func _selftest(f: int) -> void:
 				edit.text = " Sundby "
 				edit.text_submitted.emit(edit.text)
 				_st("eget namn behåller lagernumret", depot.get("title", "") == "Sundby" and Grid.hub_title(depot) == "1 · Sundby")
-				hud.show_map(true)
-				hud._update_map()
+				var range_btn = hud.context_box.find_child("HaulRange", true, false)
+				range_btn.pressed.emit()
+				_st("knappen vid behov öppnar rätt område på stora kartan", hud.map_visible() and hud.map_zoom and hud.map_focus == Grid.storage_center(depot))
 				var mp = hud.map_panel
 				var west = s.world.at(-170, 52)
 				_st("kartan visar tre centrallager", mp.hubs.size() == 3 and mp.hubs[depot.id].text.contains("Sundby") and mp.stock_buttons.plat.visible)
@@ -5517,6 +5560,8 @@ func _selftest(f: int) -> void:
 				hover = Vector2i(40, 30)
 				rot = 0
 				_update_ghost()
+				_update_haul_ring()
+				_st("bandverktyget döljer räckvidd och återställer minikartan", not haul_ring.visible and hud._mini_region().size == Hud.MINI_TILES)
 				_st("peka med bandet för en blå port utan att bygga", inlet_preview != null and inlet_preview.visible and not ghost_arrow.visible and inlet_preview.position.is_equal_approx(Vector3(41, 0, 30.5)) and s.world.at(40, 30) == null)
 				_manual_cell = hover
 				_update_ghost()
@@ -5539,6 +5584,8 @@ func _selftest(f: int) -> void:
 				set_tool({"kind": "lager"})
 				hover = Vector2i(41, 29)
 				_update_ghost()
+				_update_haul_ring()
+				_st("vanligt lager förhandsvisas från mitten av en ruta", haul_center()==Vector2(41.5,29.5) and haul_ring.visible)
 				_st("litet lager visar samma ingång", GridView.inlets(ghost) == Vector2i(1, 1) and not ghost_arrow.visible)
 				set_tool({"kind": "select"})
 		410:

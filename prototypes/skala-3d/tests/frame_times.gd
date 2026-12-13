@@ -2,6 +2,7 @@ extends SceneTree
 ## Mäter verklig tid mellan bilder, inklusive rendrering. Körs enbart i en separat demovärld.
 ## godot --disable-vsync --resolution 1600x900 -s res://tests/frame_times.gd -- --demo=fel --lang=sv --mute --tid=0.3 --prof
 
+const B = preload("res://scripts/sim/balance.gd")
 const Grid = preload("res://scripts/sim/grid.gd")
 var game
 
@@ -97,6 +98,23 @@ func _run() -> void:
 		_add_load(0, 24)
 		game.hud.show_expedition(true)
 		await _measure("loading5k", 2.45)
+	elif args.has("--demo=transport") and args.has("--large"):
+		# Samma 5 000-delars fabrik och samma linje vid alla tre farterna.
+		# Sex bärare rör sig samtidigt, transportfönstret förblir öppet.
+		game.hud.toggle_compact()
+		while game.s.carriers.size() < B.CARRIER_MAX:
+			var err = game.s.buy_for_line(2)
+			if err != null:
+				push_error(str(err))
+				quit(1)
+				return
+		_add_load(0, 24)
+		game.hud.show_lines(2)
+		for rate in [1, 2, 4]:
+			game.set_speed(rate)
+			await _measure("carriers6_5k_x%d" % rate, 2.45, true)
+			assert(game.speed == rate and game.hud.line_page.is_visible_in_tree() and game.s.carriers.size() == B.CARRIER_MAX)
+		game.hud.close_window()
 	elif args.has("--demo=transport"):
 		game.hud.toggle_compact()
 		await _measure("freight", 1.88)
@@ -195,7 +213,7 @@ func _add_load(start := 0, end := 8, junctions := false) -> void:
 				world.add(b)
 	game.s.player = Vector2(-195, 86)
 
-func _measure(scene: String, distance: float) -> void:
+func _measure(scene: String, distance: float, keep_open := false) -> void:
 	var panel := scene == "panels"
 	var n := clampi(int(game.args.get("samples", 600)), 180, 850)
 	game.zoom = distance
@@ -264,4 +282,5 @@ func _measure(scene: String, distance: float) -> void:
 	if game.args.has("capture"):
 		await RenderingServer.frame_post_draw
 		root.get_texture().get_image().save_png(game.args.capture + "-" + scene + ".png")
-	game.hud.close_window()
+	if not keep_open:
+		game.hud.close_window()
