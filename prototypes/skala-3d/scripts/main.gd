@@ -170,6 +170,9 @@ var ore_rocks := {} # Vector2i -> [mm, index, transform]
 var _covered_ore := {} # malm under band, containrar och hallar
 var prop_cells := {} # Vector2i -> [Node3D]: föremål som göms när något byggs på rutan
 var grass_rev := -1
+const ROAD_Z := B.DELIVERY.position.y + B.DELIVERY.size.y / 2.0
+const ROAD_HALF_WIDTH := 2.5
+const RESEARCH_PAD := Vector3(75.5, 0, ROAD_Z - 11.0)
 var truck: Node3D
 var truck_home := Vector3.ZERO
 var truck_state := {"phase": "parked", "t": 0.0, "count": 0}
@@ -178,7 +181,7 @@ var lander: Lander
 var dock_key := ""
 var dock_ent = null
 var rocket: Node3D
-var rocket_home := Vector3.ZERO
+var rocket_home := RESEARCH_PAD + Vector3.UP * 0.48
 var rocket_state := {"phase": "idle", "t": 0.0}
 var rocket_fx: CPUParticles3D
 var spinners := [] # [Node3D, axel, fart]
@@ -1844,8 +1847,8 @@ func _build_decor() -> void:
 			continue
 		trees.append(Vector2(x, y))
 	# inga träd på vägen eller på uppskjutningsplatsen
-	var rz: float = B.DELIVERY.position.y + B.DELIVERY.size.y / 2.0
-	trees = trees.filter(func(v): return not (v.x > 55.0 and absf(v.y - rz) < 5.0) and Vector2(v.x - 72.0, v.y - 17.0).length() > 9.0 and not Rect2(56, 2, 13, 11).has_point(v))
+	var pad := Vector2(RESEARCH_PAD.x, RESEARCH_PAD.z)
+	trees = trees.filter(func(v): return not (v.x > 55.0 and absf(v.y - ROAD_Z) < 5.0) and v.distance_squared_to(pad) > 81.0 and not Rect2(56, 2, 13, 11).has_point(v))
 	# var tredje träd i skogen är en björk
 	var birches := []
 	var pines := []
@@ -1920,7 +1923,7 @@ func _build_props() -> void:
 	_prop("lamp_post", Vector3(g.position.x, 0, g.end.y), PI / 4)
 	_prop("lamp_post", Vector3(g.end.x, 0, g.end.y), 3 * PI / 4)
 	# vägen från lastkajen österut till uppskjutningsplatsen
-	var road_z: float = B.DELIVERY.position.y + B.DELIVERY.size.y / 2.0
+	var road_z := ROAD_Z
 	var x0: float = B.DELIVERY.end.x + 0.4
 	var x1 := 150.0
 	var asphalt := StandardMaterial3D.new()
@@ -1932,7 +1935,7 @@ func _build_props() -> void:
 	yellow.albedo_color = Color("d9b13a")
 	var road := MeshInstance3D.new()
 	var rm := BoxMesh.new()
-	rm.size = Vector3(x1 - x0, 0.04, 5.0)
+	rm.size = Vector3(x1 - x0, 0.04, ROAD_HALF_WIDTH * 2.0)
 	road.mesh = rm
 	road.material_override = asphalt
 	road.position = Vector3((x0 + x1) / 2.0, 0.02, road_z)
@@ -1961,8 +1964,6 @@ func _build_props() -> void:
 	# lyktstolpar längs vägen
 	for i in 6:
 		var lx := 58.0 + i * 7.0
-		if absf(lx - 72.0) < 6.5:
-			continue # uppskjutningsplattan
 		_prop("lamp_post", Vector3(lx, 0, road_z - 3.0), -PI / 2)
 		_prop("lamp_post", Vector3(lx + 3.5, 0, road_z + 3.0), PI / 2)
 	# gods och en truck vid lastkajen, utanför den byggbara världen
@@ -2107,14 +2108,45 @@ func _update_grass() -> void:
 		for n in prop_cells[cc]:
 			n.visible = free
 
-func _build_landmarks() -> void:
-	# Norrsken Rymdtekniks uppskjutningsplats öster om lastkajen, en radarantenn och vindkraftverk
+## Samma fäste för tornet, startplattan och raketen. Gången slutar vid vägrenen.
+func _build_research_pad() -> void:
 	var site := Models.inst("launch_site")
-	site.position = Vector3(72, 0, 17)
+	site.name = "ResearchPad"
+	site.position = RESEARCH_PAD
 	site.rotation.y = PI / 2
 	add_child(site)
+	const S = Models.Shapes
+	var details := Node3D.new()
+	var deck = S._mat(Color("414f63"), 0.0, 0.65, 0.25)
+	var ink = S._mat(Color("172536"))
+	var steel = S._mat(Color("8ca0af"))
+	var yellow = S._mat(Color("ffb637"))
+	var lamp = S._mat(Color("86ebff"), 0.75)
+	# Den gula kanten lämnas synlig runt metallplattan.
+	S._part(details, S._cyl(4.86, 4.86, 0.05, 64), deck, Vector3(0, 0.425, 0))
+	S._part(details, S._cyl(2.42, 2.42, 0.02, 48), steel, Vector3(0, 0.46, 0))
+	S._part(details, S._cyl(2.28, 2.28, 0.02, 48), ink, Vector3(0, 0.47, 0))
+	for i in 24:
+		var a := i * TAU / 24
+		var pivot := Basis(Vector3.UP, a)
+		S._part(details, S._box(0.82, 0.018, 0.12), yellow if i % 3 else lamp, pivot * Vector3(0, 0.46, 4.54), Vector3(0, a, 0))
+		if i % 6 != 0:
+			S._part(details, S._box(0.08, 0.012, 1.35), ink, pivot * Vector3(0, 0.46, 3.32), Vector3(0, a, 0))
+	var path := ROAD_Z - ROAD_HALF_WIDTH - RESEARCH_PAD.z
+	S._part(details, S._box(3.2, 0.04, path - 4.5), deck, Vector3(0, 0.02, (4.5 + path) * 0.5))
+	for side in [-1, 1]:
+		S._stripes(details, yellow, ink, Vector3(1.46 * side, 0.05, 5.05), Vector3(1.46 * side, 0.05, path), 13, 0.02, 0.2)
+	for i in 4:
+		S._part(details, S._box(2.48, 0.12, 0.34), steel if i % 2 == 0 else deck, Vector3(0, 0.38 - i * 0.095, 5.02 + i * 0.33))
+	var base := MeshInstance3D.new()
+	base.mesh = Models.one_surface(S.merged(details))
+	details.free()
+	base.position = RESEARCH_PAD
+	add_child(base)
+
+func _build_landmarks() -> void:
+	_build_research_pad()
 	rocket = Models.inst("rocket")
-	rocket_home = Vector3(72, 0.4, 17)
 	rocket.position = rocket_home
 	add_child(rocket)
 	rocket_fx = CPUParticles3D.new()
@@ -2160,7 +2192,7 @@ func _build_landmarks() -> void:
 			spinners.append([rotor, Vector3(0, 0, 1), 0.9 + Game.hash01(int(p.x), int(p.z), 5) * 0.5, true])
 	# lastbilen vid lastkajen
 	truck = Models.inst("truck")
-	truck_home = Vector3(B.DELIVERY.end.x + 1.6, 0, B.DELIVERY.position.y + B.DELIVERY.size.y / 2.0)
+	truck_home = Vector3(B.DELIVERY.end.x + 1.6, 0, ROAD_Z)
 	truck.position = truck_home
 	truck.rotation.y = -PI / 2 # hytten österut, släpet mot lastkajen
 	add_child(truck)
@@ -5523,6 +5555,11 @@ func _selftest(f: int) -> void:
 				_st("produktionsöversikten hittar samma bandlucka", not hud.window_visible() and issue_focus.get("pos") == Vector3(38.5, 0, 30.5))
 				hud.show_expedition(true)
 				page.location.pressed.emit()
+				var tower := Models.find_mesh(get_node("ResearchPad"))
+				var pad := tower.global_transform * tower.get_aabb()
+				var lunar_pad := Lander.hull.get_aabb()
+				lunar_pad.position += Lander.SITE
+				_st("raket och torn står på egen platta intill landaren och utanför hela leveransvägen", pad.end.z < truck_home.z - ROAD_HALF_WIDTH and not pad.intersects(lunar_pad) and pad.has_point(rocket_home))
 				_st("Visa landare byter kamera utan att flytta spelaren", is_same(issue_focus.get("id"), "pad") and prev == s.player and not is_remote())
 				hud.flow_overlay.refresh(1.0)
 				hud.show_expedition(true)

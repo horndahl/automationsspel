@@ -632,7 +632,7 @@ Designen bakom står i `coordination/projects/automationsspel/design/foradlingss
   - Himlen har moln som driver, berg ligger vid horisonten och gräs och blommor vajar i vinden.
   - Borrar dammar, monteringen gnistrar, pressen ångar, ugnen glöder och containrarna släpper ut ånga när de arbetar.
   - Lastbilen vid lastkajen kör iväg efter var tjugonde leverans och kommer tillbaka.
-  - Öster om lastkajen ligger Norrsken Rymdtekniks uppskjutningsplats. De första beställningarna firas med en raket. Efter månlandarordern står expeditionens landare vid kajen och fylls med last.
+  - Öster om lastkajen ligger [Norrsken Rymdtekniks uppskjutningsplats](screenshots/leveransvag.png) på en egen platta norr om leveransvägen. De första beställningarna firas med en raket. Efter månlandarordern står expeditionens landare vid kajen och fylls med last.
   - Där finns också en radarantenn och vindkraftverk.
   - Gubben har knän och armbågar. Han svajar med höfterna när han går, andas och ser sig omkring när han står still, och dammet yr om stegen. Hackslaget går i takt med brytningen: han lyfter långsamt och slår snabbt. När han bygger gör han en kort rörelse.
   - Ljuset använder ACES och indirekt ljus (SSIL), skuggorna är mjuka och kameran har en lätt tilt-shift-oskärpa.
