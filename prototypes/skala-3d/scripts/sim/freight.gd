@@ -2,13 +2,37 @@ extends RefCounted
 ## Transporter mellan lager. Allt mäts i simuleringssteg, även på gäster.
 const B = preload("res://scripts/sim/balance.gd")
 const Grid = preload("res://scripts/sim/grid.gd")
-const WAIT := ["wait_load", "wait_full", "wait_goal", "wait_filter", "wait_reserve", "lost"]
+const WAIT := ["blocked", "wait_load", "wait_full", "wait_goal", "wait_filter", "wait_reserve", "lost"]
 
 static func valid_terminal(item: String, goal: int, reserve: int, cap := B.LAGER_CAP) -> bool:
 	return (item == "" and goal == 0 and reserve == 0) or (item in B.ITEMS and goal >= 0 and goal <= cap and reserve >= 0 and reserve <= cap and (goal == 0 or reserve <= goal))
 
 static func accepts(st: Dictionary, it: String) -> bool:
 	return st.items.is_empty() or it in st.items
+
+static func slots(c: Dictionary) -> int:
+	return B.BOX_SLOTS if c.has("truck") else B.CARRIER_SLOTS
+
+static func vehicle_name(c: Dictionary) -> String:
+	return B.t("Box truck %d") % c.truck if c.has("truck") else B.t("Carrier %d") % c.id
+
+## Filtrera även "lasta allt" mot de varor som faktiskt kan lämnas.
+static func truck_route_error(route: Array) -> String:
+	var loads := {}
+	var drops := {}
+	for st in route:
+		if st.k == "go":
+			continue
+		var dest := loads if st.k == "load" else drops
+		for it in (B.ITEMS if st.items.is_empty() else st.items):
+			if not dest.has(it):
+				dest[it] = st.c
+			elif dest[it] != st.c:
+				dest[it] = null
+	for it in loads:
+		if drops.has(it) and (loads[it] == null or loads[it] != drops[it]):
+			return ""
+	return B.t("Load and unload the same item at two different storages.")
 
 static func fits(e: Dictionary, it: String) -> bool:
 	return not e.has("terminal") or e.terminal.item == it
@@ -99,6 +123,9 @@ static func pickup(s, c: Dictionary, st: Dictionary, e: Dictionary) -> String:
 				reason = "wait_reserve"
 			continue
 		var target = destination(s, c, it)
+		if c.has("truck") and target == null:
+			reason = "wait_filter"
+			continue
 		if target != null and target.has("terminal"):
 			if not fits(target, it):
 				reason = "wait_filter"
@@ -109,7 +136,7 @@ static func pickup(s, c: Dictionary, st: Dictionary, e: Dictionary) -> String:
 				if amount <= 0:
 					reason = "wait_goal"
 					continue
-		s._move(e.inv, c.carry, it, amount, B.CARRIER_SLOTS, true)
+		s._move(e.inv, c.carry, it, amount, slots(c), true)
 	return "go" if s.carrier_load(c) > 0 else reason
 
 ## Bokför bara det som kom av flaket. En delvis lossad leverans

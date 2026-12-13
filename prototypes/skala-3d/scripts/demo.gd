@@ -652,6 +652,11 @@ static func build(name: String):
 			return probe_line()
 		"skapbil":
 			return freight_yard()
+		"lastrutt":
+			var yard = freight_yard()
+			yard.truck_unload(38, 30, "", 0)
+			yard.world.at(38, 30).inv = {"stal": 1440}
+			return yard
 		"behov":
 			var yard = warehouse()
 			# Två vanliga lager strax innanför och utanför radien från centrallager 1.

@@ -124,8 +124,12 @@ func setup(owner_hud) -> void:
 	garage = hud._column(5)
 	park.add_child(garage)
 	board = hud._cta("", func():
-		hud.main.switch_car(_board_no)
-		hud.close_window(), "", true)
+		var auto = hud.main.s.auto_truck(_board_no)
+		hud.close_window()
+		if auto != null:
+			hud.show_lines(auto.line)
+		else:
+			hud.main.switch_car(_board_no), "", true)
 	right.add_child(board)
 	buy = hud._top(B.t("Build car"), "bil", hud.request_vehicle, B.t("Build another car for %s.") % Game.cost_text(B.CAR_COST))
 	right.add_child(buy)
@@ -377,6 +381,10 @@ func update_vehicles(s) -> void:
 		if distance == "":
 			distance = B.t("Nearby") if s.car_distance(no) <= Game.CAR_REACH else B.t("%d tiles away") % roundi(s.car_distance(no))
 		row.status.text = B.t("Driving") if s.in_car and s.car_no == no else distance
+		var auto = s.auto_truck(no)
+		if auto != null:
+			row.status.text = B.t("Line %d") % auto.line + " · " + B.t(hud.main.CARRIER_STATE.get(auto.state, ""))
+			bed = {"box": true, "inv": auto.carry}
 		row.cargo.text = "%d/%d" % [Grid.inv_slots(bed), Game.cargo_slots(bed)] if bed != null else ""
 		var tip := [B.t("Locate %s on the map") % label.to_lower(), "%d, %d" % [floori(car.x), floori(car.y)]]
 		if bed != null:
@@ -385,8 +393,11 @@ func update_vehicles(s) -> void:
 		row.btn.tooltip_text = "\n".join(tip)
 	_board_no = s.car_no if s.in_car or hud.map_vehicle == 0 else hud.map_vehicle
 	var floor_view: bool = hud.main.view == "floor" and not hud.main.is_remote()
-	board.visible = floor_view and _board_no > 0 and _board_no <= s.cars.size() and s.car_distance(_board_no) <= Game.CAR_REACH
-	if board.visible:
+	var truck = s.auto_truck(_board_no) if _board_no > 0 else null
+	board.visible = floor_view and _board_no > 0 and _board_no <= s.cars.size() and (truck != null or s.car_distance(_board_no) <= Game.CAR_REACH)
+	if board.visible and truck != null:
+		board.text = B.t("Line %d") % truck.line + "  ·  " + B.t("Transport")
+	elif board.visible:
 		var title: String = vehicles[_board_no].title.text
 		board.text = (B.t("Get out of %s") if s.in_car else B.t("Get in %s")) % title.to_lower()
 	buy.visible = floor_view and not s.in_car

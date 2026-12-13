@@ -362,6 +362,7 @@ func _world(data: PackedByteArray, size: int, nm: String, host: String) -> void:
 		g.car_no = main.s.car_no
 		g.in_car = main.s.in_car
 	g.garage = my_name
+	g.sync_trucks()
 	g.net_mode = true
 	g.me = multiplayer.get_unique_id()
 	steps = []
@@ -554,7 +555,7 @@ func update(dt: float) -> void:
 				r.car_node.position = Vector3(r.car[0], 0, r.car[1])
 				r.car_node.rotation.y = r.car[2]
 			var cn: Node3D = r.car_node
-			cn.visible = true
+			cn.visible = cargo == null or not cargo.has("driver_id")
 			cn.position = cn.position.lerp(Vector3(r.car[0], 0, r.car[1]), minf(1.0, dt * 14.0))
 			cn.rotation.y = lerp_angle(cn.rotation.y, r.car[2], minf(1.0, dt * 12.0))
 			if r.shown == r.car[3]:

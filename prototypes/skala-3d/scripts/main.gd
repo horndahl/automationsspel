@@ -186,7 +186,8 @@ var audio
 var net # nätspelet (net.gd)
 var save_path := SAVE_PATH # --save=fil byter sparfil (för kontroll av nätspelet utan att röra den riktiga sparningen)
 var own_saving := false # om mitt eget spel sparades innan jag gick med hos någon
-var car_pending := false # ett bilköp är på väg
+var car_pending := false # ett bilköp eller en ruttstart är på väg
+var dispatch_exit := Vector2.INF
 var pending_spot = null
 var parking := {} # bilnummer -> stillastående modell utan förare och lampor
 var _active_vehicle := 0
@@ -280,6 +281,8 @@ func _ready() -> void:
 		if args.rutt == "spela" and dep != null:
 			start_route(-1)
 			_route_stop("load", dep.x, dep.y, "motor")
+	if args.get("demo", "") == "lastrutt":
+		start_route()
 	if args.get("demo", "") == "barare" and not s.carriers.is_empty():
 		selected_carrier = int(s.carriers[0].id) # för skärmbilder: bäraren är vald och rutten syns
 	if args.get("demo", "") in ["bank", "stal"] or args.has("ritbord"):
@@ -590,6 +593,7 @@ func adopt(g, keep := false) -> void:
 	relay_rings_key = ""
 	selected_carrier = -1
 	route_rec = null
+	dispatch_exit = Vector2.INF
 	teach = null
 	undo.clear()
 	redo.clear()
@@ -650,6 +654,7 @@ func leave_net() -> void:
 	var was_guest: bool = not net.is_host
 	net.stop()
 	car_pending = false
+	dispatch_exit = Vector2.INF
 	if was_guest and own_saving:
 		var g = _load()
 		if g != null:
@@ -672,8 +677,9 @@ func act(op: String, a := []) -> void:
 	var c := {"op": op, "a": a}
 	if net.active:
 		var failure = net.send(c)
-		if failure != null and op in ["buy_car", "buy_box_truck"]:
+		if failure != null and op in ["buy_car", "buy_box_truck", "dispatch_truck"]:
 			car_pending = false
+			dispatch_exit = Vector2.INF
 		err(failure)
 	else:
 		c.pos = s.player
@@ -754,11 +760,17 @@ func start_route(id := -1) -> void:
 	if not (s.in_car and s.has_truck()):
 		err(B.t("Get in a flatbed or box truck (G). The route is recorded as you drive."))
 		return
+	selected_robot = -1
+	selected_carrier = -1
+	selected_id = -1
 	route_rec = {"carrier": id, "steps": [], "last": s.player}
-	hud.push_message(B.t("Drive the route now: load at one storage and unload at another. Press Done when you are finished. If you end far from the start, the carrier drives the same way back."))
+	hud.push_message(B.t("Load at one storage, drive to another and unload. The vehicle follows the same road back."))
 	hud.refresh_context()
 
 func record_line(id: int) -> void:
+	if s.line_members(id).any(func(c): return c.has("truck")):
+		err(B.t("Park the truck before changing lines."))
+		return
 	if not (s.in_car and s.has_truck()):
 		err(B.t("Get in a flatbed or box truck (G). The route is recorded as you drive."))
 		return
@@ -798,7 +810,22 @@ func route_steps() -> Array:
 				out.append({"k": "go", "p": st.p})
 			else:
 				out.append({"k": st.k, "p": st.p, "c": st.c, "items": [] if st.all else st.items})
+			if st.has("dir"):
+				out[-1].dir = st.dir
 	return out
+
+func dispatch_truck(line_id := 0) -> void:
+	if car_pending or not s.in_car or not Game.is_box(s.bed()):
+		return
+	if line_id == 0 and (route_rec == null or route_rec.get("overflow", false)):
+		err(B.t("The recording is full. Cancel and record a shorter route."))
+		return
+	dispatch_exit = s.car_exit_spot(Vector2(sin(yaw), cos(yaw)))
+	if dispatch_exit == Vector2.INF:
+		err(B.t("There is no room to get out here."))
+		return
+	car_pending = net.active
+	act("dispatch_truck", [route_steps() if line_id == 0 else [], line_id, float(s.car.dir)])
 
 func finish_route() -> void:
 	if route_rec == null:
@@ -828,6 +855,8 @@ func _route_stop(k: String, x: int, y: int, item: String) -> void:
 			st[-1].items.append(item)
 	elif st.size() < B.CARRIER_STEPS:
 		st.append({"k": k, "p": s.player, "c": c, "items": [] if item == "" else [item], "all": item == ""})
+		if Game.is_box(s.bed()):
+			st[-1].dir = float(s.car.dir)
 	else:
 		route_rec.overflow = true
 	route_rec.last = s.player
@@ -844,6 +873,8 @@ func _route_sample() -> void:
 				err(B.t("The recording is full. Cancel and record a shorter route."))
 			return
 		route_rec.steps.append({"k": "go", "p": s.player})
+		if Game.is_box(s.bed()):
+			route_rec.steps[-1].dir = float(s.car.dir)
 		route_rec.last = s.player
 
 func carrier_key() -> String:
@@ -855,7 +886,7 @@ func carrier_key() -> String:
 		k += "|%s|%d|%d|%s|%d" % [cb.state, hash(cb.carry), cb.line, cb.get("pending", false), s.lines.size()]
 	return k
 
-const CARRIER_STATE := {"go": "driving", "load": "loading", "unload": "unloading", "wait_load": "waiting for items", "wait_full": "waiting, the storage is full",
+const CARRIER_STATE := {"blocked": "road blocked", "go": "driving", "load": "loading", "unload": "unloading", "wait_load": "waiting for items", "wait_full": "waiting, the storage is full",
 	"lost": "can't find the storage", "idle": "has no route", "wait_goal": "target reached", "wait_filter": "check terminal filter", "wait_reserve": "stock reserved"}
 
 func _update_carriers(dt: float) -> void:
@@ -865,8 +896,12 @@ func _update_carriers(dt: float) -> void:
 		var id := int(c.id)
 		seen[id] = true
 		var target := Vector3(c.x, 0.0, c.y)
+		var box: bool = c.has("truck")
+		if carrier_nodes.has(id) and carrier_nodes[id].n.has_meta("box_truck") != box:
+			carrier_nodes[id].n.queue_free()
+			carrier_nodes.erase(id)
 		if not carrier_nodes.has(id):
-			var nn: Node3D = Carrier.build()
+			var nn: Node3D = BoxTruck.build() if box else Carrier.build()
 			var l := Label3D.new()
 			l.name = "Tag"
 			l.billboard = BaseMaterial3D.BILLBOARD_ENABLED
@@ -876,11 +911,14 @@ func _update_carriers(dt: float) -> void:
 			l.outline_size = 12
 			l.outline_modulate = Color(0.04, 0.05, 0.07)
 			l.no_depth_test = true
-			l.position = Vector3(0, 2.0, 0)
+			l.position = Vector3(0, 3.55 if box else 2.0, 0)
 			nn.add_child(l)
 			nn.position = target
 			add_child(nn)
 			carrier_nodes[id] = {"n": nn, "key": -1}
+			if box:
+				nn.rotation.y = c.dir
+				carrier_nodes[id].wheels = BoxTruck.WHEELS.map(func(nm): return nn.find_child(nm, true, false))
 		var cn: Dictionary = carrier_nodes[id]
 		var n: Node3D = cn.n
 		var move := target - n.position
@@ -888,21 +926,28 @@ func _update_carriers(dt: float) -> void:
 		if move.length() > 4.0:
 			n.position = target
 		else:
-			if move.length() > 0.02:
+			if not box and move.length() > 0.02:
 				n.rotation.y = lerp_angle(n.rotation.y, atan2(-move.x, -move.z), minf(1.0, dt * 7.0))
 			var np := n.position.lerp(target, minf(1.0, dt * 12.0))
 			speed = (np - n.position).length() / maxf(dt, 0.001)
 			n.position = np
-		var key: int = hash(c.carry)
-		if key != cn.key:
-			cn.key = key
-			var stacks: Array = Grid.inv_stacks({"inv": c.carry})
-			Carrier.set_load(n, stacks, stacks.map(func(st): return B.item_color(st[0])), B.STACK)
-		var busy: bool = c.state == "load" or c.state == "unload"
-		var mood := "sad" if c.state in ["lost", "wait_filter", "wait_full"] else ("happy" if busy or Game.carrier_load(c) > 0 else "idle")
-		Carrier.animate(n, Time.get_ticks_msec() / 1000.0 + id * 0.7, dt, {"speed": speed, "busy": busy, "mood": mood})
+		if box:
+			n.rotation.y = lerp_angle(n.rotation.y, c.dir, minf(1.0, dt * 12.0))
+			if speed > 0.01:
+				var spin := speed * dt / BoxTruck.RADIUS * signf(-move.dot(n.basis.z))
+				for w in cn.wheels:
+					w.rotate_object_local(Vector3.RIGHT, spin if w.name.ends_with("L") else -spin)
+		else:
+			var key: int = hash(c.carry)
+			if key != cn.key:
+				cn.key = key
+				var stacks: Array = Grid.inv_stacks({"inv": c.carry})
+				Carrier.set_load(n, stacks, stacks.map(func(st): return B.item_color(st[0])), B.STACK)
+			var busy: bool = c.state == "load" or c.state == "unload"
+			var mood := "sad" if c.state in ["lost", "wait_filter", "wait_full"] else ("happy" if busy or Game.carrier_load(c) > 0 else "idle")
+			Carrier.animate(n, Time.get_ticks_msec() / 1000.0 + id * 0.7, dt, {"speed": speed, "busy": busy, "mood": mood})
 		var tag: Label3D = n.get_node("Tag")
-		var txt := B.t("Carrier %d · %s") % [id, B.t(CARRIER_STATE.get(c.state, ""))]
+		var txt := Game.Freight.vehicle_name(c) + " · " + B.t(CARRIER_STATE.get(c.state, ""))
 		if Game.carrier_load(c) > 0 and not hud.compact:
 			txt += B.t(" · carrying %d") % Game.carrier_load(c)
 		if tag.text != txt:
@@ -1069,7 +1114,7 @@ func robot_key() -> String:
 		+ "|" + ",".join(s.robots.map(func(r): return r.chore)) + "|" + carrier_key()
 
 const ROBOT_STATE := {"idle": "waiting for a chore", "walk": "walking", "mine": "mining", "coal": "refuelling", "empty": "can't find any ore", "chop": "chopping", "notree": "can't find any trees", "feed": "dropping off", "wait": "waiting, it is full", "tend": "tending the bed", "grow": "waiting for the trees", "dump": "carrying to the storage", "haul": "carrying between storages", "nolager": "is full and can't find a storage",
-	"fetch": "fetching material", "tobuild": "carrying to the build", "build": "building", "nomat": "can't find a storage with the material", "no_path": "path blocked"}
+	"fetch": "fetching material", "tobuild": "carrying to the build", "build": "building", "nomat": "Waiting for building materials", "occupied": "All build sites are taken", "no_path": "path blocked"}
 
 func _update_robots(dt: float) -> void:
 	var seen := {}
@@ -1428,6 +1473,30 @@ func _done(c: Dictionary, r) -> void:
 						_route_stop("load" if c.op == "truck_load" else "unload", c.a[0], c.a[1], c.a[2])
 			# En flytt av gods ändrar varken forskningen eller verktygsraden.
 			hud.refresh_context()
+		"dispatch_truck", "park_truck":
+			if msg == null:
+				_active_vehicle = 0
+				net.sent_fleet = []
+				for remote in net.remote.values():
+					remote.shown = 0
+			if own:
+				err(msg)
+				if c.op == "dispatch_truck":
+					car_pending = false
+					if msg == null:
+						s.leave_car(dispatch_exit)
+						route_rec = null
+						selected_carrier = s.next_carrier_id - 1
+						hud.close_window()
+						hud.push_message(B.t("Truck on route. Park it from the vehicle, map or Lines to take over."))
+					dispatch_exit = Vector2.INF
+				elif msg == null:
+					if selected_carrier == c.a[0]:
+						selected_carrier = -1
+					if issue_focus.get("carrier") == c.a[0]:
+						stop_watch()
+					hud.push_message(B.t("Truck parked with its cargo. The line is saved."))
+			hud.refresh_all()
 		"buy_carrier", "teach_carrier", "teach_line":
 			if own:
 				err(msg)
@@ -2573,6 +2642,10 @@ func update_parking(nodes: Dictionary, fleet: Array, current: int, owner) -> voi
 		var parked: Dictionary = fleet[i]
 		var cargo = s.beds.get(Game.bed_key(owner, no))
 		var n: Node3D = nodes.get(no)
+		if cargo != null and cargo.has("driver_id"):
+			if n != null:
+				n.hide()
+			continue
 		if n != null and n.has_meta("box_truck") != Game.is_box(cargo):
 			n.hide()
 			n.queue_free()
@@ -2695,8 +2768,11 @@ func _update_car(dt: float) -> void:
 		trailer_axle = s.car.get("axle", Vector2.INF)
 		update_parking(parking, s.cars, s.car_no, s.garage)
 		car_hint.text = (s.vehicle_name(s.car_no) + "  ·  " if _fleet_size > 1 or box else "") + B.t("G: get in")
-	car_node.visible = true
+	car_node.visible = s.auto_truck(s.car_no) == null
 	_update_truck_bed()
+	if not car_node.visible:
+		player_node.visible = true
+		return
 	var pos := Vector3(s.car.x, 0, s.car.y)
 	car_node.position = pos
 	var steer: float = s.car.get("steer", 0.0) * B.CAR_STEER_MAX
@@ -4096,6 +4172,11 @@ func switch_car(no := 0) -> void:
 	if s.in_car and route_rec != null:
 		err(B.t("Finish or cancel the recording before getting out."))
 		return
+	if not s.in_car:
+		var auto = s.auto_truck(no if no > 0 else s.car_no)
+		if auto != null:
+			hud.show_lines(auto.line)
+			return
 	var r = s.toggle_car(no, Vector2(sin(yaw), cos(yaw)))
 	err(r)
 	if r == null:
@@ -4437,7 +4518,8 @@ func left_press(c: Vector2i) -> void:
 					hud.show_expedition(true)
 					return
 				for cb in s.carriers:
-					if Vector2(cb.x, cb.y).distance_to(Vector2(c.x + 0.5, c.y + 0.5)) < 1.0:
+					var at := Vector2(c.x + 0.5, c.y + 0.5)
+					if (Game._box_distance(cb, at) < 1.35 if cb.has("truck") else Vector2(cb.x, cb.y).distance_to(at) < 1.0):
 						selected_carrier = int(cb.id)
 						selected_id = -1
 						hud.refresh_context()
@@ -4672,7 +4754,8 @@ func _process(dt: float) -> void:
 		s.play_ms += dt * 1000.0
 		if s.in_car:
 			var ci := _car_input() if view == "floor" and world_input and not is_remote() else Vector2.ZERO
-			s.drive_car(ci.y, ci.x, dt)
+			if dispatch_exit == Vector2.INF:
+				s.drive_car(ci.y, ci.x, dt)
 		else:
 			s.move_player(dir, dt)
 			s.select_nearest_car()
@@ -5361,6 +5444,23 @@ func _selftest(f: int) -> void:
 				var transport = Demo.build("transport")
 				transport.events.clear()
 				adopt(transport)
+				var refine := {"kind": "vatska", "vt": "raffinaderi"}
+				var button = hud.tools_box.get_node("RefineryTool")
+				_st("raffinaderiet har en egen ikon och fullständigt namn", button.icon != null and button.tooltip_text.begins_with(B.t("Aluminium refinery")))
+				button.pressed.emit()
+				_st("raffinaderiet ersätter inte rörverktyget", tool == refine and fluid_part != "raffinaderi" and hud.tools_box.get_node("RefineryTool").button_pressed)
+				set_tool({"kind": "vatska", "vt": "ror"})
+				_st("även rörmenyn har kvar raffinaderiet", hud.context_box.find_children("*", "Button", true, false).any(func(b): return b.text == B.t("Aluminium refinery")))
+				toggle_bench(true)
+				var draft = s.bench.grid
+				hud.show_book(true, "bauxit")
+				hud.book_search.text = B.t("Refinery").to_lower()
+				hud.book_search.text_changed.emit(hud.book_search.text)
+				_st("maskinens namn hittar aluminium i receptboken", hud.book_item == "aluminium" and hud.book_rows.aluminium.visible)
+				hud.book_right.find_child("RefineryAction", true, false).pressed.emit()
+				_st("receptet väljer placering på marken och behåller ritningen", view == "floor" and tool == refine and is_same(draft, s.bench.grid) and not hud.window_visible())
+				set_tool({"kind": "select"})
+				hud.book_search.text = ""
 				hud.show_map(true)
 				hud._update_map()
 				hud.map_lines.pressed.emit()
@@ -5631,6 +5731,54 @@ func _selftest(f: int) -> void:
 				switch_car(1)
 				_update_car(0.016)
 				_st("vid fordonsbyte återkommer flakbilens släp och ursprungliga last", s.in_car and s.car_no == 1 and not car_node.has_meta("box_truck") and truck_bed.visible and s.bed().inv.motor == 40)
+		411:
+			if not saving:
+				adopt(Demo.build("lastrutt"))
+				hud.show_book(true, "bauxit")
+				hud.book_right.find_child("RefineryAction", true, false).pressed.emit()
+				_st("bauxit leder till vätskeforskning innan raffinaderiet är upplåst", hud.research_visible() and hud.research_sel == "vatskor")
+				hud.close_window()
+				var panel = hud.context_box
+				panel.find_child("RecordRoute", true, false).pressed.emit()
+				act("truck_load", [38, 30, "stal", 0])
+				_st("enbart lastning ger ingen körknapp", route_steps().size() == 1 and panel.find_child("DispatchTruck", true, false) == null)
+				for i in 200:
+					s.drive_car(1.0, 0.0, 1.0 / 60)
+					_route_sample()
+					if s.player.y >= 44.25:
+						break
+				s.car.v = 0.0
+				act("truck_unload", [38, 43, "", 0])
+				_st("inspelad väg har riktning även mellan stoppen", route_steps().size() > 2 and route_steps().all(func(st): return st.has("dir")))
+				panel.find_child("DispatchTruck", true, false).pressed.emit()
+				_update_car(0.016)
+				_update_carriers(0.016)
+				_st("bara en modell av bilen på linjen, föraren står utanför", route_rec == null and not s.in_car and not car_node.visible and carrier_nodes[1].n.has_meta("box_truck") and carrier_nodes[1].wheels.size() == 6 and player_node.visible)
+				hud.show_map(true)
+				hud.focus_vehicle(2)
+				hud._update_map()
+				_st("kartan visar linjen vid skåpet", hud.map_panel.vehicles[2].status.text.begins_with(B.t("Line %d") % 1))
+				hud.map_panel.board.pressed.emit()
+				_st("fordonet öppnar rätt linje", hud.line_page != null and hud.line_page.line.id == 1)
+				hud.line_page.select_stop(0)
+				var info = hud.line_page.find_child("TerminalHelp", true, false)
+				_st("terminalhjälp finns även under Linjer", info != null and info.get_child(0).text == B.t("Terminal") and info.tooltip_text.contains(B.t("All items")))
+				hud.line_page.find_child("ParkTruck", true, false).pressed.emit()
+				hud.close_window()
+				_update_car(0.016)
+				_update_carriers(0.016)
+				_st("parkering lämnar linjen kvar och ger tillbaka samma bil", s.lines.size() == 1 and s.carriers.is_empty() and car_node.visible and carrier_nodes.is_empty() and s.near_car())
+				switch_car(2)
+				hud.show_lines(1)
+				hud.line_page.find_child("JoinTruck", true, false).pressed.emit()
+				_st("skåpet kan starta på sparad linje", not s.in_car and s.auto_truck(2) != null and s.lines.size() == 1)
+				act("park_truck", [2])
+				selected_id = s.world.at(38, 43).id
+				act("set_terminal", [38, 43, "stal", 100, 20])
+				hud.refresh_context()
+				info = panel.find_child("TerminalHelp", true, false)
+				var limits = info.get_parent().get_parent().get_child(1)
+				_st("terminalens rubrik, mål och reserv förklaras vid hovring", info.get_child(0).get_combined_minimum_size().x > 40 and info.get_child(0).tooltip_text == info.tooltip_text and info.get_parent().get_child(1).tooltip_text.begins_with(info.tooltip_text) and limits.get_child(0).tooltip_text.contains("100") and limits.get_child(1).tooltip_text == limits.get_child(0).tooltip_text and limits.get_child(2).tooltip_text.contains("40") and limits.get_child(2).tooltip_text == limits.get_child(3).tooltip_text)
 		412:
 			if not saving:
 				hud.close_window()

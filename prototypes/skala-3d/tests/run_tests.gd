@@ -115,6 +115,7 @@ func _init() -> void:
 	_haul_status_tests()
 	_haul_range_tests()
 	_probe_tests()
+	_truck_route_tests()
 	_skordare_tests()
 	_overflow_tests()
 	_lang_tests()
@@ -4344,6 +4345,96 @@ func _probe_tests() -> void:
 	var loaded = Game.from_text(restored.to_text())
 	ticks(loaded, 3 * B.TICKS_PER_MIN)
 	check("ordern går i mål efter omladdning med samma band och byggnader", loaded.order_idx == 6 and loaded.world.entities.size() == factory.world.entities.size() and loaded.unlocks.count("recipe:servo_par") == 1)
+
+func _truck_route_tests() -> void:
+	print("skåplastbil på linje")
+	var s = Demo.build("lastrutt")
+	var route := [{"k": "load", "p": s.player, "c": Vector2i(38, 30), "items": [], "dir": PI},
+		{"k": "go", "p": Vector2(42.4, 38), "dir": PI},
+		{"k": "unload", "p": Vector2(42.4, 44.5), "c": Vector2i(38, 43), "items": ["stal"], "dir": PI}]
+	var raw := {"op": "dispatch_truck", "a": [route, 0, PI], "vehicle": 2, "car": true, "pos": route[-1].p}
+	var a = s.world.at(38, 30)
+	var b = s.world.at(38, 43)
+	a.inv = {"motor": 20, "stal": 1440}
+	b.inv = {}
+	var bag: Dictionary = s.store.duplicate()
+	check("bara skåplastbilen kan själv köra rutten", Game.valid_cmd(raw) and s.exec_cmd(dict_with(raw, "vehicle", 1)) != null and s.lines.is_empty())
+	var other := route.duplicate(true)
+	other[0].items = ["motor"]
+	check("fel vara eller trasig riktning nekas före start", s.exec_cmd(dict_with(raw, "a", [other, 0, PI])) != null and not Game.valid_cmd(dict_with(raw, "a", [route, 0, NAN])) and s.lines.is_empty())
+	s.player = route[-1].p
+	s.car.y = s.player.y
+	var spot: Vector2 = s.car_exit_spot(Vector2.RIGHT)
+	var ok = s.exec_cmd(raw)
+	check("rutt utan köp startar på plats med samma skåplastbil", ok == null and s.store == bag and s.auto_truck(2) != null and s.auto_truck(2).y == s.player.y and s.cars.size() == 2, ok)
+	if ok != null:
+		return
+	s.leave_car(spot)
+	var c = s.auto_truck(2)
+	check("ingen dubbel förare eller skrotning av lastbilen", s.exec_cmd(raw) != null and s.toggle_car(2) != null and s.scrap_carrier(c.id) != null and s.carriers.size() == 1)
+	for i in 100:
+		s._tick_carriers()
+		if Game.carrier_load(c) > 0:
+			break
+	check("24 buntar av rätt vara och övrigt kvar på ursprungslagret", c.carry == {"stal": 480} and a.inv == {"motor": 20, "stal": 960} and s.vehicle_bed(2).inv.is_empty(), [c, a.inv])
+	var copy = Game.from_bytes(s.to_bytes())
+	var stop := {"op": "park_truck", "a": [c.id], "pos": s.player, "car": false}
+	check("en annan förare kan inte parkera skåpet", Game.valid_cmd(stop) and copy.exec_cmd(dict_with(stop, "garage", "Gäst")) != null)
+	check("parkering lämnar linje och gods i samma fordon", copy.exec_cmd(stop) == null and copy.vehicle_bed(2).inv == {"stal": 480} and copy.carriers.is_empty() and copy.lines.size() == 1 and copy.store == bag)
+	copy.player = Vector2(c.x, c.y)
+	check("föraren kan ta över och starta samma linje igen", copy.toggle_car(2) == null and copy.dispatch_truck([], c.line, PI) == null and copy.lines.size() == 1 and copy.auto_truck(2).carry == {"stal": 480})
+	copy = Game.from_bytes(s.to_bytes())
+	ticks(s, 300)
+	ticks(copy, 300)
+	check("flera fulla vändor efter sparning utan dubblerad last", s.checksum() == copy.checksum() and b.inv.get("stal", 0) >= 960 and int(a.inv.get("stal", 0)) + int(b.inv.get("stal", 0)) + Game.carrier_load(c) == 1440, [a.inv, b.inv, c])
+	var host = Demo.build("lastrutt")
+	host.beds[Game.bed_key("Ada", 2)] = {"box": true, "inv": {}}
+	var guest = Game.from_bytes(host.to_bytes())
+	guest.garage = "Ada"
+	guest.player = raw.pos
+	guest.car.y = raw.pos.y
+	var send := dict_with(raw, "garage", "Ada")
+	send.from = 7
+	var host_y: float = host.car.y
+	check("gästens bil sätts på linjen även hos värden", host.exec_cmd(send) == null and guest.exec_cmd(send) == null and host.auto_truck(2) == null and guest.auto_truck(2) != null)
+	guest.leave_car(spot)
+	for sim in [host, guest]:
+		var wall = sim.world.add(Grid.make_drill(42, 37, 1, "metall"))
+		for i in 55:
+			sim._tick_carriers()
+		check("lastbilen stannar för en ny byggnad", sim.carriers[0].state == "blocked" and sim.carriers[0].y > 40.0)
+		sim.world.remove(wall.id)
+		sim.set_terminal(38, 30, "stal", 0, 1000)
+		sim.set_terminal(38, 43, "stal", 400, 0)
+		for i in 200:
+			sim._tick_carriers()
+	check("skåpet följer terminalens mål och reserv när vägen öppnas", guest.world.at(38, 43).inv.get("stal", 0) == 400 and guest.world.at(38, 30).inv.stal == 1040, guest.carriers[0])
+	check("båda följer samma lastbil utan att flytta värdens egen", host.checksum() == guest.checksum() and host.car.y == host_y and guest.car.y != host_y + 13.0 and guest.car.y == guest.carriers[0].y)
+	var park := dict_with(stop, "garage", "Ada")
+	park.from = 7
+	check("ägaren parkerar i båda kopiorna", host.exec_cmd(park) == null and guest.exec_cmd(park) == null and host.checksum() == guest.checksum() and guest.auto_truck(2) == null)
+	var builder = Demo.build("lastrutt")
+	builder.robots = [{"id": 33, "x": 40.0, "y": 35.0, "chore": "", "state": "idle", "carry": {"plat": 2}, "prog": 0},
+		{"id": 34, "x": 40.0, "y": 36.0, "chore": "", "state": "idle", "carry": {}, "prog": 0}]
+	var r: Dictionary = builder.robots[0]
+	builder.sites = [{"t": {"kind": "drill"}, "by": 0, "id": 1, "x": 38, "y": 37, "w": 2, "h": 2, "rot": 0}]
+	builder.world.at(38, 30).inv = {"plat": 3, "trad": 1}
+	builder.world.at(38, 43).inv = {"trad": 2}
+	builder.tick_n = 7
+	builder._tick_builder(r, 0.1, 1)
+	check("lärlingens brist drar av egen last och båda lagren", r.state == "nomat" and r.shortage.items == {"plat": 3, "trad": 1} and r.shortage.x == 38, r)
+	builder.sites[0].by = 34
+	builder._tick_builder(r, 0.1, 1)
+	check("upptagen byggplats ger inget falsklarm", r.state == "occupied" and not Game.robot_stuck(r) and not r.has("shortage"), r)
+	builder.sites[0].by = 0
+	builder.world.at(38, 30).inv = {"plat": 6, "trad": 2}
+	builder._tick_robots()
+	check("lärlingen går och hämtar materialet när det finns", r.state == "fetch" and not r.has("shortage"), r)
+
+func dict_with(d: Dictionary, key: String, value) -> Dictionary:
+	var result := d.duplicate()
+	result[key] = value
+	return result
 
 func _haul_range_tests() -> void:
 	print("räckvidd för lagerbehov")

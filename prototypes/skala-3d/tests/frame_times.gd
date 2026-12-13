@@ -11,7 +11,7 @@ func _initialize() -> void:
 
 func _run() -> void:
 	var args := OS.get_cmdline_user_args()
-	var demos := ["fel", "rorbro", "sortering", "insyn", "lagarbete", "produktion", "utpost", "transport", "expedition", "arbetslag", "central", "skapbil", "tio", "sond"]
+	var demos := ["fel", "rorbro", "sortering", "insyn", "lagarbete", "produktion", "utpost", "transport", "expedition", "arbetslag", "central", "skapbil", "lastrutt", "tio", "sond"]
 	if not demos.any(func(name): return args.has("--demo=" + name)):
 		push_error("Välj demo med --demo=" + " | ".join(demos))
 		quit(2)
@@ -44,6 +44,24 @@ func _run() -> void:
 		game.hud.show_book(true, "sondmodul")
 		game.set_speed(4)
 		await _measure("probes5k_x4", 2.45)
+	elif args.has("--demo=lastrutt"):
+		game.hud.toggle_compact()
+		game.act("truck_load", [38, 30, "stal", 20])
+		for i in 200:
+			game.s.drive_car(1.0, 0.0, 1.0 / 60)
+			game._route_sample()
+			if game.s.player.y >= 44.25:
+				break
+		game.act("truck_unload", [38, 43, "stal", 0])
+		game.dispatch_truck()
+		assert(game.s.auto_truck(2) != null and not game.s.in_car)
+		await _measure("truck_line", 1.4)
+		_add_load(0, 24)
+		game.set_speed(4)
+		game.hud.show_lines(1)
+		game.hud.line_page.select_stop(0)
+		await _measure("truck_line5k_x4", 2.45)
+		assert(game.s.world.at(38, 43).inv.get("stal", 0) > 20)
 	elif args.has("--demo=skapbil"):
 		game.hud.toggle_compact()
 		await _measure("cargo", 0.92)

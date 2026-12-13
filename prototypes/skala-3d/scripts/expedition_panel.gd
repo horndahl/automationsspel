@@ -297,7 +297,7 @@ func _supply_text(s, it: String, carrier) -> String:
 			var next := Freight.arrival(s, carrier)
 			if not next.is_empty() and next.st.k == "unload" and carrier.carry.get(it, 0) > 0:
 				state = B.t("%d on board  ·  next stop in %d s") % [carrier.carry[it], ceili(next.ticks / float(B.TPS))]
-		return B.t("Carrier %d") % carrier.id + "  ·  " + state
+		return Freight.vehicle_name(carrier) + "  ·  " + state
 	if it == "kraftmodul":
 		return hud.recipe_text(it)
 	return B.t("Supply by belt from the ice field.") if it == "is" else B.t("Supply by belt from a bottling plant.")

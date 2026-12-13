@@ -65,12 +65,34 @@ static func stock_targets(e: Dictionary) -> Array:
 		choices.append_array([500, 600, 800, 1000, 1200, 1500, 1800, B.HUB_CAP])
 	return choices
 
+## Etiketter ignorerar normalt musen. Ge hela ordet samma hjälp som varuvalet.
+static func _help_label(caption: String, tip: String, px := 14, expand := true) -> Label:
+	var label := _text(caption, px, BLUE, expand)
+	label.mouse_filter = Control.MOUSE_FILTER_PASS
+	label.mouse_default_cursor_shape = Control.CURSOR_HELP
+	label.tooltip_text = tip
+	return label
+
 ## Samma filter och saldon på kartan och direkt i lagerpanelen.
 static func terminal_editor(ui, e: Dictionary) -> VBoxContainer:
 	var col: VBoxContainer = ui._column(6)
 	var rule: Dictionary = e.get("terminal", {"item": "", "goal": 0, "reserve": 0})
 	var row := _row()
-	row.add_child(_text(B.t("Terminal"), 15, BLUE, true))
+	var tip := B.t("Terminal rules apply to this storage on every route.")
+	tip += "\n" + B.t("Choose what carriers and automatic trucks may collect and deliver.")
+	tip += "\n" + B.t("All items removes the filter, target and reserve.")
+	tip += "\n\n" + B.t("Belts, apprentices and manual transfers are unaffected.")
+	var title := _row(6)
+	title.name = "TerminalHelp"
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	title.tooltip_text = tip
+	title.mouse_default_cursor_shape = Control.CURSOR_HELP
+	title.add_child(_help_label(B.t("Terminal"), tip, 15, false))
+	var badge := _text("?", 13, LIGHT)
+	badge.add_theme_stylebox_override("normal", ui._flat(Color("2a4259"), Color("54748e"), 5, 1))
+	badge.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	title.add_child(badge)
+	row.add_child(title)
 	var items := [["", B.t("All items")]]
 	for group in B.ITEM_GROUPS:
 		for it in group[1]:
@@ -82,7 +104,7 @@ static func terminal_editor(ui, e: Dictionary) -> VBoxContainer:
 	select.add_theme_constant_override("icon_max_width", 22)
 	for i in range(1, items.size()):
 		select.set_item_icon(i, ui.item_icon(items[i][0]))
-	select.tooltip_text = B.t("Choose the only item carriers may pick up or drop off. Belts and manual transfers are unchanged.")
+	select.tooltip_text = tip + "\n" + B.t("Changing the item resets the target and reserve.")
 	row.add_child(select)
 	col.add_child(row)
 	if rule.item == "":
@@ -99,8 +121,13 @@ static func terminal_editor(ui, e: Dictionary) -> VBoxContainer:
 			values.append([rule[key], str(rule[key])])
 		var pick: OptionButton = ui._options(values, rule[key], func(v):
 			ui.main.act("set_terminal", [e.x, e.y, rule.item, v if goal else rule.goal, rule.reserve if goal else v]))
-		pick.tooltip_text = B.t("Deliver up to this stock. Loads already on the way count towards the target.") if goal else B.t("Carriers leave this many items for local use.")
-		limits.add_child(_text(B.t("Target") if goal else B.t("Reserve"), 14, BLUE, true))
+		if goal:
+			pick.tooltip_text = B.t("The target limits deliveries. ∞ uses all available space.")
+			pick.tooltip_text += "\n" + B.t("Target 100, stock 60 and 20 in transit means 20 more can be sent.")
+		else:
+			pick.tooltip_text = B.t("Reserve protects stock from automatic pickup.")
+			pick.tooltip_text += "\n" + B.t("With 60 in stock and a reserve of 20, vehicles can collect 40.")
+		limits.add_child(_help_label(B.t("Target") if goal else B.t("Reserve"), pick.tooltip_text))
 		limits.add_child(pick)
 	col.add_child(limits)
 	return col
@@ -147,30 +174,37 @@ func setup(ui, entry: Dictionary) -> void:
 		B.t("Costs %s. The carrier starts driving the route at once.") % B.cost_label(B.CARRIER_COST), true)
 	buy.disabled = s.carriers.size() >= B.CARRIER_MAX
 	if buy.disabled:
-		buy.tooltip_text = B.t("You can have at most %d carriers.") % B.CARRIER_MAX
+		buy.tooltip_text = B.t("At most %d vehicles can run automatically.") % B.CARRIER_MAX
 	command.add_child(buy)
 	var change: Button = hud._cta(B.t("Record again"), func(): hud.main.record_line(line.id),
 		B.t("Drive the new route in a flatbed or box truck. Carriers switch at the next stop and keep their cargo."))
-	change.disabled = hud.main.route_rec != null
+	change.disabled = hud.main.route_rec != null or members.any(func(c): return c.has("truck"))
+	if change.disabled:
+		change.tooltip_text = B.t("Park the truck before changing lines.") if hud.main.route_rec == null else B.t("Finish or cancel the recording before getting out.")
 	command.add_child(change)
 	if members.is_empty():
 		command.add_child(hud._button(B.t("Remove"), func(): hud.main.act("delete_line", [line.id])))
 	else:
-		var cost := _text(B.t("Carriers %d/%d") % [s.carriers.size(), B.CARRIER_MAX], 14, BLUE, true)
+		var cost := _text(B.t("Vehicles %d/%d") % [s.carriers.size(), B.CARRIER_MAX], 14, BLUE, true)
 		cost.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 		command.add_child(cost)
 	left.add_child(command)
+	if s.in_car and Game.is_box(s.bed()) and hud.main.route_rec == null:
+		var join: Button = hud._cta(B.t("Start %s on this line") % s.vehicle_name(s.car_no).to_lower(), func(): hud.main.dispatch_truck(line.id),
+			B.t("Drive onto the recorded route before starting this truck."))
+		join.name = "JoinTruck"
+		left.add_child(join)
 	_scroll = hud._scroll(392, 260)
 	_scroll.size_flags_horizontal = Control.SIZE_FILL
 	_scroll.custom_minimum_size.x = 402
 	add_child(_scroll)
 	var details: VBoxContainer = hud._column(8)
 	_scroll.add_child(details)
-	details.add_child(hud._group_label(B.t("Carriers on this line")))
+	details.add_child(hud._group_label(B.t("Vehicles on this line")))
 	for c in members:
 		_vehicle(details, c)
 	if members.is_empty():
-		details.add_child(_text(B.t("No carriers assigned"), 15, BLUE))
+		details.add_child(_text(B.t("No vehicles assigned"), 15, BLUE))
 	details.add_child(hud._group_label(B.t("Stops and stock")))
 	for st in line.route:
 		if st.k != "go":
@@ -191,7 +225,7 @@ func _vehicle(box: Control, c: Dictionary) -> void:
 	panel.add_child(col)
 	var row := _row()
 	var id: int = c.id
-	row.add_child(_text(B.t("Carrier %d") % id, 17))
+	row.add_child(_text(F.vehicle_name(c), 17))
 	var state := _text("", 14, MINT, true)
 	row.add_child(state)
 	row.add_child(hud._button(B.t("Follow"), func(): hud.main.follow_carrier(id)))
@@ -204,6 +238,8 @@ func _vehicle(box: Control, c: Dictionary) -> void:
 	var eta := _text("", 14)
 	bottom.add_child(eta)
 	col.add_child(bottom)
+	if c.has("truck") and is_same(c.owner, hud.main.s.garage):
+		col.add_child(hud.park_truck_button(id))
 	box.add_child(panel)
 	vehicles.append({"c": c, "state": state, "load_text": load_text, "image": image, "eta": eta})
 
@@ -307,7 +343,7 @@ func _refresh() -> void:
 			rec.image.texture = hud.item_icon(it)
 			rec.load_text.text = "%d %s" % [c.carry[it], B.item_name(it).to_lower()] + ("  +%d" % (c.carry.size() - 1) if c.carry.size() > 1 else "")
 		else:
-			rec.load_text.text = B.t("Empty flatbed")
+			rec.load_text.text = B.t("The cargo box is empty.") if c.has("truck") else B.t("Empty flatbed")
 		var at := ""
 		if not to.is_empty() and not c.get("pending", false):
 			for i in stops.size():
@@ -446,8 +482,8 @@ func _draw_network() -> void:
 				break
 		v.point = p
 		var d := PackedVector2Array([p + Vector2.UP * 12, p + Vector2.RIGHT * 12, p + Vector2.DOWN * 12, p + Vector2.LEFT * 12])
-		canvas.draw_colored_polygon(d, LIGHT)
+		canvas.draw_colored_polygon(d, GOLD if v.c.has("truck") else LIGHT)
 		d.append(d[0])
 		canvas.draw_polyline(d, INK, 2.0, true)
-		canvas.draw_string(ThemeDB.fallback_font, p + Vector2(-12, 4), str(v.c.id), HORIZONTAL_ALIGNMENT_CENTER, 24, 12, INK)
+		canvas.draw_string(ThemeDB.fallback_font, p + Vector2(-12, 4), str(v.c.get("truck", v.c.id)), HORIZONTAL_ALIGNMENT_CENTER, 24, 12, INK)
 	canvas.draw_rect(bg, Color("38546a"), false, 2.0)

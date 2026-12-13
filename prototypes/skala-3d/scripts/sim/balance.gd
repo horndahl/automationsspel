@@ -106,7 +106,7 @@ const FLUIDS := {
 	"naring": {"name": "Nutrient", "color": Color("b9f25a")},
 }
 const FLUID_PARTS := {
-	"raffinaderi": {"name": "Aluminium refinery", "w": 3, "h": 3, "kw": 40, "machine": true, "unlock": "aluminium",
+	"raffinaderi": {"name": "Aluminium refinery", "w": 3, "h": 3, "kw": 40, "machine": true, "own": true, "unlock": "aluminium",
 		"cost": {"stal": 12, "plat": 10, "motor": 3}, "solid": {"bauxit": 4}, "ins": {"vatten": 2}, "outs": {}, "items": {"aluminium": 1}, "seconds": 4},
 	"laddare": {"name": "Charger", "w": 2, "h": 2, "kw": 100, "machine": true, "own": true, "dry": true, "unlock": "batteri",
 		"cost": {"aluminium": 6, "trad": 12, "kretskort": 2}, "solid": {"batteri": 1}, "ins": {}, "outs": {}, "items": {"laddat": 1}, "seconds": 20},
@@ -563,7 +563,7 @@ const RESEARCH := [
 	{"id": "lastbil", "name": "Freight vehicles", "icon": "model:car", "cost": {"motor": 30, "stal": 20}, "needs": "bil2",
 		"text": "Fit a flatbed to a car for 8 stacks or build a separate box truck for 24. Load at storages from the driver's seat. With Storage, also unlocks the warehouse.", "fx": {}, "unlocks": ["lastbil"]},
 	{"id": "barare", "name": "The Carrier", "icon": "tool:robot", "cost": {"motor": 40, "stal": 30}, "needs": "lastbil",
-		"text": "Drive a route between storages once in a flatbed or box truck. The carrier repeats your route with 4 stacks of 20.", "fx": {}, "unlocks": ["barare"]},
+		"text": "Record a route in a flatbed or box truck. Send a carrier with 4 stacks or let your box truck repeat it with 24.", "fx": {}, "unlocks": ["barare"]},
 	{"id": "robot", "name": "Apprentice", "icon": "tool:robot", "cost": {"plat": 40, "motor": 10},
 		"text": "New helper: the apprentice. Show it a chore by hand, and it repeats it until you say otherwise.", "fx": {},
 		"unlocks": ["robot"]},

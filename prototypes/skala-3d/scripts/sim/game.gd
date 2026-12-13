@@ -779,6 +779,8 @@ func _box_clear(p: Vector2, angle: float, skip: int) -> bool:
 			var e = world.at(x, y)
 			if (e != null and SOLID.has(e.kind)) or terrain_at(x, y) != "":
 				return false
+	if skip < 0:
+		return true # på en linje är världens hinder gemensamma, spelarnas parkerade bilar lokala
 	for offset in [-1.8, 0.0, 1.8]:
 		if not _clear_of_cars(p + axis * offset, skip, 2.0):
 			return false
@@ -953,11 +955,20 @@ func toggle_car(no := 0, camera_side := Vector2.ZERO):
 			select_nearest_car()
 		if not near_car():
 			return B.t("Walk up to the car first.")
+		if auto_truck(car_no) != null:
+			return B.t("Park the truck on its line before getting in.")
 		in_car = true
 		mining = null
 		player = Vector2(car.x, car.y)
 		events.append({"kind": "car_enter"})
 		return null
+	var spot := car_exit_spot(camera_side)
+	if spot == Vector2.INF:
+		return B.t("There is no room to get out here.")
+	leave_car(spot)
+	return null
+
+func car_exit_spot(camera_side: Vector2) -> Vector2:
 	var left := Vector2(-cos(car.dir), sin(car.dir))
 	var fwd := Vector2(-sin(car.dir), -cos(car.dir))
 	var exits := [left * 1.3, -left * 1.3, -fwd * 2.0, fwd * 2.0]
@@ -968,13 +979,15 @@ func toggle_car(no := 0, camera_side := Vector2.ZERO):
 		exits = [left * 1.65 + fwd * 1.8, -left * 1.65 + fwd * 1.8, left * 1.65, -left * 1.65, fwd * 3.4, -fwd * 3.4]
 	for o in exits:
 		if not _blocked(player + o) and _clear_of_cars(player + o, car_no, 1.05):
-			in_car = false
-			car.v = 0.0
-			car.steer = 0.0
-			player = player + o
-			events.append({"kind": "car_exit"})
-			return null
-	return B.t("There is no room to get out here.")
+			return player + o
+	return Vector2.INF
+
+func leave_car(spot: Vector2) -> void:
+	in_car = false
+	car.v = 0.0
+	car.steer = 0.0
+	player = spot
+	events.append({"kind": "car_exit"})
 
 func in_reach(x: int, y: int, w := 1, h := 1) -> bool:
 	return Vector2(x + w / 2.0, y + h / 2.0).distance_to(player) <= reach()
@@ -1968,6 +1981,8 @@ const CMD_ARGS := {
 	"new_hall": [],
 	"buy_truck": [],
 	"buy_carrier": [TYPE_ARRAY],
+	"dispatch_truck": [TYPE_ARRAY, TYPE_INT, TYPE_FLOAT],
+	"park_truck": [TYPE_INT],
 	"teach_carrier": [TYPE_INT, TYPE_ARRAY],
 	"teach_line": [TYPE_INT, TYPE_ARRAY],
 	"assign_line": [TYPE_INT, TYPE_INT],
@@ -2059,6 +2074,11 @@ static func valid_cmd(c) -> bool:
 		"teach_robot": return _valid_steps(a[1])
 		"buy_box_truck": return a[0] > 0
 		"buy_carrier": return _valid_route(a[0])
+		"dispatch_truck":
+			if not c.car or not c.pos.is_finite() or not is_finite(a[2]):
+				return false
+			return _valid_route(a[0]) and ((a[1] == 0 and not a[0].is_empty()) or (a[1] > 0 and a[0].is_empty()))
+		"park_truck": return a[0] > 0
 		"teach_carrier", "teach_line": return _valid_route(a[1])
 		"set_terminal": return Freight.valid_terminal(a[2], a[3], a[4], B.HUB_CAP)
 		"hub_output": return _valid_output(a[2], a[3], a[4])
@@ -2087,6 +2107,8 @@ static func _valid_route(steps: Array) -> bool:
 		if typeof(st) != TYPE_DICTIONARY or not (st.get("k") in ["go", "load", "unload"]) or typeof(st.get("p")) != TYPE_VECTOR2:
 			return false
 		if not st.p.is_finite() or not B.in_world(floori(st.p.x), floori(st.p.y)):
+			return false
+		if st.has("dir") and (typeof(st.dir) != TYPE_FLOAT or not is_finite(st.dir)):
 			return false
 		if st.k == "go":
 			continue
@@ -3460,6 +3482,7 @@ func _reset_robot(r: Dictionary) -> void:
 	r.erase("route")
 	r.erase("seek")
 	r.erase("seek_work")
+	r.erase("shortage")
 	r.state = "idle"
 
 func _prune_chores() -> void:
@@ -3605,6 +3628,8 @@ func _tick_robots() -> void:
 			if not _tick_builder(r, spd, quick):
 				r.state = "idle"
 				r.erase("route")
+			if r.state != "nomat":
+				r.erase("shortage")
 			continue
 		# på väg till ett lager med det den bär
 		if r.get("dump") != null:
@@ -3677,7 +3702,12 @@ func _current_bed_key():
 	return bed_key(cmd_from, cmd_car_no) if cmd_car_no > 0 else bed_key(garage, car_no)
 
 func has_truck() -> bool:
-	return beds.has(_current_bed_key())
+	var b = bed()
+	return b != null and not b.has("driver_id")
+
+func auto_truck(no: int):
+	var b = vehicle_bed(no)
+	return carrier_by_id(b.driver_id) if b != null and b.has("driver_id") else null
 
 func bed():
 	return beds.get(_current_bed_key())
@@ -3854,10 +3884,13 @@ func _clean_route(steps: Array) -> Array:
 			clean.append({"k": "go", "p": st.p})
 		else:
 			var e = _depot_at(st.c.x, st.c.y)
-			if e != null:
-				var items: Array = st.items.duplicate()
-				items.sort()
-				clean.append({"k": st.k, "p": st.p, "c": Vector2i(e.x, e.y), "items": items})
+			if e == null:
+				continue
+			var items: Array = st.items.duplicate()
+			items.sort()
+			clean.append({"k": st.k, "p": st.p, "c": Vector2i(e.x, e.y), "items": items})
+		if st.has("dir"):
+			clean[-1].dir = st.dir
 	return clean
 
 func _route_error(clean: Array) -> String:
@@ -3894,7 +3927,7 @@ func _carrier_error() -> String:
 	if not has_unlock("barare"):
 		return B.t("Research the Carrier first (F).")
 	if carriers.size() >= B.CARRIER_MAX:
-		return B.t("You can have at most %d carriers.") % B.CARRIER_MAX
+		return B.t("At most %d vehicles can run automatically.") % B.CARRIER_MAX
 	if not can_pay(B.CARRIER_COST):
 		return B.t("The carrier costs %s. That is not in the backpack.") % cost_text(B.CARRIER_COST)
 	return ""
@@ -3918,6 +3951,82 @@ func buy_carrier(steps: Array):
 	_build_carrier(_new_line(next_carrier_id, clean))
 	return null
 
+## Skåplastbilen behåller sitt fordonsnummer. När den kör en linje finns
+## lasten bara i linjens fordon, aldrig i två inventarier eller i ryggsäcken.
+func dispatch_truck(steps: Array, line_id: int, angle: float):
+	var b = bed()
+	if not in_car or not is_box(b) or b.has("driver_id"):
+		return B.t("Get in an available box truck first.")
+	if not has_unlock("barare"):
+		return B.t("Research the Carrier first (F).")
+	if carriers.size() >= B.CARRIER_MAX:
+		return B.t("At most %d vehicles can run automatically.") % B.CARRIER_MAX
+	var entry = line_by_id(line_id)
+	if line_id > 0 and entry == null:
+		return B.t("This line no longer exists.")
+	var route: Array = _clean_route(steps) if entry == null else entry.route
+	var bad := _route_error(route)
+	if bad != "":
+		return bad
+	var match_error := Freight.truck_route_error(route)
+	if match_error != "":
+		return match_error
+	for it in b.inv:
+		if not route.any(func(st): return st.k == "unload" and Freight.accepts(st, it)):
+			return B.t("Unload %s first. No stop on this route accepts it.") % B.item_name(it).to_lower()
+	var first := route.size() - 1
+	# Återuppta en befintlig linje vid bilen. Kör aldrig en genväg tvärs över kartan.
+	if entry != null:
+		var best := INF
+		for i in route.size():
+			var d := player.distance_squared_to(route[i].p)
+			if d < best:
+				best = d
+				first = i
+	if player.distance_to(route[first].p) > 3.5:
+		return B.t("Drive onto the recorded route before starting this truck.")
+	if entry == null:
+		entry = _new_line(next_carrier_id, route)
+	var c := {"id": next_carrier_id, "line": entry.id, "route": route,
+		"truck": cmd_car_no if cmd_car_no > 0 else car_no, "owner": cmd_from if cmd_car_no > 0 else garage,
+		"x": player.x, "y": player.y, "dir": angle, "step": first, "prog": 0, "state": "go", "carry": b.inv}
+	if first == route.size() - 1 and route_open(route) and c.carry.is_empty():
+		c.back = true
+	b.inv = {}
+	b.driver_id = next_carrier_id
+	carriers.append(c)
+	next_carrier_id += 1
+	_sync_truck(c)
+	return null
+
+func _sync_truck(c: Dictionary) -> void:
+	if not is_same(c.owner, garage) or c.truck > cars.size():
+		return
+	var vehicle: Dictionary = cars[c.truck - 1]
+	vehicle.x = c.x
+	vehicle.y = c.y
+	vehicle.dir = c.dir
+	vehicle.v = 0.0
+	vehicle.steer = 0.0
+
+func sync_trucks() -> void:
+	for c in carriers:
+		if c.has("truck"):
+			_sync_truck(c)
+	if in_car and auto_truck(car_no) != null:
+		in_car = false
+
+func park_truck(id: int):
+	var c = carrier_by_id(id)
+	if c == null or not c.has("truck") or not is_same(c.owner, cmd_from if cmd_car_no > 0 else garage):
+		return B.t("Only the owner can park this truck.")
+	var b: Dictionary = beds[bed_key(c.owner, c.truck)]
+	_sync_truck(c)
+	b.inv = c.carry
+	b.erase("driver_id")
+	carriers.erase(c)
+	return null
+
 func buy_for_line(id: int):
 	var entry = line_by_id(id)
 	if entry == null:
@@ -3936,6 +4045,8 @@ func assign_line(carrier_id: int, id: int):
 	if entry == null:
 		return B.t("This line no longer exists.")
 	if c.line != id:
+		if c.has("truck"):
+			return B.t("Park the truck before changing lines.")
 		Freight.connect_line(c, entry)
 	return null
 
@@ -3962,6 +4073,8 @@ func teach_line(id: int, steps: Array):
 	var bad := _route_error(clean)
 	if bad != "":
 		return bad
+	if line_members(id).any(func(c): return c.has("truck")):
+		return B.t("Park the truck before changing lines.")
 	entry.route = clean
 	entry.rev += 1
 	for c in line_members(id):
@@ -3987,6 +4100,8 @@ func scrap_carrier(id: int):
 	var c = carrier_by_id(id)
 	if c == null:
 		return B.t("The carrier doesn't exist.")
+	if c.has("truck"):
+		return B.t("Park the truck before changing lines.")
 	for it in c.carry:
 		store[it] = int(store.get(it, 0)) + int(c.carry[it])
 	carriers.erase(c)
@@ -4046,8 +4161,25 @@ func _tick_carriers() -> void:
 		var len := d.length()
 		if len > 0.05:
 			var m := minf(len, spd)
-			c.x += d.x / len * m
-			c.y += d.y / len * m
+			if c.has("truck"):
+				var pos := Vector2(c.x, c.y) + d / len * m
+				# Inspelad riktning fungerar även när lastbilen backar ut från ett stopp.
+				var heading: float = st.dir if st.has("dir") else atan2(-d.x, -d.y)
+				if not st.has("dir") and absf(angle_difference(c.dir, heading)) > PI / 2.0:
+					heading += PI
+				var angle := lerp_angle(c.dir, heading, m / len)
+				if not _box_clear(pos, angle, -1):
+					if c.state != "blocked":
+						c.waiting = tick_n
+					c.state = "blocked"
+					continue
+				c.dir = angle
+				c.x = pos.x
+				c.y = pos.y
+				_sync_truck(c)
+			else:
+				c.x += d.x / len * m
+				c.y += d.y / len * m
 			c.prog = 0
 			c.state = "go"
 			continue
@@ -4248,13 +4380,19 @@ func stamp(id: String, x: int, y: int):
 
 ## Det som fattas för att bygga efter att lagren (och det `carry` redan bär) är räknade. Tomt om allt finns.
 func _short_of(cost: Dictionary, carry: Dictionary) -> Dictionary:
-	var left := _missing(cost, carry)
+	return _short_in_storage(_missing(cost, carry))
+
+func _short_in_storage(left: Dictionary) -> Dictionary:
+	if left.is_empty():
+		return left
 	for e in depots():
 		var inv: Dictionary = e.get("inv", {})
 		for it in left.keys():
 			left[it] = int(left[it]) - int(inv.get(it, 0))
 			if int(left[it]) <= 0:
 				left.erase(it)
+		if left.is_empty():
+			break
 	return left
 
 ## Vad som fattas i lagren för att en lärling ska kunna bygga byggplatsen. Tomt om allt finns.
@@ -4336,18 +4474,16 @@ static func _missing(cost: Dictionary, carry: Dictionary) -> Dictionary:
 			m[it] = n
 	return m
 
-## Sant om lagren tillsammans har allt i `need`. Materialet får ligga i olika lager.
-func _depots_cover(need: Dictionary) -> bool:
-	var left := need.duplicate()
-	for e in depots():
-		var inv: Dictionary = e.get("inv", {})
-		for it in left.keys():
-			left[it] = int(left[it]) - int(inv.get(it, 0))
-			if int(left[it]) <= 0:
-				left.erase(it)
-		if left.is_empty():
-			return true
-	return left.is_empty()
+## Behåll resultatet från sökningen. Panelerna behöver inte leta igenom
+## alla lager en gång till för varje lärling och bildruta.
+static func _wait_for_material(r: Dictionary, q, missing: Dictionary) -> void:
+	r.erase("route")
+	if q == null:
+		r.state = "occupied"
+		r.erase("shortage")
+	else:
+		r.state = "nomat"
+		r.shortage = {"x": q.x, "y": q.y, "items": missing}
 
 ## Närmaste lager som har något av det som står i `need`.
 func _depot_with(from: Vector2, need: Dictionary):
@@ -4397,34 +4533,43 @@ func _tick_builder(r: Dictionary, spd: float, quick: int) -> bool:
 				return true
 			return _tick_hauler(r, spd, quick)
 		if (tick_n + rid) % 10 != 0:
-			return r.state == "nomat"
-		# närmaste lediga byggplats som det finns material till
+			return r.state in ["nomat", "occupied"]
+		# Välj alltid ett möjligt bygge först. Annars förklarar vi närmaste lediga plats.
 		var bd := 1e18
+		var waiting = null
+		var missing := {}
+		var nearest := INF
 		for c in sites:
 			var owner = robot_by_id(int(c.by)) if int(c.by) != 0 else null
 			if owner != null and owner.chore == "":
 				continue # en annan ledig lärling har redan tagit den
-			var need := _missing(_site_cost(c), r.carry)
-			if not need.is_empty() and not _depots_cover(need):
-				continue
 			var d := here.distance_squared_to(Vector2(c.x + c.w / 2.0, c.y + c.h / 2.0))
-			if d < bd:
-				bd = d
-				q = c
+			if d >= bd:
+				continue
+			var shortage := _short_of(_site_cost(c), r.carry)
+			if not shortage.is_empty():
+				if d < nearest:
+					nearest = d
+					waiting = c
+					missing = shortage
+				continue
+			bd = d
+			q = c
 		if q == null:
 			if _tick_hauler(r, spd, quick):
 				return true
-			r.state = "nomat"
+			_wait_for_material(r, waiting, missing)
 			return true
 		q.by = rid
 		r.prog = 0
 	var need2 := _missing(_site_cost(q), r.carry)
 	if not need2.is_empty():
-		var dep2 = _depot_with(here, need2) if _depots_cover(need2) else null
-		if dep2 == null:
+		var missing := _short_in_storage(need2.duplicate())
+		if not missing.is_empty():
 			q.by = 0 # materialet tog slut på vägen: släpp platsen
-			r.state = "nomat"
+			_wait_for_material(r, q, missing)
 			return true
+		var dep2 = _depot_with(here, need2)
 		var cen2 := Grid.storage_center(dep2)
 		if not RobotPath.walk(self, r, cen2, Vector2i(dep2.x, dep2.y), spd, "fetch"):
 			return true
@@ -5262,6 +5407,7 @@ static func from_dict(d):
 		s.car = d.get("car")
 	s.car_no = clampi(s.car_no, 1, maxi(1, s.cars.size()))
 	s.in_car = s.in_car and s.car != null
+	s.sync_trucks()
 	# Tidigare kunde värdens flak hamna på spelar-id 1 i ett nätspel.
 	if not d.has("cars") and s.beds.has(1) and not s.beds.has(0):
 		s.beds[0] = s.beds[1]

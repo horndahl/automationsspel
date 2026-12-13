@@ -24,6 +24,7 @@ Spelets regel: **en färdig fabrik blir en maskin.** Det du bygger i arbetsbänk
 | `Prova-insyn.cmd` | öppnar två motorlinjer där den nedre saknar koppar. Autosparning är avstängd. |
 | `Prova-larlingar.cmd` | visar tre lärlingar som delar upp ett malmfält och går runt en solpanel. Autosparning är avstängd. |
 | `Prova-skaplastbil.cmd` | startar vid Verkstaden med en skåplastbil och en flakbil. Autosparning är avstängd. |
+| `Prova-lastrutt.cmd` | börjar spela in en [rutt för skåplastbilen](#automatisk-rutt-med-skåplastbilen) vid Verkstaden. Autosparning är avstängd. |
 | `Prova-sondlinjen.cmd` | öppnar [sondlinjen](#från-kretskort-till-sondmoduler) med en servolinje att förbättra. Autosparning är avstängd. |
 | `Prova-lagerbehov.cmd` | visar lärlingarnas räckvidd med två lager på var sin sida om gränsen. Autosparning är avstängd. |
 | `Prova-centrallager.cmd` | visar en blå ingång för tråd, två utgångar för motorer och plåt samt en bärare som levererar stål. Autosparning är avstängd. |
@@ -87,6 +88,17 @@ Kör du på en stam med bilen, släpet eller skåplastbilen faller trädet i fä
 3. Backa med **S** till Verkstaden. Kliv ur med **G**, gå fram till flakbilen och tryck på **G** igen. Motorerna, tråden och kretskorten ligger kvar på flaket.
 
 [Se båda fordonen i närbild med sänkt kamera](screenshots/skaplastbil.png) eller [se byggkostnaden på kartan](screenshots/fordonskop.png).
+
+### Automatisk rutt med skåplastbilen
+
+[Prova-lastrutt.cmd](Prova-lastrutt.cmd) öppnar två centrallager med en tom skåplastbil. Inspelningen är redan igång. I en egen fabrik forskar du fram **Bäraren** efter **Godsfordon**, kliver in i skåplastbilen och väljer **Spela in rutt**.
+
+1. Välj **Lasta på allt** vid Verkstaden. Lastbilen tar 24 buntar stål.
+2. Kör rakt fram med **W**. När Södra depån visas väljer du **Lossa allt**.
+3. Välj **Starta lastbil**. Du kliver ur och [samma bil kör tillbaka för nästa lass](screenshots/lastrutt.png), upp till 480 varor per tur. **Bygg bärare** ger i stället rutten till en ny liten bärare.
+4. Klicka på bilen eller öppna **M → Transport** för att följa lasten. **Parkera lastbil** stannar bilen där den är, med godset kvar. Använd **G** intill den för att köra själv.
+
+Linjen finns kvar under **B → Linjer**. Med skåplastbilen på den inspelade vägen kan du starta den på linjen igen. Parkera skåplastbilarna före en ny inspelning av samma linje. Bilen behöver fri väg för hela skåpet. Om du bygger i vägen väntar den tills hindret är borta.
 
 ## Lagerbehov och räckvidd
 
@@ -187,12 +199,12 @@ Starta **Prova-transport.cmd**. På linje 2 kör två bärare mellan gruvan i no
 
 Välj [linje 1 och stopp 3](screenshots/batterilinje.png). Här hämtar en bärare [tomma batterier för att köra tillbaka dem till laddaren](screenshots/returfrakt.png). Ändra **Reserv** från 0 till 4 så stannar de kvar vid gruvan. Kör på ×4 och följ aluminium i **T**. När de laddade batterierna tar slut orkar vindkraften hålla i gång 6 av de vanliga 15 tackorna per minut. Sänk reserven till 0 igen. Bäraren hämtar batterierna och produktionen återhämtar sig av sig själv.
 
-### Styr hur mycket bärarna ska hämta och lämna
+### Styr hur mycket fordonen ska hämta och lämna
 
-Klicka på ett stopp eller öppna lagret i världen. Välj en vara under **Terminal**. Symbolen på taket visar vilken vara bärarna får hämta och lämna. Inställningen gäller alla linjer vid lagret. Band, lärlingar och handlastning fungerar som förut.
+Klicka på ett stopp eller öppna lagret i världen. Välj en vara under **Terminal**. Symbolen på taket visar vilken vara bärare och automatiska skåplastbilar får hämta och lämna. Inställningen gäller alla linjer vid lagret. Håll pekaren över **Terminal**, frågetecknet eller varuvalet för [en förklaring](screenshots/terminal-hjalp.png). **Målsaldo** och **Reserv** har egna räkneexempel. Band, lärlingar och handlastning fungerar som förut.
 
 - **Målsaldo** anger hur mycket som ska finnas hos mottagaren. Om målet är 100 och en bärare redan är på väg dit med 80 hämtar nästa högst 20 till. Välj **∞** för att använda allt ledigt utrymme.
-- **Reserv** anger hur många varor bärarna ska lämna kvar för lokalt bruk.
+- **Reserv** anger hur många varor fordonen ska lämna kvar för lokalt bruk.
 - **Alla varor** tar bort terminalens begränsningar. Då gäller bara varuvalen från inspelningen.
 
 Kartan visar tiden till nästa stopp i spelsekunder, orsaken till eventuell väntan och hur många varor som faktiskt lossats under den senaste spelminuten. Omlastning räknas varken som produktion eller försäljning.
@@ -205,7 +217,7 @@ Starta **Prova-utpost.cmd**. Två borrar matar det röda raffinaderiet. Pumpen h
 
 Jämför [alla 35 varor, de åtta fyndighetstyperna och utpostens tre nya maskiner](screenshots/varor.png). Fyndigheten och det som rullar på bandet står ovanför varandra.
 
-1. Öppna **M** i din egen fabrik. Bauxit finns i nordväst. Forska på **Aluminium** efter **Vätskor** och välj raffinaderiet i rörmenyn. Det drar 40 kW. 4 bauxit och 2 L vatten blir en tacka på 4 s. Två vanliga borrar räcker för 15 tackor/min.
+1. Öppna **M** i din egen fabrik. Bauxit finns i nordväst. Forska på **Aluminium** efter **Vätskor**. Välj [**Raffinaderi** i verktygsraden på fabriksgolvet](screenshots/raffinaderi-verktyg.png) eller i rörmenyn. Du kan också trycka **K**, [söka på **raffinaderi** och välja **Placera raffinaderi**](screenshots/raffinaderi-recept.png). Före upplåsningen leder knappen till forskningen. Raffinaderiet behöver 3 × 3 rutor på marken och drar 40 kW. 4 bauxit och 2 L vatten blir en tacka på 4 s. Två vanliga borrar räcker för 15 tackor/min.
 2. Leta efter små mängder mintgrönt litium i söder och ett stort fält i sydväst. Forska på **Batterilogistik**. 1 litium, 1 grafit och 1 koppar blir ett tomt batteri för hand eller i monteringen. **K** visar också [vilka maskiner som laddar och tömmer batteriet](screenshots/batterier.png).
 3. Anslut laddaren till ett elnät med 100 kW över. Efter 20 s kan batteriet ge högst 120 kW i 15 s. Ett underskott på 60 kW ger 30 s drift. Ta hand om tomma batterier med returband eller klicka på banken. Vid åtta tomma väntar den tills det finns plats.
 4. Skicka tackorna till ett lager vid kajen. Under **Band ut** kan du välja full fart, 1, 4, 6, 10, 12, 15, 30, 45 eller 60 varor/min. Varuikoner visar vilka takter som passar aktiva beställningar. Takten gäller sammanlagt för alla varor på utgående band. Ett fullt band gör att utmatningen väntar. Ett nytt lass ger ingen tillfällig rusning.
@@ -356,7 +368,7 @@ Beställningarna 1–3 låser fortfarande upp borren, monteringen, delaren och f
 | Optik | Slipverk → Solpanel → Laser → Navigator | slipverket (kräver att du har hittat kristall), solpanelen, sedan ett recept per steg |
 | Skala | Större ram I → Större ram II | ramen kan bli 12 × 9, sedan 14 × 10 |
 | Skala | Större ram I → Två fria kopior | två containrar utan kostnad |
-| Bilen | Starkare motor → Godsfordon → Bäraren | flakbil för 8 buntar eller skåplastbil för 24, sedan en lastrobot som kör rutten åt dig |
+| Bilen | Starkare motor → Godsfordon → Bäraren | flakbil för 8 buntar eller skåplastbil för 24, sedan automatiska rutter med bärare eller skåplastbil |
 | Skala | Större ram II → Hallen | en fabrik av containrar, ram upp till 30 × 24 |
 | Robotar | Lärling → Ritningsstämpeln | mallar av världen som lärlingarna bygger |
 
@@ -402,16 +414,16 @@ Flakbilen håller bilens fart. Släpet svänger kring dragkroken och lasten syns
 
 **Bäraren** hämtar och lämnar varor åt dig. Du kör rutten en gång själv, och sedan kör bäraren den om och om igen. Den låses upp med forskningsprojektet Bäraren (40 motorer, 30 stål, efter Godsfordon).
 
-1. Kliv i en flakbil eller skåplastbil med **G**. Överst i panelen finns knappen **Spela in en rutt åt en bärare**.
+1. Kliv i en flakbil eller skåplastbil med **G**. Välj **Spela in en rutt åt en bärare** i flakbilen eller **Spela in rutt** i skåplastbilen.
 2. Kör till ett lager och lasta på, kör till ett annat och lossa. Varje gång du lastar eller lossar blir det ett stopp, och vägen du kör däremellan blir bärarens väg. Trycker du Klar långt från det första lagret (mer än 6 rutor) kör bäraren samma väg tillbaka, utan att stanna vid stoppen på hemvägen. Kör du själv tillbaka till det första lagret innan du trycker Klar går rutten runt, och bäraren följer din hemväg.
-3. Tryck **Klar: bygg bärare** (30 plåt, 10 stål, 6 motorer). Bäraren ställs där rutten börjar och sätter igång.
+3. Välj **Bygg bärare** (30 plåt, 10 stål, 6 motorer). Bäraren ställs där rutten börjar och sätter igång.
 
 - Bäraren bär 4 buntar om 20 och kör 7 rutor i sekunden. Du går 6 och bilen kör 16.
 - Den lastar de sorter du lastade vid stoppet. Använde du **Lasta på allt** tar den allt som finns. Detsamma gäller när den lossar.
 - Finns det inget att hämta väntar den vid lagret i stället för att köra tom. Är lagret fullt där den ska lossa väntar den där med lasten.
 - Rivs ett lager på rutten står den kvar vid stoppet och säger det. Ställ ett lager på samma ruta eller spela in rutten på nytt.
 - Klicka på en bärare med Välj för att se vad den gör och rutten utritad på marken. Välj en annan linje i listan, byt väg med **Kör om linjen** eller **skrota** bäraren. Skrotning ger tillbaka materialet, och lasten hamnar i ryggsäcken.
-- Du kan ha högst 6 bärare. De kör rakt mellan vägpunkterna och krockar inte med något.
+- Du kan ha högst 6 fordon i automatisk trafik samtidigt. Små bärare kör rakt mellan vägpunkterna och krockar inte med något.
 
 Den inspelade vägen sparas i **B → Linjer**. Med **Bygg bärare** får du ytterligare ett fordon på samma linje till samma kostnad. Vill du ändra vägen för alla, kliv i en flakbil eller skåplastbil med **G** och välj **Kör om linjen**. När du har spelat in den nya vägen byter varje bärare vid sitt nästa stopp och behåller sin last. Om linjerna saknar gemensamma stopp kör den därifrån till närmaste nya stopp.
 
@@ -426,7 +438,7 @@ Förseglingen gör en container av det som står på ritbordet. **Ritningsstämp
 1. Tryck **Markera område** under Mallar i panelen till höger, håll vänster musknapp och dra över det du vill spara. Släpp. Det som står helt inom området blir en mall, och stämpeln hamnar i handen.
 2. Klicka där mallen ska stå. Spökbilden är grön när allt får plats, blå när en del får plats och röd när inget gör det. Varje del som får plats blir en **byggplats**. Borrar behöver malm under sig. Stämplingen kostar ingenting.
 3. **Lediga lärlingar** (de utan syssla) bygger byggplatserna. Lärlingen hämtar det delen kostar i lagren, går till platsen och bygger. Materialet får ligga i olika lager: plåten i ett och tråden i ett annat går bra, och då går lärlingen till båda. Ryggsäcken rörs inte.
-4. Har lagren tillsammans inte materialet väntar lärlingen, och skylten säger det. Fyll på ett lager, så fortsätter den.
+4. Om material saknas visar lärlingen [varan och antalet för närmaste lediga byggplats](screenshots/larling-material.png). Panelen visar också byggets namn och koordinater. Det som lärlingen redan bär är avräknat. Fyll på i ett lager för att få igång bygget. Är alla byggen upptagna väntar lärlingen utan att ge materialvarning.
 
 - Ett klick på en byggplats med verktyget *Välj* bygger den själv ur ryggsäcken. Högerklick tar bort den. *Ta bort alla* i panelen tömmer listan.
 - En mall kan vara högst 24 rutor på en sida, och du kan ha 12 mallar.

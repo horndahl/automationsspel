@@ -1011,9 +1011,13 @@ func _open_order_step() -> void:
 		show_book(true, o.item)
 		book_details.scroll_vertical = 0
 		return
+	_focus_research(project)
+
+func _focus_research(project: String) -> void:
 	research_sel = project
 	show_research(true)
-	_restore_tree.call_deferred(research_scroll, Vector2i(-1, -1), research_cards[project].position)
+	if research_cards.has(project):
+		_restore_tree.call_deferred(research_scroll, Vector2i(-1, -1), research_cards[project].position)
 
 func _order_step(s, o, tight: bool) -> void:
 	step_button.visible = not tight and o != null and o.item in ["kretskort", "sondmodul"] and s.research_open()
@@ -2250,7 +2254,7 @@ static func robot_rows(s, from: Vector2, states: Dictionary) -> Array:
 		if ch == null and r.state == "idle":
 			doing = B.t("idle, waiting for a build site") if s.sites.is_empty() else B.t("idle, on its way to a build site")
 		elif ch == null and r.state == "nomat":
-			doing = B.t("waiting: the storages don't have everything for the build")
+			doing = B.t("Missing in storage · %s") % Game.cost_text(r.shortage.items) if r.has("shortage") else B.t("Waiting for building materials")
 		var parts := []
 		var carry: Dictionary = r.get("carry", {})
 		for it in carry:
@@ -2371,6 +2375,7 @@ func _update_library() -> void:
 		s.containers().size(), main.view, str(main.tool.get("tid", "")) + str(main.tool.get("module_id", "")), s.unlocks.size(), int(vp.x)]
 	key += "|%d" % s.lines.size()
 	if lib_tab == "linje":
+		key += "|%s|%d|%s" % [s.in_car, s.car_no, main.route_rec != null]
 		key += "|%d|%d|%d|%d" % [s.get_instance_id(), s.world.rev, hash(s.lines.map(func(l): return [l.id, l.rev])), hash(s.carriers.map(func(c): return [c.id, c.line]))]
 	if key == lib_key:
 		return
@@ -3465,6 +3470,8 @@ func _draw_freight(at: Callable, inside: Rect2) -> void:
 				pts.append(pts[0])
 			map_rect.draw_polyline(pts, Color("0d192bd9"), 5.0, true)
 			map_rect.draw_polyline(pts, Color("6cf6dbcc"), 2.0, true)
+		if c.has("truck") and is_same(c.owner, s.garage):
+			continue # fordonskartan ritar redan den egna lastbilen med rätt nummer
 		var pos := Vector2(c.x, c.y)
 		if inside.has_point(pos):
 			_freight_marks[c.id] = at.call(pos)
@@ -3646,7 +3653,7 @@ func _build_book() -> void:
 	search_row.add_child(glass)
 	book_search = LineEdit.new()
 	book_search.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	book_search.placeholder_text = B.t("Find item  ·  Ctrl+F")
+	book_search.placeholder_text = B.t("Item or machine · Ctrl+F")
 	book_search.clear_button_enabled = true
 	book_search.custom_minimum_size.y = 36
 	book_search.add_theme_font_size_override("font_size", 15)
@@ -3681,12 +3688,20 @@ func focus_search() -> void:
 	book_search.grab_focus()
 	book_search.select_all()
 
+static func _book_matches(item: String, query: String) -> bool:
+	if query.is_empty() or B.item_name(item).to_lower().contains(query):
+		return true
+	if BOOK_STATIONS.has(item):
+		return B.t(B.FLUID_PARTS[BOOK_STATIONS[item]].name).to_lower().contains(query)
+	var rid := main_recipe(item)
+	return rid != "" and B.t(B.MACHINES[machine_of(rid)].name).to_lower().contains(query)
+
 func show_book(v: bool, item := "") -> void:
 	_set_window(book_panel, v)
 	if not v:
 		return
 	if item != "" and B.ITEM_INFO.has(item):
-		if not B.item_name(item).to_lower().contains(book_search.text.strip_edges().to_lower()):
+		if not _book_matches(item, book_search.text.strip_edges().to_lower()):
 			book_search.text = ""
 		book_item = item
 	elif book_item == "":
@@ -3742,6 +3757,9 @@ func _item_button(it: String, selected := false, in_list := false) -> Button:
 		show_book(true, it))
 	return b
 
+func _station_cost(part: Dictionary) -> RichTextLabel:
+	return _p(B.t("On the ground · %d × %d tiles") % [part.w, part.h] + "    " + cost_bb(part.cost))
+
 ## Recept som körs direkt i världen saknar receptträd från arbetsbänken.
 ## Visa samma siffror och maskinikoner här som i byggmenyn.
 func _book_station(vt: String) -> void:
@@ -3774,6 +3792,22 @@ func _book_station(vt: String) -> void:
 	else:
 		info.add_child(_p(fluid_recipe_text(part)))
 		info.add_child(_grey(B.t("At full power  ·  %d/min") % (60 / part.seconds)))
+	if vt == "raffinaderi":
+		info.add_child(_station_cost(part))
+		if main.s.research_open():
+			var btn: Button
+			if main.s.tool_unlocked(tool):
+				btn = _cta(B.t("Place refinery"), func():
+					close_window()
+					if main.view == "bench":
+						main.toggle_bench(true)
+					main.set_tool(tool), tool_about(tool), true)
+			else:
+				var project := "aluminium" if main.s.has_unlock("vatska") else "vatskor"
+				btn = _cta(B.t("Research") + " · " + B.t(B.research_def(project).name), func(): _focus_research(project))
+			btn.name = "RefineryAction"
+			btn.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+			info.add_child(btn)
 
 func _book_tree_add(tree: Tree, parent: TreeItem, item: String, count: int) -> void:
 	var ti := tree.create_item(parent)
@@ -3849,7 +3883,7 @@ func _rebuild_book() -> void:
 	for g in book_groups:
 		var before := hits.size()
 		for it in g[1]:
-			var matches := query.is_empty() or B.item_name(it).to_lower().contains(query)
+			var matches := _book_matches(it, query)
 			book_rows[it].visible = matches
 			if matches:
 				hits.append(it)
@@ -3890,7 +3924,8 @@ func _rebuild_book() -> void:
 			"drivcell": sub.text = B.t("Made in a bottling plant from one pressure vessel and six litres of biofuel.")
 			"bauxit": sub.text = B.t("Look for the red field in the northwest (M). Four bauxite and 2 L of water yield one aluminium.")
 			"litium": sub.text = B.t("A small deposit lies south of home. The large mint green field is in the southwest (M).")
-			"aluminium": sub.text = B.t("The refinery makes one ingot every 4 s from 4 bauxite and 2 L of water. Research Aluminium after Liquids.")
+			"aluminium":
+				sub.text = B.t("Choose Refinery on the bottom toolbar in the world. Feed it bauxite by belt and water by pipe.") if main.s.has_unlock("aluminium") else B.t("The refinery makes one ingot every 4 s from 4 bauxite and 2 L of water. Research Aluminium after Liquids.")
 			"laddat": sub.text = B.t("One charged battery powers a 60 kW outpost for 30 s. The bank only covers the shortfall after other generators.")
 			"kristall": sub.text = B.t("Mine by hand on a crystal field. Open the map with M.")
 			_: sub.text = B.t("Raw material. Mined by hand or with a drill. The fields show on the map (M).")
@@ -4219,6 +4254,8 @@ func palette() -> Array:
 			out.append({"label": B.t("Warehouse"), "tool": {"kind": "central"}})
 		if s.has_unlock("odling"):
 			out.append({"label": B.t("Planter bed"), "tool": {"kind": "odling"}})
+		if s.has_unlock("aluminium"):
+			out.append({"label": B.t("Aluminium refinery"), "tool": {"kind": "vatska", "vt": "raffinaderi"}})
 		if s.has_unlock("batteri"):
 			out.append({"label": B.t("Charger"), "tool": {"kind": "vatska", "vt": "laddare"}})
 		if s.has_unlock("batteribank"):
@@ -4532,7 +4569,8 @@ func _fluid_menu() -> void:
 	choices.add_theme_constant_override("v_separation", 4)
 	for k in B.FLUID_PARTS:
 		var t := {"kind": "vatska", "vt": k}
-		if not main.s.tool_unlocked(t) or not tool_opens_menu(t):
+		# Behåll även den tidigare vägen via Rör för raffinaderiet.
+		if not main.s.tool_unlocked(t) or (not tool_opens_menu(t) and k != "raffinaderi"):
 			continue
 		var d: Dictionary = B.FLUID_PARTS[k]
 		var b := _button(B.t(d.name), func(): main.set_tool(t), fluid_about(k) + "\n" + B.t("Costs: %s") % B.cost_label(d.cost))
@@ -4671,6 +4709,9 @@ func refresh_tools() -> void:
 		b.focus_mode = Control.FOCUS_NONE
 		var key := "" if i >= 10 else str((i + 1) % 10)
 		var title: String = p.label
+		if p.tool.get("vt") == "raffinaderi":
+			title = B.t("Refinery")
+			b.name = "RefineryTool"
 		if tool_opens_menu(p.tool) and title.length() * 7 > slot - 6:
 			title = B.t("Pipe") + " ▾"
 		b.text = "" if mini else "%s\n%s" % [title, " " if not cdict.is_empty() else (cost if unlocked else B.t("locked"))]
@@ -4681,6 +4722,8 @@ func refresh_tools() -> void:
 		b.add_theme_font_size_override("font_size", 12 if slot < 84 else 13)
 		# Låt en dyr maskin med fyra olika material ta lite mer plats än en vanlig del.
 		var extra := 28 if cdict.size() >= 4 else 0
+		if p.tool.get("vt") == "raffinaderi":
+			extra = maxi(0, 84 - int(slot))
 		b.custom_minimum_size = Vector2(58, 52) if mini else Vector2(slot + extra, 96)
 		if key != "":
 			var shortcut := Label.new()
@@ -5839,7 +5882,7 @@ static func robot_hint(r: Dictionary) -> String:
 		"empty": return B.t("Show a new ore patch of the same kind.")
 		"notree": return B.t("Show another grove or wait for a free tree.")
 		"nolager": return B.t("Make space in a storage or build another one.")
-		"nomat": return B.t("Put the missing building materials in storage.")
+		"nomat": return B.t("Put these items in storage. Apprentices cannot use your backpack.")
 		"wait": return B.t("Free up space at the drop-off point.")
 	return ""
 
@@ -5852,6 +5895,8 @@ func _update_robot_readout() -> void:
 	var color := "#ff9c75" if Game.robot_stuck(r) else "#73efd1"
 	var status := B.t(main.ROBOT_STATE.get(r.state, ""))
 	var route = r.get("route")
+	if r.state == "nomat" and r.has("shortage"):
+		status = B.t("Missing in storage · %s") % Game.cost_text(r.shortage.items)
 	if r.state == "walk" and ch != null:
 		status = B.t("walking to %s") % B.item_name(ch.steps[r.step].it).to_lower() if ch.steps[r.step].k == "mine" else status
 	var caption := "[color=%s][b]%s[/b][/color]" % [color, status.left(1).to_upper() + status.substr(1)]
@@ -5859,6 +5904,12 @@ func _update_robot_readout() -> void:
 		caption += "   ·   " + B.t("Step %d of %d") % [r.step + 1, ch.steps.size()]
 	if route != null and (Game.robot_stuck(r) or route.i < route.points.size() - 1):
 		caption += "   [color=#bed0df]→  %d, %d[/color]" % [route.work.x, route.work.y]
+	if r.state == "nomat" and r.has("shortage"):
+		var q = s.site_at(r.shortage.x, r.shortage.y)
+		if q != null:
+			caption += "\n" + B.t("Nearest free build site · %s (%d, %d)") % [_part_name(q.t), q.x, q.y]
+			if s.depots().is_empty():
+				caption += "\n" + B.t("Build a storage first.")
 	var cargo := []
 	for it in r.carry:
 		cargo.append("%d %s" % [r.carry[it], B.item_name(it).to_lower()])
@@ -5910,7 +5961,7 @@ func _context_robot() -> void:
 			B.t("Choose a container (Apprentice builds) or a template (Stamp). They become build sites that idle apprentices build from the storages."), ch == null))
 		context_box.add_child(rb0)
 	if ch == null:
-		context_box.add_child(_p(B.t("Has no chore. Show it one: you do the work once, then it repeats it.")))
+		context_box.add_child(_p(B.t("Without a chore, the apprentice builds and moves goods between storages.")))
 		var r0 := HBoxContainer.new()
 		r0.add_child(_button(B.t("Show a chore"), func(): main.start_teach(id)))
 		context_box.add_child(r0)
@@ -6175,29 +6226,65 @@ func _templates_block() -> void:
 ## Från lastbilen: spela in en rutt åt en bärare. Under inspelningen syns stoppen och knapparna Klar och Avbryt.
 func _route_block() -> void:
 	var s = main.s
+	if not s.in_car or not s.has_truck():
+		return
+	var box := Game.is_box(s.bed())
 	if not s.has_unlock("barare"):
+		if box and s.research_open():
+			context_box.add_child(_button(B.t("Unlock routes · The Carrier"), func(): _focus_research("barare"),
+				B.t("Research the Carrier to let this truck drive a route automatically.")))
 		return
 	var rec = main.route_rec
-	if rec != null:
-		var id: int = int(rec.carrier)
-		var editing: bool = rec.has("line") or id >= 0
-		context_box.add_child(_h(B.t("Recording line %d") % rec.line if rec.has("line") else (B.t("Recording a route") if id < 0 else B.t("Recording a new route for carrier %d") % id)))
-		context_box.add_child(_p(B.t("Drive the route now, and load and unload as usual. The carrier drives the same way and loads the same kinds.")))
-		var done: String = s.route_text(main.route_steps())
-		context_box.add_child(_p(B.t("[b]So far:[/b] %s") % (done if done != "" else B.t("no stops yet"))))
+	var truck_tip := B.t("You get out. This truck repeats the route with up to %d stacks. Park it to drive it yourself.") % B.BOX_SLOTS
+	if rec == null:
 		var row := HBoxContainer.new()
-		row.add_theme_constant_override("separation", 8)
-		if not editing:
-			row.add_child(_cta(B.t("Done: build carrier"), func(): main.finish_route(), B.t("Costs %s. The carrier starts driving the route at once.") % B.cost_label(B.CARRIER_COST), true))
-		else:
-			row.add_child(_cta(B.t("Done: new route"), func(): main.finish_route(), B.t("All carriers on this line will switch at the next stop."), true))
-		row.add_child(_cta(B.t("Cancel"), func(): main.cancel_route()))
+		var record := _cta(B.t("Record route") if box else B.t("Record a route for a carrier"), func(): main.start_route(),
+			truck_tip if box else B.t("Drive the route once yourself, and the carrier then drives it again and again. The carrier costs %s and carries %d stacks. You have %d of %d.") % [B.cost_label(B.CARRIER_COST), B.CARRIER_SLOTS, s.carriers.size(), B.CARRIER_MAX], box)
+		record.name = "RecordRoute"
+		row.add_child(record)
+		if box and not s.lines.is_empty():
+			row.add_child(_button(B.t("Lines"), func(): show_lines(), B.t("Show lines, cargo and arrivals")))
 		context_box.add_child(row)
-	elif s.in_car and s.has_truck():
-		var row2 := HBoxContainer.new()
-		row2.add_child(_cta(B.t("Record a route for a carrier"), func(): main.start_route(-1),
-			B.t("Drive the route once yourself, and the carrier then drives it again and again. The carrier costs %s and carries %d stacks. You have %d of %d.") % [B.cost_label(B.CARRIER_COST), B.CARRIER_SLOTS, s.carriers.size(), B.CARRIER_MAX]))
-		context_box.add_child(row2)
+		return
+	var editing: bool = rec.has("line") or rec.carrier >= 0
+	var steps: Array = main.route_steps()
+	var stops: Array = steps.filter(func(st): return st.k != "go")
+	var head := HBoxContainer.new()
+	var title := _h(B.t("Recording line %d") % rec.line if rec.has("line") else B.t("Recording a route"))
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	head.add_child(title)
+	head.add_child(_button(B.t("Cancel"), func(): main.cancel_route()))
+	context_box.add_child(head)
+	var hint := ""
+	if rec.get("overflow", false):
+		hint = B.t("The recording is full. Cancel and record a shorter route.")
+	elif not stops.any(func(st): return st.k == "load"):
+		hint = B.t("Load from a storage to record a pickup.")
+	elif not stops.any(func(st): return st.k == "unload"):
+		hint = B.t("Drive to another storage and unload.")
+	elif box and not editing:
+		hint = Game.Freight.truck_route_error(stops)
+	if not stops.is_empty():
+		context_box.add_child(_p(s.route_text(stops)))
+	if hint != "":
+		context_box.add_child(_p("[color=#ffd27a]" + hint + "[/color]"))
+		return
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 6)
+	if editing:
+		row.add_child(_cta(B.t("Done: new route"), func(): main.finish_route(), B.t("All carriers on this line will switch at the next stop."), true))
+	else:
+		if box:
+			var start := _cta(B.t("Start truck"), func(): main.dispatch_truck(), truck_tip, true)
+			start.name = "DispatchTruck"
+			row.add_child(start)
+		row.add_child(_cta(B.t("Build carrier") if box else B.t("Done: build carrier"), func(): main.finish_route(), B.t("Costs %s. The carrier starts driving the route at once.") % B.cost_label(B.CARRIER_COST), not box))
+	context_box.add_child(row)
+
+func park_truck_button(id: int) -> Button:
+	var btn := _button(B.t("Park truck"), func(): main.act("park_truck", [id]), B.t("Stop here and keep the cargo. You can reuse the line."))
+	btn.name = "ParkTruck"
+	return btn
 
 func _context_carrier() -> void:
 	var s = main.s
@@ -6208,15 +6295,23 @@ func _context_carrier() -> void:
 	var box := _block()
 	var line = s.line_by_id(cb.line)
 	var head := HBoxContainer.new()
-	var name := _h(B.t("Carrier %d") % id)
+	var name := _h(Game.Freight.vehicle_name(cb))
 	name.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	head.add_child(name)
 	head.add_child(_button(B.t("Follow"), func(): main.follow_carrier(id)))
 	head.add_child(_button(B.t("Lines"), func(): show_lines(cb.line)))
 	box.add_child(head)
-	box.add_child(_p(B.t("%s · carrying %d of %d") % [B.t(main.CARRIER_STATE.get(cb.state, "")).capitalize(), s.carrier_load(cb), B.CARRIER_SLOTS * B.STACK]))
+	box.add_child(_p(B.t("%s · carrying %d of %d") % [B.t(main.CARRIER_STATE.get(cb.state, "")).capitalize(), s.carrier_load(cb), Game.Freight.slots(cb) * B.STACK]))
 	if cb.state == "lost":
 		box.add_child(_p(B.t("[color=#ffd27a]The storage it is going to has been demolished. Place a storage on the same tile or record the route again.[/color]")))
+	if cb.has("truck"):
+		if cb.state == "blocked":
+			box.add_child(_p(B.t("Clear the road or park the truck and drive around the obstacle.")))
+		if line != null:
+			box.add_child(_p(FreightPanel.title(line) + "\n" + s.route_text(line.route)))
+		if is_same(cb.owner, s.garage):
+			box.add_child(park_truck_button(id))
+		return
 	if cb.get("pending", false):
 		box.add_child(_p(B.t("Switch at stop")))
 	var names: Array = s.lines.map(func(l): return [l.id, FreightPanel.title(l)])
@@ -6243,6 +6338,13 @@ func _context_floor(sel) -> void:
 	# i lastbilen visar panelen flaket och lagret intill
 	if s.in_car and s.has_truck() and main.teach == null:
 		_truck_block()
+		return
+	if main.tool.get("vt") == "raffinaderi":
+		var part: Dictionary = B.FLUID_PARTS.raffinaderi
+		context_box.add_child(_h(B.t(part.name)))
+		context_box.add_child(_station_cost(part))
+		context_box.add_child(_p(fluid_recipe_text(part)))
+		context_box.add_child(_p(fluid_about("raffinaderi")))
 		return
 	if tool_opens_menu(main.tool):
 		_fluid_menu()
@@ -6524,10 +6626,13 @@ func _update_texts() -> void:
 			else:
 				var vname: String = s.vehicle_name(s.car_no)
 				car_btn.text = (B.t("Get out of %s (G)") if s.in_car else B.t("Get in %s (G)")) % vname.to_lower()
+				if s.auto_truck(s.car_no) != null:
+					car_btn.text = B.t("Lines") + "  ·  G"
+					car_btn.tooltip_text = B.t("Park the truck on its line before getting in.")
 			car_btn.disabled = false
 			car_btn.modulate = Color.WHITE
 	if truck_btn:
-		truck_btn.visible = main.view == "floor" and s.near_car() and s.has_unlock("lastbil") and not s.has_truck()
+		truck_btn.visible = main.view == "floor" and s.near_car() and s.has_unlock("lastbil") and s.bed() == null
 		truck_btn.text = B.t("Build flatbed · ") + s.cost_text(B.TRUCK_COST)
 		truck_btn.modulate = Color.WHITE if s.can_pay(B.TRUCK_COST) else Color(1, 1, 1, 0.75)
 	var pack_width := 212 if main.view == "bench" else 274
