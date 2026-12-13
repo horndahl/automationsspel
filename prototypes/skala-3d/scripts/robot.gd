@@ -6,6 +6,7 @@ extends RefCounted
 ##
 ## Noder: Rig (hoppar) → LegL/LegR → Knee, och Body (lutar) → Head → Ant/Face/Sweat, ArmL, ArmR → Pick, Box.
 
+const Models = preload("res://scripts/models.gd")
 const LOOKS := [
 	{"a": Color("f28a1e"), "b": Color("b4521a")}, # orange
 	{"a": Color("3fb6c8"), "b": Color("1f6f80")}, # turkos
@@ -218,6 +219,22 @@ static func _quad(w: float, h: float) -> QuadMesh:
 	q.size = Vector2(w, h)
 	return q
 
+# Varje led behöver en egen transform, men inte ett ritanrop per
+# skruv och sula. Dela fasta delar mellan lärlingar i samma färg.
+static var _limbs := {}
+
+static func _combine(joint: Node3D, key: String) -> void:
+	var shape := Node3D.new()
+	for part in joint.get_children():
+		if part is MeshInstance3D and part.material_override.albedo_texture == null:
+			part.reparent(shape, false)
+	if not _limbs.has(key):
+		_limbs[key] = Models.one_surface(Models.Shapes.merged(shape))
+	shape.free()
+	var combined := MeshInstance3D.new()
+	combined.mesh = _limbs[key]
+	joint.add_child(combined)
+
 static func build(variant := 0) -> Node3D:
 	var look: Dictionary = LOOKS[posmod(variant, LOOKS.size())]
 	var main := _mat(CREAM, 0.0, 0.7)
@@ -312,6 +329,11 @@ static func build(variant := 0) -> Node3D:
 	_part(box, _box(0.13, 0.1, 0.006), label, Vector3(-0.12, -0.05, -0.171))
 	for sx in [-1.0, 1.0]:
 		_part(box, _box(0.006, 0.12, 0.14), label, Vector3(0.221 * sx, -0.03, 0.02))
+	var paint := str(posmod(variant, LOOKS.size()))
+	# Skärm, hjärta, lådans etikett och dropparna har egna material eller rörelser.
+	for path in ["LegL", "LegR", "LegL/Knee", "LegR/Knee", "Body", "Body/Head",
+			"Body/Head/Ant", "Body/ArmL", "Body/ArmR", "Body/ArmR/Pick"]:
+		_combine(rig.get_node(path), paint + path)
 	return n
 
 ## Sätter lärlingens ställning för den här bildrutan.

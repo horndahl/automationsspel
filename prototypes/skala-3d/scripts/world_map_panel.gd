@@ -1,0 +1,322 @@
+extends PanelContainer
+## Kartan har ett eget mittfält. Bilpark, reläer och lager kan växa
+## utan att flytta på kartan när någon lossar en ny vara.
+const B = preload("res://scripts/sim/balance.gd")
+const Game = preload("res://scripts/sim/game.gd")
+const Grid = preload("res://scripts/sim/grid.gd")
+const Models = preload("res://scripts/models.gd")
+
+var hud
+var stock: VBoxContainer
+var stock_buttons := {}
+var stock_info: Label
+var stock_side: PanelContainer
+var fleet_side: PanelContainer
+var garage: VBoxContainer
+var vehicles := {}
+var fleet_title: Label
+var buy: Button
+var board: Button
+var resources := {}
+var ore := ""
+var marks := {}
+var car_icon: Texture2D
+var player_icon: Texture2D
+var _focus_style: StyleBoxFlat
+var _normal_style: StyleBoxFlat
+var _faded := Color("a6c1d3")
+var _board_no := 0
+
+func _row(gap := 8) -> HBoxContainer:
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", gap)
+	return row
+
+func _side(width: int) -> PanelContainer:
+	var panel: PanelContainer = hud._surface(Color("102234"), 9, 10, Color("2a4257"))
+	panel.custom_minimum_size.x = width
+	return panel
+
+func setup(owner_hud) -> void:
+	hud = owner_hud
+	var v: VBoxContainer = hud._column(8)
+	add_child(v)
+	var top := _row()
+	v.add_child(top)
+	var links := ScrollContainer.new()
+	links.size_flags_horizontal = SIZE_EXPAND_FILL
+	links.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	links.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+	links.custom_minimum_size.y = 36
+	links.size_flags_vertical = SIZE_SHRINK_CENTER
+	hud.map_relays_box = _row(5)
+	links.add_child(hud.map_relays_box)
+	top.add_child(links)
+	hud.map_lines = hud._top(B.t("Transport"), "bil", func(): hud.show_lines(), B.t("Show lines, cargo and arrivals"))
+	top.add_child(hud.map_lines)
+	hud.map_zoom_btn = hud._top(B.t("Zoom in"), "sok", func():
+		hud.map_zoom = not hud.map_zoom
+		hud.map_vehicle = 0
+		hud.map_focus = null
+		hud.map_t = 0.0, B.t("The scroll wheel also zooms, in on the spot you point at"))
+	top.add_child(hud.map_zoom_btn)
+	var middle := _row(10)
+	middle.size_flags_vertical = SIZE_EXPAND_FILL
+	v.add_child(middle)
+	stock_side = _side(174)
+	middle.add_child(stock_side)
+	var left: VBoxContainer = hud._column(6)
+	stock_side.add_child(left)
+	left.add_child(hud._group_label(B.t("In storage")))
+	var sc: ScrollContainer = hud._scroll()
+	left.add_child(sc)
+	stock = hud._column(3)
+	sc.add_child(stock)
+	stock_info = hud._small("")
+	stock_info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	stock_info.add_theme_color_override("font_color", _faded)
+	stock_info.visible = false
+	left.add_child(stock_info)
+	var frame: PanelContainer = hud._surface(Color("0b1927"), 1, 1, Color("30495e"))
+	frame.size_flags_horizontal = SIZE_EXPAND_FILL
+	middle.add_child(frame)
+	var canvas := TextureRect.new()
+	hud.map_rect = canvas
+	canvas.custom_minimum_size = Vector2(260, 182)
+	canvas.size_flags_vertical = SIZE_EXPAND_FILL
+	canvas.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	canvas.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	canvas.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	canvas.mouse_filter = MOUSE_FILTER_STOP
+	canvas.mouse_default_cursor_shape = CURSOR_POINTING_HAND
+	canvas.gui_input.connect(hud._on_map_input)
+	canvas.draw.connect(hud._draw_map_icons)
+	frame.add_child(canvas)
+	fleet_side = _side(192)
+	middle.add_child(fleet_side)
+	var right: VBoxContainer = hud._column(7)
+	fleet_side.add_child(right)
+	fleet_title = hud._group_label(B.t("Vehicles"))
+	right.add_child(fleet_title)
+	var park: ScrollContainer = hud._scroll()
+	right.add_child(park)
+	garage = hud._column(5)
+	park.add_child(garage)
+	board = hud._cta("", func():
+		hud.main.switch_car(_board_no)
+		hud.close_window(), "", true)
+	right.add_child(board)
+	buy = hud._top(B.t("Build car"), "bil", hud.request_vehicle, B.t("Build another car for %s.") % Game.cost_text(B.CAR_COST))
+	right.add_child(buy)
+	_normal_style = hud._flat(Color("1a3045"), Color("294155"), 6, 6)
+	_focus_style = hud._flat(Color("413425"), hud.ACCENT, 6, 6)
+	car_icon = Models.icons.model_icon("map_car", "car", 145.0, 76)
+	player_icon = Models.icons.tool_icon({"kind": "select"})
+	_legend(v)
+
+func _legend(parent: Control) -> void:
+	var tray: PanelContainer = hud._surface(Color("0e2031"), 8, 6, Color("2a4155"))
+	parent.add_child(tray)
+	var body: VBoxContainer = hud._column(6)
+	tray.add_child(body)
+	var minerals := HFlowContainer.new()
+	minerals.alignment = FlowContainer.ALIGNMENT_CENTER
+	minerals.add_theme_constant_override("h_separation", 6)
+	body.add_child(minerals)
+	for it in B.RAW:
+		var item: String = it
+		var b: Button = hud._button(B.item_name(it), func():
+			ore = "" if ore == item else item
+			for key in resources:
+				resources[key].set_pressed_no_signal(key == ore)
+			hud.map_rect.queue_redraw(), B.t("Highlight %s deposits. Click again to show all.") % B.item_name(it).to_lower())
+		b.icon = hud.item_icon(it)
+		b.toggle_mode = true
+		b.custom_minimum_size.x = 94
+		b.add_theme_font_size_override("font_size", 14)
+		b.add_theme_constant_override("icon_max_width", 23)
+		b.add_theme_constant_override("h_separation", 5)
+		b.add_theme_stylebox_override("normal", hud._flat(Color("192f43"), Color.TRANSPARENT, 7, 3))
+		minerals.add_child(b)
+		resources[it] = b
+	var features := HFlowContainer.new()
+	features.alignment = FlowContainer.ALIGNMENT_CENTER
+	features.add_theme_constant_override("h_separation", 10)
+	body.add_child(features)
+	_key(features, player_icon, B.t("You"))
+	_key(features, car_icon, B.t("Car"))
+	_key(features, Models.icons.model_icon("map_dock", "dock", 35.0, 72), B.t("Garage & dock"))
+	_key(features, Models.icons.model_icon("map_tree", "tree", 35.0, 64), B.t("Forest"))
+	_key(features, hud.ui_icon("mountain"), B.t("Mountain"), Color("b0b4bf"))
+	_key(features, hud.ui_icon("lake"), B.t("Lake"), Color("6dc1ff"))
+	_key(features, Models.icons.tool_icon({"kind": "copy"}), B.t("Containers"))
+	_key(features, Models.icons.tool_icon({"kind": "drill"}), B.t("Drills"))
+	_key(features, Models.icons.tool_icon({"kind": "rela"}), B.t("Field relay"), Color.WHITE, B.t("Click inside a relay circle to build there remotely."))
+	_key(features, hud.ui_icon("halt"), B.t("Stopped"), Color("ff7967"), B.t("No power or empty deposit"))
+	_key(features, hud.ui_icon("wait"), B.t("Waiting"), Color("ffb64f"), B.t("Waiting for input"))
+
+func _key(line: Control, tex: Texture2D, caption: String, color := Color.WHITE, tip := "") -> void:
+	var pair := _row(4)
+	pair.mouse_filter = MOUSE_FILTER_STOP
+	pair.tooltip_text = tip
+	line.add_child(pair)
+	var icon := TextureRect.new()
+	icon.texture = tex
+	icon.custom_minimum_size = Vector2(20, 20)
+	icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	icon.modulate = color
+	icon.mouse_filter = MOUSE_FILTER_IGNORE
+	pair.add_child(icon)
+	var label: Label = hud._small(caption)
+	label.add_theme_font_size_override("font_size", 13)
+	label.mouse_filter = MOUSE_FILTER_IGNORE
+	pair.add_child(label)
+
+func update_stock(s, totals: Dictionary) -> void:
+	stock_side.visible = not totals.is_empty()
+	if totals.is_empty():
+		return
+	if stock_buttons.is_empty():
+		for it in B.ITEMS:
+			var item: String = it
+			var b: Button = hud._button(B.item_name(item), func():
+				hud.map_item = "" if hud.map_item == item else item
+				hud.map_t = 0.0, B.t("Show on the map which storages have %s") % B.item_name(it).to_lower())
+			b.icon = hud.item_icon(item)
+			b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+			b.clip_text = true
+			b.custom_minimum_size.y = 30
+			b.add_theme_font_size_override("font_size", 13)
+			b.add_theme_constant_override("icon_max_width", 20)
+			b.add_theme_stylebox_override("normal", hud._flat(Color("192f43"), Color.TRANSPARENT, 5, 3))
+			b.add_theme_stylebox_override("pressed", hud._flat(Color("423322"), hud.ACCENT, 5, 3))
+			b.toggle_mode = true
+			stock.add_child(b)
+			stock_buttons[item] = b
+	for it in stock_buttons:
+		var btn: Button = stock_buttons[it]
+		btn.visible = totals.has(it)
+		if btn.visible:
+			btn.text = "%s  %d" % [B.item_name(it), totals[it]]
+			btn.tooltip_text = btn.text + "\n" + (B.t("Show on the map which storages have %s") % B.item_name(it).to_lower())
+			btn.set_pressed_no_signal(hud.map_item == it)
+	stock_info.visible = hud.map_item != ""
+	if stock_info.visible:
+		var places := []
+		for d in s.depots_with(hud.map_item):
+			var dir := Game.trouble_where([{"x": d.x + 0.5, "y": d.y + 0.5}], s.player)
+			places.append("%d %s" % [d.inv[hud.map_item], dir if dir != "" else B.t("right here")])
+		stock_info.text = B.t("%s in %d storages") % [B.item_name(hud.map_item), places.size()]
+		stock_info.tooltip_text = "\n".join(places)
+
+func _vehicle_row(no: int) -> Dictionary:
+	var b: Button = hud._button("", func(): hud.focus_vehicle(no))
+	b.custom_minimum_size.y = 60
+	var col: VBoxContainer = hud._column(2)
+	b.add_child(col)
+	col.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT, Control.PRESET_MODE_MINSIZE, 8)
+	col.mouse_filter = MOUSE_FILTER_IGNORE
+	var head := _row(5)
+	head.mouse_filter = MOUSE_FILTER_IGNORE
+	col.add_child(head)
+	var icon := TextureRect.new()
+	icon.texture = car_icon
+	icon.custom_minimum_size = Vector2(25, 22)
+	icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	icon.mouse_filter = MOUSE_FILTER_IGNORE
+	head.add_child(icon)
+	var title: Label = hud._small("")
+	title.size_flags_horizontal = SIZE_EXPAND_FILL
+	title.mouse_filter = MOUSE_FILTER_IGNORE
+	head.add_child(title)
+	var cargo: Label = hud._small("")
+	cargo.mouse_filter = MOUSE_FILTER_IGNORE
+	cargo.add_theme_color_override("font_color", hud.MINT)
+	head.add_child(cargo)
+	var status: Label = hud._small("")
+	status.add_theme_font_size_override("font_size", 13)
+	status.add_theme_color_override("font_color", _faded)
+	status.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	status.mouse_filter = MOUSE_FILTER_IGNORE
+	col.add_child(status)
+	garage.add_child(b)
+	return {"btn": b, "title": title, "status": status, "cargo": cargo}
+
+func update_vehicles(s) -> void:
+	fleet_side.visible = not s.cars.is_empty()
+	fleet_title.text = "%s   %d" % [B.t("Vehicles").to_upper(), s.cars.size()]
+	for no in vehicles.keys():
+		if no > s.cars.size():
+			vehicles[no].btn.queue_free()
+			vehicles.erase(no)
+	for i in s.cars.size():
+		var no: int = i + 1
+		if not vehicles.has(no):
+			vehicles[no] = _vehicle_row(no)
+		var row: Dictionary = vehicles[no]
+		var car: Dictionary = s.cars[i]
+		var bed = s.vehicle_bed(no)
+		var label: String = (B.t("Truck %d") if bed != null else B.t("Car %d")) % no
+		row.title.text = label
+		row.title.modulate = hud.ACCENT if no == hud.map_vehicle else Color.WHITE
+		row.btn.add_theme_stylebox_override("normal", _focus_style if no == hud.map_vehicle else _normal_style)
+		var distance := Game.trouble_where([car], s.player)
+		if distance == "":
+			distance = B.t("Nearby") if s.car_distance(no) <= Game.CAR_REACH else B.t("%d tiles away") % roundi(s.car_distance(no))
+		row.status.text = B.t("Driving") if s.in_car and s.car_no == no else distance
+		row.cargo.text = "%d/%d" % [Grid.inv_slots(bed), B.TRUCK_SLOTS] if bed != null else ""
+		var tip := [B.t("Locate %s on the map") % label.to_lower(), "%d, %d" % [floori(car.x), floori(car.y)]]
+		if bed != null:
+			for it in bed.inv:
+				tip.append("%d %s" % [bed.inv[it], B.item_name(it)])
+		row.btn.tooltip_text = "\n".join(tip)
+	_board_no = s.car_no if s.in_car or hud.map_vehicle == 0 else hud.map_vehicle
+	var floor_view: bool = hud.main.view == "floor" and not hud.main.is_remote()
+	board.visible = floor_view and _board_no <= s.cars.size() and s.car_distance(_board_no) <= Game.CAR_REACH
+	if board.visible:
+		var title: String = vehicles[_board_no].title.text
+		board.text = (B.t("Get out of %s") if s.in_car else B.t("Get in %s")) % title.to_lower()
+	buy.visible = floor_view and not s.in_car
+	buy.disabled = hud.main.car_pending
+
+func draw_vehicles(at: Callable, inside: Rect2, dr: Rect2) -> void:
+	var map: TextureRect = hud.map_rect
+	var s = hud.main.s
+	marks.clear()
+	var player: Vector2 = at.call(s.player)
+	# Bilar på samma parkeringsplats får egna skyltar med linjer till rätt ruta.
+	for i in s.cars.size():
+		var c: Dictionary = s.cars[i]
+		var world := Vector2(c.x, c.y)
+		if not inside.has_point(world):
+			continue
+		var p: Vector2 = at.call(world)
+		var center := p
+		var no: int = i + 1
+		var chosen: bool = hud.map_vehicle == no
+		var bounds := dr.grow(-17.0)
+		for j in 33:
+			if j > 0:
+				center = p + Vector2.UP.rotated((j - 1) * TAU / 8.0) * (31 + ((j - 1) / 8) * 29)
+			center = center.clamp(bounds.position, bounds.end)
+			if not s.in_car and center.distance_to(player) < 27.0:
+				continue
+			if marks.values().all(func(v): return center.distance_to(v) >= 29.0):
+				break
+		marks[no] = center
+		var col: Color = Color.WHITE if s.in_car and s.car_no == no else hud.ACCENT
+		if chosen:
+			map.draw_circle(center, 18, Color("ffad3f75"))
+		map.draw_line(p, center, Color("122133"), 4.0, true)
+		map.draw_line(p, center, col, 2.0, true)
+		map.draw_circle(p, 3.0, col)
+		var box := Rect2(center - Vector2(14, 11), Vector2(28, 22))
+		map.draw_style_box(_focus_style if chosen else _normal_style, box)
+		map.draw_texture_rect(car_icon, Rect2(center - Vector2(13, 9), Vector2(17, 18)), false)
+		map.draw_string(ThemeDB.fallback_font, center + Vector2(1, 4), str(no), HORIZONTAL_ALIGNMENT_CENTER, 12, 12, col)
+	if inside.has_point(s.player) and not s.in_car:
+		map.draw_circle(player, 12, Color("f6f9ff"))
+		map.draw_circle(player, 10.5, Color("132130"))
+		map.draw_texture_rect(player_icon, Rect2(player - Vector2(10,10), Vector2(20,20)), false)

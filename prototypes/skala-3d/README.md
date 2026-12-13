@@ -23,13 +23,14 @@ Spelets regel: **en färdig fabrik blir en maskin.** Det du bygger i arbetsbänk
 | `Prova-sortering.cmd` | visar koppar och motorer på väg genom en sorterare och en delare. Autosparning är avstängd. |
 | `Prova-insyn.cmd` | öppnar två motorlinjer där den nedre saknar koppar. Autosparning är avstängd. |
 | `Prova-larlingar.cmd` | visar tre lärlingar som delar upp ett malmfält och går runt en solpanel. Autosparning är avstängd. |
+| `Prova-bilar.cmd` | visar fyra bilar på kartan och 24 lärlingar. Autosparning är avstängd. |
 | `Prova-expedition.cmd` | öppnar Jordens sista order med ett avbrott i batterileveransen. Autosparning är avstängd. |
 | `Prova-transport.cmd` | visar två bärare på aluminiumlinjen och en tredje som kör batterier i båda riktningarna. Autosparning är avstängd. |
 | `Prova-utpost.cmd` | öppnar bauxitgruvan med raffinaderi, batterislinga och en bärare på väg till kajen. Autosparning är avstängd. |
 | `Prova-produktion.cmd` | öppnar produktionsöversikten med två motorlinjer, vätskor och en bruten kopparförbindelse. Autosparning är avstängd. |
 | `Prova-ror.cmd` | öppnar fabriken vid sjön på svenska med vätskorna upplåsta och autosparning avstängd |
 | `redigera.cmd` | öppnar projektet i Godot-editorn (F5 kör spelet) |
-| `testa.cmd` | kör 991 tester utan fönster |
+| `testa.cmd` | kör 1 010 tester utan fönster |
 | `modeller.cmd` | genererar om modellerna i `models/` från `blender/make_models.py` |
 
 Vanliga spel sparas automatiskt var tionde sekund och när fönstret stängs. Filen heter `skala3d.sav` och ligger i Godots användarmapp. **Huvudmenyn** (Esc eller *Meny* i menyraden) visas när spelet startar. Den pausar enspelarläget. *Spara spel* skapar en namngiven kopia i mappen `sparade` bredvid `skala3d.sav`. När autosparning är på och speltiden har nått en minut lägger *Nytt spel* och *Ladda spel* först undan omgången under `Auto <datum>`.
@@ -42,6 +43,17 @@ Vanliga spel sparas automatiskt var tionde sekund och när fönstret stängs. Fi
 - **Ctrl+F** öppnar [receptboken](screenshots/fonster-recept.png) och ställer markören i sökrutan. Sök på varans namn. **Enter** lämnar sökrutan och låter dig använda kortkommandona igen.
 - **F** öppnar [forskningsträdet](screenshots/fonster-forskning.png). Använd pilarna eller håll **Shift** och rulla för att se fler projekt i sidled. Du kan läsa kostnaderna även på låsta projekt.
 - **J** visar meddelanden med ett filter för varningar. **H** eller **F1** visar kortkommandon efter aktivitet.
+
+## Bilparken, kartan och 24 lärlingar
+
+**Prova-bilar.cmd** öppnar [kartan](screenshots/bilar-karta.png) med fyra bilar och fyra fältreläer. Demot sparar ingenting. Prova gärna följande.
+
+1. Klicka på **Litium** under kartan för att hitta fälten. Klicka igen för att visa alla fyndigheter. Till vänster kan du välja en lagervara och se var den finns.
+2. Välj **Bil 3** till höger för att se var den står. Välj sedan **Bil 2** och kliv i. Du kan köra direkt. [Lastbil 1](screenshots/bilpark.png) står kvar med plåt och motorer.
+3. Tryck **G** för att kliva ur. När du står till fots kliver **G** i närmaste bil. Om flera står intill dig kan du välja en bestämd bil på kartan med **M**.
+4. Öppna [lärlingslistan](screenshots/larlingar-filter.png) med **L**. I demot arbetar 21 lärlingar i sju lag. Välj **Utan syssla** för att hitta de tre andra. Välj **Alla** och skriv **8** i sökrutan för att följa just lärling 8 med **Visa**.
+
+Lärlingarna står i nummerordning. **Ctrl+F** söker på nummer, syssla, status eller last. Du kan kombinera sökningen med **Utan syssla**, **Med syssla**, **Problem** eller **Bär last**. När en lärling byter uppgift uppdateras läget och räknarna direkt. Raderna i ett filtrerat urval ligger kvar tills du väljer **Uppdatera urval** eller ändrar filtret eller sökningen.
 
 ## Jordens sista order
 
@@ -326,11 +338,11 @@ Förseglingen gör en container av det som står på ritbordet. **Ritningsstämp
 
 ![En lärling på väg runt solpanelen medan två andra bryter metall på varsin ruta](screenshots/lagarbete.png)
 
-Tryck **L** för en översikt. Lärlingar som behöver hjälp visas först. Välj **Visa** där eller klicka på en lärling i världen för att se aktuell uppgift, last och råd vid stopp. **Följ** flyttar kameran med lärlingen. **Esc** tar dig tillbaka.
+Tryck **L** för en översikt. Välj **Problem** för att visa lärlingar som behöver hjälp. Välj **Visa** där eller klicka på en lärling i världen för att se aktuell uppgift, last och råd vid stopp. **Följ** flyttar kameran med lärlingen. **Esc** tar dig tillbaka.
 
 Lärlingarna går runt byggnader, berg och vatten. Ett nytt hinder får dem att söka en annan väg. En röd markering visar vart en lärling försöker komma om vägen är spärrad. Öppna en passage så fortsätter den själv med lasten kvar. Vid flytt mellan lager kontrollerar lärlingen både överskott och behov en gång till när den kommer fram.
 
-En lärling är en robot som upprepar en syssla du har visat den. Den forskas fram under Bilen i trädet (40 plåt, 10 motorer) och kostar sedan 10 plåt, 2 motorer och 10 tråd styck. Du kan ha högst tolv.
+En lärling är en robot som upprepar en syssla du har visat den. Den forskas fram under Bilen i trädet (40 plåt, 10 motorer) och kostar sedan 10 plåt, 2 motorer och 10 tråd styck. Du kan ha upp till 24 lärlingar i fabriken.
 
 1. Välj verktyget **Lärling** (sist i verktygsraden) och klicka där den ska stå.
 2. Välj den med ett klick (verktyget *Välj*) och tryck **Visa en syssla** i panelen till höger.
@@ -429,7 +441,9 @@ Designen bakom står i `coordination/projects/automationsspel/design/foradlingss
 | Q | öppna eller stänga ryggsäcken |
 | K / Ctrl+F | öppna receptboken / söka efter en vara |
 | F | forskning |
-| M | karta |
+| M | karta, lager och fordon |
+| G | kliva i närmaste bil eller gå ur bilen |
+| L | lärlingslista med filter och sökning |
 | E | gå in i eller ut ur arbetsbänken |
 | Tab | ritbordet (efter första förseglingen) |
 | I | öppna eller stäng taket på en utpekad eller vald container eller hall |
@@ -456,12 +470,12 @@ Designen bakom står i `coordination/projects/automationsspel/design/foradlingss
   - **På avstånd** (mer än två rutor) använder han en malmskärare. Strålen går från mynningen till malmen med glöd och gnistor vid träffen.
   - Stenarna krymper i takt med att rutan töms.
 - **Bilen:**
-  - Knappen "Bygg bil" under ryggsäcken bygger en terrängbil av 30 plåt, 6 motorer och 20 tråd. Den ställs bredvid dig. Du kan ha en bil.
-  - **G** kliver i och ur när du står intill bilen. Knappen under ryggsäcken gör samma sak.
+  - Knappen "Bygg bil" under ryggsäcken bygger en terrängbil av 30 plåt, 6 motorer och 20 tråd. Den ställs bredvid dig. Bygg fler till samma pris med **+ Bil** eller **Bygg bil** på kartan. Varje bil kan få ett eget flak.
+  - **G** kliver i närmaste bil eller ur den du kör. Avsluta eller avbryt en eventuell ruttinspelning innan du kliver ur.
   - I bilen är **W** gas, **A** och **D** ratt och **S** broms och back. Bilen svänger bara när den rullar. Toppfarten är 16 rutor per sekund framåt och 7 bakåt (till fots går du 6). Kameran backar lite så att du ser längre.
   - Du kan inte bryta eller bygga från bilen. Kliv ur först.
   - Bilen kör över band men stannar mot borrar, containrar, arbetsbänken och lastkajen.
-  - Bilen syns som en orange ruta på kartan och följer med i sparningen.
+  - På kartan har bilarna nummer. Håll pekaren över ett fordon i listan för att se position och last. En bil från en äldre sparning blir bil 1.
 - **El:**
   - El är ett krav från den första förseglingen: utan el står borrar och containrar i världen still. Före förseglingen går borrarna utan el. Maskinerna på arbetsbänken drar ingen el.
   - Tre nya verktyg i världen, upplåsta efter den första förseglingen:
@@ -475,13 +489,13 @@ Designen bakom står i `coordination/projects/automationsspel/design/foradlingss
   - Räcker elen inte delas den lika: med 40 kW till 60 kW behov går alla i två tredjedelar av farten.
   - Ryggsäckspanelen visar hur mycket el som används och hur många borrar och containrar som står utan el. Peka på en borr, container, stolpe eller ett kraftverk för att se nätet.
 - **Spela tillsammans (P eller knappen Tillsammans):**
-  - Upp till fyra spelar i samma värld. Ryggsäcken, forskningen, handförädlingen och ritbordet är gemensamma. Var och en har sin egen gubbe och sin egen bil.
+  - Upp till fyra spelar i samma värld. Ryggsäcken, forskningen, handförädlingen och ritbordet är gemensamma. Var och en har sin egen gubbe och sina egna bilar.
   - **Värd:** tryck Starta som värd. De andra går med i världen du spelar nu. Världen sparas hos värden, som vanligt. En kopia av sparningen från precis innan läggs i `skala3d.fore-natspel.sav` bredvid sparfilen.
   - **Gäst:** skriv adressen som värden ser i sin ruta och tryck Anslut. Ditt eget spel sparas först och väntar på dig tills du lämnar.
   - Det fungerar i samma nätverk. Över internet behöver ni ett gemensamt VPN-nätverk, eller port 3220 (UDP) öppnad i värdens router. Första gången frågar Windows om spelet får ta emot anslutningar.
   - Ni måste ha samma version av spelet. Annars nekas gästen med ett meddelande.
   - Bara värden kan pausa och ändra farten. Nytt spel går inte medan nätspelet är igång.
-  - En gäst som kommer tillbaka med samma namn står där hen stod sist, med bilen kvar.
+  - En gäst som kommer tillbaka med samma namn står där hen stod sist, med sina bilar och deras last kvar.
   - Raden överst på skärmen visar läget. Var 40:e steg jämför gästen en kontrollsumma med värden; skiljer den sig hämtas världen om, och raden säger hur många gånger det har hänt.
   - Inte provat: två olika datorer, fördröjning över ett riktigt nät, och mus och tangentbord i två fönster samtidigt. Det som är provat är två och tre fönster på samma dator som spelar efter ett manus.
   - För kontroll utan att röra sparningen: `spela.cmd -- --host --demo=golv` och `spela.cmd -- --join` i två fönster. `--host=lan` öppnar för hela nätverket, `--join=adress` ansluter till en annan dator, `--name=namn` sätter namnet, `--save=fil` använder en annan sparfil och `--netdemo` låter båda spela efter ett manus.
@@ -523,6 +537,8 @@ scripts/sim/grid.gd      rutnätssimulering, geometri, mätning vid försegling,
 scripts/sim/robot_path.gd lärlingarnas gångvägar, hinder och ståplatser
 scripts/sim/production.gd fem minuters lokal historik för varor och vätskor
 scripts/production_report.gd takter, lager och maskiner som väntar på råvaror
+scripts/apprentice_panel.gd lärlingarnas fasta rader, sökning och filter
+scripts/world_map_panel.gd kartans ikonförklaring, lager och bilpark
 scripts/expedition_panel.gd expeditionens last, leveranstakt och genvägar till stopp
 scripts/lander.gd        landaren och de tre lastfacken i världen och i expeditionens fönster
 scripts/production_panel.gd produktionsöversikt med sökning och väg till stoppet
@@ -552,7 +568,7 @@ scripts/junction_path.gd varans väg mellan inlopp och valt utlopp i delare och 
 scripts/path_planner.gd  placering, riktning, hinder och kostnad för ett drag
 scripts/supply_graph.gd  anslutningar till den valda containern eller ledningen
 scripts/routing_overlay.gd  förhandsvisning, markeringar och flödespilar
-tests/run_tests.gd       991 tester
+tests/run_tests.gd       1 010 tester
 tests/varor.gd           jämförelsebild av fyndigheter, varor och utpostens maskiner
 tests/frame_times.gd     bildtidsmätning i en separat demovärld
 tests/tio_platar.gd      isolerat designprov där en lärling bygger en andra plåtlinje
@@ -640,6 +656,18 @@ Mätning 13 december 2026 i Godot 4.7.2 med GeForce RTX 2070 SUPER i 1600 × 900
 | Landaren vid kajen | 265,5 | 4,59 | 8,21 | 0 |
 | Pågående lastning med 5 382 byggdelar och 576 driftstopp | 105,9 | 13,10 | 17,11 | 0 |
 
+### Bildtider med 24 lärlingar
+
+Den 13 december 2026 kördes `tests/frame_times.gd` med `--demo=arbetslag` på samma dator i 1600 × 900. Åtta lag om tre hade varsin syssla. Provet mätte 600 bilder per vy efter uppvärmning. De två sista vyerna innehöll 5 305 byggdelar och 576 driftstopp. Simuleringen höll sin tidsbudget i samtliga vyer.
+
+| Vy | Bilder/s | p95 i ms | Längsta bild i ms | Bilder över 20 ms |
+| --- | ---: | ---: | ---: | ---: |
+| Två bilar vid garaget | 229,3 | 5,46 | 10,19 | 0 |
+| Karta med fyra bilar | 208,2 | 6,11 | 10,27 | 0 |
+| Lärlingslistan | 216,9 | 5,81 | 7,38 | 0 |
+| Stor fabrik med lärlingslistan öppen | 95,2 | 14,70 | 18,34 | 0 |
+| Stor fabrik med kartan öppen | 100,5 | 14,10 | 19,40 | 0 |
+
 ### Startargument
 
 Spelets argument skrivs efter `--`:
@@ -649,6 +677,7 @@ Spelets argument skrivs efter `--`:
 - `--demo=sortering --lang=sv --zoom=0.55 --compact` visar sorteraren och delaren. Lägg till `--select=sorter` eller `--select=splitter` för att visa utloppen.
 - `--demo=insyn --lang=sv --zoom=1.18 --compact` öppnar båda motorlinjerna och visar den övres mätare.
 - `--demo=produktion --lang=sv --zoom=1.1 --compact` öppnar produktionsöversikten med drygt två minuters mätvärden.
+- `--demo=bilar --lang=sv --map --compact --zoom=0.94` öppnar kartan med fyra bilar. Byt `--map` mot `--larlingar` för att öppna lärlingslistan direkt. `--demo=arbetslag` sätter alla 24 i arbete i åtta lag.
 - `--demo=expedition --lang=sv --compact --zoom=0.94 --last` visar Jordens sista order. Välj `--last=stopp` för det trasiga bandet eller `--last=kaj` för att se landaren i världen.
 - `--demo=transport --lang=sv --linjer=2 --terminal=1` öppnar aluminiumlinjen vid gruvan. Välj `--linjer=1 --terminal=3` för att ändra batterireserven.
 - `--default-lang=sv` används av Windows-paketet. Det väljer svenska om spelaren ännu inte valt språk i inställningarna.

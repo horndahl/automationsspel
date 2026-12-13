@@ -328,7 +328,7 @@ const ROBOT_COST := {"plat": 10, "motor": 2, "trad": 10}
 const ROBOT_SPEED := 4.0 # rutor per sekund; gubben går 6
 const ROBOT_MINE_TICKS := 30 # ett hackslag: 40 malm i minuten när den står still vid malmen
 const ROBOT_ACT_TICKS := 20 # att fylla på ett kraftverk
-const ROBOT_MAX := 12
+const ROBOT_MAX := 24
 const ROBOT_TREE_SEEK := 12 # så långt från det visade trädet letar den nästa träd att fälla
 const ROBOT_SEEK := 6 # så långt från den visade rutan letar den ny malm av samma slag
 ## Ritningsstämpeln: mallar av det som står i världen, och byggplatser som lärlingarna bygger.

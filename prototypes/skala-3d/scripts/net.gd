@@ -37,6 +37,8 @@ var note := ""
 var last_step_ms := 0
 var label: Label
 var pos_t := 0.0
+var sent_fleet := []
+var fleets := {} # spelare -> senast parkerade fordon, uppdateras vid byte
 var demo_n := 0
 var rev := 0 # ökar när listan över spelare ändras (för panelen)
 
@@ -162,6 +164,9 @@ func stop() -> void:
 	note = ""
 	main.s.net_mode = false
 	main.s.me = 0
+	main.s.garage = 0
+	sent_fleet = []
+	fleets.clear()
 	main.s.outbox = []
 	rev += 1
 
@@ -185,6 +190,10 @@ func _hello(nm: String, ver: int) -> void:
 	peers[id] = nm
 	rev += 1
 	_send_world(id)
+	_publish_fleet.rpc_id(id, 1, _pack_fleet(main.s.cars))
+	for other in fleets:
+		if other != id:
+			_publish_fleet.rpc_id(id, other, _pack_fleet(fleets[other]))
 	main.hud.push_message(B.t("%s has joined the game.") % nm)
 
 ## Hela världen, binärt och packat. Stegen efter det kommer i ordning på samma kanal.
@@ -224,6 +233,7 @@ func _cmd(c: Dictionary) -> void:
 	var id := multiplayer.get_remote_sender_id()
 	if peers.has(id) and pending.size() < 2000 and Game.valid_cmd(c):
 		c.from = id
+		c.garage = peers[id] # värden sätter ägaren
 		pending.append(c)
 
 @rpc("any_peer", "call_remote", "reliable")
@@ -234,6 +244,41 @@ func _need_world() -> void:
 			resyncs += 1
 			_send_world(id)
 
+## Bara vid köp, parkering, byte eller anslutning. Den rörliga bilen
+## fortsätter med positionstrafiken, oavsett hur många som står parkerade.
+static func _pack_fleet(cars: Array) -> PackedVector3Array:
+	var packed := PackedVector3Array()
+	for c in cars:
+		packed.append(Vector3(c.x, c.y, c.dir))
+	return packed
+
+func _store_fleet(id: int, packed: PackedVector3Array) -> void:
+	var list := []
+	for p in packed:
+		list.append({"x": p.x, "y": p.y, "dir": p.z})
+	fleets[id] = list
+	if remote.has(id):
+		remote[id].shown = 0
+	if is_host and peers.has(id) and main.s.crew.has(peers[id]):
+		main.s.crew[peers[id]].cars = list
+
+@rpc("any_peer", "call_remote", "reliable")
+func _park(packed: PackedVector3Array) -> void:
+	var id := multiplayer.get_remote_sender_id()
+	if not is_host or not peers.has(id):
+		return
+	for p in packed:
+		if not p.is_finite() or not B.in_world(floori(p.x), floori(p.y)):
+			return
+	_store_fleet(id, packed)
+	for other in peers:
+		if other != id:
+			_publish_fleet.rpc_id(other, id, packed)
+
+@rpc("authority", "call_remote", "reliable")
+func _publish_fleet(id: int, packed: PackedVector3Array) -> void:
+	_store_fleet(id, packed)
+
 ## En gästs läge: [x, y, riktning, går, vid ritbordet, i bilen, bilen eller null].
 @rpc("any_peer", "call_remote", "unreliable_ordered")
 func _pos(d: Array) -> void:
@@ -243,7 +288,13 @@ func _pos(d: Array) -> void:
 	if not peers.has(id) or not _valid_pos(d):
 		return
 	_set_remote(id, peers[id], d)
-	main.s.crew[peers[id]] = {"pos": Vector2(d[0], d[1]), "car": _car_of(d[6]), "in_car": d[5] and d[6] != null}
+	var list: Array = fleets.get(id, [])
+	var no: int = d[6][3] if d[6] != null else 1
+	if d[6] != null:
+		if no > list.size():
+			return # vänta in den tillförlitliga fordonslistan
+		list[no - 1] = _car_of(d[6])
+	main.s.crew[peers[id]] = {"pos": Vector2(d[0], d[1]), "cars": list, "car_no": no, "in_car": d[5] and d[6] != null}
 
 static func _valid_pos(d: Array) -> bool:
 	if d.size() != 7:
@@ -255,9 +306,10 @@ static func _valid_pos(d: Array) -> bool:
 		if typeof(d[i]) != TYPE_BOOL:
 			return false
 	if d[6] != null:
-		if typeof(d[6]) != TYPE_ARRAY or d[6].size() != 3:
+		if typeof(d[6]) != TYPE_ARRAY or d[6].size() != 4 or typeof(d[6][3]) != TYPE_INT or d[6][3] < 1:
 			return false
-		for v in d[6]:
+		for i in 3:
+			var v = d[6][i]
 			if typeof(v) != TYPE_FLOAT or is_nan(v) or is_inf(v):
 				return false
 	return true
@@ -289,8 +341,12 @@ func _world(data: PackedByteArray, size: int, nm: String, host: String) -> void:
 		var rec = g.crew.get(nm)
 		if rec != null:
 			g.player = rec.pos
-			g.car = rec.car
-			g.in_car = rec.in_car and rec.car != null
+			if rec.has("cars"):
+				g.cars = rec.cars.duplicate(true)
+				g.car_no = clampi(rec.get("car_no", 1), 1, maxi(1, g.cars.size()))
+			else:
+				g.car = rec.car
+			g.in_car = rec.in_car and g.car != null
 		else:
 			var at: Vector2 = g.player
 			for o in [Vector2(1.5, 1.0), Vector2(-1.5, 1.0), Vector2(1.5, -1.0), Vector2(-1.5, -1.0), Vector2(0, 2.0), Vector2(0, -2.0)]:
@@ -302,8 +358,10 @@ func _world(data: PackedByteArray, size: int, nm: String, host: String) -> void:
 			g.in_car = false
 	else:
 		g.player = main.s.player
-		g.car = main.s.car
+		g.cars = main.s.cars
+		g.car_no = main.s.car_no
 		g.in_car = main.s.in_car
+	g.garage = my_name
 	g.net_mode = true
 	g.me = multiplayer.get_unique_id()
 	steps = []
@@ -375,7 +433,9 @@ func send(c: Dictionary):
 		return B.t("Not connected yet.")
 	c.pos = main.s.player
 	c.car = main.s.in_car
+	c.vehicle = main.s.car_no
 	if is_host:
+		c.garage = 0
 		c.from = 1
 		pending.append(c)
 	else:
@@ -385,7 +445,7 @@ func send(c: Dictionary):
 func _my_pos() -> Array:
 	var s = main.s
 	return [s.player.x, s.player.y, float(main.facing), main.move_blend > 0.3, main.view == "bench", s.in_car,
-		null if s.car == null else [float(s.car.x), float(s.car.y), float(s.car.dir)]]
+		null if s.car == null else [float(s.car.x), float(s.car.y), float(s.car.dir), s.car_no]]
 
 func _set_remote(id: int, nm: String, d: Array) -> void:
 	if not remote.has(id):
@@ -401,7 +461,7 @@ func _set_remote(id: int, nm: String, d: Array) -> void:
 		l.modulate = Color("ffe14a")
 		l.no_depth_test = true
 		main.add_child(l)
-		remote[id] = {"node": n, "label": l, "car_node": null, "phase": 0.0}
+		remote[id] = {"node": n, "label": l, "car_node": null, "phase": 0.0, "parked": {}, "shown": 0}
 		rev += 1
 	var r: Dictionary = remote[id]
 	if r.get("name", "") != nm:
@@ -413,9 +473,20 @@ func _set_remote(id: int, nm: String, d: Array) -> void:
 	r.bench = d[4]
 	r.in_car = d[5]
 	r.car = d[6]
+	if r.car != null and fleets.has(id) and r.shown != r.car[3] and r.car[3] <= fleets[id].size():
+		var owner = 0 if id == 1 else nm
+		r.shown = r.car[3]
+		r.bed_key = Game.bed_key(owner, r.shown)
+		r.axle = Vector2.INF
+		main.update_parking(r.parked, fleets[id], r.shown, owner)
+		if r.car_node != null:
+			r.car_node.position = Vector3(r.car[0], 0, r.car[1])
+			r.car_node.rotation.y = r.car[2]
 
 func _drop_remote(id: int) -> void:
+	fleets.erase(id)
 	if remote.has(id):
+		main.clear_parking(remote[id].parked)
 		remote[id].node.queue_free()
 		remote[id].label.queue_free()
 		if remote[id].car_node != null:
@@ -431,6 +502,16 @@ func update(dt: float) -> void:
 	pos_t += dt
 	if pos_t >= 0.05 and joined:
 		pos_t = 0.0
+		var s = main.s
+		var key := [s.get_instance_id(), s.cars.size(), s.car_no, s.in_car]
+		if key != sent_fleet:
+			sent_fleet = key
+			var packed := _pack_fleet(s.cars)
+			if is_host:
+				for id in peers:
+					_publish_fleet.rpc_id(id, 1, packed)
+			else:
+				_park.rpc_id(1, packed)
 		if is_host:
 			for id in peers:
 				var list := [[1, my_name, _my_pos()]]
@@ -470,6 +551,8 @@ func update(dt: float) -> void:
 			cn.visible = true
 			cn.position = cn.position.lerp(Vector3(r.car[0], 0, r.car[1]), minf(1.0, dt * 14.0))
 			cn.rotation.y = lerp_angle(cn.rotation.y, r.car[2], minf(1.0, dt * 12.0))
+			if r.shown == r.car[3]:
+				main.update_remote_trailer(r)
 			var drv: Node3D = cn.find_child("Driver", true, false)
 			if drv:
 				drv.visible = r.in_car

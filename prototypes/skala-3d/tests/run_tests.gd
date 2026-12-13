@@ -72,6 +72,7 @@ func _init() -> void:
 	_kol_tests()
 	_map_tests()
 	_car_tests()
+	_fleet_tests()
 	_power_tests()
 	_net_tests()
 	_shape_tests()
@@ -278,7 +279,7 @@ func _car_tests() -> void:
 	check("utan bil går det inte att kliva i", s.toggle_car() != null)
 	s.store = {"plat": 30, "motor": 6, "trad": 20}
 	check("bilen byggs av varor ur ryggsäcken", s.build_car() == null and s.car != null and s.store.plat == 0 and s.store.motor == 0)
-	check("bara en bil", s.build_car() != null)
+	check("en bil till kräver nytt material", s.build_car() != null and s.cars.size() == 1)
 	check("bilen står bredvid gubben", s.near_car() and not s.in_car)
 	check("gubben kliver i", s.toggle_car() == null and s.in_car and s.player == Vector2(s.car.x, s.car.y))
 	s.car.dir = PI / 2 # nosen västerut
@@ -337,6 +338,65 @@ func _car_tests() -> void:
 	s = Game.new_game()
 	var s3 = Game.from_text(s.to_text())
 	check("en sparning utan bil laddas utan bil", s3 != null and s3.car == null and not s3.in_car)
+
+func _fleet_tests() -> void:
+	print("bilparken och lärlingslistan")
+	var s = Demo.floor_phase()
+	s.unlocks.append("lastbil")
+	s.player = Vector2(1.5, 24.5)
+	s.store = {"plat": 200, "trad": 150, "motor": 60, "stal": 60}
+	check("första bilen kan få ett flak", s.build_car() == null and s.buy_truck() == null and s.toggle_car() == null)
+	s.truck_put("motor", 6)
+	var before: Dictionary = s.store.duplicate()
+	check("inget nytt bilköp från förarsätet", s.build_car() != null and s.store == before and s.in_car)
+	s.toggle_car()
+	var parked: Dictionary = s.car.duplicate()
+	s.player = Vector2(-14.5, 24.5)
+	check("en andra bil kostar lika mycket", s.build_car() == null and s.cars.size() == 2 and s.car_no == 2 and s.store.plat == before.plat - B.CAR_COST.plat and s.store.motor == before.motor - B.CAR_COST.motor)
+	check("nya bilen har inget flak eller tillgång till första lasten", not s.has_truck() and s.vehicle_bed(1).inv.motor == 6 and s.toggle_car(1) != null)
+	s.buy_truck()
+	s.toggle_car()
+	s.truck_put("trad", 8)
+	s.drive_car(1.0, 0.1, 0.05)
+	check("bara den bil som körs flyttar sig", s.cars[0] == parked and s.car_no == 2 and s.bed().inv == {"trad": 8})
+	var copy = Game.from_text(s.to_text())
+	check("båda flaken, bilnummer och riktning sparas", copy.cars.size() == 2 and copy.car_no == 2 and copy.in_car and is_equal_approx(copy.car.dir, s.car.dir) and copy.bed().inv.trad == 8 and copy.vehicle_bed(1).inv.motor == 6)
+	copy.toggle_car()
+	copy.player = Vector2(parked.x - 1.4, parked.y)
+	check("G väljer närmaste parkerade bil och rätt last", copy.toggle_car() == null and copy.car_no == 1 and copy.bed().inv.motor == 6)
+	var legacy: Dictionary = copy.snapshot()
+	legacy.car = legacy.cars[0]
+	legacy.erase("cars")
+	legacy.erase("car_no")
+	legacy.beds = {0: legacy.beds[0]}
+	var old = Game.from_dict(legacy)
+	check("tidigare sparning med en lastbil blir bil 1", old.cars.size() == 1 and old.car_no == 1 and old.in_car and old.bed().inv.motor == 6)
+	var remote = Game.from_bytes(copy.to_bytes())
+	remote.car_no = 2
+	remote.garage = "Kim"
+	for op in ["buy_truck", "truck_put"]:
+		var c := cmd(op, [] if op == "buy_truck" else ["motor", 2], copy.player, 42, true)
+		c.vehicle = 2
+		c.garage = "Kim"
+		check("nätkommandot väljer angivet fordon på båda datorerna " + op, Game.valid_cmd(c) and copy.exec_cmd(c) == null and remote.exec_cmd(c) == null and copy.checksum() == remote.checksum())
+	check("samma fordonsnummer har egna flak för varje förare", remote.bed().inv == {"motor": 2} and copy.vehicle_bed(2).inv.trad == 8 and copy.bed().inv.motor == 6)
+	var bad := cmd("buy_truck", [], s.player)
+	bad.vehicle = -1
+	check("ogiltiga bilnummer avvisas", not Game.valid_cmd(bad))
+	s = Demo.fleet()
+	check("fyra bilar på fri mark och en ledig byggplats", s.cars.size() == 4 and s.cars.all(func(v): return not s._blocked(Vector2(v.x, v.y), B.CAR_R)) and s.car_spot() != null, [s.cars, s.car_spot()])
+	check("24 lärlingar ryms, den 25:e nekas utan betalning", s.robots.size() == 24 and s.buy_robot(26, 30) == B.t("You can have at most %d apprentices.") % 24 and s.robots.size() == 24)
+	check("fyra reläer och minst 20 lagervaror på provkartan", s.relays().size() == 4 and s.stock_totals().size() >= 20)
+	var loaded = Game.from_bytes(s.to_bytes())
+	check("sparningen behåller hela arbetslaget och bilparken", loaded.robots.size() == 24 and loaded.cars.size() == 4 and loaded.bed().inv.motor == 24)
+	var extra = Demo.fleet(true)
+	ticks(extra, 200)
+	check("alla 24 är i arbete i bildtidsprovet", extra.robots.size() == 24 and extra.robots.all(func(r): return r.chore != "" and r.state != "idle" and not Game.robot_stuck(r)))
+	var Hud = load("res://scripts/hud.gd")
+	var Panel = load("res://scripts/apprentice_panel.gd")
+	var rows: Array = Hud.robot_rows(s, s.player, {})
+	check("filtret hittar tre utan syssla", rows.filter(func(r): return Panel.matches(r, Panel.Filter.FREE, "")).map(func(r): return r.id) == [22, 23, 24])
+	check("sökning på nummer träffar exakt och kan kombineras med syssla", rows.filter(func(r): return Panel.matches(r, Panel.Filter.ASSIGNED, "1")).size() == 1 and Panel.matches(rows[1], Panel.Filter.ALL, "SYSSLA 1") and not Panel.matches(rows[21], Panel.Filter.ASSIGNED, "22"))
 
 func _power_tests() -> void:
 	print("el")
@@ -2182,9 +2242,9 @@ func _site_copy_tests() -> void:
 	s2.robots = [{"id": 1, "x": 10.5, "y": 10.5, "chore": "", "step": 0, "prog": 0, "n": 0, "tc": null, "state": "idle", "carry": {}},
 		{"id": 2, "x": 10.5, "y": -40.5, "chore": "", "step": 0, "prog": 0, "n": 0, "tc": null, "state": "nomat", "carry": {"plat": 3}}]
 	var rr: Array = Hud.robot_rows(s2, Vector2(10.5, 10.5), Main.ROBOT_STATE)
-	check("lärlingsfönstret listar alla, den med problem först", rr.size() == 2 and rr[0].id == 2 and rr[0].bad and not rr[1].bad and rr[1].free, rr)
-	check("raden säger var lärlingen är och vad den bär", rr[0].where == "51 rutor norrut" and rr[1].where == "här intill" and rr[0].carry == "3 plåt", rr)
-	check("en ledig lärling väntar på en byggplats", rr[1].doing == "ledig, väntar på en byggplats" and Hud.robot_row_text(rr[0]).contains("Lärling 2"), rr[1])
+	check("lärlingarna visas i nummerordning trots stopp", rr.size() == 2 and rr[0].id == 1 and rr[1].bad and not rr[0].bad and rr[0].free, rr)
+	check("raden säger var lärlingen är och vad den bär", rr[1].where == "51 rutor norrut" and rr[0].where == "här intill" and rr[1].carry == "3 plåt", rr)
+	check("en ledig lärling väntar på en byggplats", rr[0].doing == "ledig, väntar på en byggplats" and Hud.robot_row_text(rr[1]).contains("Lärling 2"), rr[0])
 	var wb: PackedByteArray = Main.wear_bytes([{"kind": "belt", "x": B.WORLD_X0, "y": B.WORLD_Y0, "w": 1, "h": 1}, {"kind": "instance", "x": 3, "y": 4, "w": 2, "h": 2}, {"kind": "drill", "x": B.WORLD_X1, "y": 0, "w": 1, "h": 1}])
 	var wi: int = (4 - B.WORLD_Y0) * B.WORLD_W + 3 - B.WORLD_X0
 	check("marken slits där det är byggt: band lite, byggnader mer, inget utanför världen", wb.size() == B.WORLD_W * B.WORLD_H and wb[0] == 150 and wb[wi] == 255 and wb[wi + B.WORLD_W + 1] == 255 and wb[wi + 2] == 114 and wb[wi + 3] == 0 and wb[1] == 67 and wb.count(255) == 4, [wb[0], wb[wi]])

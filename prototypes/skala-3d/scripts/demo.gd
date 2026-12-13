@@ -459,8 +459,55 @@ static func expedition():
 		s.tick()
 	return s
 
+## Flera egna bilar och lag med tre lärlingar vid olika malmfält.
+## En ledig grupp går att sätta i arbete via lärlingslistan.
+static func fleet(all_working := false):
+	var s = build("lagarbete")
+	s.unlocks.append_array(["rela", "barare", "lastbil", "kol", "kristall"])
+	s.store = {"plat": 900, "trad": 700, "motor": 200, "stal": 100, "kretskort": 90}
+	var patches := [4, 5, 8, 10, 11, 12, 14]
+	for i in patches.size():
+		var field: Dictionary = B.ORE_PATCHES[patches[i]]
+		var c := Vector2i(field.cx, field.cy)
+		var dest := c + Vector2i(0, 5)
+		s.player = Vector2(dest) + Vector2(0.5, -2.5)
+		s.build("floor", {"kind": "lager"}, dest.x, dest.y, 0, false)
+		var storage = s.world.at(dest.x, dest.y)
+		for n in 4:
+			Grid.inv_add(storage, B.ITEMS[4 * i + n], 40 + 10 * n)
+		for j in 3:
+			s.buy_robot(dest.x + j - 1, dest.y - 2)
+			if i == 6 and not all_working:
+				continue
+			var id: int = s.next_robot_id - 1
+			if j == 0:
+				s.teach_robot(id, [{"k": "mine", "c": c, "p": Vector2(c) + Vector2(0.5, 1.5), "n": 2 + i % 4},
+					{"k": "feed", "c": dest, "p": Vector2(dest) + Vector2(0.5, -0.5)}])
+			else:
+				s.assign_chore(id, s.robots[-2].chore)
+	for pos in [Vector2i(-512, -155), Vector2i(13, -138), Vector2i(-170, 52), Vector2i(-76, 104)]:
+		s.player = Vector2(pos) + Vector2(0, -3)
+		s.build("floor", {"kind": "rela"}, pos.x, pos.y, 0, false)
+		s.build("floor", {"kind": "power", "ptype": "vind"}, pos.x + 3, pos.y, 0, false)
+	s.place_car(Vector2(24.5, 30.5))
+	s.buy_truck()
+	s.bed().inv = {"motor": 24, "plat": 20}
+	s.place_car(Vector2(29.0, 30.5))
+	s.place_car(Vector2(-491.5, -163.5))
+	s.place_car(Vector2(10.5, -134.5))
+	s.player = Vector2(26.5, 30.5)
+	s.select_nearest_car()
+	s.store = {"plat": 160, "trad": 140, "motor": 32, "stal": 42, "kretskort": 25}
+	for i in 93:
+		s.tick()
+	return s
+
 static func build(name: String):
 	match name:
+		"bilar":
+			return fleet()
+		"arbetslag":
+			return fleet(true)
 		"expedition":
 			return expedition()
 		"utpost":

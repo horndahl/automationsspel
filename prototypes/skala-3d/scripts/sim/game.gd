@@ -36,7 +36,15 @@ var player := B.PLAYER_START
 var mining = null # {cell, prog, count, tree}: tree är sant när det är ett träd som huggs
 var felled := {} # Vector2i -> tick när trädet fälldes. Det växer upp igen efter B.REGROW_TICKS.
 var chop_hits := {} # Vector2i -> antal hugg i ett träd som inte har fallit än
-var car = null # {x, y, dir}: bilen. dir är körriktningen i radianer, 0 = norrut
+# Bilens nummer är dess permanenta plats i listan. Ingen omnumrering vid byte.
+var cars := [] # {x, y, dir, v, steer}. Riktning 0 är norrut.
+var car_no := 1
+var car:
+	get:
+		return null if cars.is_empty() else cars[car_no - 1]
+	set(value):
+		cars = [] if value == null else [value]
+		car_no = 1
 var in_car := false
 var mined_total := 0
 var side_idx := 0 # Bergslagets beställningar
@@ -56,8 +64,10 @@ var next_robot_id := 1
 var carriers := [] # bärare: {id, x, y, route: [{k, p, c, items}], step, prog, state, carry}
 var next_carrier_id := 1
 var lines := [] # {id, route, rev, drops}. Bevaras även om sista bäraren skrotas.
-var beds := {} # flaken: spelarens nummer -> {"inv": {vara: antal}}. Den som har ett flak kör lastbil.
-var cmd_from := 0 # vem som skickade kommandot som körs just nu
+var beds := {} # (ägare, bilnummer) -> {"inv": {vara: antal}}
+var garage = 0 # värden och ensamspelaren delar nyckel. Gästen behåller sitt namn vid återanslutning.
+var cmd_from = null
+var cmd_car_no := 0
 var templates := [] # mallar: {id, name, w, h, parts: [{t, x, y, rot}]}. x och y räknas från mallens hörn.
 var next_template_id := 1
 var sites := [] # byggplatser från en stämpling: {id, t, x, y, rot, w, h, by}. by = lärlingen som har tagit den, 0 = ingen.
@@ -74,7 +84,7 @@ var records := {"best_rate": 0.0, "min_area": null, "min_cost": null}
 var net_mode := false # nätspel: allt som ändrar den delade världen går som kommandon (exec_cmd)
 var me := 0 # mitt nummer i nätspelet. 0 när jag spelar ensam.
 var outbox := [] # nätspel: kommandon som reglerna själva vill skicka (brytningen)
-var crew := {} # namn -> {"pos", "car", "in_car"}: var de andra spelarna stod sist. Värden sparar det.
+var crew := {} # namn -> {pos, cars, car_no, in_car}. Värden sparar gästernas fordon.
 var power_nets := [] # elnäten: {nodes, gens, cons, demand, supply, sat}. Räknas fram, sparas inte.
 var _power_key := ""
 var power_links := [] # [från, till, är_anslutning]: ledningar mellan noder och ner till förbrukare
@@ -696,8 +706,8 @@ static func cost_text(c: Dictionary) -> String:
 
 ## Bygger bilen av varor ur ryggsäcken och ställer den bredvid gubben. null om det gick.
 func build_car():
-	if car != null:
-		return B.t("You already have a car.")
+	if in_car:
+		return B.t("Get out of the car to build (G).")
 	var spot = car_spot()
 	if spot == null:
 		return B.t(NO_CAR_SPOT)
@@ -710,14 +720,33 @@ const NO_CAR_SPOT := "There is no room for the car here. Go out onto open ground
 
 ## En ledig plats för bilen bredvid gubben, eller null.
 func car_spot():
-	for o in [Vector2(1.8, 0), Vector2(-1.8, 0), Vector2(0, 1.8), Vector2(0, -1.8), Vector2(2.6, 0), Vector2(0, 2.6), Vector2(-2.6, 0), Vector2(0, -2.6)]:
-		if not _blocked(player + o, B.CAR_R):
-			return player + o
+	for o in [Vector2(1.8, 0), Vector2(-1.8, 0), Vector2(0, -2.35), Vector2(0, 2.35),
+			Vector2(2.5, 0), Vector2(-2.5, 0), Vector2(1.8, 1.8), Vector2(-1.8, 1.8),
+			Vector2(1.8, -1.8), Vector2(-1.8, -1.8)]:
+		var p: Vector2 = player + o
+		if not _blocked(p, B.CAR_R) and _clear_of_cars(p, 0, 2.9):
+			return p
 	return null
+
+func _clear_of_cars(p: Vector2, skip: int, gap: float) -> bool:
+	for i in cars.size():
+		if i + 1 == skip:
+			continue
+		var other: Dictionary = cars[i]
+		var at := Vector2(other.x, other.y)
+		if p.distance_squared_to(at) < gap * gap:
+			return false
+		if p.distance_squared_to(at) < 49.0 and vehicle_bed(i + 1) != null:
+			var axle := at + Vector2(sin(other.dir), cos(other.dir)) * 3.35
+			if p.distance_squared_to(axle) < gap * gap:
+				return false
+	return true
 
 ## Betalar bilen ur ryggsäcken. I nätspel är ryggsäcken gemensam, så det här är ett kommando;
 ## bilen själv ställs ut hos den som köpte den (place_car).
 func buy_car():
+	if in_car:
+		return B.t("Get out of the car to build (G).")
 	if not has_unlock("bil"):
 		return B.t("Research the Car first (F).")
 	if not can_pay(B.CAR_COST):
@@ -727,7 +756,8 @@ func buy_car():
 	return null
 
 func place_car(p: Vector2) -> void:
-	car = {"x": p.x, "y": p.y, "dir": 0.0}
+	cars.append({"x": p.x, "y": p.y, "dir": 0.0})
+	car_no = cars.size()
 	events.append({"kind": "car_built"})
 
 ## Kör bilen. `throttle` är 1 (gas), -1 (back) eller 0. `steer` är 1 (vänster), -1 (höger) eller 0.
@@ -744,11 +774,11 @@ func drive_car(throttle: float, steer: float, dt: float) -> void:
 	car.dir = wrapf(car.dir + omega * dt, -PI, PI)
 	var step := Vector2(-sin(car.dir), -cos(car.dir)) * v * dt
 	var hit := 0
-	if not _blocked(Vector2(player.x + step.x, player.y), B.CAR_R):
+	if _drive_clear(Vector2(player.x + step.x, player.y)):
 		player.x += step.x
 	elif absf(step.x) > 1e-6:
 		hit += 1
-	if not _blocked(Vector2(player.x, player.y + step.y), B.CAR_R):
+	if _drive_clear(Vector2(player.x, player.y + step.y)):
 		player.y += step.y
 	elif absf(step.y) > 1e-6:
 		hit += 1
@@ -760,14 +790,40 @@ func drive_car(throttle: float, steer: float, dt: float) -> void:
 	car.v = v
 	car.steer = st
 
+func _drive_clear(p: Vector2) -> bool:
+	return not _blocked(p, B.CAR_R) and _clear_of_cars(p, car_no, 2.0)
+
+const CAR_REACH := 2.6
+
+func car_distance(no: int) -> float:
+	var c: Dictionary = cars[no - 1]
+	return Vector2(c.x, c.y).distance_to(player)
+
+# Vid lika avstånd har den valda bilen företräde. Växla aldrig när någon kör.
+func select_nearest_car() -> void:
+	if in_car or cars.size() < 2:
+		return
+	var best := car_distance(car_no)
+	for i in cars.size():
+		var d := car_distance(i + 1)
+		if d <= CAR_REACH and d < best - 0.001:
+			best = d
+			car_no = i + 1
+
 func near_car() -> bool:
-	return car != null and Vector2(car.x, car.y).distance_to(player) <= 2.6
+	return car != null and car_distance(car_no) <= CAR_REACH
 
 ## Kliver i eller ur bilen. null om det gick.
-func toggle_car():
+func toggle_car(no := 0):
 	if car == null:
 		return B.t("You have no car. Build one in the backpack (Q).")
 	if not in_car:
+		if no > 0:
+			if no > cars.size() or car_distance(no) > CAR_REACH:
+				return B.t("Walk up to the car first.")
+			car_no = no
+		else:
+			select_nearest_car()
 		if not near_car():
 			return B.t("Walk up to the car first.")
 		in_car = true
@@ -778,7 +834,7 @@ func toggle_car():
 	var left := Vector2(-cos(car.dir), sin(car.dir))
 	var fwd := Vector2(-sin(car.dir), -cos(car.dir))
 	for o in [left * 1.3, -left * 1.3, -fwd * 2.0, fwd * 2.0]:
-		if not _blocked(player + o):
+		if not _blocked(player + o) and _clear_of_cars(player + o, car_no, 1.05):
 			in_car = false
 			car.v = 0.0
 			car.steer = 0.0
@@ -1762,9 +1818,11 @@ func exec_cmd(c: Dictionary):
 	player = c.get("pos", player)
 	in_car = c.get("car", in_car)
 	var n0 := events.size()
-	cmd_from = c.get("from", me)
+	cmd_from = c.get("garage", c.get("from", garage))
+	cmd_car_no = c.get("vehicle", 1 if c.has("from") else car_no)
 	var r = callv(c.op, c.a)
-	cmd_from = me
+	cmd_from = null
+	cmd_car_no = 0
 	var at := player
 	player = keep_player
 	in_car = keep_in_car
@@ -1779,6 +1837,8 @@ static func valid_cmd(c) -> bool:
 	if typeof(c) != TYPE_DICTIONARY or typeof(c.get("op")) != TYPE_STRING or not CMD_ARGS.has(c.op):
 		return false
 	if typeof(c.get("a")) != TYPE_ARRAY or typeof(c.get("pos")) != TYPE_VECTOR2 or typeof(c.get("car")) != TYPE_BOOL:
+		return false
+	if typeof(c.get("vehicle", 1)) != TYPE_INT or c.get("vehicle", 1) < 1:
 		return false
 	var sig: Array = CMD_ARGS[c.op]
 	var a: Array = c.a
@@ -3353,12 +3413,24 @@ func _tick_robots() -> void:
 
 # ---------- lastbilen: flaket ----------
 
-func has_truck(who := -1) -> bool:
-	return beds.has(cmd_from if who < 0 else who)
+# Första bilen behåller nyckeln från äldre sparningar. Positionerna är
+# lokala, men flak och betalning ska vara identiska på alla datorer.
+static func bed_key(owner, no: int):
+	if no == 1 and typeof(owner) == TYPE_INT:
+		return owner
+	return "%s/%d" % [var_to_str(owner), no]
 
-## Flaket hos den som kör kommandot, eller null.
-func bed(who := -1):
-	return beds.get(cmd_from if who < 0 else who, null)
+func vehicle_bed(no: int):
+	return beds.get(bed_key(garage, no))
+
+func _current_bed_key():
+	return bed_key(cmd_from, cmd_car_no) if cmd_car_no > 0 else bed_key(garage, car_no)
+
+func has_truck() -> bool:
+	return beds.has(_current_bed_key())
+
+func bed():
+	return beds.get(_current_bed_key())
 
 ## Betalar flaket ur ryggsäcken. Bilen blir en lastbil.
 func buy_truck():
@@ -3369,7 +3441,7 @@ func buy_truck():
 	if not can_pay(B.TRUCK_COST):
 		return B.t("The flatbed costs %s. That is not in the backpack.") % cost_text(B.TRUCK_COST)
 	pay(B.TRUCK_COST)
-	beds[cmd_from] = {"inv": {}}
+	beds[_current_bed_key()] = {"inv": {}}
 	log_event("truck_built")
 	return null
 
@@ -4838,7 +4910,7 @@ func bench_has_content() -> bool:
 # ---------- sparning ----------
 
 const FIELDS := ["tick_n", "play_ms", "phase", "store", "unlocks", "order_idx", "order_count", "flow_hold", "payload", "flow_buckets",
-	"flow_cur", "side_idx", "side_count", "side_hold", "ice_idx", "ice_count", "ice_hold", "ore_used", "research_done", "research_active", "research_paid", "research_queue", "library", "next_module_id", "player", "car", "in_car", "mined_total", "free_copies", "records", "log", "last_action_ms", "messages", "craft", "craft_prog", "crew", "tree", "robots", "chores", "next_robot_id", "next_chore_id",
+	"flow_cur", "side_idx", "side_count", "side_hold", "ice_idx", "ice_count", "ice_hold", "ore_used", "research_done", "research_active", "research_paid", "research_queue", "library", "next_module_id", "player", "cars", "car_no", "in_car", "mined_total", "free_copies", "records", "log", "last_action_ms", "messages", "craft", "craft_prog", "crew", "tree", "robots", "chores", "next_robot_id", "next_chore_id",
 	"templates", "next_template_id", "sites", "next_site_id", "beds", "carriers", "next_carrier_id", "lines", "felled", "chop_hits"]
 
 func to_text() -> String:
@@ -4884,6 +4956,14 @@ static func from_dict(d):
 			s.set(f, d[f])
 	s.bench = {"frame": d.bench.frame, "grid": Grid.from_data(d.bench.grid), "ports": d.bench.ports, "editing": d.bench.editing, "name": d.bench.name, "level": int(d.bench.get("level", 1))}
 	s.world = Grid.from_data(d.world)
+	if not d.has("cars"):
+		s.car = d.get("car")
+	s.car_no = clampi(s.car_no, 1, maxi(1, s.cars.size()))
+	s.in_car = s.in_car and s.car != null
+	# Tidigare kunde värdens flak hamna på spelar-id 1 i ett nätspel.
+	if not d.has("cars") and s.beds.has(1) and not s.beds.has(0):
+		s.beds[0] = s.beds[1]
+		s.beds.erase(1)
 	# Sista steget i äldre sparningar var den sjunde beställningen.
 	if not d.has("payload") and s.expedition_open():
 		s.flow_hold = 0

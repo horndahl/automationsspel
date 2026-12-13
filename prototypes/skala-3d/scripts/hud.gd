@@ -360,6 +360,7 @@ var root: Control
 var top_bar: HBoxContainer
 var pack_label: RichTextLabel
 var car_btn: Button
+var more_cars: Button
 var truck_btn: Button
 var order_label: RichTextLabel
 var context_box: VBoxContainer
@@ -589,6 +590,20 @@ static func ui_icon(name: String) -> ImageTexture:
 			dot.call(c + Vector2.from_angle(j * TAU / 120.0) * r, w * 0.5)
 	var clear := Color(1, 1, 1, 0)
 	match name:
+		"lake":
+			for y in [7, 12, 17]:
+				line.call([Vector2(2, y + 1), Vector2(6, y - 1), Vector2(12, y + 1), Vector2(18, y - 1), Vector2(22, y + 1)], 2.3)
+		"mountain":
+			line.call([Vector2(2, 19), Vector2(11, 4), Vector2(20, 19), Vector2(2, 19)], 2.2)
+			line.call([Vector2(7, 11), Vector2(10, 12), Vector2(12, 10), Vector2(15, 11)], 2.2)
+		"halt":
+			dot.call(Vector2(12,12), 10.0)
+			box.call(10.7, 5.2, 13.3, 13.5, clear)
+			dot.call(Vector2(12,17), 1.65, clear)
+		"wait":
+			dot.call(Vector2(12,12), 10.0)
+			box.call(8, 7, 11, 17, clear)
+			box.call(13, 7, 16, 17, clear)
 		"expedition":
 			# Landarkapsel med siktglas, motorring och två ben.
 			line.call([Vector2(6, 14), Vector2(8, 5), Vector2(16, 5), Vector2(18, 14), Vector2(6, 14)], 2.2)
@@ -869,7 +884,13 @@ func _build_pack() -> void:
 	var ch := cs.duplicate()
 	ch.bg_color = Color("42617c")
 	car_btn.add_theme_stylebox_override("hover", ch)
-	v.add_child(car_btn)
+	var vehicles := HBoxContainer.new()
+	car_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	vehicles.add_child(car_btn)
+	more_cars = _button(B.t("+ Car"), request_vehicle, B.t("Build another car for %s.") % Game.cost_text(B.CAR_COST))
+	more_cars.add_theme_font_size_override("font_size", 14)
+	vehicles.add_child(more_cars)
+	v.add_child(vehicles)
 	truck_btn = _button(B.t("Build flatbed"), func(): main.act("buy_truck", []), B.t("The car becomes a truck with a flatbed for %d stacks. Load and unload at a storage, from the driver's seat.") % B.TRUCK_SLOTS)
 	truck_btn.add_theme_stylebox_override("normal", cs)
 	truck_btn.add_theme_stylebox_override("hover", ch)
@@ -877,6 +898,11 @@ func _build_pack() -> void:
 	v.add_child(truck_btn)
 	p.add_child(v)
 	root.add_child(p)
+
+func request_vehicle() -> void:
+	if main.s.in_car or main.view != "floor" or main.car_pending:
+		return
+	ask(B.t("Build car %d next to you for %s?") % [main.s.cars.size() + 1, Game.cost_text(B.CAR_COST)], B.t("Build car"), main.buy_vehicle)
 
 var right_col: VBoxContainer
 var order_scroll: ScrollContainer
@@ -1998,32 +2024,24 @@ func _build_research() -> void:
 
 # ---------- lärlingsfönstret: vad var och en gör och var den är ----------
 
-var rob_panel: PanelContainer
-var rob_box: VBoxContainer
-var rob_head: RichTextLabel
-var rob_rows := {} # id -> texten på raden
-var rob_key := "-"
-var rob_t := 0.0
+const ApprenticePanel = preload("res://scripts/apprentice_panel.gd")
+var rob_panel: ApprenticePanel
 var robots_btn: Button
 var watch_btn: Button
 
 func _build_robots() -> void:
-	rob_panel = PanelContainer.new()
-	rob_box = VBoxContainer.new()
-	rob_box.add_theme_constant_override("separation", 8)
-	rob_panel.add_child(rob_box)
+	rob_panel = ApprenticePanel.new()
+	rob_panel.setup(self)
 
 func show_robots(v: bool) -> void:
 	_set_window(rob_panel, v)
 	if v:
-		rob_key = "-"
-		rob_t = 0.0
-		_update_robots_window(0.0)
+		rob_panel.refresh(0.0)
 
 func robots_visible() -> bool:
 	return rob_panel != null and rob_panel.visible
 
-## En rad per lärling, de med problem först: {id, name, chore, doing, carry, where, bad, free}.
+## En rad per lärling i nummerordning: {id, name, chore, doing, carry, where, bad, free}.
 ## `states` är texterna för lärlingens tillstånd, `from` platsen avståndet räknas från.
 static func robot_rows(s, from: Vector2, states: Dictionary) -> Array:
 	var out := []
@@ -2043,7 +2061,7 @@ static func robot_rows(s, from: Vector2, states: Dictionary) -> Array:
 		var where: String = Game.trouble_where([{"x": r.x, "y": r.y}], from)
 		out.append({"id": int(r.id), "name": B.t("Apprentice %d") % int(r.id), "chore": B.tname(ch.name) if ch != null else B.t("No chore (builds build sites)"),
 			"doing": doing, "carry": ", ".join(parts), "where": where if where != "" else B.t("right here"), "bad": bad, "free": ch == null})
-	out.sort_custom(func(a, b): return a.id < b.id if a.bad == b.bad else a.bad)
+	out.sort_custom(func(a, b): return a.id < b.id)
 	return out
 
 static func robot_row_text(row: Dictionary) -> String:
@@ -2052,80 +2070,6 @@ static func robot_row_text(row: Dictionary) -> String:
 	if row.carry != "":
 		t += B.t("  ·  carrying %s") % row.carry
 	return t + B.t("  ·  [color=#aaaaaa]%s[/color]") % row.where
-
-func _update_robots_window(dt: float) -> void:
-	rob_t -= dt
-	if rob_t > 0.0:
-		return
-	rob_t = 0.4
-	var s = main.s
-	var rows := robot_rows(s, s.player, main.ROBOT_STATE)
-	var key := str(rows.map(func(r): return r.id)) + str(main.selected_robot)
-	var bad: int = rows.filter(func(r): return r.bad).size()
-	var free: int = rows.filter(func(r): return r.free).size()
-	var head := B.t("%d %s  ·  %d without a chore  ·  %s") % [rows.size(), B.t("apprentice") if rows.size() == 1 else B.t("apprentices"), free,
-		B.t("[color=#ff9a7a]%d in trouble[/color]") % bad if bad > 0 else B.t("[color=#8fe0a0]none in trouble[/color]")]
-	if key != rob_key:
-		rob_key = key
-		rob_rows = {}
-		for c in rob_box.get_children():
-			c.queue_free()
-		rob_head = _rich(620)
-		rob_box.add_child(rob_head)
-		if rows.is_empty():
-			var empty := _surface(Color("0e1e2e"), 16, 16)
-			var line := HBoxContainer.new()
-			line.add_theme_constant_override("separation", 14)
-			var robot := TextureRect.new()
-			robot.texture = Models.icons.tool_icon({"kind": "robot"})
-			robot.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-			robot.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-			robot.custom_minimum_size = Vector2(70, 70)
-			line.add_child(robot)
-			var text := _p(B.t("An apprentice can build from nearby storage and repeat a chore you teach it."))
-			text.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			text.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-			line.add_child(text)
-			if main.view == "floor" and main.s.has_unlock("robot"):
-				var place := _cta(B.t("Place apprentice"), func():
-					close_window()
-					main.set_tool({"kind": "robot"}), "", true)
-				place.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-				line.add_child(place)
-			empty.add_child(line)
-			rob_box.add_child(empty)
-		var scroll := _scroll(650, 140)
-		var list := VBoxContainer.new()
-		list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		list.add_theme_constant_override("separation", 4)
-		for row in rows:
-			var id: int = row.id
-			var card := _panel(Color(1, 1, 1, 0.1 if id == main.selected_robot else 0.04))
-			var hb := HBoxContainer.new()
-			hb.add_theme_constant_override("separation", 10)
-			var txt := _rich(500)
-			txt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			hb.add_child(txt)
-			var go := _cta(B.t("Show"), func(): main.watch(id), B.t("The camera goes to the apprentice and follows it. Walk or press Esc to come back."), true)
-			go.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-			hb.add_child(go)
-			card.add_child(hb)
-			list.add_child(card)
-			rob_rows[id] = txt
-		scroll.add_child(list)
-		rob_box.add_child(scroll)
-		var foot := _small(B.t("Show: the camera goes to the apprentice and follows it, and the apprentice is selected so that you can change its chore. Walk or press Esc and the camera comes back."))
-		foot.add_theme_color_override("font_color", Color(0.7, 0.7, 0.7))
-		foot.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		foot.custom_minimum_size = Vector2(620, 0)
-		foot.visible = not rows.is_empty()
-		rob_box.add_child(foot)
-	if rob_head.text != head:
-		rob_head.text = head
-	for row in rows:
-		var t := robot_row_text(row)
-		if rob_rows.has(row.id) and rob_rows[row.id].text != t:
-			rob_rows[row.id].text = t
 
 func _update_watch() -> void:
 	var s = main.s
@@ -2690,73 +2634,29 @@ func _research_details() -> void:
 
 # ---------- karta (M) ----------
 
-var map_panel: PanelContainer
+const WorldMapPanel = preload("res://scripts/world_map_panel.gd")
+var map_panel: WorldMapPanel
 var map_rect: TextureRect
-var map_relays_box: HFlowContainer
+var map_relays_box: HBoxContainer
 var map_relays_key := ""
-var map_stock_box: HFlowContainer # lagren: summan av varje vara, ett klick märker ut lagren som har den
-var map_stock_label: RichTextLabel
 var map_stock_key := ""
 var map_item := ""
+var map_vehicle := 0
 var map_t := 0.0
 
 func _build_map() -> void:
-	map_panel = PanelContainer.new()
-	var vb := VBoxContainer.new()
-	vb.add_theme_constant_override("separation", 8)
-	var head := HBoxContainer.new()
-	head.add_theme_constant_override("separation", 8)
-	map_relays_box = HFlowContainer.new()
-	map_relays_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	map_relays_box.add_theme_constant_override("h_separation", 6)
-	map_relays_box.add_theme_constant_override("v_separation", 4)
-	vb.add_child(map_relays_box)
-	map_zoom_btn = _button(B.t("Zoom in"), func():
-		map_zoom = not map_zoom
-		map_focus = null
-		map_zoom_btn.text = B.t("Whole world") if map_zoom else B.t("Zoom in")
-		map_t = 0.0)
-	map_zoom_btn.tooltip_text = B.t("The scroll wheel also zooms, in on the spot you point at")
-	map_stock_box = HFlowContainer.new()
-	map_stock_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	map_stock_box.add_theme_constant_override("h_separation", 5)
-	map_stock_box.add_theme_constant_override("v_separation", 4)
-	head.add_child(map_stock_box)
-	map_lines = _top(B.t("Transport"), "bil", func(): show_lines(), B.t("Show lines, cargo and arrivals"))
-	head.add_child(map_lines)
-	head.add_child(map_zoom_btn)
-	vb.add_child(head)
-	map_stock_label = _rich(MAP_PX)
-	map_stock_label.visible = false
-	vb.add_child(map_stock_label)
-	map_rect = TextureRect.new()
-	map_rect.custom_minimum_size = Vector2(MAP_PX, MAP_PX * B.WORLD_H / B.WORLD_W / 2.0)
-	map_rect.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	map_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	map_rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	map_rect.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
-	map_rect.mouse_filter = Control.MOUSE_FILTER_STOP
-	map_rect.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
-	map_rect.gui_input.connect(_on_map_input)
-	map_rect.draw.connect(_draw_map_icons)
-	vb.add_child(map_rect)
-	var legend := _rich(MAP_PX)
-	var parts := []
-	for it in B.RAW:
-		parts.append("[color=#%s]■[/color] %s" % ["70757f" if it == "kol" else _map_color(it).to_html(false), B.t("Coal (black)") if it == "kol" else B.item_name(it)])
-	parts.append(B.t("[color=#ffffff]■[/color] you"))
-	parts.append(B.t("[color=#ff9a2e]■[/color] the car"))
-	parts.append(B.t("[color=#c8c8c0]■[/color] the garage and the loading dock"))
-	parts.append(B.t("[color=#214521]■[/color] forest"))
-	parts.append(B.t("[color=#78736b]■[/color] mountain"))
-	parts.append(B.t("[color=#2966a0]■[/color] lake"))
-	parts.append(B.t("[color=#4aa0e8]■[/color] containers"))
-	parts.append(B.t("[color=#e0b040]■[/color] drills"))
-	parts.append(B.t("[color=#4ce8ff]■[/color] field relay (click to jump)"))
-	parts.append(B.t("[color=#ff5a4a]■[/color][color=#ffb347]■[/color] stopped (red: no power or empty field, orange: waiting for an item)"))
-	legend.text = "   ".join(parts) + B.t("\n[color=#aaaaaa]The fields near the garage are small. The farther away, the bigger and richer. Click inside a field relay circle to build there remotely.[/color]")
-	vb.add_child(legend)
-	map_panel.add_child(vb)
+	map_panel = WorldMapPanel.new()
+	map_panel.setup(self)
+
+func focus_vehicle(no: int) -> void:
+	var s = main.s
+	if no < 1 or no > s.cars.size():
+		return
+	map_vehicle = no
+	var car: Dictionary = s.cars[no - 1]
+	map_zoom = true
+	map_focus = Vector2(car.x, car.y)
+	map_t = 0.0
 
 ## Minikartan: trakten runt kameran, alltid framme i världen. Ett klick öppnar kartan.
 func _build_minimap() -> void:
@@ -2863,7 +2763,7 @@ func _update_minimap(dt: float) -> void:
 	if not _map_base_ready(s):
 		return
 	var reg := _mini_region()
-	var car_cell = null if s.car == null else Vector2i(floori(s.car.x), floori(s.car.y))
+	var car_cell: Array = s.cars.map(func(c): return Vector2i(floori(c.x), floori(c.y)))
 	var relays: Array = s.relays().map(func(e): return s.relay_online(e))
 	var key := [reg, s.world.get_instance_id(), s.world.rev, s.troubles(), car_cell, relays]
 	if key == _mini_key:
@@ -2901,6 +2801,7 @@ func _on_map_input(ev: InputEvent) -> void:
 	# scrollhjulet zoomar in där pekaren är, och ut igen
 	if ev.button_index == MOUSE_BUTTON_WHEEL_UP:
 		if not map_zoom:
+			map_vehicle = 0
 			map_zoom = true
 			map_focus = Vector2(wx + 0.5, wy + 0.5)
 			map_zoom_btn.text = B.t("Whole world")
@@ -2908,6 +2809,7 @@ func _on_map_input(ev: InputEvent) -> void:
 		return
 	if ev.button_index == MOUSE_BUTTON_WHEEL_DOWN:
 		if map_zoom:
+			map_vehicle = 0
 			map_zoom = false
 			map_focus = null
 			map_zoom_btn.text = B.t("Zoom in")
@@ -2917,6 +2819,11 @@ func _on_map_input(ev: InputEvent) -> void:
 		return
 	if not dr.has_point(ev.position): # klick i kanten bredvid kartbilden
 		return
+	for no in map_panel.marks:
+		var marker: Vector2 = map_panel.marks[no]
+		if Rect2(marker - Vector2(14,11), Vector2(28,22)).has_point(ev.position):
+			focus_vehicle(no)
+			return
 	for key in _freight_marks:
 		if ev.position.distance_to(_freight_marks[key]) <= 11.0:
 			var c = s.carrier_by_id(key)
@@ -2953,7 +2860,6 @@ func show_map(v: bool) -> void:
 func map_visible() -> bool:
 	return map_panel.visible
 
-const MAP_PX := 690 # kartans bredd på skärmen
 const Scenery = preload("res://scripts/scenery.gd")
 const Game = preload("res://scripts/sim/game.gd")
 const GridView = preload("res://scripts/grid_view.gd")
@@ -2974,7 +2880,9 @@ const MINI_W := 230.0 # bredd på skärmen
 var _map_base: Image = null
 var _map_ore: Image
 var _map_game_id := 0
-var _map_base_n := 0
+var _building_layer: Image
+var _building_key := []
+var _world_map_key := []
 
 ## Skog, äng, berg och sjöar över hela världen, två gånger två rutor i taget. Ändras aldrig.
 static func _map_land_image() -> Image:
@@ -3043,6 +2951,8 @@ func _map_base_ready(s) -> bool:
 			_map_base = null
 	if _map_base == null:
 		_mini_key = []
+		_building_key = []
+		_world_map_key = []
 		if _map_land:
 			_map_base = _map_land.duplicate()
 		else:
@@ -3053,6 +2963,9 @@ func _map_base_ready(s) -> bool:
 
 func ore_depleted(c: Vector2i) -> void:
 	_mini_key = []
+	_world_map_key = []
+	_building_key = []
+	_map_fields_key = ""
 	var p := c - Vector2i(B.WORLD_X0, B.WORLD_Y0)
 	if _map_ore and Rect2i(Vector2i.ZERO, _map_ore.get_size()).has_point(p):
 		_map_ore.set_pixelv(p, Color(0.33, 0.29, 0.22))
@@ -3063,17 +2976,18 @@ func ore_depleted(c: Vector2i) -> void:
 ## 1 på den inzoomade kartan och minikartan, 3 på kartan över hela världen.
 ## Kartbilden över `reg` (hela världen om inget sägs). Bara den delen byggs: minikartan ritas om två gånger
 ## i sekunden, och hela världen i varje omritning gav ett hack i bilden.
-func _map_image(s, small: int, item := "", reg := Rect2i(), draw_player := true) -> Image:
-	if reg.size.x <= 0:
-		reg = Rect2i(B.WORLD_X0, B.WORLD_Y0, B.WORLD_W, B.WORLD_H)
-	var x0: int = reg.position.x
-	var y0: int = reg.position.y
-	var mw: int = reg.size.x
-	var mh: int = reg.size.y
+func _map_structures(s) -> Image:
+	# Både stora kartan och minikartan kan beskära samma lager.
+	var key := [s.world.get_instance_id(), s.world.rev, s.relays().map(func(e): return s.relay_online(e))]
+	if key == _building_key:
+		return _building_layer
+	_building_key = key
+	var img: Image = _map_base.duplicate()
+	var x0 := B.WORLD_X0
+	var y0 := B.WORLD_Y0
+	var mw := B.WORLD_W
+	var mh := B.WORLD_H
 	var bounds := Rect2i(0, 0, mw, mh)
-	var img: Image = _map_base.get_region(Rect2i(x0 - B.WORLD_X0, y0 - B.WORLD_Y0, mw, mh))
-	var wide: bool = small > 1
-	var big := small
 	for e in s.world.entities:
 		if e.x >= x0 + mw or e.y >= y0 + mh or e.x + e.w <= x0 or e.y + e.h <= y0:
 			continue
@@ -3088,6 +3002,19 @@ func _map_image(s, small: int, item := "", reg := Rect2i(), draw_player := true)
 			"odling": col = Color("8fcf52")
 			"vatska": col = Color("4aa8e8")
 		img.fill_rect(Rect2i(e.x - x0, e.y - y0, e.w, e.h).intersection(bounds), col)
+	_building_layer = img
+	return img
+
+func _map_image(s, small: int, item := "", reg := Rect2i(), full := true) -> Image:
+	if reg.size.x <= 0:
+		reg = Rect2i(B.WORLD_X0, B.WORLD_Y0, B.WORLD_W, B.WORLD_H)
+	var x0: int = reg.position.x
+	var y0: int = reg.position.y
+	var mw: int = reg.size.x
+	var mh: int = reg.size.y
+	var bounds := Rect2i(0, 0, mw, mh)
+	var img: Image = _map_structures(s).get_region(Rect2i(x0 - B.WORLD_X0, y0 - B.WORLD_Y0, mw, mh))
+	var wide: bool = small > 1
 	# fältreläer: tydlig 40-rutors täckningsring
 	for e in s.relays():
 		var on: bool = s.relay_online(e)
@@ -3101,12 +3028,12 @@ func _map_image(s, small: int, item := "", reg := Rect2i(), draw_player := true)
 			var a := TAU * float(si) / float(steps)
 			var rx := roundi(cx + cos(a) * B.RELAY_RADIUS)
 			var ry := roundi(cy + sin(a) * B.RELAY_RADIUS)
-			for oy in ([-1, 0, 1] if wide else [0]):
-				for ox in ([-1, 0, 1] if wide else [0]):
-					var qx: int = rx + int(ox)
-					var qy: int = ry + int(oy)
-					if qx >= 0 and qy >= 0 and qx < mw and qy < mh:
-						img.set_pixel(qx, qy, rcol)
+			if wide:
+				var patch := Rect2i(rx - 1, ry - 1, 3, 3)
+				if patch.intersects(bounds):
+					img.fill_rect(patch.intersection(bounds), rcol)
+			elif bounds.has_point(Vector2i(rx, ry)):
+				img.set_pixel(rx, ry, rcol)
 		var rb := 4 if wide else 2
 		for dy in range(-rb, rb + 1):
 			for dx in range(-rb, rb + 1):
@@ -3131,40 +3058,38 @@ func _map_image(s, small: int, item := "", reg := Rect2i(), draw_player := true)
 		if bounds.intersects(marker):
 			img.fill_rect(marker.intersection(bounds), Color("272d38") if tb == 1 else Color.WHITE)
 			img.fill_rect(marker.grow(-1).intersection(bounds), tc)
-	if s.car != null:
-		# vit ram runt bilen, så att den inte drunknar bland kopparfält och varningar
-		var cb := big + 1
-		for dy in range(-cb, cb + 1):
-			for dx in range(-cb, cb + 1):
-				var q := Vector2i(floori(s.car.x) - x0 + dx, floori(s.car.y) - y0 + dy)
-				if q.x >= 0 and q.y >= 0 and q.x < mw and q.y < mh:
-					img.set_pixel(q.x, q.y, Color.WHITE if (absi(dx) == cb or absi(dy) == cb) else Color("ff9a2e"))
-	if not draw_player:
-		return img
-	var pp := Vector2i(floori(s.player.x) - x0, floori(s.player.y) - y0)
-	for dy in range(-big, big + 1):
-		for dx in range(-big, big + 1):
-			var q := pp + Vector2i(dx, dy)
-			if q.x >= 0 and q.y >= 0 and q.x < mw and q.y < mh:
-				img.set_pixel(q.x, q.y, Color.WHITE if (dx == 0 or dy == 0) else Color(0.9, 0.2, 0.2))
+	if not full: # minikartan. Den stora kartan ritar klickbara bilnummer.
+		for car in s.cars:
+			var p := Vector2i(floori(car.x) - x0, floori(car.y) - y0)
+			var marker := Rect2i(p - Vector2i(2, 2), Vector2i(5, 5))
+			if bounds.intersects(marker):
+				img.fill_rect(marker.intersection(bounds), Color("102030"))
+				img.fill_rect(marker.grow(-1).intersection(bounds), ACCENT)
 	return img
 
 func _update_map() -> void:
 	var s = main.s
 	map_lines.visible = s.has_unlock("barare")
+	map_zoom_btn.text = B.t("Whole world") if map_zoom else B.t("Zoom in")
+	if map_vehicle > 0 and map_vehicle <= s.cars.size():
+		var c: Dictionary = s.cars[map_vehicle - 1]
+		map_focus = Vector2(c.x, c.y)
+	map_panel.update_vehicles(s)
 	_map_base_ready(s)
-	_map_base_n += 1
-	var img := _map_image(s, 1 if map_zoom else 3, map_item, map_region(s))
 	# snabbknappar för reläerna i kartfönstret
 	var rlist: Array = s.relays()
 	var rparts := []
 	for e in rlist:
 		rparts.append("%d:%d" % [e.id, 1 if s.relay_online(e) else 0])
-	var rkey := "|".join(rparts)
+	var rkey := "relays/" + "|".join(rparts)
 	if rkey != map_relays_key:
 		map_relays_key = rkey
 		for c in map_relays_box.get_children():
 			c.queue_free()
+		if rlist.is_empty():
+			map_relays_box.add_child(_small(B.t("Click a resource below to highlight its deposits.")))
+		else:
+			map_relays_box.add_child(_group_label(B.t("Field relay")))
 		for i in rlist.size():
 			var re: Dictionary = rlist[i]
 			var on: bool = s.relay_online(re)
@@ -3172,7 +3097,11 @@ func _update_map() -> void:
 			var st: Dictionary = s.relay_stats(re)
 			var lbl := B.t("Field relay %d · %s") % [i + 1, B.t("online") if on else B.t("no power")]
 			var tip := B.t("Jump to field relay %d (%d storages, %d idle apprentices)") % [i + 1, st.depots, st.idle]
-			map_relays_box.add_child(_cta(lbl, func(): main.enter_remote(rpos), tip, on))
+			var link := _button(str(i + 1), func(): main.enter_remote(rpos), lbl + "\n" + tip)
+			link.icon = Models.icons.tool_icon({"kind": "rela"})
+			link.add_theme_constant_override("icon_max_width", 23)
+			link.add_theme_color_override("font_color", MINT if on else Color("ff7967"))
+			map_relays_box.add_child(link)
 	# lagren: vad som finns totalt, och var den valda varan ligger
 	var totals: Dictionary = s.stock_totals()
 	if map_item != "" and not totals.has(map_item):
@@ -3180,32 +3109,17 @@ func _update_map() -> void:
 	var skey := str(totals) + map_item + str(Vector2i(s.player))
 	if skey != map_stock_key:
 		map_stock_key = skey
-		for c in map_stock_box.get_children():
-			c.queue_free()
-		map_stock_box.add_child(_small(B.t("In the storages:") if not totals.is_empty() else B.t("The storages are empty.")))
-		for it in B.ITEMS:
-			if not totals.has(it):
-				continue
-			var item: String = it
-			var pick := func():
-				map_item = "" if map_item == item else item
-				map_t = 0.0
-			var sb := _button("%s %d" % [B.item_name(it), int(totals[it])], pick, B.t("Show on the map which storages have %s") % B.item_name(it).to_lower())
-			sb.icon = item_icon(it)
-			sb.add_theme_constant_override("icon_max_width", 22)
-			if it == map_item:
-				sb.modulate = Color(1.0, 0.85, 0.5)
-			map_stock_box.add_child(sb)
-		var where_txt := ""
-		if map_item != "":
-			var places := []
-			for d in s.depots_with(map_item):
-				var where: String = Game.trouble_where([{"x": d.x + 0.5, "y": d.y + 0.5}], s.player)
-				places.append("[b]%d[/b] %s" % [int(d.inv[map_item]), where if where != "" else B.t("right here")])
-			where_txt = B.t("%s %s: [b]%d[/b] in all, in %d places (white ring on the map)") % [dot(map_item), B.item_name(map_item), int(totals[map_item]), places.size()] + "   " + " · ".join(places)
-		map_stock_label.text = where_txt
-		map_stock_label.visible = where_txt != ""
-	map_rect.texture = ImageTexture.create_from_image(img)
+		map_panel.update_stock(s, totals)
+	var region := map_region(s)
+	var locations: Array = [] if map_item == "" else s.depots_with(map_item).map(func(d): return d.id)
+	var layer_key := [s.world.get_instance_id(), s.world.rev, region, rkey, s.troubles(), map_item, locations]
+	if layer_key != _world_map_key:
+		_world_map_key = layer_key
+		var img := _map_image(s, 1 if map_zoom else 3, map_item, region)
+		if map_rect.texture == null or map_rect.texture.get_size() != Vector2(img.get_size()):
+			map_rect.texture = ImageTexture.create_from_image(img)
+		else:
+			(map_rect.texture as ImageTexture).update(img)
 	map_rect.queue_redraw()
 
 ## Om någon lärling är på väg till lagret med varan, och annars varför ingen kommer.
@@ -3223,7 +3137,7 @@ var _map_fields_key := ""
 
 ## Malmfälten som kartan märker ut: varje sammanhängande fält med sin vara och sin mittpunkt.
 func map_fields(s) -> Array:
-	var key := "%d:%d" % [s.ore.size(), _map_base_n / 10]
+	var key := "%d:%d" % [s.get_instance_id(), s.ore.size()]
 	if key == _map_fields_key:
 		return _map_fields
 	_map_fields_key = key
@@ -3295,7 +3209,7 @@ func _draw_map_icons() -> void:
 	var inside := Rect2(Vector2(reg.position), Vector2(reg.size))
 	_draw_freight(at, inside)
 	for f in map_fields(s):
-		if not inside.has_point(f.at):
+		if not inside.has_point(f.at) or (map_panel.ore != "" and f.item != map_panel.ore):
 			continue
 		var sz := 26.0 if map_zoom else 20.0
 		var p: Vector2 = at.call(f.at)
@@ -3313,6 +3227,7 @@ func _draw_map_icons() -> void:
 			map_rect.draw_texture_rect(tex, Rect2(p - Vector2(13, 13), Vector2(26, 26)), false)
 
 	_draw_carrier_marks()
+	map_panel.draw_vehicles(at, inside, dr)
 
 ## Läget i en odlingsbädd: träden och jorden.
 static func _bed_text(e: Dictionary) -> String:
@@ -3471,6 +3386,10 @@ func _build_book() -> void:
 	book_panel.add_child(hb)
 
 func focus_search() -> void:
+	if robots_visible():
+		rob_panel.search.grab_focus()
+		rob_panel.search.select_all()
+		return
 	if production_panel.visible:
 		production_panel.search.grab_focus()
 		production_panel.search.select_all()
@@ -4564,9 +4483,9 @@ func refresh_context() -> void:
 	var sel = s.grid_of(main.view).find_id(main.selected_id) if main.selected_id >= 0 else null
 	var key := "%s|%s|%s|%s|%d|%s|%s|%s|%d|%s" % [main.view, s.phase, str(s.bench.editing), s.bench.name, s.library.size(),
 		str(sel.id if sel else -1), str(sel.get("recipe", "") if sel else ""), main.tool.kind, s.unlocks.size(), str(s.bench.frame)]
-	if s.in_car and s.beds.has(s.me):
+	if s.in_car and s.has_truck():
 		var td = s.truck_depot()
-		key += "|flak%d|%d|%d|%d" % [hash(s.beds[s.me]), hash(s.store), td.id if td != null else -1, hash(td.get("inv", {})) if td != null else 0]
+		key += "|flak%d|%d|%d|%d" % [hash(s.bed()), hash(s.store), td.id if td != null else -1, hash(td.get("inv", {})) if td != null else 0]
 	key += "|%s|%s|%s|%d|%d|%s|%s" % [str(s.sites_missing()) if not s.sites.is_empty() else "", lib_open, main.robot_key(), s.templates.size(), s.sites.size(), str(main.tool.get("tid", "")) + str(main.tool.get("module_id", "")), ",".join(main.bench_mates())]
 	if sel != null and sel.kind == "sink" and sel.get("role", "") == "depot":
 		key += "|%d|%d|%d|%d" % [hash(sel.get("inv", {})), hash(s.store), sel.get("per_min", 0), hash(sel.get("terminal", {}))]
@@ -5242,7 +5161,7 @@ func _lager_wants(sel: Dictionary) -> void:
 ## Från förarplatsen i lastbilen: flaket, lagret intill och ryggsäcken.
 func _truck_block() -> void:
 	var s = main.s
-	var b: Dictionary = s.beds[s.me]
+	var b: Dictionary = s.bed()
 	var stacks: Array = Grid.inv_stacks(b)
 	var dep = s.truck_depot()
 	context_box.add_child(_h(B.t("Flatbed · %d of %d slots") % [stacks.size(), B.TRUCK_SLOTS]))
@@ -5658,7 +5577,7 @@ func _route_block() -> void:
 			row.add_child(_cta(B.t("Done: new route"), func(): main.finish_route(), B.t("All carriers on this line will switch at the next stop."), true))
 		row.add_child(_cta(B.t("Cancel"), func(): main.cancel_route()))
 		context_box.add_child(row)
-	elif s.in_car and s.beds.has(s.me):
+	elif s.in_car and s.has_truck():
 		var row2 := HBoxContainer.new()
 		row2.add_child(_cta(B.t("Record a route for a carrier"), func(): main.start_route(-1),
 			B.t("Drive the route once yourself, and the carrier then drives it again and again. The carrier costs %s and carries %d stacks. You have %d of %d.") % [B.cost_label(B.CARRIER_COST), B.CARRIER_SLOTS, s.carriers.size(), B.CARRIER_MAX]))
@@ -5706,7 +5625,7 @@ func _context_floor(sel) -> void:
 	_route_block()
 	_context_carrier()
 	# i lastbilen visar panelen flaket och lagret intill
-	if s.in_car and s.beds.has(s.me) and main.teach == null:
+	if s.in_car and s.has_truck() and main.teach == null:
 		_truck_block()
 		return
 	if tool_opens_menu(main.tool):
@@ -5811,7 +5730,7 @@ func update(dt: float) -> void:
 	_update_minimap(dt)
 	main._pf("h:minimap")
 	if robots_visible():
-		_update_robots_window(dt)
+		rob_panel.refresh(dt)
 	if library_visible():
 		_update_library()
 	if bag_panel.visible:
@@ -5970,18 +5889,22 @@ func _update_texts() -> void:
 	pack_label.text = "\n".join(parts)
 	pack_label.visible = not parts.is_empty()
 	if car_btn:
+		more_cars.visible = main.view == "floor" and s.car != null and not s.in_car
 		car_btn.visible = main.view == "floor" and (s.car != null or s.has_unlock("bil"))
 		if s.car == null:
 			car_btn.text = B.t("Build car · ") + s.cost_text(B.CAR_COST)
 			car_btn.disabled = false # går alltid att trycka på; saknas varor säger spelet vad som fattas
 			car_btn.modulate = Color.WHITE if s.can_pay(B.CAR_COST) else Color(1, 1, 1, 0.75)
 		else:
-			var vname := B.t("the truck") if s.beds.has(s.me) else B.t("the car")
-			car_btn.text = (B.t("Get out of %s (G)") if s.in_car else B.t("Get in %s (G)")) % vname
+			if not s.in_car and not s.near_car():
+				car_btn.text = B.t("Find cars  ·  M")
+			else:
+				var vname := (B.t("Truck %d") if s.has_truck() else B.t("Car %d")) % s.car_no
+				car_btn.text = (B.t("Get out of %s (G)") if s.in_car else B.t("Get in %s (G)")) % vname.to_lower()
 			car_btn.disabled = false
 			car_btn.modulate = Color.WHITE
 	if truck_btn:
-		truck_btn.visible = main.view == "floor" and s.car != null and s.has_unlock("lastbil") and not s.beds.has(s.me)
+		truck_btn.visible = main.view == "floor" and s.near_car() and s.has_unlock("lastbil") and not s.has_truck()
 		truck_btn.text = B.t("Build flatbed · ") + s.cost_text(B.TRUCK_COST)
 		truck_btn.modulate = Color.WHITE if s.can_pay(B.TRUCK_COST) else Color(1, 1, 1, 0.75)
 	var pack_width := 212 if main.view == "bench" else 274
