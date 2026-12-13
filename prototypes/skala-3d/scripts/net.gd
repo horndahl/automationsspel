@@ -537,13 +537,19 @@ func update(dt: float) -> void:
 				part.rotation.x = lerp(part.rotation.x, float(pr[1]), minf(1.0, dt * 14.0))
 		var l: Label3D = r.label
 		l.text = r.name + (B.t(" · drawing") if r.bench else "")
-		l.position = n.position + Vector3(0, 2.6 if r.in_car else 2.3, 0)
+		var cargo = main.s.beds.get(r.get("bed_key"))
+		var box := Game.is_box(cargo)
+		l.position = n.position + Vector3(0, (3.45 if box else 2.6) if r.in_car else 2.3, 0)
 		if r.car == null:
 			if r.car_node != null:
 				r.car_node.visible = false
 		else:
+			if r.car_node != null and r.car_node.has_meta("box_truck") != box:
+				r.car_node.hide()
+				r.car_node.queue_free()
+				r.car_node = null
 			if r.car_node == null:
-				r.car_node = Models.inst("car")
+				r.car_node = main.vehicle_model(cargo)
 				main.add_child(r.car_node)
 				r.car_node.position = Vector3(r.car[0], 0, r.car[1])
 				r.car_node.rotation.y = r.car[2]

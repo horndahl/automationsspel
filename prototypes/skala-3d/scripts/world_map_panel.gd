@@ -23,6 +23,7 @@ var garage: VBoxContainer
 var vehicles := {}
 var fleet_title: Label
 var buy: Button
+var buy_box: Button
 var board: Button
 var resources := {}
 var ore := ""
@@ -128,6 +129,8 @@ func setup(owner_hud) -> void:
 	right.add_child(board)
 	buy = hud._top(B.t("Build car"), "bil", hud.request_vehicle, B.t("Build another car for %s.") % Game.cost_text(B.CAR_COST))
 	right.add_child(buy)
+	buy_box = hud.box_truck_button()
+	right.add_child(buy_box)
 	_normal_style = hud._flat(Color("1a3045"), Color("294155"), 6, 6)
 	_focus_style = hud._flat(Color("413425"), hud.ACCENT, 6, 6)
 	car_icon = Models.icons.model_icon("map_car", "car", 145.0, 76)
@@ -347,10 +350,12 @@ func _vehicle_row(no: int) -> Dictionary:
 	status.mouse_filter = MOUSE_FILTER_IGNORE
 	col.add_child(status)
 	garage.add_child(b)
-	return {"btn": b, "title": title, "status": status, "cargo": cargo}
+	return {"btn": b, "title": title, "status": status, "cargo": cargo, "icon": icon}
 
 func update_vehicles(s) -> void:
-	fleet_side.visible = not s.cars.is_empty()
+	var unlocked: bool = s.has_unlock("lastbil")
+	fleet_side.visible = not s.cars.is_empty() or unlocked
+	fleet_side.custom_minimum_size.x = 222 if unlocked else 192
 	fleet_title.text = "%s   %d" % [B.t("Vehicles").to_upper(), s.cars.size()]
 	for no in vehicles.keys():
 		if no > s.cars.size():
@@ -363,7 +368,8 @@ func update_vehicles(s) -> void:
 		var row: Dictionary = vehicles[no]
 		var car: Dictionary = s.cars[i]
 		var bed = s.vehicle_bed(no)
-		var label: String = (B.t("Truck %d") if bed != null else B.t("Car %d")) % no
+		var label: String = s.vehicle_name(no)
+		row.icon.texture = hud.vehicle_icon(bed)
 		row.title.text = label
 		row.title.modulate = hud.ACCENT if no == hud.map_vehicle else Color.WHITE
 		row.btn.add_theme_stylebox_override("normal", _focus_style if no == hud.map_vehicle else _normal_style)
@@ -371,7 +377,7 @@ func update_vehicles(s) -> void:
 		if distance == "":
 			distance = B.t("Nearby") if s.car_distance(no) <= Game.CAR_REACH else B.t("%d tiles away") % roundi(s.car_distance(no))
 		row.status.text = B.t("Driving") if s.in_car and s.car_no == no else distance
-		row.cargo.text = "%d/%d" % [Grid.inv_slots(bed), B.TRUCK_SLOTS] if bed != null else ""
+		row.cargo.text = "%d/%d" % [Grid.inv_slots(bed), Game.cargo_slots(bed)] if bed != null else ""
 		var tip := [B.t("Locate %s on the map") % label.to_lower(), "%d, %d" % [floori(car.x), floori(car.y)]]
 		if bed != null:
 			for it in bed.inv:
@@ -379,12 +385,14 @@ func update_vehicles(s) -> void:
 		row.btn.tooltip_text = "\n".join(tip)
 	_board_no = s.car_no if s.in_car or hud.map_vehicle == 0 else hud.map_vehicle
 	var floor_view: bool = hud.main.view == "floor" and not hud.main.is_remote()
-	board.visible = floor_view and _board_no <= s.cars.size() and s.car_distance(_board_no) <= Game.CAR_REACH
+	board.visible = floor_view and _board_no > 0 and _board_no <= s.cars.size() and s.car_distance(_board_no) <= Game.CAR_REACH
 	if board.visible:
 		var title: String = vehicles[_board_no].title.text
 		board.text = (B.t("Get out of %s") if s.in_car else B.t("Get in %s")) % title.to_lower()
 	buy.visible = floor_view and not s.in_car
 	buy.disabled = hud.main.car_pending
+	buy_box.visible = buy.visible and unlocked
+	buy_box.disabled = buy.disabled
 
 func draw_vehicles(at: Callable, inside: Rect2, dr: Rect2) -> void:
 	var map: TextureRect = hud.map_rect
@@ -419,7 +427,8 @@ func draw_vehicles(at: Callable, inside: Rect2, dr: Rect2) -> void:
 		map.draw_circle(p, 3.0, col)
 		var box := Rect2(center - Vector2(14, 11), Vector2(28, 22))
 		map.draw_style_box(_focus_style if chosen else _normal_style, box)
-		map.draw_texture_rect(car_icon, Rect2(center - Vector2(13, 9), Vector2(17, 18)), false)
+		var icon: Texture2D = hud.vehicle_icon(s.vehicle_bed(no))
+		map.draw_texture_rect(icon, Rect2(center - Vector2(13, 9), Vector2(17, 18)), false)
 		map.draw_string(ThemeDB.fallback_font, center + Vector2(1, 4), str(no), HORIZONTAL_ALIGNMENT_CENTER, 12, 12, col)
 	if inside.has_point(s.player) and not s.in_car:
 		map.draw_circle(player, 12, Color("f6f9ff"))

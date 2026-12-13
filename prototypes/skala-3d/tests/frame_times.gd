@@ -10,7 +10,7 @@ func _initialize() -> void:
 
 func _run() -> void:
 	var args := OS.get_cmdline_user_args()
-	var demos := ["fel", "rorbro", "sortering", "insyn", "lagarbete", "produktion", "utpost", "transport", "expedition", "arbetslag", "central"]
+	var demos := ["fel", "rorbro", "sortering", "insyn", "lagarbete", "produktion", "utpost", "transport", "expedition", "arbetslag", "central", "skapbil"]
 	if not demos.any(func(name): return args.has("--demo=" + name)):
 		push_error("Välj demo med --demo=" + " | ".join(demos))
 		quit(2)
@@ -29,6 +29,15 @@ func _run() -> void:
 		game.s.build("floor", {"kind": "belt"}, 37, 22, 0, false)
 		await _measure("restarted", 1.18)
 		assert(game.insyn[game.s.world.at(38, 19).id].meter.steps > 0)
+	elif args.has("--demo=skapbil"):
+		game.hud.toggle_compact()
+		await _measure("cargo", 0.92)
+		await _measure("drive", 0.96)
+		_add_load(0, 24)
+		game.s.car.x = game.s.player.x
+		game.s.car.y = game.s.player.y
+		game.hud.show_map(true)
+		await _measure("fleet5k", 2.45)
 	elif args.has("--demo=central"):
 		game.hud.toggle_compact()
 		game.selected_id = game.s.world.at(41, 29).id
@@ -187,7 +196,17 @@ func _measure(scene: String, distance: float) -> void:
 	game._pf_max.clear()
 	var over := 0
 	var last := Time.get_ticks_usec()
+	var direction := 1.0
 	for frame in n:
+		if scene == "cargo" and frame % 30 == 0:
+			game.act("truck_unload" if frame % 60 == 0 else "truck_load", [38, 30, "motor", 20])
+		if scene == "drive":
+			# Växla mellan gas och back i den fria körfilen.
+			if game.s.player.y >= 43.0:
+				direction = -1.0
+			elif game.s.player.y <= 31.0:
+				direction = 1.0
+			game.s.drive_car(direction, 0.0, 0.035)
 		if panel and frame % 30 == 0:
 			match (frame / 30) % 6:
 				0: game.hud.show_bag(true)

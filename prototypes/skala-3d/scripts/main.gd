@@ -7,6 +7,7 @@ const Grid = preload("res://scripts/sim/grid.gd")
 const Game = preload("res://scripts/sim/game.gd")
 const Demo = preload("res://scripts/demo.gd")
 const Models = preload("res://scripts/models.gd")
+const BoxTruck = preload("res://scripts/box_truck.gd")
 const GridView = preload("res://scripts/grid_view.gd")
 const InstanceView = preload("res://scripts/instance_view.gd")
 const Scenery = preload("res://scripts/scenery.gd")
@@ -659,7 +660,7 @@ func act(op: String, a := []) -> void:
 	var c := {"op": op, "a": a}
 	if net.active:
 		var failure = net.send(c)
-		if failure != null and op == "buy_car":
+		if failure != null and op in ["buy_car", "buy_box_truck"]:
 			car_pending = false
 		err(failure)
 	else:
@@ -739,7 +740,7 @@ func _teach_feed(x: int, y: int) -> void:
 ## `id` är bäraren som ska få rutten, eller -1 för en ny.
 func start_route(id := -1) -> void:
 	if not (s.in_car and s.has_truck()):
-		err(B.t("Get in the truck first (G). The route is recorded while you drive it."))
+		err(B.t("Get in a flatbed or box truck (G). The route is recorded as you drive."))
 		return
 	route_rec = {"carrier": id, "steps": [], "last": s.player}
 	hud.push_message(B.t("Drive the route now: load at one storage and unload at another. Press Done when you are finished. If you end far from the start, the carrier drives the same way back."))
@@ -747,7 +748,7 @@ func start_route(id := -1) -> void:
 
 func record_line(id: int) -> void:
 	if not (s.in_car and s.has_truck()):
-		err(B.t("Get in the truck first (G). The route is recorded while you drive it."))
+		err(B.t("Get in a flatbed or box truck (G). The route is recorded as you drive."))
 		return
 	hud.close_window()
 	stop_watch()
@@ -1369,12 +1370,12 @@ func _done(c: Dictionary, r) -> void:
 			if msg == null and c.a[0] == "update":
 				_clear_insyn()
 			hud.refresh_all()
-		"buy_car":
+		"buy_car", "buy_box_truck":
 			if own:
 				car_pending = false
 				err(msg)
 				if msg == null:
-					var spot = s.car_spot()
+					var spot = s.car_spot(c.op == "buy_box_truck")
 					s.place_car(spot if spot != null else pending_spot if pending_spot != null else s.player)
 					if hud.map_visible():
 						hud.focus_vehicle(s.car_no)
@@ -1408,7 +1409,8 @@ func _done(c: Dictionary, r) -> void:
 					play("click", -10.0)
 					if route_rec != null and (c.op == "truck_load" or c.op == "truck_unload"):
 						_route_stop("load" if c.op == "truck_load" else "unload", c.a[0], c.a[1], c.a[2])
-			hud.refresh_all()
+			# En flytt av gods ändrar varken forskningen eller verktygsraden.
+			hud.refresh_context()
 		"buy_carrier", "teach_carrier", "teach_line":
 			if own:
 				err(msg)
@@ -2503,7 +2505,7 @@ func _new_trailer() -> Node3D:
 
 func _update_truck_bed() -> void:
 	var b = s.bed()
-	if b == null:
+	if b == null or Game.is_box(b):
 		if truck_bed:
 			truck_bed.visible = false
 		return
@@ -2539,6 +2541,9 @@ func clear_parking(nodes: Dictionary) -> void:
 		node.queue_free()
 	nodes.clear()
 
+static func vehicle_model(cargo) -> Node3D:
+	return BoxTruck.build() if Game.is_box(cargo) else Models.inst("car")
+
 ## En stillastående bil kräver ingen animering. Uppdatera bara vid byte,
 ## köp och återanslutning. Den aktiva bilens modell återanvänds.
 func update_parking(nodes: Dictionary, fleet: Array, current: int, owner) -> void:
@@ -2549,9 +2554,14 @@ func update_parking(nodes: Dictionary, fleet: Array, current: int, owner) -> voi
 		if no == current:
 			continue
 		var parked: Dictionary = fleet[i]
+		var cargo = s.beds.get(Game.bed_key(owner, no))
 		var n: Node3D = nodes.get(no)
+		if n != null and n.has_meta("box_truck") != Game.is_box(cargo):
+			n.hide()
+			n.queue_free()
+			n = null
 		if n == null:
-			n = Models.inst("car")
+			n = vehicle_model(cargo)
 			var driver := n.find_child("Driver", true, false)
 			if driver:
 				driver.visible = false
@@ -2563,14 +2573,14 @@ func update_parking(nodes: Dictionary, fleet: Array, current: int, owner) -> voi
 			plate.outline_size = 14
 			plate.pixel_size = 0.008
 			plate.modulate = Color("ffcb73")
-			plate.position.y = 2.2
+			plate.position.y = 3.38 if Game.is_box(cargo) else 2.2
 			plate.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 			plate.visibility_range_end = 48.0
 			n.add_child(plate)
 		n.visible = true
 		n.position = Vector3(parked.x, 0, parked.y)
 		n.rotation.y = parked.dir
-		var trailer := _attached_bed(n, s.beds.get(Game.bed_key(owner, no)))
+		var trailer := _attached_bed(n, cargo)
 		if trailer == null:
 			continue
 		trailer.position = Vector3(0, 0, HITCH)
@@ -2582,7 +2592,7 @@ func update_parking(nodes: Dictionary, fleet: Array, current: int, owner) -> voi
 
 func _attached_bed(n: Node3D, cargo) -> Node3D:
 	var trailer: Node3D = n.get_node_or_null("Trailer")
-	if cargo == null:
+	if cargo == null or Game.is_box(cargo):
 		if trailer:
 			trailer.visible = false
 		return null
@@ -2612,12 +2622,20 @@ func _update_car(dt: float) -> void:
 			truck_bed.visible = false
 		player_node.visible = true
 		return
+	var box := Game.is_box(s.bed())
+	if car_node != null and car_node.has_meta("box_truck") != box:
+		night_lights = night_lights.filter(func(pair): return is_instance_valid(pair[0]) and pair[0].get_parent() != car_node)
+		car_node.hide()
+		car_node.queue_free()
+		car_node = null
+		car_lights.clear()
+		_active_vehicle = 0
 	if car_node == null:
-		car_node = Models.inst("car")
+		car_node = vehicle_model(s.bed())
 		add_child(car_node)
 		# strålkastare som tänds på natten
 		var beam := SpotLight3D.new()
-		beam.position = Vector3(0, 0.9, -1.1)
+		beam.position = Vector3(0, 0.95, -2.91) if box else Vector3(0, 0.9, -1.1)
 		beam.rotation_degrees = Vector3(-12, 0, 0)
 		beam.spot_range = 26.0
 		beam.spot_angle = 34.0
@@ -2626,7 +2644,7 @@ func _update_car(dt: float) -> void:
 		beam.visible = false
 		car_node.add_child(beam)
 		night_lights.append([beam, 7.0])
-		for nm in ["Body", "Driver", "SteerL", "SteerR", "WheelFL", "WheelFR", "WheelRL", "WheelRR"]:
+		for nm in ["Body", "Driver", "SteerL", "SteerR"] + BoxTruck.WHEELS:
 			car_parts[nm] = car_node.find_child(nm, true, false)
 		car_body_base = car_parts.Body.position
 		car_facing = s.car.dir
@@ -2635,14 +2653,17 @@ func _update_car(dt: float) -> void:
 		car_hint.text = B.t("G: get in")
 		car_hint.font_size = 40
 		car_hint.pixel_size = 0.006
-		car_hint.outline_size = 10
+		car_hint.outline_size = 16 if box else 10
+		if box:
+			car_hint.modulate = Color("112135")
+			car_hint.outline_modulate = Color("eef7ff")
 		car_hint.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 		car_hint.no_depth_test = true
-		car_hint.position = Vector3(0, 2.3, 0)
+		car_hint.position = Vector3(0, 3.48 if box else 2.3, 0)
 		car_node.add_child(car_hint)
 		for sx in [-0.4, 0.4]:
 			var sl := SpotLight3D.new()
-			sl.position = Vector3(sx, 0.66, -1.35)
+			sl.position = Vector3(sx * 1.94, 0.73, -2.9) if box else Vector3(sx, 0.66, -1.35)
 			sl.rotation_degrees = Vector3(-8, 0, 0)
 			sl.spot_range = 14.0
 			sl.spot_angle = 32.0
@@ -2656,8 +2677,7 @@ func _update_car(dt: float) -> void:
 		car_last = Vector3(s.car.x, 0, s.car.y)
 		trailer_axle = s.car.get("axle", Vector2.INF)
 		update_parking(parking, s.cars, s.car_no, s.garage)
-		var vehicle := B.t("Truck %d") if s.has_truck() else B.t("Car %d")
-		car_hint.text = (vehicle % s.car_no + "  ·  " if _fleet_size > 1 else "") + B.t("G: get in")
+		car_hint.text = (s.vehicle_name(s.car_no) + "  ·  " if _fleet_size > 1 or box else "") + B.t("G: get in")
 	car_node.visible = true
 	_update_truck_bed()
 	var pos := Vector3(s.car.x, 0, s.car.y)
@@ -2669,10 +2689,13 @@ func _update_car(dt: float) -> void:
 	car_facing = s.car.dir
 	car_node.rotation.y = car_facing
 	_update_trailer_pose()
-	var frac := clampf(absf(moved) / maxf(dt, 0.001) / float(s.fx("car_speed", B.CAR_SPEED)), 0.0, 1.0)
-	for nm in ["WheelFL", "WheelFR", "WheelRL", "WheelRR"]:
+	var top: float = B.BOX_SPEED if box else float(s.fx("car_speed", B.CAR_SPEED))
+	var frac := clampf(absf(moved) / maxf(dt, 0.001) / top, 0.0, 1.0)
+	for nm in BoxTruck.WHEELS:
 		var w: Node3D = car_parts[nm]
-		if w:
+		if w and box:
+			w.rotate_object_local(Vector3.RIGHT, moved / BoxTruck.RADIUS * (1.0 if nm.ends_with("L") else -1.0))
+		elif w:
 			w.rotate_object_local(Vector3.UP, -moved / 0.3)
 	for nm in ["SteerL", "SteerR"]:
 		var st: Node3D = car_parts[nm]
@@ -2693,7 +2716,7 @@ func _update_car(dt: float) -> void:
 	if frac > 0.3 and car_dust_t <= 0.0 and not B.GARAGE.has_point(Vector2i(floori(s.car.x), floori(s.car.y))):
 		car_dust_t = 0.07
 		for sx in [-0.66, 0.66]:
-			var off := Vector3(sx, 0.08, 0.95).rotated(Vector3.UP, car_facing)
+			var off := Vector3(sx, 0.08, 2.04 if box else 0.95).rotated(Vector3.UP, car_facing)
 			_spawn_particles(pos + off, Color(0.6, 0.54, 0.42), 3)
 
 ## Gubbens rörelser: gång med knän och armbågar, viktförskjutning, andning, blickar, hackslag i takt
@@ -3932,7 +3955,7 @@ func set_tool(t: Dictionary) -> void:
 	hud.refresh_context()
 
 ## G kliver alltid i närmaste bil. Köp är en egen, medveten handling.
-func buy_vehicle() -> void:
+func buy_vehicle(box := false) -> void:
 	if car_pending or view != "floor":
 		return
 	if s.in_car:
@@ -3941,12 +3964,15 @@ func buy_vehicle() -> void:
 	if not s.has_unlock("bil"):
 		err(B.t("Research the Car first (F)."))
 		return
-	pending_spot = s.car_spot()
+	pending_spot = s.car_spot(box)
 	if pending_spot == null:
-		err(B.t(Game.NO_CAR_SPOT))
+		err(B.t("The box truck needs more open ground. Move away from buildings and parked vehicles.") if box else B.t(Game.NO_CAR_SPOT))
 		return
 	car_pending = net.active
-	act("buy_car")
+	if box:
+		act("buy_box_truck", [s.cars.size() + 1])
+	else:
+		act("buy_car")
 
 func car_button() -> void:
 	if s.car == null:
@@ -3962,7 +3988,7 @@ func switch_car(no := 0) -> void:
 	if s.in_car and route_rec != null:
 		err(B.t("Finish or cancel the recording before getting out."))
 		return
-	var r = s.toggle_car(no)
+	var r = s.toggle_car(no, Vector2(sin(yaw), cos(yaw)))
 	err(r)
 	if r == null:
 		play("enter", -8.0)
@@ -5404,6 +5430,44 @@ func _selftest(f: int) -> void:
 				_st("visa alla återställer totalen och hela kartan", mp.hub_id == 0 and not hud.map_zoom and mp.stock_buttons.plat.visible)
 				hud.show_map(false)
 		410:
+			if not saving:
+				var yard = Demo.freight_yard()
+				yard.events.clear()
+				adopt(yard)
+				_update_car(0.016)
+				_st("skåplastbilen har sex hjul, inget släp och en parkerad flakbil", car_node.has_meta("box_truck") and BoxTruck.WHEELS.all(func(k): return car_parts[k] != null) and (truck_bed == null or not truck_bed.visible) and parking[1].has_node("Trailer"))
+				_st("alla sex hjul delar nät", car_parts.WheelFL.mesh == car_parts.WheelRR.mesh and car_parts.Body.mesh.get_surface_count() == 1)
+				var button: Button = hud._box_ui.cells.motor
+				button.pressed.emit()
+				_st("en bunt flyttas utan att skåpets ikoner byts ut", is_same(button, hud._box_ui.cells.motor) and button.get_child(0).text == "100" and s.bed().inv.motor == 100)
+				hud._hub_ui.cells.motor.pressed.emit()
+				_st("ett klick hos centrallagret lastar tillbaka samma bunt", is_same(button, hud._box_ui.cells.motor) and s.bed().inv.motor == 120)
+				start_route()
+				act("truck_load", [38, 30, "motor", B.STACK])
+				_st("föraren kan spela in ett stopp från skåplastbilen", route_rec != null and route_steps().size() == 1 and route_steps()[0].k == "load" and s.bed().inv.motor == 140)
+				switch_car()
+				_st("inspelning hindrar byte även från skåplastbil", s.in_car)
+				cancel_route()
+				switch_car()
+				hud.show_map(true)
+				hud._update_map()
+				var mp = hud.map_panel
+				_st("kartan skiljer på flak och skåp med ikon, nummer och last", mp.vehicles[1].title.text == B.t("Flatbed %d") % 1 and mp.vehicles[2].title.text == B.t("Box truck %d") % 2 and mp.vehicles[2].cargo.text == "15/24" and mp.vehicles[1].cargo.text == "4/8" and mp.vehicles[1].icon.texture != mp.vehicles[2].icon.texture)
+				_st("skåplastbilen har en separat byggknapp", mp.buy_box.visible and not mp.buy_box.disabled)
+				s.player = Vector2(26.5, 33.5)
+				var plate: int = s.store.plat
+				mp.buy_box.pressed.emit()
+				_st("inköpet visar fordon och kostnad före betalning", hud.confirm.visible and hud._offer.visible and s.store.plat == plate)
+				hud.confirm.hide()
+				hud.confirm.confirmed.emit()
+				hud.close_window()
+				_update_car(0.016)
+				_st("nytt skåp behåller både full last och flak på övriga fordon", s.cars.size() == 3 and s.car_no == 3 and s.store.plat == plate - B.BOX_COST.plat and s.vehicle_bed(2).inv.motor == 140 and parking[2].has_meta("box_truck") and not parking[2].has_node("Trailer") and s.bed().inv.is_empty())
+				s.player = Vector2(46.9, 31.7)
+				switch_car(1)
+				_update_car(0.016)
+				_st("vid fordonsbyte återkommer flakbilens släp och ursprungliga last", s.in_car and s.car_no == 1 and not car_node.has_meta("box_truck") and truck_bed.visible and s.bed().inv.motor == 40)
+		412:
 			for l in selftest_log:
 				print("SJÄLVTEST ", l)
 			print("SJÄLVTEST klart: %d fel" % selftest_log.filter(func(x): return x.begins_with("FEL")).size())

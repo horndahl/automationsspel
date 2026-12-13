@@ -23,6 +23,7 @@ Spelets regel: **en färdig fabrik blir en maskin.** Det du bygger i arbetsbänk
 | `Prova-sortering.cmd` | visar koppar och motorer på väg genom en sorterare och en delare. Autosparning är avstängd. |
 | `Prova-insyn.cmd` | öppnar två motorlinjer där den nedre saknar koppar. Autosparning är avstängd. |
 | `Prova-larlingar.cmd` | visar tre lärlingar som delar upp ett malmfält och går runt en solpanel. Autosparning är avstängd. |
+| `Prova-skaplastbil.cmd` | startar vid Verkstaden med en skåplastbil och en flakbil. Autosparning är avstängd. |
 | `Prova-centrallager.cmd` | visar tre centrallager, två bandutgångar och en bärare som levererar stål. Autosparning är avstängd. |
 | `Prova-bilar.cmd` | visar fyra bilar på kartan och 24 lärlingar. Autosparning är avstängd. |
 | `Prova-expedition.cmd` | öppnar Jordens sista order med ett avbrott i batterileveransen. Autosparning är avstängd. |
@@ -31,7 +32,7 @@ Spelets regel: **en färdig fabrik blir en maskin.** Det du bygger i arbetsbänk
 | `Prova-produktion.cmd` | öppnar produktionsöversikten med två motorlinjer, vätskor och en bruten kopparförbindelse. Autosparning är avstängd. |
 | `Prova-ror.cmd` | öppnar fabriken vid sjön på svenska med vätskorna upplåsta och autosparning avstängd |
 | `redigera.cmd` | öppnar projektet i Godot-editorn (F5 kör spelet) |
-| `testa.cmd` | kör 1 036 tester utan fönster |
+| `testa.cmd` | kör 1 058 tester utan fönster |
 | `modeller.cmd` | genererar om modellerna i `models/` från `blender/make_models.py` |
 
 Vanliga spel sparas automatiskt var tionde sekund och när fönstret stängs. Filen heter `skala3d.sav` och ligger i Godots användarmapp. **Huvudmenyn** (Esc eller *Meny* i menyraden) visas när spelet startar. Den pausar enspelarläget. *Spara spel* skapar en namngiven kopia i mappen `sparade` bredvid `skala3d.sav`. När autosparning är på och speltiden har nått en minut lägger *Nytt spel* och *Ladda spel* först undan omgången under `Auto <datum>`.
@@ -45,6 +46,16 @@ Vanliga spel sparas automatiskt var tionde sekund och när fönstret stängs. Fi
 - **F** öppnar [forskningsträdet](screenshots/fonster-forskning.png). Använd pilarna eller håll **Shift** och rulla för att se fler projekt i sidled. Du kan läsa kostnaderna även på låsta projekt.
 - **J** visar meddelanden med ett filter för varningar. **H** eller **F1** visar kortkommandon efter aktivitet.
 
+## Flakbil och skåplastbil
+
+**Prova-skaplastbil.cmd** öppnar [Verkstaden med båda fordonen](screenshots/godsfordon.png) utan autosparning. Du sitter i skåplastbil 2 med 14 av 24 platser fyllda. Flakbil 1 står intill med egen last.
+
+1. Klicka på **Lasta på allt** för att fylla de sista tio platserna.
+2. Kör rakt fram med **W** eller **pil upp** en kort stund. Stanna när **Södra depån** visas till höger och klicka på **Lossa allt**. Depån tar emot 480 varor.
+3. Backa med **S** till Verkstaden. Kliv ur med **G**, gå fram till flakbilen och tryck på **G** igen. Motorerna, tråden och kretskorten ligger kvar på flaket.
+
+[Se båda fordonen i närbild med sänkt kamera](screenshots/skaplastbil.png) eller [se byggkostnaden på kartan](screenshots/fordonskop.png).
+
 ## Centrallager
 
 **Prova-centrallager.cmd** öppnar [en fabrik med tre centrallager](screenshots/centrallager.png) utan autosparning. En bärare hämtar stål i Stålhamn och fyller på centrallager 1 upp till 600 stål. Bandet från vänster levererar tråd.
@@ -56,7 +67,7 @@ Vanliga spel sparas automatiskt var tionde sekund och när fönstret stängs. Fi
 
 ### Bygg ett eget centrallager
 
-Forska fram **Lager** och **Lastbilen**. Ett centrallager kostar 30 plåt, 12 stål och 2 motorer. Det tar upp 2 × 2 rutor. Vrid med **R** och dra ett band rakt ut från varje port du vill använda. Vara och takt väljs separat för A och B.
+Forska fram **Lager** och **Godsfordon**. Ett centrallager kostar 30 plåt, 12 stål och 2 motorer. Det tar upp 2 × 2 rutor. Vrid med **R** och dra ett band rakt ut från varje port du vill använda. Vara och takt väljs separat för A och B.
 
 Varje centrallager har 100 platser, fem gånger så många som ett vanligt lager. En plats rymmer 20 av samma vara. En halvfull bunt tar också en plats. Panelen visar summan per vara och ett klick flyttar upp till en bunt.
 
@@ -67,7 +78,7 @@ Lagren har egna saldon. Ställ till exempel ett lager vid gruvan och ett vid fab
 **Prova-bilar.cmd** öppnar [kartan](screenshots/bilar-karta.png) med fyra bilar och fyra fältreläer. Demot sparar ingenting. Prova gärna följande.
 
 1. Klicka på **Litium** under kartan för att hitta fälten. Klicka igen för att visa alla fyndigheter. Till vänster kan du välja en lagervara och se var den finns.
-2. Välj **Bil 3** till höger för att se var den står. Välj sedan **Bil 2** och kliv i. Du kan köra direkt. [Lastbil 1](screenshots/bilpark.png) står kvar med plåt och motorer.
+2. Välj **Bil 3** till höger för att se var den står. Välj sedan **Bil 2** och kliv i. Du kan köra direkt. [Flakbil 1](screenshots/bilpark.png) står kvar med plåt och motorer.
 3. Tryck **G** för att kliva ur. När du står till fots kliver **G** i närmaste bil. Om flera står intill dig kan du välja en bestämd bil på kartan med **M**.
 4. Öppna [lärlingslistan](screenshots/larlingar-filter.png) med **L**. I demot arbetar 21 lärlingar i sju lag. Välj **Utan syssla** för att hitta de tre andra. Välj **Alla** och skriv **8** i sökrutan för att följa just lärling 8 med **Visa**.
 
@@ -219,7 +230,7 @@ Starta `Prova-ror.cmd` eller kör `spela.cmd -- --demo=rorbro --lang=sv`. I fabr
 
 **Tillverka för hand** i ryggsäcken. Varje rad visar vilka råvaror som krävs och hur många omgångar som går att göra. *+5* beställer upp till fem omgångar och *Allt* så många råvarorna räcker till. Knappen *×* tömmer kön för varan. Materialet dras först när en omgång är klar. Från början kan du göra plåt och tråd. Fler recept tillkommer när du låser upp maskiner och recept. Det du gör för hand räknas inte till beställningarna.
 
-**Lager och ryggsäck är skilda saker.** Ryggsäcken rymmer **200 av varje vara**. När den är full av en vara går det inte att bryta, hugga, ta ur lager eller ta emot mer av den från bänkens Förråd (bandet dit stannar). Det som redan låg över taket i en äldre sparning ligger kvar. Du förädlar för hand ur ryggsäcken. Byggen och köp betalas ur ryggsäcken först, sedan ur lager inom räckhåll och ur flaket om du sitter i lastbilen. Forskningen dras ur ryggsäcken och ur alla lager, var de än står. Det som når **lastkajen** räknas som levererat och går till expeditionen eller säljs. Vill du ha motorer att forska för leder du en del av dem till ett lager med en delare och hämtar dem där. Verktyget **Lager** (6 plåt) ställer ut en låda i världen med **20 platser**. På varje plats ligger en bunt om högst 20 av samma vara, så ett lager rymmer 400 av en sort men bara 20 sorter:
+**Lager och ryggsäck är skilda saker.** Ryggsäcken rymmer **200 av varje vara**. När den är full av en vara går det inte att bryta, hugga, ta ur lager eller ta emot mer av den från bänkens Förråd (bandet dit stannar). Det som redan låg över taket i en äldre sparning ligger kvar. Du förädlar för hand ur ryggsäcken. Byggen och köp betalas ur ryggsäcken först, sedan ur lager inom räckhåll och ur lasten om du sitter i ett godsfordon. Forskningen dras ur ryggsäcken och ur alla lager, var de än står. Det som når **lastkajen** räknas som levererat och går till expeditionen eller säljs. Vill du ha motorer att forska för leder du en del av dem till ett lager med en delare och hämtar dem där. Verktyget **Lager** (6 plåt) ställer ut en låda i världen med **20 platser**. På varje plats ligger en bunt om högst 20 av samma vara, så ett lager rymmer 400 av en sort men bara 20 sorter:
 
 - Band och lärlingar lämnar varor i lagret. De stannar där, de hamnar inte i ryggsäcken. Ett fullt lager stoppar bandet.
 - Klicka på lagret (verktyget *Välj*) för att öppna det. Panelen visar de tjugo platserna med en bunt på varje, och ryggsäcken under. Ett klick på en bunt tar den, ett klick på en vara i ryggsäcken lägger i en bunt om 20. *Ta allt* och *Lägg i allt* flyttar allt som får plats. Du måste stå inom räckhåll för att flytta något.
@@ -274,7 +285,7 @@ Beställningarna 1–3 låser fortfarande upp borren, monteringen, delaren och f
 | Optik | Slipverk → Solpanel → Laser → Navigator | slipverket (kräver att du har hittat kristall), solpanelen, sedan ett recept per steg |
 | Skala | Större ram I → Större ram II | ramen kan bli 12 × 9, sedan 14 × 10 |
 | Skala | Större ram I → Två fria kopior | två containrar utan kostnad |
-| Bilen | Starkare motor → Lastbilen → Bäraren | ett flak på bilen för 8 buntar, sedan en lastrobot som kör rutten åt dig |
+| Bilen | Starkare motor → Godsfordon → Bäraren | flakbil för 8 buntar eller skåplastbil för 24, sedan en lastrobot som kör rutten åt dig |
 | Skala | Större ram II → Hallen | en fabrik av containrar, ram upp till 30 × 24 |
 | Robotar | Lärling → Ritningsstämpeln | mallar av världen som lärlingarna bygger |
 
@@ -299,26 +310,28 @@ En container är en fabrik av maskiner. **Hallen** är nästa nivå: en fabrik a
 
 `spela.cmd -- --demo=hall` visar en hall med två motorcontainrar som matas från lager. Lägg till `--ritbord` för hallen på ritbordet eller `--insyn` för insynen.
 
-### Lastbilen: ett flak på bilen
+### Bygg ett godsfordon
 
-Lager och ryggsäck är skilda saker, och de stora fälten ligger långt bort. **Lastbilen** flyttar buntar mellan lager utan band. Den låses upp med forskningsprojektet Lastbilen (30 motorer, 20 stål, efter Starkare motor).
+Forska fram **Godsfordon** efter **Starkare motor** för 30 motorer och 20 stål. Har du redan forskat fram **Lastbilen** i ett sparat spel är båda alternativen upplåsta. Alla befintliga flak behåller sin last.
 
-1. Bygg bilen som förut. Under ryggsäcken kommer knappen **Bygg flak** (40 plåt, 10 stål, 4 motorer). Bilen får ett släp med 8 platser, en bunt om 20 på varje. Släpet hänger i en dragkrok: det viker sig i svängarna, och åt fel håll när du backar.
-2. Sätt dig i lastbilen (G) och kör fram till ett lager, inom 4 rutor. Panelen till höger visar flaket och lagret intill.
-3. Ett klick på en bunt i lagret lastar den på flaket, och ett klick på en bunt på flaket lossar den i lagret. **Lasta på allt** och **Lossa allt** tar så mycket som får plats.
-4. Står du inte vid ett lager går bunten på flaket till ryggsäcken i stället, och du kan lägga buntar ur ryggsäcken på flaket.
+| Fordon | Så bygger du | Kostnad | Last |
+| --- | --- | --- | --- |
+| Flakbil | Välj **Bygg flak** vid en vanlig bil | 40 plåt, 10 stål, 4 motorer utöver bilen | 8 buntar, högst 160 varor |
+| Skåplastbil | Stå till fots på öppen mark och välj **M → Bygg skåplastbil** | 80 plåt, 30 stål, 12 motorer för hela fordonet | 24 buntar, högst 480 varor |
 
-- Lasten syns som lådor på flaket, en per bunt, i varans färg.
-- Lastbilen går lika fort som bilen.
-- I nätspel har varje spelare sitt eget flak.
+Flakbilen håller bilens fart. Släpet svänger kring dragkroken och lasten syns på flaket. Skåplastbilen har ett fast skåp och tre axlar. Den kör i högst 14 rutor per sekund och behöver mer svängrum. Varje fordon har egen last, även i nätspel.
 
-`spela.cmd -- --demo=lastbil` visar lastbilen vid ett lager med last på flaket.
+1. Kliv i med **G** och kör inom fyra rutor från ett lager eller centrallager. Panelen till höger visar lasten och närmaste lager.
+2. Klicka på en vara i lagret för att lasta en bunt. Klicka i lasten för att lossa. I skåplastbilen flyttar **Skift + klick** så mycket som får plats av samma vara. **Lasta på allt** och **Lossa allt** gäller alla varor.
+3. När du står längre från lagret kan du flytta varor mellan fordonet och ryggsäcken.
+
+`spela.cmd -- --demo=lastbil` öppnar det tidigare demot med flakbilen vid ett lager.
 
 ### Bäraren: en lastrobot som kör din rutt
 
-**Bäraren** gör lastbilens arbete åt dig. Du kör rutten en gång själv, och sedan kör bäraren den om och om igen. Den låses upp med forskningsprojektet Bäraren (40 motorer, 30 stål, efter Lastbilen).
+**Bäraren** hämtar och lämnar varor åt dig. Du kör rutten en gång själv, och sedan kör bäraren den om och om igen. Den låses upp med forskningsprojektet Bäraren (40 motorer, 30 stål, efter Godsfordon).
 
-1. Sätt dig i lastbilen (G). Överst i panelen finns knappen **Spela in en rutt åt en bärare**.
+1. Kliv i en flakbil eller skåplastbil med **G**. Överst i panelen finns knappen **Spela in en rutt åt en bärare**.
 2. Kör till ett lager och lasta på, kör till ett annat och lossa. Varje gång du lastar eller lossar blir det ett stopp, och vägen du kör däremellan blir bärarens väg. Trycker du Klar långt från det första lagret (mer än 6 rutor) kör bäraren samma väg tillbaka, utan att stanna vid stoppen på hemvägen. Kör du själv tillbaka till det första lagret innan du trycker Klar går rutten runt, och bäraren följer din hemväg.
 3. Tryck **Klar: bygg bärare** (30 plåt, 10 stål, 6 motorer). Bäraren ställs där rutten börjar och sätter igång.
 
@@ -329,7 +342,7 @@ Lager och ryggsäck är skilda saker, och de stora fälten ligger långt bort. *
 - Klicka på en bärare med Välj för att se vad den gör och rutten utritad på marken. Välj en annan linje i listan, byt väg med **Kör om linjen** eller **skrota** bäraren. Skrotning ger tillbaka materialet, och lasten hamnar i ryggsäcken.
 - Du kan ha högst 6 bärare. De kör rakt mellan vägpunkterna och krockar inte med något.
 
-Den inspelade vägen sparas i **B → Linjer**. Med **Bygg bärare** får du ytterligare ett fordon på samma linje till samma kostnad. Vill du ändra vägen för alla, sätt dig i lastbilen med **G** och välj **Kör om linjen**. När du har spelat in den nya vägen byter varje bärare vid sitt nästa stopp och behåller sin last. Om linjerna saknar gemensamma stopp kör den därifrån till närmaste nya stopp.
+Den inspelade vägen sparas i **B → Linjer**. Med **Bygg bärare** får du ytterligare ett fordon på samma linje till samma kostnad. Vill du ändra vägen för alla, kliv i en flakbil eller skåplastbil med **G** och välj **Kör om linjen**. När du har spelat in den nya vägen byter varje bärare vid sitt nästa stopp och behåller sin last. Om linjerna saknar gemensamma stopp kör den därifrån till närmaste nya stopp.
 
 I äldre sparningar får varje bärare en egen linje. En linje finns kvar även när det sista fordonet skrotas. Du kan använda den igen eller ta bort den från biblioteket.
 
@@ -586,7 +599,7 @@ scripts/junction_path.gd varans väg mellan inlopp och valt utlopp i delare och 
 scripts/path_planner.gd  placering, riktning, hinder och kostnad för ett drag
 scripts/supply_graph.gd  anslutningar till den valda containern eller ledningen
 scripts/routing_overlay.gd  förhandsvisning, markeringar och flödespilar
-tests/run_tests.gd       1 036 tester
+tests/run_tests.gd       1 058 tester
 tests/varor.gd           jämförelsebild av fyndigheter, varor och utpostens maskiner
 tests/frame_times.gd     bildtidsmätning i en separat demovärld
 tests/tio_platar.gd      isolerat designprov där en lärling bygger en andra plåtlinje
@@ -696,6 +709,16 @@ Den 13 december 2026 kördes `tests/frame_times.gd` med `--demo=central` på en 
 | Karta med tre centrallager | 235,7 | 5,20 | 8,15 | 0 |
 | Karta med 5 303 byggdelar och 578 driftstopp | 98,2 | 13,53 | 15,87 | 0 |
 
+### Bildtider för godsfordon
+
+Den 13 december 2026 kördes `tests/frame_times.gd` med `--demo=skapbil` på en RTX 2070 SUPER i 1600 × 900. Provet mätte 600 bilder per vy efter uppvärmning. I lastprovet flyttades 20 motorer var trettionde bild. Körprovet växlade mellan att köra framåt och backa. Simuleringen höll cirka 20 steg per sekund i alla tre vyerna.
+
+| Vy | Bilder/s | p95 i ms | Längsta bild i ms | Bilder över 20 ms |
+| --- | ---: | ---: | ---: | ---: |
+| Lastning och lossning vid Verkstaden | 257,5 | 4,52 | 5,13 | 0 |
+| Skåplastbil i rörelse | 248,9 | 4,88 | 11,77 | 0 |
+| Karta med 5 281 byggdelar och 578 driftstopp | 86,0 | 15,53 | 18,42 | 0 |
+
 ### Startargument
 
 Spelets argument skrivs efter `--`:
@@ -705,6 +728,7 @@ Spelets argument skrivs efter `--`:
 - `--demo=sortering --lang=sv --zoom=0.55 --compact` visar sorteraren och delaren. Lägg till `--select=sorter` eller `--select=splitter` för att visa utloppen.
 - `--demo=insyn --lang=sv --zoom=1.18 --compact` öppnar båda motorlinjerna och visar den övres mätare.
 - `--demo=produktion --lang=sv --zoom=1.1 --compact` öppnar produktionsöversikten med drygt två minuters mätvärden.
+- `--demo=skapbil --lang=sv --zoom=0.93 --yaw=-38 --compact` öppnar Verkstaden med båda godsfordonen och två centrallager.
 - `--demo=central --lang=sv --select=central --compact --zoom=0.96 --yaw=22` öppnar centrallager 1. Byt `--select=central` mot `--map` för att se alla tre på kartan.
 - `--demo=bilar --lang=sv --map --compact --zoom=0.94` öppnar kartan med fyra bilar. Byt `--map` mot `--larlingar` för att öppna lärlingslistan direkt. `--demo=arbetslag` sätter alla 24 i arbete i åtta lag.
 - `--demo=expedition --lang=sv --compact --zoom=0.94 --last` visar Jordens sista order. Välj `--last=stopp` för det trasiga bandet eller `--last=kaj` för att se landaren i världen.

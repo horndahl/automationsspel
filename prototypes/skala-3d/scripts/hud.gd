@@ -362,6 +362,7 @@ var pack_label: RichTextLabel
 var car_btn: Button
 var more_cars: Button
 var truck_btn: Button
+var box_btn: Button
 var order_label: RichTextLabel
 var context_box: VBoxContainer
 var context_panel: PanelContainer
@@ -430,6 +431,19 @@ func _ready() -> void:
 	confirm = ConfirmationDialog.new()
 	confirm.cancel_button_text = B.t("Cancel")
 	confirm.theme = root.theme
+	confirm.title = B.t("Confirm")
+	confirm.add_theme_stylebox_override("panel", _flat(Color("142536"), EDGE, 18, 14))
+	var border := _flat(Color("1d3349"), EDGE, 4, 4)
+	border.expand_margin_top = 32
+	border.expand_margin_left = 3
+	border.expand_margin_right = 3
+	border.expand_margin_bottom = 3
+	border.shadow_size = 8
+	border.shadow_color = Color("00000055")
+	confirm.add_theme_stylebox_override("embedded_border", border)
+	confirm.get_ok_button().add_theme_stylebox_override("normal", _flat(ACCENT, Color.TRANSPARENT, 15, 7))
+	confirm.get_ok_button().add_theme_color_override("font_color", Color("251700"))
+	confirm.get_ok_button().add_theme_color_override("font_focus_color", Color("251700"))
 	confirm.confirmed.connect(func():
 		if _confirm_cb.is_valid():
 			_confirm_cb.call())
@@ -845,7 +859,7 @@ func refresh_top() -> void:
 	expedition_btn.add_theme_color_override("icon_normal_color", ACCENT)
 	top_bar.add_child(expedition_btn)
 	top_bar.add_child(_top(B.t("Map"), "karta", func(): show_map(not map_visible()), B.t("M: the whole world, with what has stopped")))
-	top_bar.add_child(_top(B.t("Car"), "bil", func(): main.car_button(), B.t("Build a car, or get in and out of it (G)")))
+	top_bar.add_child(_top(B.t("Car"), "bil", func(): main.car_button(), B.t("Build a car or get in and out of the nearest vehicle (G)")))
 	top_bar.add_child(_top(B.t("Log"), "logg", func(): show_log(not log_visible()), B.t("J: the messages that have faded away")))
 	top_bar.add_child(_top(B.t("Help"), "hjalp", func(): show_help(not help_visible()), B.t("H: all keys")))
 	if main.view == "floor":
@@ -876,6 +890,7 @@ func _build_pack() -> void:
 	car_btn.icon = Models.icons.model_icon("car", "car", 35.0, 28)
 	car_btn.add_theme_font_size_override("font_size", 14)
 	car_btn.expand_icon = false
+	car_btn.add_theme_constant_override("icon_max_width", 28)
 	var cs := StyleBoxFlat.new()
 	cs.bg_color = Color("334558")
 	cs.set_corner_radius_all(6)
@@ -891,18 +906,89 @@ func _build_pack() -> void:
 	more_cars.add_theme_font_size_override("font_size", 14)
 	vehicles.add_child(more_cars)
 	v.add_child(vehicles)
-	truck_btn = _button(B.t("Build flatbed"), func(): main.act("buy_truck", []), B.t("The car becomes a truck with a flatbed for %d stacks. Load and unload at a storage, from the driver's seat.") % B.TRUCK_SLOTS)
+	truck_btn = _button(B.t("Build flatbed"), func(): main.act("buy_truck", []), B.t("Fit a flatbed with %d stacks to this car. Load and unload at a storage without getting out.") % B.TRUCK_SLOTS)
 	truck_btn.add_theme_stylebox_override("normal", cs)
 	truck_btn.add_theme_stylebox_override("hover", ch)
 	truck_btn.visible = false
 	v.add_child(truck_btn)
+	box_btn = box_truck_button()
+	box_btn.visible = false
+	v.add_child(box_btn)
 	p.add_child(v)
 	root.add_child(p)
+
+func _flatbed_icon_model() -> Node3D:
+	var car: Node3D = Models.inst("car")
+	var trailer: Node3D = main._new_trailer()
+	trailer.position.z = main.HITCH
+	car.add_child(trailer)
+	return car
+
+func vehicle_icon(bed) -> Texture2D:
+	if Game.is_box(bed):
+		return Models.icons.box_truck_icon()
+	if bed != null:
+		return Models.icons.model_icon("fleet_flatbed", "", 137.0, 96, _flatbed_icon_model)
+	return Models.icons.model_icon("map_car", "car", 145.0, 76)
+
+func box_truck_button() -> Button:
+	var btn := _button(B.t("Build box truck"), request_box_truck, B.t("Build a separate box truck for %s. It carries %d stacks and takes wider turns.") % [Game.cost_text(B.BOX_COST), B.BOX_SLOTS])
+	btn.icon = Models.icons.box_truck_icon()
+	btn.add_theme_constant_override("icon_max_width", 28)
+	btn.add_theme_constant_override("h_separation", 6)
+	btn.add_theme_font_size_override("font_size", 14)
+	return btn
+
+func request_box_truck() -> void:
+	if main.s.in_car or main.view != "floor" or main.car_pending or main.is_remote():
+		return
+	_vehicle_offer(true)
 
 func request_vehicle() -> void:
 	if main.s.in_car or main.view != "floor" or main.car_pending:
 		return
-	ask(B.t("Build car %d next to you for %s?") % [main.s.cars.size() + 1, Game.cost_text(B.CAR_COST)], B.t("Build car"), main.buy_vehicle)
+	_vehicle_offer(false)
+
+var _offer: HBoxContainer
+
+## Samma modell, material och fordonsnummer i köpdialogen och på kartan.
+func _vehicle_offer(box: bool) -> void:
+	var s = main.s
+	var no: int = s.cars.size() + 1
+	var cost: Dictionary = B.BOX_COST if box else B.CAR_COST
+	if _offer:
+		_offer.free()
+	_offer = HBoxContainer.new()
+	_offer.add_theme_constant_override("separation", 16)
+	confirm.add_child(_offer)
+	var preview := TextureRect.new()
+	preview.texture = Models.icons.box_truck_icon() if box else vehicle_icon(null)
+	preview.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	preview.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	preview.custom_minimum_size = Vector2(108, 98)
+	_offer.add_child(preview)
+	var col := _column(7)
+	col.alignment = BoxContainer.ALIGNMENT_CENTER
+	_offer.add_child(col)
+	col.add_child(_h((B.t("Box truck %d") if box else B.t("Car %d")) % no))
+	col.add_child(_grey(B.t("%d stacks · %d tiles/s") % [B.BOX_SLOTS, B.BOX_SPEED] if box else B.t("The car is almost three times as fast as you. G gets in and out.")))
+	var prices := HBoxContainer.new()
+	prices.add_theme_constant_override("separation", 10)
+	col.add_child(prices)
+	for it in cost:
+		var price := HBoxContainer.new()
+		prices.add_child(price)
+		price.add_child(Models.icons._icon_rect(it, 23))
+		var label := _small("%s %d" % [B.item_name(it), cost[it]])
+		if s.have(it) < cost[it]:
+			label.modulate = Color("ff9474")
+		price.add_child(label)
+	confirm.title = B.t("Vehicles")
+	confirm.dialog_text = ""
+	confirm.ok_button_text = B.t("Build box truck") if box else B.t("Build car")
+	_confirm_cb = main.buy_vehicle.bind(box)
+	confirm.reset_size()
+	confirm.popup_centered()
 
 var right_col: VBoxContainer
 var order_scroll: ScrollContainer
@@ -1496,6 +1582,9 @@ var menu_buttons: VBoxContainer
 var _confirm_cb := Callable()
 
 func ask(text: String, ok_text: String, cb: Callable) -> void:
+	if _offer:
+		_offer.hide()
+	confirm.title = B.t("Confirm")
 	confirm.dialog_text = text
 	confirm.ok_button_text = ok_text
 	_confirm_cb = cb
@@ -2213,7 +2302,7 @@ func _update_library() -> void:
 	if lib_tab == "linje":
 		if s.lines.is_empty():
 			lib_box.add_child(_h(B.t("Record your first line")))
-			lib_box.add_child(_p(B.t("Get in the truck (G), record a route and pick up and drop off goods at two storages. Your line will appear here.")))
+			lib_box.add_child(_p(B.t("Get in a flatbed or box truck (G), record a route and move goods between two storages. Your line will appear here.")))
 			return
 		var entry = s.line_by_id(line_id)
 		if entry == null:
@@ -4496,7 +4585,8 @@ func refresh_context() -> void:
 		str(sel.id if sel else -1), str(sel.get("recipe", "") if sel else ""), main.tool.kind, s.unlocks.size(), str(s.bench.frame)]
 	if s.in_car and s.has_truck():
 		var td = s.truck_depot()
-		key += "|flak%d|%d|%d|%d" % [hash(s.bed()), hash(s.store), td.id if td != null else -1, hash(td.get("inv", {})) if td != null and not td.has("hub") else 0]
+		var cargo: Dictionary = s.bed()
+		key += "|last%d|%d|%d|%d|%d" % [s.car_no, 0 if Game.is_box(cargo) else hash(cargo), hash(s.store), td.id if td != null else -1, hash(td.get("inv", {})) if td != null and not td.has("hub") else 0]
 	key += "|%s|%s|%s|%d|%d|%s|%s" % [str(s.sites_missing()) if not s.sites.is_empty() else "", lib_open, main.robot_key(), s.templates.size(), s.sites.size(), str(main.tool.get("tid", "")) + str(main.tool.get("module_id", "")), ",".join(main.bench_mates())]
 	if sel != null and sel.kind == "sink" and sel.get("role", "") == "depot":
 		key += "|%d|%d|%d|%d" % [0 if sel.has("hub") else hash(sel.get("inv", {})), hash(s.store), sel.get("per_min", 0), hash(sel.get("terminal", {}))]
@@ -4530,6 +4620,8 @@ func refresh_context() -> void:
 				if pick.get_popup().visible:
 					return
 	if key == context_key:
+		if not _box_ui.is_empty():
+			_update_box_totals()
 		if flow_id >= 0 and sel != null:
 			_update_flow_text(sel)
 		if _robot_readout != null:
@@ -4542,6 +4634,7 @@ func refresh_context() -> void:
 		return
 	context_key = key
 	_hub_ui.clear()
+	_box_ui.clear()
 	_fluid_id = -1
 	_robot_readout = null
 	_junction_readout = null
@@ -5086,6 +5179,7 @@ func _backpack_groups(into: Container, tip: Callable, cb: Callable) -> void:
 ## I centrallagret visas en summa per vara i fast ordning. Bara räknarna
 ## ändras när banden går, så panelens väljare kan stå öppna under tiden.
 var _hub_ui := {}
+var _box_ui := {}
 
 func _hub_stock(parent: Container, depot: Dictionary, truck: bool) -> void:
 	var head := HBoxContainer.new()
@@ -5098,12 +5192,7 @@ func _hub_stock(parent: Container, depot: Dictionary, truck: bool) -> void:
 	count.modulate = MINT
 	head.add_child(count)
 	parent.add_child(head)
-	var bar := ProgressBar.new()
-	bar.max_value = B.HUB_SLOTS
-	bar.show_percentage = false
-	bar.custom_minimum_size.y = 6
-	bar.add_theme_stylebox_override("background", _flat(Color("101d2a"), Color.TRANSPARENT, 0, 0))
-	bar.add_theme_stylebox_override("fill", _flat(Color("42dec0"), Color.TRANSPARENT, 0, 0))
+	var bar := _stock_bar(B.HUB_SLOTS)
 	parent.add_child(bar)
 	if not truck:
 		_hub_lanes(parent, depot)
@@ -5176,23 +5265,39 @@ func _update_hub_totals() -> void:
 	_hub_ui.count.text = "%d / %d" % [slots, B.HUB_SLOTS]
 	_hub_ui.bar.tooltip_text = B.t("Storage · %d of %d slots") % [slots, B.HUB_SLOTS]
 	_hub_ui.note.text = B.t("The storage is empty.") if slots == 0 else B.t("Click an item to move one stack.")
+	if _hub_ui.truck:
+		_hub_ui.note.visible = slots == 0 or not Game.is_box(main.s.bed())
+		if slots > 0:
+			_hub_ui.note.text = B.t("Click for one stack · Shift-click for all")
 	var op := "truck_load" if _hub_ui.truck else "lager_take"
+	_stock_cells(_hub_ui, d.inv, func(item): main.act(op, [d.x, d.y, item, _cargo_count(B.STACK) if op == "truck_load" else B.STACK]))
+
+func _stock_bar(capacity: int) -> ProgressBar:
+	var bar := ProgressBar.new()
+	bar.max_value = capacity
+	bar.show_percentage = false
+	bar.custom_minimum_size.y = 6
+	bar.add_theme_stylebox_override("background", _flat(Color("101d2a"), Color.TRANSPARENT, 0, 0))
+	bar.add_theme_stylebox_override("fill", _flat(Color("42dec0"), Color.TRANSPARENT, 0, 0))
+	return bar
+
+## Återanvänd samma knappar i skåpet och lagret under lastning.
+func _stock_cells(ui: Dictionary, inv: Dictionary, transfer: Callable) -> void:
 	var index := 0
-	for it in B.ITEMS:
-		var item: String = it
-		var count: int = d.inv.get(item, 0)
-		var slot: Button = _hub_ui.cells.get(item)
+	for item in B.ITEMS:
+		var count: int = inv.get(item, 0)
+		var slot: Button = ui.cells.get(item)
 		if count == 0:
 			if slot:
 				slot.visible = false
 			continue
 		if slot == null:
-			slot = _slot(item, count, "", func(): main.act(op, [d.x, d.y, item, B.STACK]))
-			_hub_ui.grid.add_child(slot)
-			_hub_ui.cells[item] = slot
+			slot = _slot(item, count, "", transfer.bind(item))
+			ui.grid.add_child(slot)
+			ui.cells[item] = slot
 		slot.visible = true
 		if slot.get_index() != index:
-			_hub_ui.grid.move_child(slot, index)
+			ui.grid.move_child(slot, index)
 		index += 1
 		slot.get_child(0).text = str(count)
 		slot.tooltip_text = "%s  × %d" % [B.item_name(item), count]
@@ -5353,8 +5458,52 @@ func _lager_wants(sel: Dictionary) -> void:
 func _truck_block() -> void:
 	var s = main.s
 	var b: Dictionary = s.bed()
-	var stacks: Array = Grid.inv_stacks(b)
 	var dep = s.truck_depot()
+	var box := Game.is_box(b)
+	if box:
+		_box_inventory(b, dep)
+	else:
+		_flatbed_inventory(b, dep)
+	if dep != null:
+		_vehicle_transfer(dep, box)
+	else:
+		_vehicle_backpack()
+
+func _cargo_count(n: int) -> int:
+	return 0 if Input.is_key_pressed(KEY_SHIFT) else n
+
+## Ett skåp kan ha 24 buntar. Visa en enda ikon och en summa per vara.
+func _box_inventory(b: Dictionary, dep) -> void:
+	var title := _h("")
+	var bar := _stock_bar(B.BOX_SLOTS)
+	var note := _grey("")
+	var grid := _slot_grid()
+	context_box.add_child(title)
+	context_box.add_child(bar)
+	context_box.add_child(note)
+	context_box.add_child(grid)
+	_box_ui = {"bed": b, "dest": dep, "title": title, "bar": bar, "note": note, "grid": grid, "cells": {}, "stock": -1}
+	_update_box_totals()
+
+func _update_box_totals() -> void:
+	var b: Dictionary = _box_ui.bed
+	var stamp := hash(b.inv)
+	if stamp == _box_ui.stock:
+		return
+	_box_ui.stock = stamp
+	var used := Grid.inv_slots(b)
+	_box_ui.title.text = B.t("Box truck · %d of %d slots") % [used, B.BOX_SLOTS]
+	_box_ui.bar.value = used
+	_box_ui.note.text = B.t("The cargo box is empty.") if used == 0 else B.t("Click for one stack · Shift-click for all")
+	var dep = _box_ui.dest
+	_stock_cells(_box_ui, b.inv, func(item):
+		if dep != null:
+			main.act("truck_unload", [dep.x, dep.y, item, _cargo_count(B.STACK)])
+		else:
+			main.act("truck_take", [item, _cargo_count(B.STACK)]))
+
+func _flatbed_inventory(b: Dictionary, dep) -> void:
+	var stacks: Array = Grid.inv_stacks(b)
 	context_box.add_child(_h(B.t("Flatbed · %d of %d slots") % [stacks.size(), B.TRUCK_SLOTS]))
 	context_box.add_child(_grey(B.t("Click a stack to unload it into the storage.") if dep != null else B.t("Click a stack to take it to the backpack.")))
 	var g := _slot_grid()
@@ -5371,44 +5520,46 @@ func _truck_block() -> void:
 		else:
 			g.add_child(_slot(null, 0, ""))
 	context_box.add_child(g)
-	if dep != null:
-		var x: int = dep.x
-		var y: int = dep.y
-		var r := HBoxContainer.new()
-		r.add_theme_constant_override("separation", 8)
-		r.add_child(_cta(B.t("Load all"), func(): main.act("truck_load", [x, y, "", 0]), B.t("Everything in the storage that fits on the flatbed"), true))
-		r.add_child(_cta(B.t("Unload all"), func(): main.act("truck_unload", [x, y, "", 0]), B.t("Everything on the flatbed that fits in the storage")))
-		context_box.add_child(r)
-		if dep.has("hub"):
-			_hub_stock(context_box, dep, true)
-		else:
-			var ls: Array = Grid.inv_stacks(dep)
-			var gap := MarginContainer.new()
-			gap.add_theme_constant_override("margin_top", 8)
-			gap.add_child(_h(B.t("The storage alongside · %d of %d slots") % [ls.size(), B.LAGER_SLOTS]))
-			context_box.add_child(gap)
-			context_box.add_child(_grey(B.t("Click a stack to load it onto the flatbed.")))
-			var lg := _slot_grid()
-			for i in B.LAGER_SLOTS:
-				if i < ls.size():
-					var it2: String = ls[i][0]
-					var n2: int = ls[i][1]
-					lg.add_child(_slot(it2, n2, B.t("Load %d %s onto the flatbed") % [n2, B.item_name(it2).to_lower()], func(): main.act("truck_load", [x, y, it2, n2])))
-				else:
-					lg.add_child(_slot(null, 0, ""))
-			context_box.add_child(lg)
+
+func _vehicle_transfer(dep: Dictionary, box: bool) -> void:
+	var x: int = dep.x
+	var y: int = dep.y
+	var r := HBoxContainer.new()
+	r.add_theme_constant_override("separation", 8)
+	r.add_child(_cta(B.t("Load all"), func(): main.act("truck_load", [x, y, "", 0]), B.t("Load as much as the vehicle can carry"), true))
+	r.add_child(_cta(B.t("Unload all"), func(): main.act("truck_unload", [x, y, "", 0]), B.t("Unload as much as the storage can hold")))
+	context_box.add_child(r)
+	if dep.has("hub"):
+		_hub_stock(context_box, dep, true)
 	else:
-		context_box.add_child(_p(B.t("[color=#aaaaaa]Drive up to a storage, within %d tiles, to load and unload without getting out.[/color]") % int(B.TRUCK_REACH)))
-		var gap2 := MarginContainer.new()
-		gap2.add_theme_constant_override("margin_top", 8)
-		gap2.add_child(_grey(B.t("The backpack. Click to put a stack on the flatbed.")))
-		context_box.add_child(gap2)
-		_backpack_groups(context_box,
-			func(it, n): return B.t("Put %d %s on the flatbed") % [mini(int(n), B.STACK), B.item_name(it).to_lower()],
-			func(it, _n): main.act("truck_put", [it, B.STACK]))
-		var r2 := HBoxContainer.new()
-		r2.add_child(_cta(B.t("All to the backpack"), func(): main.act("truck_take", ["", 0]), B.t("Everything on the flatbed ends up in the backpack")))
-		context_box.add_child(r2)
+		var ls: Array = Grid.inv_stacks(dep)
+		var gap := MarginContainer.new()
+		gap.add_theme_constant_override("margin_top", 8)
+		gap.add_child(_h(B.t("The storage alongside · %d of %d slots") % [ls.size(), B.LAGER_SLOTS]))
+		context_box.add_child(gap)
+		context_box.add_child(_grey(B.t("Click a stack to load it.")))
+		var lg := _slot_grid()
+		for i in B.LAGER_SLOTS:
+			if i < ls.size():
+				var it2: String = ls[i][0]
+				var n2: int = ls[i][1]
+				lg.add_child(_slot(it2, n2, B.t("Load %d %s") % [n2, B.item_name(it2).to_lower()], func(): main.act("truck_load", [x, y, it2, _cargo_count(n2) if box else n2])))
+			else:
+				lg.add_child(_slot(null, 0, ""))
+		context_box.add_child(lg)
+
+func _vehicle_backpack() -> void:
+	context_box.add_child(_p(B.t("[color=#aaaaaa]Drive up to a storage, within %d tiles, to load and unload without getting out.[/color]") % int(B.TRUCK_REACH)))
+	var gap2 := MarginContainer.new()
+	gap2.add_theme_constant_override("margin_top", 8)
+	gap2.add_child(_grey(B.t("Backpack · Click to load a stack.")))
+	context_box.add_child(gap2)
+	_backpack_groups(context_box,
+		func(it, n): return B.t("Load %d %s from the backpack") % [mini(int(n), B.STACK), B.item_name(it).to_lower()],
+		func(it, _n): main.act("truck_put", [it, _cargo_count(B.STACK)]))
+	var r2 := HBoxContainer.new()
+	r2.add_child(_cta(B.t("All to the backpack"), func(): main.act("truck_take", ["", 0]), B.t("Move as much cargo as fits in the backpack")))
+	context_box.add_child(r2)
 
 var _robot_readout: RichTextLabel
 
@@ -5805,7 +5956,7 @@ func _context_carrier() -> void:
 	if line != null:
 		box.add_child(_p(s.route_text(line.route)))
 	var row := HBoxContainer.new()
-	row.add_child(_button(B.t("Record again"), func(): main.record_line(cb.line), B.t("Drive the new route in the truck. All carriers on the line switch at the next stop and keep their cargo.")))
+	row.add_child(_button(B.t("Record again"), func(): main.record_line(cb.line), B.t("Drive the new route in a flatbed or box truck. Carriers switch at the next stop and keep their cargo.")))
 	row.add_child(_button(B.t("Scrap"), func(): main.act("scrap_carrier", [id]), B.t("Gives back %s. The cargo ends up in the backpack.") % B.cost_label(B.CARRIER_COST)))
 	box.add_child(row)
 
@@ -6085,6 +6236,12 @@ func _update_texts() -> void:
 	pack_label.visible = not parts.is_empty()
 	if car_btn:
 		more_cars.visible = main.view == "floor" and s.car != null and not s.in_car
+		car_btn.icon = vehicle_icon(s.bed())
+		car_btn.tooltip_text = B.t("Build a car or get in and out of the nearest vehicle (G)")
+		box_btn.visible = main.view == "floor" and not main.is_remote() and s.has_unlock("lastbil") and not s.in_car
+		box_btn.disabled = main.car_pending
+		if box_btn.visible:
+			box_btn.modulate = Color.WHITE if s.can_pay(B.BOX_COST) else Color(1, 1, 1, 0.75)
 		car_btn.visible = main.view == "floor" and (s.car != null or s.has_unlock("bil"))
 		if s.car == null:
 			car_btn.text = B.t("Build car · ") + s.cost_text(B.CAR_COST)
@@ -6094,7 +6251,7 @@ func _update_texts() -> void:
 			if not s.in_car and not s.near_car():
 				car_btn.text = B.t("Find cars  ·  M")
 			else:
-				var vname := (B.t("Truck %d") if s.has_truck() else B.t("Car %d")) % s.car_no
+				var vname: String = s.vehicle_name(s.car_no)
 				car_btn.text = (B.t("Get out of %s (G)") if s.in_car else B.t("Get in %s (G)")) % vname.to_lower()
 			car_btn.disabled = false
 			car_btn.modulate = Color.WHITE

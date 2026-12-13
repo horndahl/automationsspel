@@ -5,6 +5,7 @@ extends Node
 const B = preload("res://scripts/sim/balance.gd")
 const Models = preload("res://scripts/models.gd")
 const Robot = preload("res://scripts/robot.gd")
+const BoxTruck = preload("res://scripts/box_truck.gd")
 const Bridge = preload("res://scripts/belt_bridge.gd")
 
 var _icons := {}
@@ -14,6 +15,9 @@ var _boards := {}
 func item_icon(it: String) -> Texture2D:
 	var key := "item_" + it
 	return model_icon(key, key if Models.has(key) else "item", 35.0, 96)
+
+func box_truck_icon() -> Texture2D:
+	return model_icon("box_truck", "", 137.0, 96, BoxTruck.build)
 
 ## Ikon för ett verktyg i verktygsraden.
 func tool_icon(t: Dictionary) -> Texture2D:

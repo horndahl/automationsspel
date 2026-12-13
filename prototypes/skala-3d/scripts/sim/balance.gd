@@ -304,6 +304,12 @@ const CAR_COST := {"plat": 30, "motor": 6, "trad": 20}
 ## Lastbilen: ett flak på bilen. Det lastas och lossas vid ett lager, från förarplatsen.
 const TRUCK_COST := {"plat": 40, "stal": 10, "motor": 4}
 const TRUCK_SLOTS := 8 # buntar på flaket
+const BOX_COST := {"plat": 80, "stal": 30, "motor": 12}
+const BOX_SLOTS := 24
+const BOX_SPEED := 14.0
+const BOX_WHEELBASE := 3.35
+const BOX_HALF_LENGTH := 2.8
+const BOX_HALF_WIDTH := 1.03
 const TRUCK_REACH := 4.0 # så nära ett lager måste lastbilen stå
 const CARRIER_COST := {"plat": 30, "stal": 10, "motor": 6}
 const CARRIER_SLOTS := 4 # buntar på bärarens flak
@@ -550,10 +556,10 @@ const RESEARCH := [
 		"text": "New vehicle: a car to build and drive. It is almost three times as fast as you.", "fx": {}, "unlocks": ["bil"]},
 	{"id": "bil2", "name": "Stronger motor", "icon": "model:car", "cost": {"motor": 30, "stal": 10}, "needs": "bil",
 		"text": "The car does 22 tiles a second instead of 16.", "fx": {"car_speed": 22.0}},
-	{"id": "lastbil", "name": "The Truck", "icon": "model:car", "cost": {"motor": 30, "stal": 20}, "needs": "bil2",
-		"text": "Build a flatbed on the car. It holds 8 stacks of 20. Drive up to a storage and load or unload without getting out. With Storage, also unlocks the central warehouse with two belt outputs.", "fx": {}, "unlocks": ["lastbil"]},
+	{"id": "lastbil", "name": "Freight vehicles", "icon": "model:car", "cost": {"motor": 30, "stal": 20}, "needs": "bil2",
+		"text": "Fit a flatbed to a car for 8 stacks or build a separate box truck for 24. Load at storages from the driver's seat. With Storage, also unlocks the warehouse.", "fx": {}, "unlocks": ["lastbil"]},
 	{"id": "barare", "name": "The Carrier", "icon": "tool:robot", "cost": {"motor": 40, "stal": 30}, "needs": "lastbil",
-		"text": "New helper: the carrier. Drive a route between storages once in the truck, and the carrier drives it again and again with 4 stacks of 20.", "fx": {}, "unlocks": ["barare"]},
+		"text": "Drive a route between storages once in a flatbed or box truck. The carrier repeats your route with 4 stacks of 20.", "fx": {}, "unlocks": ["barare"]},
 	{"id": "robot", "name": "Apprentice", "icon": "tool:robot", "cost": {"plat": 40, "motor": 10},
 		"text": "New helper: the apprentice. Show it a chore by hand, and it repeats it until you say otherwise.", "fx": {},
 		"unlocks": ["robot"]},
@@ -665,7 +671,7 @@ const UNLOCK_NAMES := {
 	"belt": "Belt", "drill": "Drill", "montering": "Assembler", "splitter": "Splitter", "floor": "Sealing",
 	"ugn": "Furnace", "sorter": "Sorter", "bridge": "Belt bridge", "el": "Power supply",
 	"bil": "The Car", "lager": "Storage", "kolkraft": "Coal plant", "robot": "Apprentice",
-	"kristall": "Crystal", "slipverk": "Grinder", "matare": "Feeder", "sol": "Solar panel", "hall": "The Hall", "mall": "Blueprint stamp", "rela": "Field relay", "odling": "Planter bed", "skordare": "Harvester", "vatska": "Liquids", "fraktion": "Fractionation", "biokraft": "Bio plant", "plantskola": "Nursery", "savskott": "Sapling", "lastbil": "The Truck", "barare": "The Carrier", "slutmontering": "Final assembly", "frostviken": "Frostviken",
+	"kristall": "Crystal", "slipverk": "Grinder", "matare": "Feeder", "sol": "Solar panel", "hall": "The Hall", "mall": "Blueprint stamp", "rela": "Field relay", "odling": "Planter bed", "skordare": "Harvester", "vatska": "Liquids", "fraktion": "Fractionation", "biokraft": "Bio plant", "plantskola": "Nursery", "savskott": "Sapling", "lastbil": "Freight vehicles", "barare": "The Carrier", "slutmontering": "Final assembly", "frostviken": "Frostviken",
 }
 
 static func item_name(it) -> String:

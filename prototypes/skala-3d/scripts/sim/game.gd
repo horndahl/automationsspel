@@ -64,7 +64,7 @@ var next_robot_id := 1
 var carriers := [] # bärare: {id, x, y, route: [{k, p, c, items}], step, prog, state, carry}
 var next_carrier_id := 1
 var lines := [] # {id, route, rev, drops}. Bevaras även om sista bäraren skrotas.
-var beds := {} # (ägare, bilnummer) -> {"inv": {vara: antal}}
+var beds := {} # (ägare, bilnummer) -> {"inv": {vara: antal}, "box"?: true}
 var garage = 0 # värden och ensamspelaren delar nyckel. Gästen behåller sitt namn vid återanslutning.
 var cmd_from = null
 var cmd_car_no := 0
@@ -719,7 +719,14 @@ func build_car():
 const NO_CAR_SPOT := "There is no room for the car here. Go out onto open ground."
 
 ## En ledig plats för bilen bredvid gubben, eller null.
-func car_spot():
+func car_spot(box := false):
+	if box:
+		for dy in [0.0, -1.25, 1.25]:
+			for dx in [1.9, -1.9, 2.4, -2.4]:
+				var at: Vector2 = player + Vector2(dx, dy)
+				if _box_clear(at, 0.0, 0):
+					return at
+		return null
 	for o in [Vector2(1.8, 0), Vector2(-1.8, 0), Vector2(0, -2.35), Vector2(0, 2.35),
 			Vector2(2.5, 0), Vector2(-2.5, 0), Vector2(1.8, 1.8), Vector2(-1.8, 1.8),
 			Vector2(1.8, -1.8), Vector2(-1.8, -1.8)]:
@@ -736,11 +743,46 @@ func _clear_of_cars(p: Vector2, skip: int, gap: float) -> bool:
 		var at := Vector2(other.x, other.y)
 		if p.distance_squared_to(at) < gap * gap:
 			return false
-		if p.distance_squared_to(at) < 49.0 and vehicle_bed(i + 1) != null:
+		if p.distance_squared_to(at) >= 49.0:
+			continue
+		var b = vehicle_bed(i + 1)
+		if is_box(b):
+			if _box_distance(other, p) < gap + 0.22:
+				return false
+		elif b != null:
 			var axle := at + Vector2(sin(other.dir), cos(other.dir)) * 3.35
 			if p.distance_squared_to(axle) < gap * gap:
 				return false
 	return true
+
+## Lastskåpet sitter fast på chassit. Testa hela den vridna rektangeln mot
+## rutorna så att bakre hörnet inte kan svepa igenom hus och berg i en sväng.
+func _box_clear(p: Vector2, angle: float, skip: int) -> bool:
+	var axis := Vector2(sin(angle), cos(angle))
+	var side := Vector2(axis.y, -axis.x)
+	var extent := axis.abs() * B.BOX_HALF_LENGTH + side.abs() * B.BOX_HALF_WIDTH
+	var low := p - extent
+	var high := p + extent
+	if low.x < B.WORLD_X0 or low.y < B.WORLD_Y0 or high.x > B.WORLD_X1 or high.y > B.WORLD_Y1:
+		return false
+	var tile := 0.5 * (absf(axis.x) + absf(axis.y))
+	for y in range(floori(low.y), ceili(high.y)):
+		for x in range(floori(low.x), ceili(high.x)):
+			var cell := Vector2(x + 0.5, y + 0.5) - p
+			if absf(cell.dot(axis)) >= B.BOX_HALF_LENGTH + tile or absf(cell.dot(side)) >= B.BOX_HALF_WIDTH + tile:
+				continue
+			var e = world.at(x, y)
+			if (e != null and SOLID.has(e.kind)) or terrain_at(x, y) != "":
+				return false
+	for offset in [-1.8, 0.0, 1.8]:
+		if not _clear_of_cars(p + axis * offset, skip, 2.0):
+			return false
+	return true
+
+static func _box_distance(c: Dictionary, p: Vector2) -> float:
+	var rel := p - Vector2(c.x, c.y)
+	var axis := Vector2(sin(c.dir), cos(c.dir))
+	return (rel - axis * clampf(rel.dot(axis), -1.8, 1.8)).length()
 
 ## Betalar bilen ur ryggsäcken. I nätspel är ryggsäcken gemensam, så det här är ett kommando;
 ## bilen själv ställs ut hos den som köpte den (place_car).
@@ -767,18 +809,28 @@ func drive_car(throttle: float, steer: float, dt: float) -> void:
 		return
 	var v: float = car.get("v", 0.0)
 	var st: float = move_toward(car.get("steer", 0.0), clampf(steer, -1.0, 1.0), dt * B.CAR_STEER_RATE)
-	var target: float = throttle * (float(fx("car_speed", B.CAR_SPEED)) if throttle > 0.0 else B.CAR_REVERSE)
+	var box := is_box(bed())
+	var top: float = B.BOX_SPEED if box else float(fx("car_speed", B.CAR_SPEED))
+	var target: float = throttle * (top if throttle > 0.0 else B.CAR_REVERSE)
 	var braking: bool = throttle == 0.0 or (v != 0.0 and signf(v) != signf(target))
-	v = move_toward(v, target, dt * (B.CAR_BRAKE if braking else B.CAR_ACCEL))
-	var omega := clampf(v / B.CAR_WHEELBASE * tan(st * B.CAR_STEER_MAX), -B.CAR_TURN_MAX, B.CAR_TURN_MAX)
-	car.dir = wrapf(car.dir + omega * dt, -PI, PI)
+	var accel := B.CAR_ACCEL * (0.62 if box else 1.0)
+	v = move_toward(v, target, dt * (B.CAR_BRAKE if braking else accel))
+	var wheelbase := B.BOX_WHEELBASE if box else B.CAR_WHEELBASE
+	var omega := clampf(v / wheelbase * tan(st * B.CAR_STEER_MAX), -B.CAR_TURN_MAX, B.CAR_TURN_MAX)
+	var dir: float = wrapf(car.dir + omega * dt, -PI, PI)
+	if not box or dir == car.dir or _box_clear(player, dir, car_no):
+		car.dir = dir
 	var step := Vector2(-sin(car.dir), -cos(car.dir)) * v * dt
 	var hit := 0
-	if _drive_clear(Vector2(player.x + step.x, player.y)):
+	if box and step == Vector2.ZERO:
+		car.v = v
+		car.steer = st
+		return
+	if _drive_clear(Vector2(player.x + step.x, player.y), box):
 		player.x += step.x
 	elif absf(step.x) > 1e-6:
 		hit += 1
-	if _drive_clear(Vector2(player.x, player.y + step.y)):
+	if _drive_clear(Vector2(player.x, player.y + step.y), box):
 		player.y += step.y
 	elif absf(step.y) > 1e-6:
 		hit += 1
@@ -790,13 +842,17 @@ func drive_car(throttle: float, steer: float, dt: float) -> void:
 	car.v = v
 	car.steer = st
 
-func _drive_clear(p: Vector2) -> bool:
+func _drive_clear(p: Vector2, box := false) -> bool:
+	if box:
+		return _box_clear(p, car.dir, car_no)
 	return not _blocked(p, B.CAR_R) and _clear_of_cars(p, car_no, 2.0)
 
 const CAR_REACH := 2.6
 
 func car_distance(no: int) -> float:
 	var c: Dictionary = cars[no - 1]
+	if is_box(vehicle_bed(no)):
+		return _box_distance(c, player)
 	return Vector2(c.x, c.y).distance_to(player)
 
 # Vid lika avstånd har den valda bilen företräde. Växla aldrig när någon kör.
@@ -814,7 +870,7 @@ func near_car() -> bool:
 	return car != null and car_distance(car_no) <= CAR_REACH
 
 ## Kliver i eller ur bilen. null om det gick.
-func toggle_car(no := 0):
+func toggle_car(no := 0, camera_side := Vector2.ZERO):
 	if car == null:
 		return B.t("You have no car. Build one in the backpack (Q).")
 	if not in_car:
@@ -833,7 +889,13 @@ func toggle_car(no := 0):
 		return null
 	var left := Vector2(-cos(car.dir), sin(car.dir))
 	var fwd := Vector2(-sin(car.dir), -cos(car.dir))
-	for o in [left * 1.3, -left * 1.3, -fwd * 2.0, fwd * 2.0]:
+	var exits := [left * 1.3, -left * 1.3, -fwd * 2.0, fwd * 2.0]
+	if is_box(bed()):
+		# Kliv om möjligt ut där spelaren syns bredvid den höga hytten.
+		if left.dot(camera_side) < 0.0:
+			left = -left
+		exits = [left * 1.65 + fwd * 1.8, -left * 1.65 + fwd * 1.8, left * 1.65, -left * 1.65, fwd * 3.4, -fwd * 3.4]
+	for o in exits:
 		if not _blocked(player + o) and _clear_of_cars(player + o, car_no, 1.05):
 			in_car = false
 			car.v = 0.0
@@ -1804,6 +1866,7 @@ const CMD_ARGS := {
 	"open_module": [TYPE_STRING],
 	"rename_module": [TYPE_STRING, TYPE_STRING],
 	"buy_car": [],
+	"buy_box_truck": [TYPE_INT],
 	"buy_robot": [TYPE_INT, TYPE_INT],
 	"scrap_robot": [TYPE_INT],
 	"teach_robot": [TYPE_INT, TYPE_ARRAY],
@@ -1868,6 +1931,7 @@ static func valid_cmd(c) -> bool:
 		"place_port": return a[2] in ["in", "out"] and (a[3] == null or a[3] in B.ITEMS)
 		"reseal": return a[0] in ["update", "fork"]
 		"teach_robot": return _valid_steps(a[1])
+		"buy_box_truck": return a[0] > 0
 		"buy_carrier": return _valid_route(a[0])
 		"teach_carrier", "teach_line": return _valid_route(a[1])
 		"set_terminal": return Freight.valid_terminal(a[2], a[3], a[4], B.HUB_CAP)
@@ -3439,7 +3503,7 @@ func _tick_robots() -> void:
 						e.fuel += k
 				_robot_next(r, ch)
 
-# ---------- lastbilen: flaket ----------
+# ---------- godsfordon: flak och skåp ----------
 
 # Första bilen behåller nyckeln från äldre sparningar. Positionerna är
 # lokala, men flak och betalning ska vara identiska på alla datorer.
@@ -3460,10 +3524,41 @@ func has_truck() -> bool:
 func bed():
 	return beds.get(_current_bed_key())
 
-## Betalar flaket ur ryggsäcken. Bilen blir en lastbil.
+## Äldre flak har bara inv. Fordonstypen hör ihop med lastutrymmet,
+## som följer både sparfilen och den gemensamma kontrollsumman.
+static func is_box(b) -> bool:
+	return b != null and b.get("box", false)
+
+static func cargo_slots(b: Dictionary) -> int:
+	return B.BOX_SLOTS if is_box(b) else B.TRUCK_SLOTS
+
+func vehicle_name(no: int) -> String:
+	var b = vehicle_bed(no)
+	if is_box(b):
+		return B.t("Box truck %d") % no
+	return (B.t("Flatbed %d") if b != null else B.t("Car %d")) % no
+
+func buy_box_truck(no: int):
+	if in_car:
+		return B.t("Get out of the car to build (G).")
+	if not has_unlock("lastbil"):
+		return B.t("Research Freight vehicles first (F).")
+	var key = bed_key(cmd_from if cmd_car_no > 0 else garage, no)
+	if no < 1 or beds.has(key):
+		return B.t("This vehicle already has a cargo space.")
+	if not can_pay(B.BOX_COST):
+		return B.t("The box truck costs %s.") % cost_text(B.BOX_COST)
+	pay(B.BOX_COST)
+	beds[key] = {"inv": {}, "box": true}
+	log_event("box_truck_built")
+	return null
+
+## Betalar flaket till den valda bilen.
 func buy_truck():
 	if not has_unlock("lastbil"):
-		return B.t("Research the Truck first (F).")
+		return B.t("Research Freight vehicles first (F).")
+	if is_box(bed()):
+		return B.t("This vehicle already has a cargo space.")
 	if has_truck():
 		return B.t("The car already has a flatbed.")
 	if not can_pay(B.TRUCK_COST):
@@ -3514,7 +3609,7 @@ func _truck_check(x: int, y: int):
 	if not has_truck():
 		return B.t("The car has no flatbed.")
 	if not in_car:
-		return B.t("Get in the truck first (G).")
+		return B.t("Get in a flatbed or box truck first (G).")
 	var e = _depot_at(x, y)
 	if e == null:
 		return B.t("That is not a storage.")
@@ -3531,8 +3626,10 @@ func truck_load(x: int, y: int, item: String, n := 0):
 		e["inv"] = {}
 	if Grid.inv_total(e) == 0:
 		return B.t("The storage is empty.")
-	if _move(e.inv, bed().inv, item, n, B.TRUCK_SLOTS, true) == 0:
-		return B.t("The flatbed is full.") if item == "" or int(e.inv.get(item, 0)) > 0 else B.t("The storage has no %s.") % B.item_name(item).to_lower()
+	if _move(e.inv, bed().inv, item, n, cargo_slots(bed()), true) == 0:
+		if item != "" and int(e.inv.get(item, 0)) == 0:
+			return B.t("The storage has no %s.") % B.item_name(item).to_lower()
+		return B.t("The cargo box is full.") if is_box(bed()) else B.t("The flatbed is full.")
 	log_event("truck_load")
 	return null
 
@@ -3545,7 +3642,7 @@ func truck_unload(x: int, y: int, item: String, n := 0):
 		e["inv"] = {}
 	var b: Dictionary = bed()
 	if Grid.inv_total(b) == 0:
-		return B.t("The flatbed is empty.")
+		return B.t("The cargo box is empty.") if is_box(bed()) else B.t("The flatbed is empty.")
 	if _move(b.inv, e.inv, item, n, Grid.storage_slots(e), true) == 0:
 		return B.t("The storage is full.")
 	log_event("truck_unload")
@@ -3556,9 +3653,9 @@ func truck_take(item: String, n := 0):
 	if not has_truck():
 		return B.t("The car has no flatbed.")
 	if not in_car:
-		return B.t("Get in the truck first (G).")
+		return B.t("Get in a flatbed or box truck first (G).")
 	if bed().inv.is_empty():
-		return B.t("The flatbed is empty.")
+		return B.t("The cargo box is empty.") if is_box(bed()) else B.t("The flatbed is empty.")
 	if _move(bed().inv, store, item, n, 0, true, B.BAG_CAP) == 0:
 		return B.t("The backpack is full (%d of each item).") % B.BAG_CAP
 	return null
@@ -3568,15 +3665,15 @@ func truck_put(item: String, n := 0):
 	if not has_truck():
 		return B.t("The car has no flatbed.")
 	if not in_car:
-		return B.t("Get in the truck first (G).")
+		return B.t("Get in a flatbed or box truck first (G).")
 	var had := false
 	for it in store:
 		if (item == "" or it == item) and int(store[it]) > 0:
 			had = true
 	if not had:
-		return B.t("The backpack has nothing to put on the flatbed.")
-	if _move(store, bed().inv, item, n, B.TRUCK_SLOTS, false) == 0:
-		return B.t("The flatbed is full.")
+		return B.t("There is nothing to load from the backpack.")
+	if _move(store, bed().inv, item, n, cargo_slots(bed()), false) == 0:
+		return B.t("The cargo box is full.") if is_box(bed()) else B.t("The flatbed is full.")
 	return null
 
 # ---------- bäraren ----------

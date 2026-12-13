@@ -150,7 +150,7 @@ func setup(ui, entry: Dictionary) -> void:
 		buy.tooltip_text = B.t("You can have at most %d carriers.") % B.CARRIER_MAX
 	command.add_child(buy)
 	var change: Button = hud._cta(B.t("Record again"), func(): hud.main.record_line(line.id),
-		B.t("Drive the new route in the truck. All carriers on the line switch at the next stop and keep their cargo."))
+		B.t("Drive the new route in a flatbed or box truck. Carriers switch at the next stop and keep their cargo."))
 	change.disabled = hud.main.route_rec != null
 	command.add_child(change)
 	if members.is_empty():

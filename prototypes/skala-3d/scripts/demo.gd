@@ -544,8 +544,42 @@ static func warehouse():
 		s.tick()
 	return s
 
+## Fri körväg söderut. Lasta vid verkstaden, kör rakt fram till södra depån.
+static func freight_yard():
+	var s = floor_phase()
+	for u in ["lager", "lastbil", "barare", "bil", "frostviken"]:
+		if not s.has_unlock(u):
+			s.unlocks.append(u)
+	for x in range(36, 49):
+		for y in range(25, 47):
+			var cell := Vector2i(x, y)
+			if s.ore_cap.has(cell):
+				s.ore_used[cell] = s.ore_cap[cell]
+	s.store = {"plat": 440, "stal": 120, "motor": 60, "trad": 120, "kretskort": 24}
+	for y in [30, 43]:
+		s.build("floor", {"kind": "central"}, 38, y, 2, false)
+	s.hub_name(38, 30, "Verkstaden")
+	s.hub_name(38, 43, "Södra depån")
+	s.world.at(38, 30).inv = {"stal": 400, "plat": 180, "motor": 140, "kretskort": 60}
+	s.place_car(Vector2(45.9, 30.6))
+	s.car.dir = PI
+	s.buy_truck()
+	s.bed().inv = {"motor": 40, "trad": 20, "kretskort": 8}
+	s.buy_box_truck(2)
+	s.place_car(Vector2(42.4, 31.5))
+	s.car.dir = PI
+	s.player = Vector2(42.4, 31.5)
+	s.toggle_car(2)
+	s.truck_load(38, 30, "motor", 120)
+	s.truck_load(38, 30, "stal", 120)
+	s.truck_load(38, 30, "kretskort", 40)
+	s.store = {"plat": 185, "stal": 72, "motor": 40, "trad": 90, "kretskort": 24}
+	return s
+
 static func build(name: String):
 	match name:
+		"skapbil":
+			return freight_yard()
 		"central":
 			return warehouse()
 		"bilar":

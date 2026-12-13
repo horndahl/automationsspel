@@ -73,6 +73,7 @@ func _init() -> void:
 	_map_tests()
 	_car_tests()
 	_fleet_tests()
+	_box_truck_tests()
 	_warehouse_tests()
 	_power_tests()
 	_net_tests()
@@ -398,6 +399,66 @@ func _fleet_tests() -> void:
 	var rows: Array = Hud.robot_rows(s, s.player, {})
 	check("filtret hittar tre utan syssla", rows.filter(func(r): return Panel.matches(r, Panel.Filter.FREE, "")).map(func(r): return r.id) == [22, 23, 24])
 	check("sökning på nummer träffar exakt och kan kombineras med syssla", rows.filter(func(r): return Panel.matches(r, Panel.Filter.ASSIGNED, "1")).size() == 1 and Panel.matches(rows[1], Panel.Filter.ALL, "SYSSLA 1") and not Panel.matches(rows[21], Panel.Filter.ASSIGNED, "22"))
+
+func _box_truck_tests() -> void:
+	print("flakbil och skåplastbil")
+	var s = Demo.floor_phase()
+	s.player = Vector2(26.5, 33.5)
+	s.store = B.BOX_COST.duplicate()
+	check("skåplastbilen kräver Godsfordon och tar inget i förskott", s.buy_box_truck(1) != null and s.beds.is_empty() and s.store == B.BOX_COST)
+	s.unlocks.append("lastbil")
+	var at = s.car_spot(true)
+	check("en egen parkering rymmer hela skåpet", at != null and s._box_clear(at, 0.0, 0), at)
+	check("går att bygga först i bilparken utan bil eller flak", s.buy_box_truck(1) == null and s.store.plat == 0 and s.store.stal == 0 and s.store.motor == 0)
+	if at == null:
+		return
+	s.place_car(at)
+	check("befintligt skåp får inget extra flak", Game.is_box(s.bed()) and s.buy_truck() != null and s.buy_box_truck(1) != null and s.beds.size() == 1)
+	check("fordonsköp utan material ger inget nytt lastutrymme", s.buy_box_truck(2) != null and s.vehicle_bed(2) == null)
+	s.store = {"plat": 500}
+	check("kliv i skåpbilen och fyll med 480 från ryggsäcken", s.toggle_car() == null and s.truck_put("plat", 0) == null and s.bed().inv.plat == 480 and s.store.plat == 20)
+	check("full last hindrar överfyllning", s.truck_put("plat", 1) != null and s.store.plat == 20)
+	check("ryggsäckens tak gäller även vid stor lossning", s.truck_take("plat", 0) == null and s.bed().inv.plat == 300 and s.store.plat == B.BAG_CAP)
+	var wall = s.world.add(Grid.make_sink(floori(at.x), floori(at.y - 4.0), 0, "depot"))
+	check("hyttens framkant stoppar före en byggnad", not s._box_clear(at - Vector2(0, 1.5), 0.0, 1))
+	for i in 45:
+		s.drive_car(1.0, 0.0, 0.016)
+	check("skåplastbilen stannar med hela hytten utanför väggen", s.player.y >= wall.y + 1 + B.BOX_HALF_LENGTH - 0.001 and s.car.v == 0.0, s.car)
+	s.world.remove(wall.id)
+	var back: Vector2 = s.player + Vector2(0, 2.45)
+	wall = s.world.add(Grid.make_sink(floori(back.x), floori(back.y), 0, "depot"))
+	check("även bakänden räknas vid hinder", not s._box_clear(s.player, 0.0, 1) and s._box_clear(s.player, PI / 2.0, 1))
+	s.world.remove(wall.id)
+	s = Demo.freight_yard()
+	var flak = s.vehicle_bed(1)
+	var before: Dictionary = flak.inv.duplicate()
+	check("flakbilen har kvar släpet och skåplastbilen har egen last", not Game.is_box(flak) and Game.is_box(s.bed()) and Game.cargo_slots(flak) == 8 and Game.cargo_slots(s.bed()) == 24 and Grid.inv_slots(s.bed()) == 14)
+	check("samma forskningsläge räcker i äldre sparningar", s.has_unlock("lastbil") and s.tool_unlocked({"kind":"central"}) and s.vehicle_name(1) == "Flakbil 1" and s.vehicle_name(2) == "Skåplastbil 2")
+	var src = s.truck_depot()
+	check("hämtar ur centrallagret ända upp till 24 buntar", src != null and src.hub == 1 and s.truck_load(38, 30, "", 0) == null and Grid.inv_total(s.bed()) == 480)
+	check("ingen överlast eller omfördelning till flakbilen", s.truck_load(38, 30, "", 0) != null and Grid.inv_total(src) == 300 and flak.inv == before)
+	var top := 0.0
+	for i in 80:
+		s.drive_car(1.0 if i < 69 else 0.0, 0.0, 1.0/60)
+		top = maxf(top, s.car.v)
+	var dst = s.truck_depot()
+	check("rakt fram till södra depån i högst 14 rutor per sekund", dst != null and dst.get("hub") == 2 and is_equal_approx(top, B.BOX_SPEED), [s.car, top])
+	check("lossar 480 utan att ta ur grannens flak", s.truck_unload(38, 43, "", 0) == null and s.bed().inv.is_empty() and Grid.inv_total(s.world.at(38, 43)) == 480 and flak.inv == before)
+	s.truck_load(38, 43, "motor", 10)
+	var saved = Game.from_text(s.to_text())
+	check("skåp, bilnummer och båda lasterna följer sparningen", saved.car_no == 2 and saved.in_car and Game.is_box(saved.bed()) and saved.bed().inv == {"motor":10} and saved.vehicle_bed(1).inv == before)
+	saved.toggle_car()
+	saved.player = Vector2(saved.cars[0].x + 1.6, saved.cars[0].y)
+	check("G väljer fortfarande flakbilen när den är närmast", saved.toggle_car() == null and saved.car_no == 1 and not Game.is_box(saved.bed()) and saved.bed().inv == before)
+	var cp = Game.from_bytes(s.to_bytes())
+	cp.garage = "Kim"
+	var buy := cmd("buy_box_truck", [1], Vector2(8.5, 24.5), 21, false)
+	buy.garage = "Kim"
+	check("ogiltigt fordonsnummer avvisas", not Game.valid_cmd(cmd("buy_box_truck", [0], s.player)))
+	check("nätköpet gäller rätt förare på båda datorerna", Game.valid_cmd(buy) and s.exec_cmd(buy) == null and cp.exec_cmd(buy) == null and Game.is_box(cp.vehicle_bed(1)) and not Game.is_box(s.vehicle_bed(1)) and s.checksum() == cp.checksum())
+	var load_cmd := cmd("truck_load", [38, 43, "", 0], s.player, 21, true)
+	load_cmd.garage = "Kim"
+	check("gästen kan fylla skåpet över flakgränsen utan att röra värdens fordon", s.exec_cmd(load_cmd) == null and cp.exec_cmd(load_cmd) == null and Grid.inv_total(cp.vehicle_bed(1)) == 470 and s.vehicle_bed(1).inv == before and s.bed().inv.motor == 10 and s.checksum() == cp.checksum())
 
 func _warehouse_tests() -> void:
 	print("centrallager")
@@ -2000,7 +2061,7 @@ func _truck_tests() -> void:
 	s.player = Vector2(20.5, 30.5)
 	s.store = {"plat": 200, "trad": 100, "motor": 20, "stal": 20}
 	s.build_car()
-	check("flaket kräver forskning", s.buy_truck() == "Forska fram Lastbilen först (F).")
+	check("flaket kräver forskning", s.buy_truck() == "Forska fram Godsfordon först (F).")
 	s.unlocks.append("lastbil")
 	check("flaket byggs och kostar", s.buy_truck() == null and s.has_truck() and s.store.stal == 10 and s.store.plat == 200 - 30 - 40, s.store)
 	check("bara ett flak per bil", s.buy_truck() == "Bilen har redan ett flak.")
@@ -2010,7 +2071,7 @@ func _truck_tests() -> void:
 	var b = s.world.at(40, 60)
 	Grid.inv_add(a, "motor", 90)
 	Grid.inv_add(a, "plat", 100)
-	check("utan att sitta i bilen går det inte att lasta", s.truck_load(20, 33, "", 0) == "Sätt dig i lastbilen först (G)." and s.truck_depot() == null)
+	check("utan att sitta i bilen går det inte att lasta", s.truck_load(20, 33, "", 0) == "Sätt dig i en flakbil eller skåplastbil först (G)." and s.truck_depot() == null)
 	s.toggle_car()
 	check("jag sitter i lastbilen", s.in_car)
 	s.player = Vector2(20.5, 31.5)
