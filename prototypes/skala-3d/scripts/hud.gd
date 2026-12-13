@@ -503,7 +503,11 @@ static func make_theme() -> Theme:
 	t.set_stylebox("panel", "TooltipPanel", _flat(Color(0.04, 0.05, 0.07, 0.97), Color(1, 1, 1, 0.22), 10, 6))
 	t.set_color("font_color", "TooltipLabel", Color(0.93, 0.95, 1.0))
 	t.set_font_size("font_size", "TooltipLabel", 14)
-	t.set_stylebox("panel", "PopupMenu", _flat(Color(0.07, 0.09, 0.12, 0.98), Color(1, 1, 1, 0.22), 6, 6))
+	# Den stängda knappen och den öppna listan använder var sitt tema för ikonstorlek.
+	t.set_constant("icon_max_width", "OptionButton", 22)
+	t.set_constant("icon_max_width", "PopupMenu", 22)
+	t.set_constant("v_separation", "PopupMenu", 6)
+	t.set_stylebox("panel", "PopupMenu", _flat(Color("142637"), EDGE, 6, 6))
 	t.set_stylebox("hover", "PopupMenu", _flat(Color(ACCENT, 0.3)))
 	t.set_stylebox("background", "ProgressBar", _flat(Color(1, 1, 1, 0.08), Color(0, 0, 0, 0), 0, 0))
 	t.set_stylebox("fill", "ProgressBar", _flat(Color("5cc489"), Color(0, 0, 0, 0), 0, 0))
@@ -770,6 +774,19 @@ func _options(items: Array, current, cb: Callable) -> OptionButton:
 		if items[i][0] == current:
 			o.select(i)
 	o.item_selected.connect(func(i): cb.call(items[i][0]))
+	return o
+
+## Terminal och lagerport. De första valen (Alla varor, Stängd) saknar varuikon.
+func product_options(items: Array, current, first_item: int, cb: Callable) -> OptionButton:
+	var o := _options(items, current, cb)
+	o.fit_to_longest_item = false
+	var menu := o.get_popup()
+	menu.max_size.y = 476 # 16 rader samt panelens kanter
+	# Första gången får raderna sina slutliga positioner när listan har ritats.
+	menu.about_to_popup.connect(func():
+		RenderingServer.frame_post_draw.connect(menu.scroll_to_item.bind(o.selected), CONNECT_ONE_SHOT))
+	for i in range(first_item, items.size()):
+		o.set_item_icon(i, item_icon(items[i][0]))
 	return o
 
 ## Varans märke i löpande text: dess ikon, eller en färgad ruta innan ikonerna är ritade.
@@ -2873,10 +2890,8 @@ func _build_minimap() -> void:
 	mini_panel.offset_bottom = -162 # ovanför verktygsraden
 	mini_panel.grow_horizontal = Control.GROW_DIRECTION_END
 	mini_panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
-	mini_rect = TextureRect.new()
+	mini_rect = Control.new()
 	mini_rect.custom_minimum_size = Vector2(MINI_W, MINI_W * MINI_TILES.y / MINI_TILES.x)
-	mini_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	mini_rect.stretch_mode = TextureRect.STRETCH_SCALE
 	mini_rect.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	mini_rect.mouse_filter = Control.MOUSE_FILTER_STOP
 	mini_rect.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
@@ -2899,14 +2914,15 @@ func _build_minimap() -> void:
 	mini_panel.visible = false
 	root.add_child(mini_panel)
 
-## Rutorna minikartan visar: trakten runt kameran (gubben, eller platsen man fjärrstyr).
-func _mini_region() -> Rect2i:
+## I bilen följer vi kameran ända ut till staketet. Till fots får hela utsnittet plats i världen.
+func _mini_region() -> Rect2:
 	var focus = main.haul_center()
 	var cen: Vector2 = focus if focus != null else Vector2(main.focus.x, main.focus.z)
-	var tiles := HAUL_TILES if focus != null else MINI_TILES
-	var x := clampi(floori(cen.x) - tiles.x / 2, B.WORLD_X0, B.WORLD_X1 - tiles.x)
-	var y := clampi(floori(cen.y) - tiles.y / 2, B.WORLD_Y0, B.WORLD_Y1 - tiles.y)
-	return Rect2i(Vector2i(x, y), tiles)
+	var tiles := Vector2(HAUL_TILES if focus != null else MINI_TILES)
+	var corner := cen - tiles * 0.5
+	if focus != null or not main.s.in_car:
+		corner = corner.clamp(MINI_WORLD.position, MINI_WORLD.end - tiles)
+	return Rect2(corner, tiles)
 
 func show_haul_map(center: Vector2) -> void:
 	map_vehicle = 0
@@ -2922,12 +2938,12 @@ func show_haul_map(center: Vector2) -> void:
 # även när spelaren är intill östra kanten och kartan har tomma marginaler.
 const HAUL_COLOR := Color("b4f894")
 
-func _draw_haul_area(canvas: Control, rect: Rect2, region: Rect2i, small: bool) -> void:
+func _draw_haul_area(canvas: Control, rect: Rect2, region: Rect2, small: bool) -> void:
 	var center = main.haul_center()
 	if center == null:
 		return
-	var step := rect.size / Vector2(region.size)
-	var origin := Vector2(region.position)
+	var step := rect.size / region.size
+	var origin := region.position
 	var pos: Vector2 = rect.position + (center - origin) * step
 	var radius := step * B.HAUL_RANGE
 	if not rect.intersects(Rect2(pos - radius, radius * 2)):
@@ -2966,21 +2982,29 @@ func _draw_haul_area(canvas: Control, rect: Rect2, region: Rect2i, small: bool) 
 	canvas.draw_rect(Rect2(badge, size+Vector2(14,4)), Color("0d211eeb"))
 	canvas.draw_string(font, badge+Vector2(7,2+font.get_ascent(fs)), label, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, HAUL_COLOR)
 
-## Rita kamerans fyra hörn och spelaren oftare än terrängen. Utgå från samma kartutsnitt
-## tills nästa bild är klar, även när spelaren kör bil eller flyttar kameran till ett relä.
+## Flytta det sparade kartunderlaget under markörerna. Föräldern klipper bort marginalen.
 func _draw_minimap() -> void:
-	if mini_rect.texture == null or main.view != "floor":
+	if _mini_texture == null or main.view != "floor":
 		return
 	var c := mini_overlay
 	var sz := c.size
-	var tiles := mini_rect.texture.get_size()
+	var tiles := _mini_view.size
 	var step := sz / tiles
-	var origin := Vector2(mini_origin)
+	var origin := _mini_view.position
+	var bounds := Rect2(Vector2.ZERO, sz)
+	c.draw_rect(bounds, INK)
+	c.draw_texture_rect(_mini_texture, Rect2((Vector2(_mini_buffer.position) - origin) * step, Vector2(_mini_buffer.size) * step), false)
 	var grid_col := Color(0.8, 0.98, 1, 0.09)
-	for x in range(posmod(-mini_origin.x, 16), int(tiles.x), 16):
+	var x := fposmod(-origin.x, 16.0)
+	while x < tiles.x:
 		c.draw_line(Vector2(x * step.x, 0), Vector2(x * step.x, sz.y), grid_col)
-	for y in range(posmod(-mini_origin.y, 16), int(tiles.y), 16):
+		x += 16.0
+	var y := fposmod(-origin.y, 16.0)
+	while y < tiles.y:
 		c.draw_line(Vector2(0, y * step.y), Vector2(sz.x, y * step.y), grid_col)
+		y += 16.0
+	if not MINI_WORLD.encloses(_mini_view):
+		c.draw_rect(Rect2((MINI_WORLD.position - origin) * step, MINI_WORLD.size * step), Color("b4d2dc"), false, 1.5)
 	if main.ground_corners.size() == 4:
 		var pts := PackedVector2Array()
 		for p in main.ground_corners:
@@ -2990,12 +3014,32 @@ func _draw_minimap() -> void:
 		c.draw_polyline(pts, Color("101e2d99"), 3, true)
 		c.draw_polyline(pts, Color("d6f5ffd9"), 1.3, true)
 		c.draw_line(pts[0], pts[1], ACCENT, 2, true)
-	_draw_haul_area(c, Rect2(Vector2.ZERO, sz), Rect2i(mini_origin,Vector2i(tiles)), true)
-	var dot: Vector2 = (main.s.player - origin) * step
-	c.draw_circle(dot, 5, INK, true, -1, true)
-	c.draw_circle(dot, 3.5, Color.WHITE, true, -1, true)
-	c.draw_circle(dot, 2.4, Color("ff7139"), true, -1, true)
-	c.draw_rect(Rect2(Vector2.ZERO, sz), Color("6587a284"), false, 1)
+	_draw_haul_area(c, bounds, _mini_view, true)
+	var s = main.s
+	for i in s.cars.size():
+		if s.in_car and i + 1 == s.car_no:
+			continue
+		var car: Dictionary = s.cars[i]
+		var at := (Vector2(car.x, car.y) - origin) * step
+		if bounds.has_point(at):
+			var marker := Rect2(at - Vector2(5, 5), Vector2(10, 10))
+			c.draw_rect(marker, INK)
+			c.draw_rect(marker.grow(-2), ACCENT)
+	var dot: Vector2 = (s.player - origin) * step
+	if s.in_car:
+		var forward := Vector2(-sin(s.car.dir), -cos(s.car.dir))
+		var side := forward.orthogonal()
+		var arrow := PackedVector2Array([dot + forward * 9, dot - forward * 6 + side * 6, dot - forward * 3, dot - forward * 6 - side * 6])
+		var outline := arrow.duplicate()
+		outline.append(arrow[0])
+		c.draw_polyline(outline, INK, 5, true)
+		c.draw_polyline(outline, Color.WHITE, 2.5, true)
+		c.draw_colored_polygon(arrow, Color("ff7139"))
+	else:
+		c.draw_circle(dot, 5, INK, true, -1, true)
+		c.draw_circle(dot, 3.5, Color.WHITE, true, -1, true)
+		c.draw_circle(dot, 2.4, Color("ff7139"), true, -1, true)
+	c.draw_rect(bounds, Color("6587a284"), false, 1)
 	var north := Vector2(sz.x - 15, 16)
 	c.draw_circle(north, 11, Color("101e2dcc"), true, -1, true)
 	c.draw_colored_polygon(PackedVector2Array([north + Vector2(0, -8), north + Vector2(6, 5), north + Vector2(0, 2), north + Vector2(-6, 5)]), Color.WHITE)
@@ -3006,50 +3050,61 @@ func _update_minimap(dt: float) -> void:
 	if mini_panel == null:
 		return
 	var s = main.s
-	var show: bool = main.view == "floor" and s.phase == "floor" and not map_visible() and not streamlined()
+	var short := streamlined()
+	var show: bool = main.view == "floor" and s.phase == "floor" and not map_visible() and flow_id < 0 and (not short or s.in_car)
 	# Kartan krymper vid behov. Granskaren får plats även över en full ryggsäck.
-	var pack_end: float = pack_label.get_parent().get_parent().get_global_rect().end.y
-	var available := root.size.y - 180 - pack_end
+	var clearance := 98.0 if short else 162.0
+	var pack_end: float = 68.0 if short else pack_label.get_parent().get_parent().get_global_rect().end.y
+	var available := root.size.y - clearance - 18 - pack_end
 	var details := inspector_panel.size.y + 8 if inspector_panel.visible else 0.0
 	var scale_factor := minf(1.0, (available - details) / maxf(1, mini_panel.size.y))
 	show = show and scale_factor >= 0.48
 	mini_panel.visible = show
 	var lift := 0.0
 	if show:
+		mini_panel.position.y = root.size.y - clearance - mini_panel.size.y
 		mini_panel.pivot_offset = Vector2(0, mini_panel.size.y)
 		mini_panel.scale = Vector2.ONE * scale_factor
 		lift = mini_panel.size.y * scale_factor + 8
-	var bottom := (-98.0 if streamlined() else -162.0) - lift
+	var bottom := -clearance - lift
 	if inspector_panel.offset_bottom != bottom:
 		inspector_panel.offset_top = bottom
 		inspector_panel.offset_bottom = bottom
 	if not show:
 		return
-	var show_range: bool = main.haul_center() != null
+	_update_mini_content(dt)
+
+func _update_mini_content(dt: float) -> void:
+	var s = main.s
+	_mini_view = _mini_region()
+	var show_range := _mini_view.size == Vector2(HAUL_TILES)
 	if show_range != _mini_haul:
 		_mini_haul = show_range
 		mini_t = 0.0
 		mini_rect.tooltip_text = B.t("Green dots mark storages within range. The apprentice must also be within %d tiles of the pickup.") % int(B.HAUL_RANGE) if show_range else B.t("The area around you. Click to open the map (M).")
 	mini_overlay.queue_redraw()
 	mini_t -= dt
-	if mini_t > 0.0:
+	# Utsnittet flyttas varje bildruta. Läs bara in ny terräng när marginalen tar slut.
+	var refill := _mini_texture == null or not Rect2(_mini_buffer).encloses(_mini_view.intersection(MINI_WORLD))
+	if mini_t > 0.0 and not refill and _map_game_id == s.get_instance_id():
 		return
 	mini_t = 0.5
 	if not _map_base_ready(s):
 		return
-	var reg := _mini_region()
-	var car_cell: Array = s.cars.map(func(c): return Vector2i(floori(c.x), floori(c.y)))
+	var size := Vector2i(_mini_view.size) + MINI_MARGIN * 2
+	if refill or _mini_buffer.size != size:
+		var corner := Vector2i(_mini_view.position.floor()) - MINI_MARGIN
+		_mini_buffer = Rect2i(corner.clamp(Vector2i(MINI_WORLD.position), Vector2i(MINI_WORLD.end) - size), size)
 	var relays: Array = s.relays().map(func(e): return s.relay_online(e))
-	var key := [reg, s.world.get_instance_id(), s.world.rev, s.troubles(), car_cell, relays]
+	var key := [_mini_buffer, s.world.get_instance_id(), s.world.rev, s.troubles(), relays]
 	if key == _mini_key:
 		return
 	_mini_key = key
-	mini_origin = reg.position
-	var img := _map_image(s, 1, "", reg, false)
-	if mini_rect.texture == null or mini_rect.texture.get_size() != Vector2(reg.size):
-		mini_rect.texture = ImageTexture.create_from_image(img)
+	var img := _map_image(s, 1, "", _mini_buffer)
+	if _mini_texture == null or _mini_texture.get_size() != Vector2(size):
+		_mini_texture = ImageTexture.create_from_image(img)
 	else:
-		(mini_rect.texture as ImageTexture).update(img)
+		_mini_texture.update(img)
 
 ## Var kartbilden faktiskt ritas i rutan: den håller formen, så det kan bli kanter runtom.
 func _map_draw_rect() -> Rect2:
@@ -3151,9 +3206,13 @@ var map_focus = null # Vector2: dit scrollhjulet zoomade; null = runt gubben
 var map_zoom_btn: Button
 var _mini_key := []
 var mini_panel: PanelContainer # minikartan i nedre vänstra hörnet
-var mini_rect: TextureRect
+var mini_rect: Control
 var mini_overlay: Control
-var mini_origin := Vector2i.ZERO
+const MINI_WORLD := Rect2(B.WORLD_X0, B.WORLD_Y0, B.WORLD_W, B.WORLD_H)
+const MINI_MARGIN := Vector2i(16, 16)
+var _mini_view := Rect2()
+var _mini_buffer := Rect2i()
+var _mini_texture: ImageTexture
 var mini_t := 0.0
 const MINI_TILES := Vector2i(96, 76) # rutor minikartan visar
 # Samma bildförhållande som MINI_TILES med plats för hela räckvidden.
@@ -3288,7 +3347,7 @@ func _map_structures(s) -> Image:
 	_building_layer = img
 	return img
 
-func _map_image(s, small: int, item := "", reg := Rect2i(), full := true) -> Image:
+func _map_image(s, small: int, item := "", reg := Rect2i()) -> Image:
 	if reg.size.x <= 0:
 		reg = Rect2i(B.WORLD_X0, B.WORLD_Y0, B.WORLD_W, B.WORLD_H)
 	var x0: int = reg.position.x
@@ -3341,13 +3400,6 @@ func _map_image(s, small: int, item := "", reg := Rect2i(), full := true) -> Ima
 		if bounds.intersects(marker):
 			img.fill_rect(marker.intersection(bounds), Color("272d38") if tb == 1 else Color.WHITE)
 			img.fill_rect(marker.grow(-1).intersection(bounds), tc)
-	if not full: # minikartan. Den stora kartan ritar klickbara bilnummer.
-		for car in s.cars:
-			var p := Vector2i(floori(car.x) - x0, floori(car.y) - y0)
-			var marker := Rect2i(p - Vector2i(2, 2), Vector2i(5, 5))
-			if bounds.intersects(marker):
-				img.fill_rect(marker.intersection(bounds), Color("102030"))
-				img.fill_rect(marker.grow(-1).intersection(bounds), ACCENT)
 	return img
 
 func _update_map() -> void:
@@ -3513,7 +3565,7 @@ func _draw_map_icons() -> void:
 			map_rect.draw_circle(p, 15.0, Color(0.08, 0.09, 0.12))
 			map_rect.draw_texture_rect(tex, Rect2(p - Vector2(13, 13), Vector2(26, 26)), false)
 
-	_draw_haul_area(map_rect, dr, reg, false)
+	_draw_haul_area(map_rect, dr, Rect2(reg), false)
 	_draw_carrier_marks()
 	map_panel.draw_vehicles(at, inside, dr)
 	map_panel.draw_hubs(at, inside, dr)
@@ -5600,13 +5652,9 @@ func _hub_lanes(parent: Container, depot: Dictionary) -> void:
 			row.add_child(_small(B.t("Input · point the belt out to unload")))
 			parent.add_child(row)
 			continue
-		var choose := _options(items, rule.item, func(v): main.act("hub_output", [depot.x, depot.y, lane, v, rule.per_min]))
+		var choose := product_options(items, rule.item, 2, func(v): main.act("hub_output", [depot.x, depot.y, lane, v, rule.per_min]))
 		choose.name = "Gate" + str(lane)
-		choose.fit_to_longest_item = false
 		choose.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		choose.add_theme_constant_override("icon_max_width", 23)
-		for j in range(2, items.size()):
-			choose.set_item_icon(j, item_icon(items[j][0]))
 		choose.tooltip_text = B.t("Run a belt straight out of this gate. Other items stay in storage.")
 		row.add_child(choose)
 		var speed := _delivery_rates(rule.per_min, func(v): main.act("hub_output", [depot.x, depot.y, lane, rule.item, v]))

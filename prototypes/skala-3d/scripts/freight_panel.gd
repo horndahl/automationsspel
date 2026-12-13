@@ -97,13 +97,9 @@ static func terminal_editor(ui, e: Dictionary) -> VBoxContainer:
 	for group in B.ITEM_GROUPS:
 		for it in group[1]:
 			items.append([it, B.item_name(it)])
-	var select: OptionButton = ui._options(items, rule.item, func(v):
+	var select: OptionButton = ui.product_options(items, rule.item, 1, func(v):
 		ui.main.act("set_terminal", [e.x, e.y, v, 0, 0]))
-	select.fit_to_longest_item = false
 	select.custom_minimum_size.x = 179
-	select.add_theme_constant_override("icon_max_width", 22)
-	for i in range(1, items.size()):
-		select.set_item_icon(i, ui.item_icon(items[i][0]))
 	select.tooltip_text = tip + "\n" + B.t("Changing the item resets the target and reserve.")
 	row.add_child(select)
 	col.add_child(row)

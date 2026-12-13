@@ -79,6 +79,8 @@ Gamla sparningar med Sondmodul får också Servopar. Befintliga ritningar behål
 
 ## Flakbil och skåplastbil
 
+[Minikartan följer bilen](screenshots/minikarta-bil.png) även i kompakt vy (**F2**) och vid världens kant. Pilen visar åt vilket håll bilen är vänd. När du kliver in försvinner räckvidden för det lager du hade valt. När du skickar iväg skåplastbilen på en linje stannar kartan hos dig.
+
 Kör du på en stam med bilen, släpet eller skåplastbilen faller trädet i färdriktningen. Det gäller även när du backar. Trädet växer upp igen efter ett speldygn om rutan är fri. För att få ved och skott behöver du hugga trädet eller låta en lärling göra det.
 
 **Prova-skaplastbil.cmd** öppnar [Verkstaden med båda fordonen](screenshots/godsfordon.png) utan autosparning. Du sitter i skåplastbil 2 med 14 av 24 platser fyllda. Flakbil 1 står intill med egen last.
@@ -201,7 +203,7 @@ Välj [linje 1 och stopp 3](screenshots/batterilinje.png). Här hämtar en bära
 
 ### Styr hur mycket fordonen ska hämta och lämna
 
-Klicka på ett stopp eller öppna lagret i världen. Välj en vara under **Terminal**. Symbolen på taket visar vilken vara bärare och automatiska skåplastbilar får hämta och lämna. Inställningen gäller alla linjer vid lagret. Håll pekaren över **Terminal**, frågetecknet eller varuvalet för [en förklaring](screenshots/terminal-hjalp.png). **Målsaldo** och **Reserv** har egna räkneexempel. Band, lärlingar och handlastning fungerar som förut.
+Klicka på ett stopp eller öppna lagret i världen. Öppna [varulistan under **Terminal**](screenshots/terminal-varor.png) och välj en vara. Nästa gång du öppnar listan rullar den fram till ditt val. Symbolen på taket visar vilken vara bärare och automatiska skåplastbilar får hämta och lämna. Inställningen gäller alla linjer vid lagret. Håll pekaren över **Terminal**, frågetecknet eller varuvalet för [en förklaring](screenshots/terminal-hjalp.png). **Målsaldo** och **Reserv** har egna räkneexempel. Band, lärlingar och handlastning fungerar som förut.
 
 - **Målsaldo** anger hur mycket som ska finnas hos mottagaren. Om målet är 100 och en bärare redan är på väg dit med 80 hämtar nästa högst 20 till. Välj **∞** för att använda allt ledigt utrymme.
 - **Reserv** anger hur många varor fordonen ska lämna kvar för lokalt bruk.

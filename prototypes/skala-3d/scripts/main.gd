@@ -1485,6 +1485,7 @@ func _done(c: Dictionary, r) -> void:
 					car_pending = false
 					if msg == null:
 						s.leave_car(dispatch_exit)
+						selected_id = -1
 						route_rec = null
 						selected_carrier = s.next_carrier_id - 1
 						hud.close_window()
@@ -3773,7 +3774,7 @@ static func _make_circle_ring(radius: float, col: Color, thick := 0.34, segs := 
 # Lärlingarnas avstånd mellan två lager räknas från mitten av båda husen.
 # Låt både kartorna och markringen följa markören redan vid utplacering.
 func haul_center():
-	if view != "floor" or s.phase != "floor":
+	if view != "floor" or s.phase != "floor" or s.in_car:
 		return null
 	if tool.kind in ["lager", "central"] and hover != null:
 		return Vector2(hover) + Vector2.ONE * (1.0 if tool.kind=="central" else 0.5)
@@ -4180,6 +4181,11 @@ func switch_car(no := 0) -> void:
 	var r = s.toggle_car(no, Vector2(sin(yaw), cos(yaw)))
 	err(r)
 	if r == null:
+		# Ett tidigare lager ska inte dra tillbaka kartan när vi kliver ur vid nästa stopp.
+		if view == "floor" and selected_id >= 0:
+			var selected = s.world.find_id(selected_id)
+			if selected != null and selected.get("role", "") == "depot":
+				selected_id = -1
 		play("enter", -8.0)
 		hud.refresh_all()
 
@@ -5470,6 +5476,8 @@ func _selftest(f: int) -> void:
 				var picks: Array = lp._config.find_children("*", "OptionButton", true, false)
 				_st("terminalen öppnas från ett stopp med filter, mål och reserv", lp.active == 1 and picks.size() == 3 and picks[0].text == B.item_name("laddat"))
 				if picks.size() == 3:
+					var item_menu: PopupMenu = picks[0].get_popup()
+					_st("terminalens öppna lista begränsar varuikonerna till knappens 22 pixlar", item_menu.get_item_icon(1) != null and item_menu.get_theme_constant("icon_max_width") == 22 and picks[0].get_theme_constant("icon_max_width") == 22 and item_menu.max_size.y <= 500)
 					picks[1].item_selected.emit(2)
 					_st("ett ändrat mål påverkar rätt terminal", s.world.at(-498, -162).terminal.goal == 2 and s.world.at(-481, -161).terminal.goal == 4)
 				hud.show_lines(2)
@@ -5666,7 +5674,7 @@ func _selftest(f: int) -> void:
 				rot = 0
 				_update_ghost()
 				_update_haul_ring()
-				_st("bandverktyget döljer räckvidd och återställer minikartan", not haul_ring.visible and hud._mini_region().size == Hud.MINI_TILES)
+				_st("bandverktyget döljer räckvidd och återställer minikartan", not haul_ring.visible and hud._mini_region().size == Vector2(Hud.MINI_TILES))
 				_st("peka med bandet för en blå port utan att bygga", inlet_preview != null and inlet_preview.visible and not ghost_arrow.visible and inlet_preview.position.is_equal_approx(Vector3(41, 0, 30.5)) and s.world.at(40, 30) == null)
 				_manual_cell = hover
 				_update_ghost()
@@ -5698,6 +5706,16 @@ func _selftest(f: int) -> void:
 				var yard = Demo.freight_yard()
 				yard.events.clear()
 				adopt(yard)
+				switch_car()
+				left_press(Vector2i(38, 30))
+				hud._update_mini_content(0.016)
+				_st("till fots visar minikartan det valda lagrets räckvidd", hud._mini_haul and haul_center() == Vector2(39, 31))
+				switch_car(2)
+				hud._update_mini_content(0.016)
+				_st("skåplastbilen frigör minikartan även intill världens kant", s.in_car and selected_id == -1 and not hud._mini_haul and hud._mini_view.get_center().is_equal_approx(s.player))
+				left_press(Vector2i(38, 30))
+				_update_haul_ring()
+				_st("lagerklick från hytten låser inte kartan", selected_id >= 0 and haul_center() == null and not haul_ring.visible)
 				_update_car(0.016)
 				_st("skåplastbilen har sex hjul, inget släp och en parkerad flakbil", car_node.has_meta("box_truck") and BoxTruck.WHEELS.all(func(k): return car_parts[k] != null) and (truck_bed == null or not truck_bed.visible) and parking[1].has_node("Trailer"))
 				_st("alla sex hjul delar nät", car_parts.WheelFL.mesh == car_parts.WheelRR.mesh and car_parts.Body.mesh.get_surface_count() == 1)
@@ -5734,6 +5752,9 @@ func _selftest(f: int) -> void:
 		411:
 			if not saving:
 				adopt(Demo.build("lastrutt"))
+				hud._update_mini_content(0.016)
+				var start_view: Rect2 = hud._mini_view
+				var terrain_key: Array = hud._mini_key
 				hud.show_book(true, "bauxit")
 				hud.book_right.find_child("RefineryAction", true, false).pressed.emit()
 				_st("bauxit leder till vätskeforskning innan raffinaderiet är upplåst", hud.research_visible() and hud.research_sel == "vatskor")
@@ -5748,9 +5769,16 @@ func _selftest(f: int) -> void:
 					if s.player.y >= 44.25:
 						break
 				s.car.v = 0.0
+				_update_camera(0.2)
+				hud._update_mini_content(0.016)
+				_st("minikartan rullar under körning utan att bygga ny terräng", hud._mini_view.position.y > start_view.position.y + 8.0 and hud._mini_view.get_center().is_equal_approx(Vector2(focus.x, focus.z)) and is_same(terrain_key, hud._mini_key))
+				left_press(Vector2i(38, 30))
 				act("truck_unload", [38, 43, "", 0])
 				_st("inspelad väg har riktning även mellan stoppen", route_steps().size() > 2 and route_steps().all(func(st): return st.has("dir")))
 				panel.find_child("DispatchTruck", true, false).pressed.emit()
+				_update_camera(1.0)
+				hud._update_mini_content(0.016)
+				_st("efter överlämning följer kartan föraren till fots utan lagrets ring", not s.in_car and not hud._mini_haul and is_equal_approx(hud._mini_view.get_center().y, s.player.y))
 				_update_car(0.016)
 				_update_carriers(0.016)
 				_st("bara en modell av bilen på linjen, föraren står utanför", route_rec == null and not s.in_car and not car_node.visible and carrier_nodes[1].n.has_meta("box_truck") and carrier_nodes[1].wheels.size() == 6 and player_node.visible)
@@ -5777,6 +5805,8 @@ func _selftest(f: int) -> void:
 				act("set_terminal", [38, 43, "stal", 100, 20])
 				hud.refresh_context()
 				info = panel.find_child("TerminalHelp", true, false)
+				var storage_pick: OptionButton = info.get_parent().get_child(1)
+				_st("lagerpanelen har samma kompakta varulista och behåller stålfiltret", storage_pick.text == B.item_name("stal") and storage_pick.get_popup().get_theme_constant("icon_max_width") == 22 and storage_pick.get_item_icon(0) == null)
 				var limits = info.get_parent().get_parent().get_child(1)
 				_st("terminalens rubrik, mål och reserv förklaras vid hovring", info.get_child(0).get_combined_minimum_size().x > 40 and info.get_child(0).tooltip_text == info.tooltip_text and info.get_parent().get_child(1).tooltip_text.begins_with(info.tooltip_text) and limits.get_child(0).tooltip_text.contains("100") and limits.get_child(1).tooltip_text == limits.get_child(0).tooltip_text and limits.get_child(2).tooltip_text.contains("40") and limits.get_child(2).tooltip_text == limits.get_child(3).tooltip_text)
 		412:
