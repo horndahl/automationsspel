@@ -224,6 +224,8 @@ Jämför [alla 35 varor, de åtta fyndighetstyperna och utpostens tre nya maskin
 3. Anslut laddaren till ett elnät med 100 kW över. Efter 20 s kan batteriet ge högst 120 kW i 15 s. Ett underskott på 60 kW ger 30 s drift. Ta hand om tomma batterier med returband eller klicka på banken. Vid åtta tomma väntar den tills det finns plats.
 4. Skicka tackorna till ett lager vid kajen. Under **Band ut** kan du välja full fart, 1, 4, 6, 10, 12, 15, 30, 45 eller 60 varor/min. Varuikoner visar vilka takter som passar aktiva beställningar. Takten gäller sammanlagt för alla varor på utgående band. Ett fullt band gör att utmatningen väntar. Ett nytt lass ger ingen tillfällig rusning.
 
+**Bygg på distans.** Välj ett uppkopplat fältrelä på kartan (**M**). Ha en ledig lärling vid utposten och lägg 12 stål, 10 plåtar och 3 motorer i lagret. Välj **Raffinaderi**. När [den blå ramen och **Lärling bygger**](screenshots/fjarr-raffinaderi.png) syns kan du klicka för att lägga en byggplats. Dra vattenröret från ritningen redan innan bygget är klart. Varje rör kräver en extra plåt. Peka på byggplatsen för att se om något saknas.
+
 I demot kör en bärare hela sträckan till lagret vid **52, 23**. Den åker så fort första lasset är hämtat. Efter några turer klarar fabriken båda aluminiumbeställningarna automatiskt. Prova att bryta returbandet och följ vad som händer med elen när de laddade batterierna tar slut. Lägg tillbaka bandet för att starta om slingan.
 
 ## Hitta brister i produktionen

@@ -3380,6 +3380,27 @@ func _rela_tests() -> void:
 		s.sites.is_empty() and s.world.at(ix + 1, iy + 8) != null and s.world.at(ix, iy + 2) != null
 		and s.world.at(ix, iy + 2).kind == "drill" and s.store == bag_before and int(lg.inv.get("plat", 0)) == 40 - 1 - 8,
 		[s.sites.size(), s.world.at(ix, iy + 2), lg.inv])
+	# Raffinaderiet behöver mer än en bunt och ska betalas helt ur utpostens lager.
+	var ref := {"kind": "vatska", "vt": "raffinaderi"}
+	var rx := ix + 1
+	var ry := iy + 13
+	s.unlocks.append("vatska")
+	check("låst raffinaderi nekas även på distans", s.site_error(ref, rx, ry, 0) == B.t("Not unlocked yet.") and s.place_site(ref, rx, ry, 0) != null)
+	s.unlocks.append("aluminium")
+	var pump := {"kind": "vatska", "vt": "pump"}
+	var shore_err := B.t("The water pump must stand at the edge of a lake.")
+	check("en fjärrpump kräver strandkant både vid pekning och klick", s.site_error(pump, rx, ry, 0) == shore_err and s.place_site(pump, rx, ry, 0) == shore_err)
+	check("fjärrbygge utanför reläet ger täckningsfel", s.site_error(ref, ix + 55, ry, 0) == far_err and s.place_site(ref, ix + 55, ry, 0) == far_err)
+	Grid.inv_add(lg, "stal", 12)
+	Grid.inv_add(lg, "motor", 3)
+	var before_ref: int = lg.inv.plat
+	var ref_cmd := cmd("place_site", [ref, rx, ry, 0], s.player)
+	check("fjärrklick reserverar hela raffinaderiet och behåller ryggsäcken", Game.valid_cmd(ref_cmd) and s.exec_cmd(ref_cmd) == null and s.site_at(rx + 2, ry + 2) != null and s.store == bag_before)
+	var pipe := {"kind": "vatska", "vt": "ror"}
+	check("röret kan planeras vid sidan av byggplatsen och inte inuti", s.place_site(pipe, rx + 2, ry + 1, 0) != null and s.place_site(pipe, rx + 3, ry + 1, 0) == null)
+	ticks(s, 900)
+	var built = s.world.at(rx, ry)
+	check("lärlingen bygger raffinaderiet med anslutet rör ur lagret", built != null and built.get("vt") == "raffinaderi" and s.world.fluid_links(built).size() == 1 and s.sites.is_empty() and lg.inv.plat == before_ref - 11 and lg.inv.get("stal", 0) == 0 and lg.inv.get("motor", 0) == 0 and s.store == bag_before, [lg.inv, s.sites])
 	# fjärr-rivning lägger materialet i utpostens lager, aldrig i ryggsäcken
 	var plat_in_lg: int = int(lg.inv.get("plat", 0))
 	check("fjärr-rivning lägger materialet i utpostens lager, inte i ryggsäcken",

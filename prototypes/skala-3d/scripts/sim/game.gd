@@ -4303,17 +4303,18 @@ func _drop_sites_under(x: int, y: int, w: int, h: int) -> void:
 ## Varför delen inte kan stå på (x, y), eller "" om den kan.
 func _site_block(tl: Dictionary, x: int, y: int, rot: int, taken: Dictionary) -> String:
 	if not tool_unlocked(tl) or (tl.kind == "copy" and get_module(tl.module_id) == null):
-		return "låst"
+		return B.t("Not unlocked yet.")
 	var sz := tool_size(tl, rot, self)
-	if ground_error(x, y, sz.x, sz.y) != "":
-		return "utanför"
+	var ground := ground_error(x, y, sz.x, sz.y)
+	if ground != "":
+		return ground
 	var under = world.at(x, y) if tl.kind == "bridge" else null
 	if not (under != null and under.kind == "belt") and not world.is_free(x, y, sz.x, sz.y):
-		return "upptaget"
+		return B.t("The tiles are occupied.")
 	for dy in sz.y:
 		for dx in sz.x:
 			if taken.has(Vector2i(x + dx, y + dy)):
-				return "upptaget"
+				return B.t("The tiles are occupied.")
 	if tl.kind == "drill":
 		var ok := false
 		for dy in 2:
@@ -4322,7 +4323,10 @@ func _site_block(tl: Dictionary, x: int, y: int, rot: int, taken: Dictionary) ->
 				if it != null and not (it in B.HAND_ONLY):
 					ok = true
 		if not ok:
-			return "ingen malm"
+			return B.t("The drill must stand on ore.")
+	if tl.kind == "vatska":
+		var part := Grid.make_fluid(tl.vt, x, y, rot)
+		return prepare_fluid(part, world.fluid_links(part))
 	return ""
 
 ## Hur många av mallens delar som får plats med hörnet på (x, y). För spökbilden.
@@ -4411,28 +4415,32 @@ func sites_missing() -> Dictionary:
 			carry = Grid.add_cost(carry, r.carry)
 	return _short_of(total, carry)
 
-## Lägger en byggplats för ett verktyg, till exempel en container ur biblioteket: en ledig lärling
-## hämtar materialet i lagren och bygger den. null om det gick, annars ett besked.
-func place_site(t: Dictionary, x: int, y: int, rot: int):
+## Förhandsvisningen och byggklicket använder samma regler, även långt från spelaren.
+func site_error(t: Dictionary, x: int, y: int, rot: int) -> String:
 	if not has_unlock("robot"):
 		return B.t("Research the Apprentice first (F): it is apprentices that build build sites.")
 	if sites.size() >= B.SITE_MAX:
 		return B.t("There are already %d build sites waiting.") % B.SITE_MAX
-	var tl := t.duplicate(true)
-	tl.erase("site")
-	var sz := tool_size(tl, rot, self)
+	var sz := tool_size(t, rot, self)
 	var re := reach_error(x, y, sz.x, sz.y, true)
 	if re != "":
 		return re
-	var taken := {}
+	# Vid pekning prövas bara en yta. Undvik att räkna upp alla rutor i en hel utpost.
+	var area := Rect2i(Vector2i(x, y), sz)
 	for q in sites:
-		for dy in int(q.h):
-			for dx in int(q.w):
-				taken[Vector2i(q.x + dx, q.y + dy)] = true
-	var why := _site_block(tl, x, y, rot, taken)
-	if why != "":
-		return {"låst": B.t("Not unlocked yet."), "utanför": B.t("You can't build there."), "upptaget": B.t("The tiles are occupied."),
-			"ingen malm": B.t("The drill must stand on ore.")}.get(why, B.t("You can't build there."))
+		if area.intersects(Rect2i(q.x, q.y, q.w, q.h)):
+			return B.t("The tiles are occupied.")
+	return _site_block(t, x, y, rot, {})
+
+## Lägger en byggplats för ett verktyg, till exempel en container ur biblioteket: en ledig lärling
+## hämtar materialet i lagren och bygger den. null om det gick, annars ett besked.
+func place_site(t: Dictionary, x: int, y: int, rot: int):
+	var issue := site_error(t, x, y, rot)
+	if issue != "":
+		return issue
+	var tl := t.duplicate(true)
+	tl.erase("site")
+	var sz := tool_size(tl, rot, self)
 	sites.append({"id": next_site_id, "t": tl, "x": x, "y": y, "rot": rot, "w": sz.x, "h": sz.y, "by": 0})
 	next_site_id += 1
 	log_event("site", {"kind": tl.kind})

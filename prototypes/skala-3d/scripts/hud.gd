@@ -4705,13 +4705,18 @@ func _update_tool_costs(dt: float) -> void:
 	_tool_have_t = 0.3
 	var s = main.s
 	var have := {}
+	# Fjärrbyggen betalas med samma lagersaldon som lärlingens materialkontroll.
+	var remote: bool = main.is_remote() and main.view == "floor"
+	var stock: Dictionary = s.stock_totals() if remote else {}
 	for r in _tool_rows:
 		if not is_instance_valid(r.button):
 			continue
-		for it in r.cost:
-			if not have.has(it):
-				have[it] = s.have(it)
-		var miss := missing_of(r.cost, have)
+		var planned: bool = remote and main.can_plan_remote(r.tool)
+		if not planned:
+			for it in r.cost:
+				if not have.has(it):
+					have[it] = s.have(it)
+		var miss := missing_of(r.cost, stock if planned else have)
 		for it in r.labels:
 			var col := Color("ff8576") if miss.has(it) else Color(1, 1, 1, 0.9)
 			var l: Label = r.labels[it]

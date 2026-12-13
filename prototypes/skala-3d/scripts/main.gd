@@ -1541,14 +1541,15 @@ func _done(c: Dictionary, r) -> void:
 		"place_site":
 			if own:
 				err(msg)
-				if msg != null and drag != null and drag.kind == "site_belt":
+				if msg != null and drag != null and drag.kind in ["site_belt", "pipe"]:
 					drag = null
 				elif msg == null:
 					play("click", -10.0)
 					var sx: int = int(c.a[1])
 					var sy: int = int(c.a[2])
-					if not s.in_reach(sx, sy):
-						var rel = s.relay_covering(sx, sy)
+					var size := Game.tool_size(c.a[0], int(c.a[3]), s)
+					if not s.in_reach(sx, sy, size.x, size.y):
+						var rel = s.relay_covering(sx, sy, size.x, size.y)
 						var now_ms := Time.get_ticks_msec()
 						if rel != null and s.relay_stats(rel).idle == 0 and now_ms - _remote_hint_ms > 15000:
 							_remote_hint_ms = now_ms
@@ -3419,7 +3420,7 @@ func _ghost_model(t: Dictionary) -> String:
 func _part_ghost(pt: Dictionary, prot: int) -> Node3D:
 	var model := _ghost_model(pt)
 	var n: Node3D = Models.inst(model) if model != "" else Node3D.new()
-	n.rotation.y = 0.0 if pt.kind == "bridge" else GridView.rot_y(prot)
+	n.rotation.y = 0.0 if pt.kind == "bridge" or (pt.kind == "vatska" and pt.vt != "ventil") else GridView.rot_y(prot)
 	if pt.kind == "copy":
 		var m = s.get_module(pt.module_id)
 		if m != null:
@@ -3441,9 +3442,10 @@ func _update_mall() -> void:
 		mark_box.material_override = mm
 		add_child(mark_box)
 		site_mat = StandardMaterial3D.new()
-		site_mat.albedo_color = Color(0.55, 0.85, 1.0, 0.4)
+		site_mat.albedo_color = Color("237dc496")
 		site_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		site_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		site_mat.emission_enabled = true
+		site_mat.emission = Color("124273")
 		site_root = Node3D.new()
 		add_child(site_root)
 	if tool.kind != "mall" or view != "floor":
@@ -3486,8 +3488,28 @@ func _update_mall() -> void:
 		site_key = skey
 		for c in site_root.get_children():
 			c.queue_free()
+		# Anslut väntande rör till både maskinritningar och redan byggda delar.
+		var ports := {}
 		for q in s.sites:
-			var n := _part_ghost(q.t, int(q.rot))
+			if Grid.has_pipe_port(q.t):
+				for y in q.h:
+					for x in q.w:
+						ports[Vector2i(q.x + x, q.y + y)] = q
+		for q in s.sites:
+			var n: Node3D
+			if q.t.get("vt") == "ror":
+				var mask := 0
+				for d in 4:
+					var cell := Vector2i(q.x + DX[d], q.y + DY[d])
+					var other = ports.get(cell)
+					var part = other.t if other != null else s.world.at(cell.x, cell.y)
+					if part == null or not Grid.has_pipe_port(part):
+						continue
+					if part.get("vt") != "ventil" or (other if other != null else part).rot % 2 == d % 2:
+						mask |= 1 << d
+				n = Models.Shapes.pipe(mask)
+			else:
+				n = _part_ghost(q.t, int(q.rot))
 			n.position = Vector3(q.x + q.w / 2.0, 0.02, q.y + q.h / 2.0)
 			Models.set_override(n, site_mat)
 			site_root.add_child(n)
@@ -3661,7 +3683,18 @@ func _update_ghost() -> void:
 	else:
 		ghost.scale = Vector3.ONE
 	var remote_site: bool = _remote_site_tool(tool, hover) or as_site(tool, Input.is_key_pressed(KEY_SHIFT))
-	var valid := _would_place_site(hover) if remote_site else _would_build(hover)
+	var valid: bool
+	if remote_site:
+		var issue: String = s.site_error(tool, hover.x, hover.y, rot)
+		valid = issue.is_empty()
+		build_error = not valid
+		build_hint = B.t("Apprentice builds") if valid else issue
+		if tool.get("vt") == "ror" and _pipe_start(hover, true) != null:
+			ghost.visible = false
+			build_error = false
+			build_hint = B.t("Drag from here to extend the pipe")
+	else:
+		valid = _would_build(hover)
 	if tool.kind == "belt" and valid and not remote_site:
 		var step: Vector2i = Planner.STEP[direction]
 		var dest = g.at(hover.x + step.x, hover.y + step.y)
@@ -3672,9 +3705,10 @@ func _update_ghost() -> void:
 			build_hint = B.t("Storage input · R to rotate")
 		elif direction != rot:
 			build_hint = B.t("Auto-aligned · R to adjust")
-	if plumbing and not remote_site:
-		_pipe_preview(part, links)
-		valid = valid and not build_error
+	if plumbing:
+		if not remote_site:
+			_pipe_preview(part, links)
+			valid = valid and not build_error
 		if valid and ghost.visible:
 			for link in links:
 				var y := 0.49
@@ -3684,8 +3718,8 @@ func _update_ghost() -> void:
 	if ghost.visible:
 		hover_box.visible = false
 		_footprint(build_frame, ghost.position, sz)
-		build_frame.material_override.albedo_color = (Color("79cfff") if remote_site else Color("49efac")) if valid else Color("ff6356")
-		var mat := (site_mat if remote_site else ghost_ok) if valid else ghost_bad
+		build_frame.material_override.albedo_color = (Color("319df5") if remote_site else Color("49efac")) if valid else Color("ff6356")
+		var mat := ghost_ok if valid else ghost_bad
 		if ghost.get_meta("tint", 0) != mat.get_instance_id():
 			# Behåll material, form och ljus på den byggbara modellen. Ramen anger status.
 			for mi in ghost.find_children("*", "MeshInstance3D", true, false):
@@ -3762,21 +3796,6 @@ func _would_build(c: Vector2i) -> bool:
 			return false
 	var pays: bool = view == "floor" or s.phase == "bench"
 	return not pays or s.can_pay(s.tool_cost(t))
-
-func _would_place_site(c: Vector2i) -> bool:
-	if view != "floor" or not s.has_unlock("robot"):
-		return false
-	var tl := tool.duplicate(true)
-	tl.erase("site")
-	var sz := Game.tool_size(tl, rot, s)
-	if not s.can_reach_site(c.x, c.y, sz.x, sz.y):
-		return false
-	var taken := {}
-	for q in s.sites:
-		for dy in int(q.h):
-			for dx in int(q.w):
-				taken[Vector2i(q.x + dx, q.y + dy)] = true
-	return s._site_block(tl, c.x, c.y, rot, taken) == ""
 
 static func _make_circle_ring(radius: float, col: Color, thick := 0.34, segs := 96) -> MeshInstance3D:
 	var st := SurfaceTool.new()
@@ -4473,7 +4492,7 @@ func finish_mark() -> void:
 	act("save_template", [a.x, a.y, b.x, b.y, ""])
 
 ## Det som går att lägga som byggplats med Shift+klick. Band dras, så de byggs alltid direkt.
-const SITE_KINDS := ["copy", "drill", "power", "lager", "central", "splitter", "sorter", "rela", "odling"]
+const SITE_KINDS := ["copy", "drill", "power", "lager", "central", "splitter", "sorter", "rela", "odling", "vatska"]
 
 ## Sant om klicket ska lägga en byggplats åt en lärling i stället för att bygga direkt:
 ## verktyget kommer från "Lärling bygger", eller Shift hålls nere.
@@ -4482,17 +4501,29 @@ func as_site(t: Dictionary, shift: bool) -> bool:
 		return false
 	return t.get("site", false) or (shift and t.kind in SITE_KINDS and s.has_unlock("robot"))
 
+func can_plan_remote(t: Dictionary) -> bool:
+	return t.kind in SITE_KINDS or t.kind in ["belt", "bridge", "matare"]
+
 ## Sant om verktyget används på distans (utanför gubbens egen räckvidd i fjärrvy eller inom ett relä):
 ## då läggs alltid en byggplats som lärlingar på platsen bygger ur lokala lager.
 func _remote_site_tool(t: Dictionary, c: Vector2i) -> bool:
-	if view != "floor":
-		return false
-	if not (t.kind in ["belt", "bridge", "splitter", "sorter", "drill", "power", "lager", "central", "matare", "copy", "rela", "odling"]):
+	if view != "floor" or not can_plan_remote(t):
 		return false
 	var sz := Game.tool_size(t, rot, s)
 	if s.in_reach(c.x, c.y, sz.x, sz.y):
 		return false
 	return is_remote() or s.in_relay(c.x, c.y, sz.x, sz.y) or s.relay_dark_covering(c.x, c.y, sz.x, sz.y) != null
+
+## En rörsträcka kan börja i en färdig maskin eller i dess ritning vid utposten.
+func _pipe_start(c: Vector2i, planned: bool):
+	var e = s.world.at(c.x, c.y)
+	if e != null and Grid.has_pipe_port(e):
+		return e
+	if planned:
+		var q = s.site_at(c.x, c.y)
+		if q != null and Grid.has_pipe_port(q.t):
+			return q
+	return null
 
 ## Vänsterklick på en ruta i aktiv vy (används också av självtestet).
 func left_press(c: Vector2i) -> void:
@@ -4504,14 +4535,16 @@ func left_press(c: Vector2i) -> void:
 	if view == "floor" and t.kind == "stamp":
 		act("stamp", [t.tid, c.x, c.y])
 		return
-	if as_site(t, Input.is_key_pressed(KEY_SHIFT)):
-		# en byggplats i stället för ett bygge: en lärling bygger den ur lagren
-		var st := t.duplicate(true)
-		st.erase("site")
-		act("place_site", [st, c.x, c.y, rot])
-		return
-	if _remote_site_tool(t, c):
-		if t.kind == "belt":
+	var remote := _remote_site_tool(t, c)
+	var planned := remote or as_site(t, Input.is_key_pressed(KEY_SHIFT))
+	if view == "floor" and t.get("vt") == "ror":
+		drag = {"kind": "pipe", "last": c, "planned": planned}
+		var start = _pipe_start(c, planned)
+		if start != null:
+			drag["start" if start.has("kind") else "start_site"] = start.id
+			return
+	if planned:
+		if remote and t.kind == "belt":
 			var sq = s.site_at(c.x, c.y)
 			var exb = s.world.at(c.x, c.y)
 			if sq != null and sq.t.kind == "belt":
@@ -4607,14 +4640,6 @@ func left_press(c: Vector2i) -> void:
 			elif ex == null or ex.kind != "bridge":
 				do_build(view, t, c.x, c.y, belt_heading(c))
 			drag = {"kind": "build", "last": c}
-		"vatska":
-			if t.vt == "ror":
-				drag = {"kind": "pipe", "last": c} # rör dras ruta för ruta, som band
-				var start = s.grid_of(view).at(c.x, c.y)
-				if start != null and Grid.has_pipe_port(start):
-					drag.start = start.id
-					return
-			do_build(view, t, c.x, c.y, rot)
 		"inport":
 			act("place_port", [c.x, c.y, "in", inport_item])
 		"outport":
@@ -4660,7 +4685,16 @@ func drag_to(cell: Vector2i) -> void:
 				drag = null # gå inte tvärs igenom en maskin eller ett band
 				return
 			if hit == null:
-				do_build(view, {"kind": "vatska", "vt": "ror"}, nxt.x, nxt.y, 0)
+				var pipe := {"kind": "vatska", "vt": "ror"}
+				if drag.planned:
+					var plan = s.site_at(nxt.x, nxt.y)
+					if plan == null:
+						act("place_site", [pipe, nxt.x, nxt.y, 0])
+					elif plan.id != drag.get("start_site", -1) and not Grid.fluid_member(plan.t):
+						drag = null
+						return
+				else:
+					do_build(view, pipe, nxt.x, nxt.y, 0)
 				if drag == null: # bygget nekades
 					return
 			drag.last = nxt
@@ -5279,6 +5313,23 @@ func _selftest(f: int) -> void:
 			set_tool({"kind": "belt"})
 			left_press(Vector2i(rcx - 2, rcy))
 			_st("klick i fjärrvy lägger byggplats långt från gubben", s.site_at(rcx - 2, rcy) != null)
+			drag = null
+			s.unlocks.append_array(["vatska", "aluminium"])
+			var ref_at := Vector2i(rcx - 3, rcy + 4)
+			var stock_before: Dictionary = s.store.duplicate()
+			set_tool({"kind": "vatska", "vt": "raffinaderi"})
+			hover = ref_at
+			_update_ghost()
+			_st("raffinaderiet inom reläet visar lärlingsbygge i stället för avståndsfel", not build_error and build_hint == B.t("Apprentice builds") and ghost.visible)
+			left_press(ref_at)
+			var refinery_site = s.site_at(ref_at.x + 2, ref_at.y + 2)
+			_st("fjärrklick lägger en byggplats för hela raffinaderiet", refinery_site != null and refinery_site.t.vt == "raffinaderi" and s.store == stock_before)
+			set_tool({"kind": "vatska", "vt": "ror"})
+			left_press(ref_at + Vector2i.ONE)
+			drag_to(ref_at + Vector2i(5, 1))
+			drag = null
+			var last_pipe = s.site_at(ref_at.x + 5, ref_at.y + 1)
+			_st("rör kan dras från en väntande maskin utan att ta ur ryggsäcken", last_pipe != null and last_pipe.t.vt == "ror" and s.store == stock_before)
 			_key(esc)
 			_key(esc)
 			_st("Esc i fjärrvy lägger undan verktyget och tar kameran hem", not is_remote() and tool.kind == "select")
