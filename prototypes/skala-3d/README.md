@@ -23,6 +23,7 @@ Spelets regel: **en färdig fabrik blir en maskin.** Det du bygger i arbetsbänk
 | `Prova-sortering.cmd` | visar koppar och motorer på väg genom en sorterare och en delare. Autosparning är avstängd. |
 | `Prova-insyn.cmd` | öppnar två motorlinjer där den nedre saknar koppar. Autosparning är avstängd. |
 | `Prova-larlingar.cmd` | visar tre lärlingar som delar upp ett malmfält och går runt en solpanel. Autosparning är avstängd. |
+| `Prova-centrallager.cmd` | visar tre centrallager, två bandutgångar och en bärare som levererar stål. Autosparning är avstängd. |
 | `Prova-bilar.cmd` | visar fyra bilar på kartan och 24 lärlingar. Autosparning är avstängd. |
 | `Prova-expedition.cmd` | öppnar Jordens sista order med ett avbrott i batterileveransen. Autosparning är avstängd. |
 | `Prova-transport.cmd` | visar två bärare på aluminiumlinjen och en tredje som kör batterier i båda riktningarna. Autosparning är avstängd. |
@@ -30,7 +31,7 @@ Spelets regel: **en färdig fabrik blir en maskin.** Det du bygger i arbetsbänk
 | `Prova-produktion.cmd` | öppnar produktionsöversikten med två motorlinjer, vätskor och en bruten kopparförbindelse. Autosparning är avstängd. |
 | `Prova-ror.cmd` | öppnar fabriken vid sjön på svenska med vätskorna upplåsta och autosparning avstängd |
 | `redigera.cmd` | öppnar projektet i Godot-editorn (F5 kör spelet) |
-| `testa.cmd` | kör 1 010 tester utan fönster |
+| `testa.cmd` | kör 1 036 tester utan fönster |
 | `modeller.cmd` | genererar om modellerna i `models/` från `blender/make_models.py` |
 
 Vanliga spel sparas automatiskt var tionde sekund och när fönstret stängs. Filen heter `skala3d.sav` och ligger i Godots användarmapp. **Huvudmenyn** (Esc eller *Meny* i menyraden) visas när spelet startar. Den pausar enspelarläget. *Spara spel* skapar en namngiven kopia i mappen `sparade` bredvid `skala3d.sav`. När autosparning är på och speltiden har nått en minut lägger *Nytt spel* och *Ladda spel* först undan omgången under `Auto <datum>`.
@@ -43,6 +44,23 @@ Vanliga spel sparas automatiskt var tionde sekund och när fönstret stängs. Fi
 - **Ctrl+F** öppnar [receptboken](screenshots/fonster-recept.png) och ställer markören i sökrutan. Sök på varans namn. **Enter** lämnar sökrutan och låter dig använda kortkommandona igen.
 - **F** öppnar [forskningsträdet](screenshots/fonster-forskning.png). Använd pilarna eller håll **Shift** och rulla för att se fler projekt i sidled. Du kan läsa kostnaderna även på låsta projekt.
 - **J** visar meddelanden med ett filter för varningar. **H** eller **F1** visar kortkommandon efter aktivitet.
+
+## Centrallager
+
+**Prova-centrallager.cmd** öppnar [en fabrik med tre centrallager](screenshots/centrallager.png) utan autosparning. En bärare hämtar stål i Stålhamn och fyller på centrallager 1 upp till 600 stål. Bandet från vänster levererar tråd.
+
+1. Följ de två banden på framsidan. Port A matar ut 60 motorer per minut och port B matar ut 30 plåt per minut.
+2. Välj **Stängd** på A. Motorerna som redan är ute på bandet rullar vidare och B fortsätter att leverera plåt. Välj **Motor** igen för att starta om.
+3. Klicka på **Namn** och skriv till exempel *Verkstaden*. Tryck **Enter**. Numret på kartan följer med även när du döper om lagret.
+4. Öppna [kartan med M](screenshots/centrallager-karta.png) och välj **Västberget** för att se utpostens bauxit, litium och aluminium. **Visa alla lager** tar dig tillbaka till totalsumman.
+
+### Bygg ett eget centrallager
+
+Forska fram **Lager** och **Lastbilen**. Ett centrallager kostar 30 plåt, 12 stål och 2 motorer. Det tar upp 2 × 2 rutor. Vrid med **R** och dra ett band rakt ut från varje port du vill använda. Vara och takt väljs separat för A och B.
+
+Varje centrallager har 100 platser, fem gånger så många som ett vanligt lager. En plats rymmer 20 av samma vara. En halvfull bunt tar också en plats. Panelen visar summan per vara och ett klick flyttar upp till en bunt.
+
+Lagren har egna saldon. Ställ till exempel ett lager vid gruvan och ett vid fabriken och låt en bärare köra mellan dem. Under **Terminal** styr du bärarnas målsaldo och reserv. Under **Ha i det här lagret** väljer du hur mycket lediga lärlingar ska hämta från lager inom 60 rutor. Använd snabbvalet för stora mängder och justera med en bunt i taget med **−** och **+**.
 
 ## Bilparken, kartan och 24 lärlingar
 
@@ -568,7 +586,7 @@ scripts/junction_path.gd varans väg mellan inlopp och valt utlopp i delare och 
 scripts/path_planner.gd  placering, riktning, hinder och kostnad för ett drag
 scripts/supply_graph.gd  anslutningar till den valda containern eller ledningen
 scripts/routing_overlay.gd  förhandsvisning, markeringar och flödespilar
-tests/run_tests.gd       1 010 tester
+tests/run_tests.gd       1 036 tester
 tests/varor.gd           jämförelsebild av fyndigheter, varor och utpostens maskiner
 tests/frame_times.gd     bildtidsmätning i en separat demovärld
 tests/tio_platar.gd      isolerat designprov där en lärling bygger en andra plåtlinje
@@ -668,6 +686,16 @@ Den 13 december 2026 kördes `tests/frame_times.gd` med `--demo=arbetslag` på s
 | Stor fabrik med lärlingslistan öppen | 95,2 | 14,70 | 18,34 | 0 |
 | Stor fabrik med kartan öppen | 100,5 | 14,10 | 19,40 | 0 |
 
+### Bildtider med tre centrallager
+
+Den 13 december 2026 kördes `tests/frame_times.gd` med `--demo=central` på en RTX 2070 SUPER i 1600 × 900. Provet mätte 600 bilder per vy efter uppvärmning. Simuleringen höll 20 steg per sekund i alla tre vyerna.
+
+| Vy | Bilder/s | p95 i ms | Längsta bild i ms | Bilder över 20 ms |
+| --- | ---: | ---: | ---: | ---: |
+| Öppen lagerpanel med två aktiva utgångar | 251,0 | 4,79 | 7,08 | 0 |
+| Karta med tre centrallager | 235,7 | 5,20 | 8,15 | 0 |
+| Karta med 5 303 byggdelar och 578 driftstopp | 98,2 | 13,53 | 15,87 | 0 |
+
 ### Startargument
 
 Spelets argument skrivs efter `--`:
@@ -677,6 +705,7 @@ Spelets argument skrivs efter `--`:
 - `--demo=sortering --lang=sv --zoom=0.55 --compact` visar sorteraren och delaren. Lägg till `--select=sorter` eller `--select=splitter` för att visa utloppen.
 - `--demo=insyn --lang=sv --zoom=1.18 --compact` öppnar båda motorlinjerna och visar den övres mätare.
 - `--demo=produktion --lang=sv --zoom=1.1 --compact` öppnar produktionsöversikten med drygt två minuters mätvärden.
+- `--demo=central --lang=sv --select=central --compact --zoom=0.96 --yaw=22` öppnar centrallager 1. Byt `--select=central` mot `--map` för att se alla tre på kartan.
 - `--demo=bilar --lang=sv --map --compact --zoom=0.94` öppnar kartan med fyra bilar. Byt `--map` mot `--larlingar` för att öppna lärlingslistan direkt. `--demo=arbetslag` sätter alla 24 i arbete i åtta lag.
 - `--demo=expedition --lang=sv --compact --zoom=0.94 --last` visar Jordens sista order. Välj `--last=stopp` för det trasiga bandet eller `--last=kaj` för att se landaren i världen.
 - `--demo=transport --lang=sv --linjer=2 --terminal=1` öppnar aluminiumlinjen vid gruvan. Välj `--linjer=1 --terminal=3` för att ändra batterireserven.

@@ -334,6 +334,8 @@ func _ready() -> void:
 			tool = {"kind": "copy", "module_id": s.library[0].id}
 		elif args.ghost == "stamp" and not s.templates.is_empty():
 			tool = {"kind": "stamp", "tid": s.templates[0].id}
+		elif args.ghost == "central":
+			tool = {"kind": "central"}
 		elif args.ghost == "drill":
 			tool = {"kind": "drill"}
 		elif args.ghost == "rela":
@@ -355,7 +357,7 @@ func _ready() -> void:
 		if args.select == "lager":
 			sel_list.reverse() # det senast byggda lagret
 		for e in sel_list:
-			if (e.kind in ["instance", "drill", "belt", "sorter", "splitter"] and e.kind == args.select) or (e.kind == "machine" and e.mtype == args.select) or (e.kind == "source" and args.select == "inport") or (e.kind == "sink" and e.role == "depot" and args.select == "lager") or (e.kind == "odling" and args.select == "odling") or (e.kind == "vatska" and e.vt == args.select) or (e.kind == "power" and e.ptype == args.select):
+			if (e.kind in ["instance", "drill", "belt", "sorter", "splitter"] and e.kind == args.select) or (e.kind == "machine" and e.mtype == args.select) or (e.kind == "source" and args.select == "inport") or (e.kind == "sink" and e.role == "depot" and (args.select == "lager" or (args.select == "central" and e.has("hub")))) or (e.kind == "odling" and args.select == "odling") or (e.kind == "vatska" and e.vt == args.select) or (e.kind == "power" and e.ptype == args.select):
 				selected_id = e.id
 				break
 		hud.refresh_context()
@@ -550,6 +552,7 @@ func adopt(g, keep := false) -> void:
 	_fleet_size = 0
 	s = g
 	hud.map_vehicle = 0
+	hud.map_panel.hub_id = 0
 	hud.map_focus = null
 	hud.map_zoom = false
 	hud.map_stock_key = ""
@@ -1185,7 +1188,7 @@ func _restore_cmd(v: String, e):
 		"power": t = {"kind": "power", "ptype": e.ptype}
 		"machine": t = {"kind": "machine", "mtype": e.mtype, "recipe": e.recipe}
 		"instance": t = {"kind": "copy", "module_id": e.module_id}
-		"sink": t = {"kind": "lager"}
+		"sink": t = {"kind": "central" if e.has("hub") else "lager"}
 	if t == null:
 		return null
 	if v == "floor" and not s.in_reach(int(e.x), int(e.y), int(e.w), int(e.h)):
@@ -1320,7 +1323,7 @@ func _done(c: Dictionary, r) -> void:
 					play("click", -10.0)
 					if teach != null:
 						_teach_coal(c.a[0], c.a[1])
-		"lager_want", "lager_rate", "set_terminal":
+		"lager_want", "lager_rate", "hub_output", "hub_name", "set_terminal":
 			if c.op == "set_terminal":
 				hud.terminal_updated()
 			if own:
@@ -3164,6 +3167,10 @@ func _rebuild_ghost_ports(sz: Vector2i) -> void:
 					item = f.item
 			if used:
 				marks.append({"cx": p.cx, "cy": p.cy, "outward": p.outward, "dir": p.dir, "item": item})
+	elif tool.kind == "central":
+		for lane in 2:
+			var c := Grid.hub_exit({"x": 0, "y": 0, "rot": rot}, lane)
+			marks.append({"cx": c.x - DX[rot], "cy": c.y - DY[rot], "outward": rot, "dir": "out", "item": "", "lane": "A" if lane == 0 else "B"})
 	elif tool.kind in ["machine", "drill"]:
 		var c := Grid.machine_output_cell({"x": 0, "y": 0, "w": sz.x, "h": sz.y, "rot": rot})
 		marks.append({"cx": c.x - DX[rot], "cy": c.y - DY[rot], "outward": rot, "dir": "out", "item": ""})
@@ -3205,7 +3212,7 @@ func _rebuild_ghost_ports(sz: Vector2i) -> void:
 		ghost_ports.add_child(ar)
 		var l := Label3D.new()
 		var nm: String = B.item_name(mk.item) + " " if mk.item != "" else ""
-		l.text = nm + (B.t("IN") if is_in else B.t("OUT"))
+		l.text = mk.get("lane", nm + (B.t("IN") if is_in else B.t("OUT")))
 		l.font_size = 48
 		l.fixed_size = true # lika stor på skärmen oavsett zoom
 		l.pixel_size = 0.0004
@@ -3233,7 +3240,7 @@ func _view_origin() -> Vector3:
 
 func _ghost_model(t: Dictionary) -> String:
 	match t.kind:
-		"belt", "bridge", "splitter", "sorter", "drill", "rela", "odling": return t.kind
+		"belt", "bridge", "splitter", "sorter", "drill", "rela", "odling", "central": return t.kind
 		"vatska": return t.vt
 		"power": return "power_" + t.ptype
 		"machine": return t.mtype
@@ -3472,7 +3479,7 @@ func _update_ghost() -> void:
 				mi.material_override = (mi.get_meta("original") if mi.has_meta("original") else null) if mat == ghost_ok else mat
 			ghost.set_meta("tint", mat.get_instance_id())
 	# riktningspil: åt vilket håll varorna går eller kommer ut
-	ghost_arrow.visible = ghost.visible and (not (tool.kind in ["bridge", "copy", "machine", "drill", "power", "rela", "odling", "vatska"]) or (tool.kind == "vatska" and tool.vt == "ventil"))
+	ghost_arrow.visible = ghost.visible and (not (tool.kind in ["bridge", "copy", "machine", "drill", "central", "power", "rela", "odling", "vatska"]) or (tool.kind == "vatska" and tool.vt == "ventil"))
 	# el: visa ytan som stolpen eller kraftverket försörjer
 	if ghost_reach == null:
 		ghost_reach = MeshInstance3D.new()
@@ -3878,7 +3885,7 @@ func _enter_bench(force := false) -> void:
 	view = "bench"
 	selected_id = -1
 	s.set_mining(null)
-	if tool.kind in ["drill", "power", "mall", "stamp", "rela", "odling", "vatska"] or (tool.kind == "copy" and s.bench_level() < 2):
+	if tool.kind in ["drill", "power", "mall", "stamp", "rela", "odling", "central", "vatska"] or (tool.kind == "copy" and s.bench_level() < 2):
 		tool = {"kind": "select"}
 	play("enter", -8.0)
 	hud.refresh_all()
@@ -4213,7 +4220,7 @@ func finish_mark() -> void:
 	act("save_template", [a.x, a.y, b.x, b.y, ""])
 
 ## Det som går att lägga som byggplats med Shift+klick. Band dras, så de byggs alltid direkt.
-const SITE_KINDS := ["copy", "drill", "power", "lager", "splitter", "sorter", "rela", "odling"]
+const SITE_KINDS := ["copy", "drill", "power", "lager", "central", "splitter", "sorter", "rela", "odling"]
 
 ## Sant om klicket ska lägga en byggplats åt en lärling i stället för att bygga direkt:
 ## verktyget kommer från "Lärling bygger", eller Shift hålls nere.
@@ -4227,7 +4234,7 @@ func as_site(t: Dictionary, shift: bool) -> bool:
 func _remote_site_tool(t: Dictionary, c: Vector2i) -> bool:
 	if view != "floor":
 		return false
-	if not (t.kind in ["belt", "bridge", "splitter", "sorter", "drill", "power", "lager", "matare", "copy", "rela", "odling"]):
+	if not (t.kind in ["belt", "bridge", "splitter", "sorter", "drill", "power", "lager", "central", "matare", "copy", "rela", "odling"]):
 		return false
 	var sz := Game.tool_size(t, rot, s)
 	if s.in_reach(c.x, c.y, sz.x, sz.y):
@@ -5356,6 +5363,47 @@ func _selftest(f: int) -> void:
 				_st("Visa följer rätt lärling efter filtrering", watch_robot == 8 and selected_robot == 8 and not hud.window_visible())
 				stop_watch()
 		408:
+			if not saving:
+				var hub_demo = Demo.warehouse()
+				hub_demo.events.clear()
+				adopt(hub_demo)
+				var depot = s.world.at(41, 29)
+				selected_id = depot.id
+				hud.refresh_context()
+				_st("ett centrallager visar alla fem varuslag som summor", hud._hub_ui.cells.size() == 5 and hud._hub_ui.bar.max_value == 100)
+				var first = hud.context_box.find_child("Gate0", true, false)
+				Grid.inv_add(depot, "plat", 1)
+				hud.refresh_context()
+				_st("en ankomst uppdaterar antalet och behåller väljaren", is_same(first, hud.context_box.find_child("Gate0", true, false)) and hud._hub_ui.cells.plat.get_child(0).text == str(depot.inv.plat))
+				first.item_selected.emit(1)
+				_st("stäng port A och behåll vara och takt på B", depot.lanes[0].item == "off" and depot.lanes[1].item == "plat" and depot.lanes[1].per_min == 30)
+				var rate = hud.context_box.find_child("Rate1", true, false)
+				rate.item_selected.emit(B.DEPOT_RATES.find(6))
+				_st("port B kan gå med egen takt", depot.lanes[1].per_min == 6 and depot.lanes[0].per_min == 60)
+				act("lager_want", [depot.x, depot.y, "plat", B.STACK])
+				var wish = hud.context_box.find_child("Wish_plat", true, false)
+				wish.item_selected.emit(wish.item_count - 1)
+				_st("välj 2 000 direkt i lärlingarnas önskemål", depot.want.plat == B.HUB_CAP)
+				Grid.inv_add(depot, "plat", 1)
+				hud.refresh_context()
+				_st("antalet vid önskemålet följer inleveranser", hud._hub_ui.wishes.plat.text == "%d /" % depot.inv.plat)
+				var edit = hud.context_box.find_child("HubName", true, false)
+				edit.text = " Sundby "
+				edit.text_submitted.emit(edit.text)
+				_st("eget namn behåller lagernumret", depot.get("title", "") == "Sundby" and Grid.hub_title(depot) == "1 · Sundby")
+				hud.show_map(true)
+				hud._update_map()
+				var mp = hud.map_panel
+				var west = s.world.at(-170, 52)
+				_st("kartan visar tre centrallager", mp.hubs.size() == 3 and mp.hubs[depot.id].text.contains("Sundby") and mp.stock_buttons.plat.visible)
+				mp.hubs[west.id].pressed.emit()
+				hud._update_map()
+				_st("västra lagret får en egen lista och rätt kartutsnitt", hud.map_zoom and hud.map_region(s).has_point(Vector2i(-170, 52)) and mp.stock_buttons.aluminium.visible and not mp.stock_buttons.plat.visible)
+				mp.hub_tab.pressed.emit()
+				hud._update_map()
+				_st("visa alla återställer totalen och hela kartan", mp.hub_id == 0 and not hud.map_zoom and mp.stock_buttons.plat.visible)
+				hud.show_map(false)
+		410:
 			for l in selftest_log:
 				print("SJÄLVTEST ", l)
 			print("SJÄLVTEST klart: %d fel" % selftest_log.filter(func(x): return x.begins_with("FEL")).size())

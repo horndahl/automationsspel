@@ -916,7 +916,7 @@ func relay_stats(e: Dictionary) -> Dictionary:
 	var rob_n := 0
 	var idle_n := 0
 	for d in depots():
-		if cen.distance_to(Vector2(d.x + 0.5, d.y + 0.5)) <= B.RELAY_RADIUS:
+		if cen.distance_to(Grid.storage_center(d)) <= B.RELAY_RADIUS:
 			dep_n += 1
 	for r in robots:
 		if cen.distance_to(Vector2(r.x, r.y)) <= B.RELAY_RADIUS:
@@ -940,23 +940,23 @@ func _deposit_to_relay(items: Dictionary, rel: Dictionary, from: Vector2, skip_i
 	for d in depots():
 		if int(d.id) == skip_id:
 			continue
-		var dc := Vector2(d.x + 0.5, d.y + 0.5)
+		var dc := Grid.storage_center(d)
 		if rcen.distance_to(dc) <= B.RELAY_RADIUS:
 			local.append(d)
 	if local.is_empty():
 		return false
 	local.sort_custom(func(a, b):
-		var da := from.distance_squared_to(Vector2(a.x + 0.5, a.y + 0.5))
-		var db := from.distance_squared_to(Vector2(b.x + 0.5, b.y + 0.5))
+		var da := from.distance_squared_to(Grid.storage_center(a))
+		var db := from.distance_squared_to(Grid.storage_center(b))
 		return int(a.id) < int(b.id) if absf(da - db) < 0.001 else da < db)
 	# provlägg i kopior först så att inget blir halvklart om det inte får plats
 	var sim := []
 	for d in local:
-		sim.append({"inv": d.get("inv", {}).duplicate()})
+		sim.append({"inv": d.get("inv", {}).duplicate(), "slots": Grid.storage_slots(d)})
 	for it in need:
 		var left: int = int(need[it])
 		for sd in sim:
-			var room: int = Grid.inv_room(sd, it)
+			var room: int = Grid.inv_room(sd, it, sd.slots)
 			var put: int = mini(left, room)
 			if put > 0:
 				Grid.inv_add(sd, it, put)
@@ -1762,6 +1762,8 @@ const CMD_ARGS := {
 	"lager_put": [TYPE_INT, TYPE_INT, TYPE_STRING, TYPE_INT],
 	"lager_want": [TYPE_INT, TYPE_INT, TYPE_STRING, TYPE_INT],
 	"lager_rate": [TYPE_INT, TYPE_INT, TYPE_INT],
+	"hub_output": [TYPE_INT, TYPE_INT, TYPE_INT, TYPE_STRING, TYPE_INT],
+	"hub_name": [TYPE_INT, TYPE_INT, TYPE_STRING],
 	"tend": [TYPE_INT, TYPE_INT],
 	"fluid_load": [TYPE_INT, TYPE_INT],
 	"fluid_flush": [TYPE_INT, TYPE_INT],
@@ -1868,10 +1870,11 @@ static func valid_cmd(c) -> bool:
 		"teach_robot": return _valid_steps(a[1])
 		"buy_carrier": return _valid_route(a[0])
 		"teach_carrier", "teach_line": return _valid_route(a[1])
-		"set_terminal": return Freight.valid_terminal(a[2], a[3], a[4])
+		"set_terminal": return Freight.valid_terminal(a[2], a[3], a[4], B.HUB_CAP)
+		"hub_output": return _valid_output(a[2], a[3], a[4])
 		"lager_take", "lager_put", "truck_load", "truck_unload": return (a[2] == "" or a[2] in B.ITEMS) and a[3] >= 0
 		"lager_rate": return a[2] in B.DEPOT_RATES
-		"lager_want": return a[2] in B.ITEMS and a[3] >= -1 and a[3] <= B.LAGER_CAP
+		"lager_want": return a[2] in B.ITEMS and a[3] >= -1 and a[3] <= B.HUB_CAP
 		"truck_take", "truck_put": return (a[0] == "" or a[0] in B.ITEMS) and a[1] >= 0
 	return true
 
@@ -1906,7 +1909,7 @@ static func _valid_route(steps: Array) -> bool:
 
 static func _valid_tool(t: Dictionary) -> bool:
 	match t.get("kind", ""):
-		"belt", "bridge", "splitter", "drill", "lager", "matare", "rela", "odling":
+		"belt", "bridge", "splitter", "drill", "lager", "central", "matare", "rela", "odling":
 			return true
 		"vatska":
 			return B.FLUID_PARTS.has(t.get("vt", ""))
@@ -2921,8 +2924,8 @@ func _robot_tend(r: Dictionary, ch: Dictionary, c: Vector2i, stand: Vector2, spd
 	var want: int = mini(bed_wants(bed), cap - carried(r))
 	if want > 0 and int(r.carry.get("savskott", 0)) == 0:
 		var dep = _depot_with(Vector2(bed.x + 1.5, bed.y + 1.5), {"savskott": 1})
-		if dep != null and Vector2(dep.x + 0.5, dep.y + 0.5).distance_to(Vector2(bed.x + 1.5, bed.y + 1.5)) <= B.HAUL_RANGE:
-			var cen := Vector2(dep.x + 0.5, dep.y + 0.5)
+		if dep != null and Grid.storage_center(dep).distance_to(Vector2(bed.x + 1.5, bed.y + 1.5)) <= B.HAUL_RANGE:
+			var cen := Grid.storage_center(dep)
 			if not RobotPath.walk(self, r, cen, Vector2i(dep.x, dep.y), spd, "fetch"):
 				return
 			var take: int = mini(want, int(dep.inv.get("savskott", 0)))
@@ -2949,12 +2952,37 @@ func _robot_tend(r: Dictionary, ch: Dictionary, c: Vector2i, stand: Vector2, spd
 # inom räckvidd. Ett lager utan önskemål för varan lämnar ifrån sig allt; ett lager med önskemål bara det
 # som ligger över. Byggplatser går före.
 
+func hub_name(x: int, y: int, title: String):
+	var d = _depot_at(x, y)
+	if d == null or not d.has("hub"):
+		return B.t("That is not a storage.")
+	var clean := title.replace("\n", " ").replace("\r", " ").replace("\t", " ").replace("[", "(").replace("]", ")").strip_edges().left(20)
+	if clean == "":
+		d.erase("title")
+	else:
+		d.title = clean
+	return null
+
+static func _valid_output(lane: int, item: String, rate: int) -> bool:
+	return lane in [0, 1] and (item == "" or item == "off" or item in B.ITEMS) and rate in B.DEPOT_RATES
+
+func hub_output(x: int, y: int, lane: int, item: String, rate: int):
+	var e = _depot_at(x, y)
+	if e == null or not e.has("hub") or not _valid_output(lane, item, rate):
+		return B.t("Invalid warehouse output.")
+	var out: Dictionary = e.lanes[lane]
+	if out.item != item or out.per_min != rate:
+		out.item = item
+		out.per_min = rate
+		out.cooldown = 0
+	return null
+
 ## Dosera ut varorna på bandet mellan två transporter. Vanliga lager är obegränsade.
 func lager_rate(x: int, y: int, per_min: int):
 	var e = _depot_at(x, y)
 	if e == null:
 		return B.t("That is not a storage.")
-	if not per_min in B.DEPOT_RATES:
+	if e.has("hub") or not per_min in B.DEPOT_RATES:
 		return B.t("Unknown output rate.")
 	if int(e.get("per_min", 0)) != per_min:
 		e["per_min"] = per_min
@@ -2971,7 +2999,7 @@ func lager_want(x: int, y: int, item: String, n: int):
 	if n < 0:
 		e.want.erase(item)
 	else:
-		e.want[item] = mini(n, B.LAGER_CAP)
+		e.want[item] = mini(n, Grid.storage_slots(e) * B.STACK)
 	log_event("lager_want", {"item": item, "n": n})
 	return null
 
@@ -3025,12 +3053,12 @@ func haul_status(e: Dictionary, item: String) -> Dictionary:
 			amount += int(h.n)
 	var why := ""
 	if coming == 0:
-		var dp := Vector2(e.x + 0.5, e.y + 0.5)
+		var dp := Grid.storage_center(e)
 		if int(e.get("inv", {}).get(item, 0)) >= int(e.get("want", {}).get(item, 0)):
 			why = "ok"
 		elif Grid.inv_room(e, item) <= 0:
 			why = "full"
-		elif not depots().any(func(o): return not is_same(o, e) and Vector2(o.x + 0.5, o.y + 0.5).distance_to(dp) <= B.HAUL_RANGE and haul_spare(o, item) > 0):
+		elif not depots().any(func(o): return not is_same(o, e) and Grid.storage_center(o).distance_to(dp) <= B.HAUL_RANGE and haul_spare(o, item) > 0):
 			why = "nosource"
 		elif not robots.any(func(r): return str(r.get("chore", "")) == ""):
 			why = "noidle"
@@ -3048,7 +3076,7 @@ func _find_haul(r: Dictionary):
 		var want: Dictionary = d.get("want", {})
 		if want.is_empty():
 			continue
-		var dp := Vector2(d.x + 0.5, d.y + 0.5)
+		var dp := Grid.storage_center(d)
 		for it in want:
 			var short := haul_short(d, it)
 			if short <= 0:
@@ -3056,7 +3084,7 @@ func _find_haul(r: Dictionary):
 			for src in depots():
 				if is_same(src, d):
 					continue
-				var sp := Vector2(src.x + 0.5, src.y + 0.5)
+				var sp := Grid.storage_center(src)
 				var leg := sp.distance_to(dp)
 				var walk := here.distance_to(sp)
 				if leg > B.HAUL_RANGE or walk > B.HAUL_RANGE or walk + leg >= bd:
@@ -3086,7 +3114,7 @@ func _tick_hauler(r: Dictionary, spd: float, quick: int) -> bool:
 		r.erase("route")
 		return false
 	var e: Dictionary = dst if h.got else src
-	var cen := Vector2(e.x + 0.5, e.y + 0.5)
+	var cen := Grid.storage_center(e)
 	r.state = "haul" if h.got else "fetch"
 	if not RobotPath.walk(self, r, cen, Vector2i(e.x, e.y), spd, r.state):
 		return true
@@ -3124,11 +3152,11 @@ func _nearest_depot(from: Vector2, item := ""):
 	var closed = null
 	var bd := INF
 	for e in depots():
-		if Grid.inv_room(e, item) > 0 if item != "" else Grid.inv_slots(e) < B.LAGER_SLOTS:
-			var d := from.distance_squared_to(Vector2(e.x + 0.5, e.y + 0.5))
+		if Grid.inv_room(e, item) > 0 if item != "" else Grid.inv_slots(e) < Grid.storage_slots(e):
+			var d := from.distance_squared_to(Grid.storage_center(e))
 			if d < bd:
-				if not RobotPath.open_side(self, Vector2i(e.x, e.y)):
-					if closed == null or d < from.distance_squared_to(Vector2(closed.x + 0.5, closed.y + 0.5)):
+				if not RobotPath.open_side(self, Vector2i(e.x, e.y), Vector2i(e.w, e.h)):
+					if closed == null or d < from.distance_squared_to(Grid.storage_center(closed)):
 						closed = e
 					continue
 				bd = d
@@ -3320,7 +3348,7 @@ func _robot_unload(r: Dictionary, c: Vector2i, stand: Vector2, spd: float, quick
 				r["seek"] = tick_n + 20
 				var here := Vector2(r.x, r.y)
 				var alt = _nearest_depot(here, r.carry.keys()[0])
-				if alt != null and not is_same(alt, e) and here.distance_to(Vector2(alt.x + 0.5, alt.y + 0.5)) <= B.OVERFLOW_RANGE:
+				if alt != null and not is_same(alt, e) and here.distance_to(Grid.storage_center(alt)) <= B.OVERFLOW_RANGE:
 					r["dump"] = Vector2i(alt.x, alt.y)
 					r.erase("route")
 					r.prog = 0
@@ -3476,7 +3504,7 @@ func truck_depot():
 	var best = null
 	var bd := B.TRUCK_REACH
 	for e in depots():
-		var d := player.distance_to(Vector2(e.x + 0.5, e.y + 0.5))
+		var d := player.distance_to(Grid.storage_center(e))
 		if d <= bd:
 			bd = d
 			best = e
@@ -3490,7 +3518,7 @@ func _truck_check(x: int, y: int):
 	var e = _depot_at(x, y)
 	if e == null:
 		return B.t("That is not a storage.")
-	if player.distance_to(Vector2(e.x + 0.5, e.y + 0.5)) > B.TRUCK_REACH:
+	if player.distance_to(Grid.storage_center(e)) > B.TRUCK_REACH:
 		return B.t("Drive closer to the storage.")
 	return e
 
@@ -3518,7 +3546,7 @@ func truck_unload(x: int, y: int, item: String, n := 0):
 	var b: Dictionary = bed()
 	if Grid.inv_total(b) == 0:
 		return B.t("The flatbed is empty.")
-	if _move(b.inv, e.inv, item, n, B.LAGER_SLOTS, true) == 0:
+	if _move(b.inv, e.inv, item, n, Grid.storage_slots(e), true) == 0:
 		return B.t("The storage is full.")
 	log_event("truck_unload")
 	return null
@@ -3691,7 +3719,7 @@ func set_terminal(x: int, y: int, item: String, goal: int, reserve: int):
 	var e = _depot_at(x, y)
 	if e == null:
 		return B.t("That is not a storage.")
-	if not Freight.valid_terminal(item, goal, reserve):
+	if not Freight.valid_terminal(item, goal, reserve, Grid.storage_slots(e) * B.STACK):
 		return B.t("The reserve cannot exceed the target.")
 	if item == "":
 		e.erase("terminal")
@@ -3809,7 +3837,7 @@ static func tool_of(e: Dictionary):
 		"power": return {"kind": "power", "ptype": e.ptype}
 		"vatska": return {"kind": "vatska", "vt": e.vt}
 		"instance": return {"kind": "copy", "module_id": e.module_id}
-		"sink": return {"kind": "lager"} if e.role == "depot" else null
+		"sink": return {"kind": "central" if e.has("hub") else "lager"} if e.role == "depot" else null
 	return null
 
 func template_by_id(id: String):
@@ -4079,7 +4107,7 @@ func _depot_with(from: Vector2, need: Dictionary):
 				break
 		if not any:
 			continue
-		var d := from.distance_squared_to(Vector2(e.x + 0.5, e.y + 0.5))
+		var d := from.distance_squared_to(Grid.storage_center(e))
 		if d < bd:
 			bd = d
 			best = e
@@ -4142,7 +4170,7 @@ func _tick_builder(r: Dictionary, spd: float, quick: int) -> bool:
 			q.by = 0 # materialet tog slut på vägen: släpp platsen
 			r.state = "nomat"
 			return true
-		var cen2 := Vector2(dep2.x + 0.5, dep2.y + 0.5)
+		var cen2 := Grid.storage_center(dep2)
 		if not RobotPath.walk(self, r, cen2, Vector2i(dep2.x, dep2.y), spd, "fetch"):
 			return true
 		# ta det som finns här; resten hämtas i nästa lager
@@ -4156,7 +4184,7 @@ func _tick_builder(r: Dictionary, spd: float, quick: int) -> bool:
 	if not RobotPath.walk(self, r, stand, Vector2i(q.x, q.y), spd, "tobuild"):
 		return true
 	r.state = "build"
-	if not net_mode and q.t.kind in ["drill", "copy", "power", "lager", "rela"] and covers_player(int(q.x), int(q.y), int(q.w), int(q.h)):
+	if not net_mode and q.t.kind in ["drill", "copy", "power", "lager", "central", "rela"] and covers_player(int(q.x), int(q.y), int(q.w), int(q.h)):
 		return true # väntar tills gubben har gått ur vägen
 	r.prog = int(r.prog) + 1
 	if int(r.prog) < B.ROBOT_BUILD_TICKS / quick:
@@ -4244,6 +4272,8 @@ func tool_unlocked(t: Dictionary) -> bool:
 			return has_unlock(t.kind)
 		"lager":
 			return has_unlock("lager")
+		"central":
+			return has_unlock("lager") and has_unlock("lastbil")
 		"matare":
 			return has_unlock("matare")
 		"robot":
@@ -4283,7 +4313,7 @@ func in_bounds(view: String, x: int, y: int, w: int, h: int) -> bool:
 
 static func tool_size(t: Dictionary, rot: int, s = null) -> Vector2i:
 	match t.kind:
-		"drill": return Vector2i(2, 2)
+		"drill", "central": return Vector2i(2, 2)
 		"rela": return Vector2i(2, 2)
 		"odling": return Vector2i(3, 3)
 		"vatska": return Vector2i(B.FLUID_PARTS[t.vt].w, B.FLUID_PARTS[t.vt].h)
@@ -4301,7 +4331,7 @@ static func tool_size(t: Dictionary, rot: int, s = null) -> Vector2i:
 
 func tool_cost(t: Dictionary) -> Dictionary:
 	match t.kind:
-		"belt", "splitter", "sorter", "drill", "bridge", "lager", "matare", "rela", "odling": return B.LOGISTICS_COST[t.kind]
+		"belt", "splitter", "sorter", "drill", "bridge", "lager", "central", "matare", "rela", "odling": return B.LOGISTICS_COST[t.kind]
 		"machine": return B.MACHINES[t.mtype].cost
 		"vatska": return B.FLUID_PARTS[t.vt].cost
 		"power": return B.POWER[t.ptype].cost
@@ -4372,11 +4402,19 @@ func build(view: String, t: Dictionary, x: int, y: int, rot: int, check_reach :=
 			var issue := prepare_fluid(e, world.fluid_links(e))
 			if issue != "":
 				return issue
-		"lager":
+		"lager", "central":
 			if view != "floor":
 				return B.t("The storage is placed in the world.")
 			e = Grid.make_sink(x, y, rot, "depot")
 			e["inv"] = {}
+			if t.kind == "central":
+				e.w = 2
+				e.h = 2
+				var no := 1
+				for depot in depots():
+					no = maxi(no, int(depot.get("hub", 0)) + 1)
+				e.hub = no
+				e.lanes = [{"item": "", "per_min": 0, "cooldown": 0}, {"item": "", "per_min": 0, "cooldown": 0}]
 		"matare":
 			if view != "floor":
 				return B.t("The feeder is placed in the world.")

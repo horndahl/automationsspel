@@ -265,7 +265,7 @@ func _key(e: Dictionary, shape: int) -> String:
 		"machine": return "mach:%s:%d:%s" % [e.mtype, e.rot, str(e.recipe)]
 		"sorter": return "sort:%d:%s" % [e.rot, e.filter]
 		"source": return "src:%s:%d:%s" % [e.role, e.rot, e.item]
-		"sink": return "sink:%s:%d" % [e.role, e.rot]
+		"sink": return "sink:%s:%d:%d" % [e.role, e.rot, e.get("hub", 0)]
 		"vatska": return "fluid:%s:%d" % [e.vt, e.rot]
 		"power": return "power:%s" % e.ptype
 	return "%s:%d" % [e.kind, e.rot]
@@ -477,11 +477,21 @@ func _make(e: Dictionary, shape: int, links: Array, track := -1) -> Node3D:
 				n = Models.inst("dock")
 				n.add_child(_label(B.t("Loading dock · Norrsken Rymdteknik"), Vector3(0.2, 3.1, 0), 44))
 			else:
-				n = Models.inst("store")
+				n = Models.inst("central" if e.has("hub") else "store")
 				n.rotation.y = rot_y(e.rot) if e.role == "depot" else 0.0
 				var sl := _label(B.t("Storage") if e.role == "depot" else (B.t("Stores") if e.role == "store" else B.t("Test")), Vector3(0, 1.0, 0), 36)
 				sl.name = "Count"
 				n.add_child(sl)
+				if e.has("hub"):
+					sl.position.y = 1.75
+					var fill := Shapes._part(n, Shapes._box(1.70, 0.026, 0.088), Shapes._mat(Color("31ebb9"), 0.35), Vector3(0, 1.458, -0.77))
+					fill.name = "Level"
+					for lane in 2:
+						var mark := _label("AB"[lane], Vector3(lane - 0.5, 1.04, -0.98), 29)
+						mark.fixed_size = false
+						mark.pixel_size = 0.007
+						mark.visibility_range_end = 24.0
+						n.add_child(mark)
 		"drill":
 			n = Models.inst("drill")
 			n.rotation.y = rot_y(e.rot)
@@ -943,6 +953,9 @@ func _ensure_cache() -> void:
 			"sink":
 				if e.role == "depot":
 					p["count"] = n.get_node_or_null("Count")
+					if e.has("hub"):
+						p["level"] = n.get_node("Level")
+						p["slots"] = -1
 					if n.has_node("Terminal"):
 						p["item"] = "reset"
 			"source":
@@ -1019,6 +1032,7 @@ func _terminal(e: Dictionary, node: Node3D, p: Dictionary) -> void:
 		sample.position = Vector3(0, 0.735, 0)
 		sample.scale = Vector3.ONE * 1.55
 		roof.add_child(sample)
+	roof.position.y = 0.85 if e.has("hub") else 0.0
 	roof.mesh = terminal_mesh(it)
 	roof.get_child(0).mesh = Models.one_surface(Models.cargo_mesh("item_" + it))
 	roof.show()
@@ -1160,6 +1174,18 @@ func animate(dt: float, frac: float) -> void:
 					if e.has("terminal") or p.has("item"):
 						_terminal(e, a[1], p)
 					var dl: Label3D = p.get("count")
+					if e.has("hub"):
+						var slots := Grid.inv_slots(e)
+						if slots != p.slots:
+							p.slots = slots
+							var ratio := float(slots) / B.HUB_SLOTS
+							p.level.visible = slots > 0
+							p.level.scale.x = maxf(ratio, 0.001)
+							p.level.position.x = 0.85 * (ratio - 1.0)
+						dl.visible = not far_view
+						dl.position.y = 2.26 if e.has("terminal") else 1.75
+						dl.text = Grid.hub_title(e) + "  ·  %d/%d" % [slots, B.HUB_SLOTS]
+						continue
 					if dl:
 						dl.visible = not (far_view and is_world)
 						if dl.visible:
@@ -1472,6 +1498,14 @@ func _update_arrows() -> void:
 				col = Color(0.4, 1, 0.6)
 			"sink":
 				if e.role != "depot":
+					continue
+				if e.has("hub"):
+					for lane in 2:
+						var exit_cell := Grid.hub_exit(e, lane)
+						pos = cell_center(exit_cell.x, exit_cell.y) - Vector3(DX[r], 0, DY[r]) * 0.28 + Vector3(0, 0.37, 0)
+						am.set_instance_transform(n, Transform3D(Basis(Vector3.UP, rot_y(r)), pos))
+						am.set_instance_color(n, Color("28efd3") if lane == 0 else Color("ffac34"))
+						n += 1
 					continue
 				pos = cell_center(e.x, e.y) + Vector3(DX[r], 0, DY[r]) * 0.45 + Vector3(0, 0.35, 0)
 				col = Color(0.4, 1, 0.6)

@@ -502,8 +502,52 @@ static func fleet(all_working := false):
 		s.tick()
 	return s
 
+## Två separata band försörjer var sitt lokallager. En bärare
+## hämtar stål från lager 2. Den tredje depån ligger vid utposten i väst.
+static func warehouse():
+	var s = floor_phase()
+	for u in ["lager", "lastbil", "barare", "bil", "robot", "rela"]:
+		if not s.has_unlock(u):
+			s.unlocks.append(u)
+	s.store = {"plat": 700, "stal": 180, "motor": 60, "trad": 190, "kretskort": 50}
+	# Ett redan utbrutet industriområde runt lastportarna.
+	for x in range(36, 48):
+		for y in range(28, 35):
+			var cell := Vector2i(x, y)
+			if s.ore_cap.has(cell):
+				s.ore_used[cell] = s.ore_cap[cell]
+	s.build("floor", {"kind": "rela"}, -168, 52, 0, false)
+	s.build("floor", {"kind": "power", "ptype": "vind"}, -165, 52, 0, false)
+	for pos in [Vector2i(41, 29), Vector2i(52, 28), Vector2i(-170, 52)]:
+		s.build("floor", {"kind": "central"}, pos.x, pos.y, 2, false)
+	for pos in [Vector2i(37, 33), Vector2i(46, 33), Vector2i(36, 29)]:
+		s.build("floor", {"kind": "lager"}, pos.x, pos.y, 1, false)
+	line(s, [Vector2i(37, 29), Vector2i(41, 29)])
+	line(s, [Vector2i(41, 31), Vector2i(41, 33), Vector2i(37, 33)])
+	line(s, [Vector2i(42, 31), Vector2i(42, 33), Vector2i(46, 33)])
+	s.world.at(41, 29).inv = {"plat": 640, "motor": 220, "trad": 100, "stal": 40, "kretskort": 58}
+	s.world.at(52, 28).inv = {"stal": 900, "ram": 50}
+	s.hub_name(52, 28, "Stålhamn")
+	s.hub_name(-170, 52, "Västberget")
+	s.world.at(-170, 52).inv = {"bauxit": 630, "aluminium": 240, "litium": 70}
+	s.world.at(36, 29).inv = {"trad": 200}
+	s.hub_output(41, 29, 0, "motor", 60)
+	s.hub_output(41, 29, 1, "plat", 30)
+	s.set_terminal(41, 29, "stal", 600, 0)
+	s.buy_carrier([{"k": "load", "p": Vector2(53, 26.4), "c": Vector2i(52, 28), "items": ["stal"]},
+		{"k": "go", "p": Vector2(47.5, 25.8)},
+		{"k": "unload", "p": Vector2(42, 27.1), "c": Vector2i(41, 29), "items": []},
+		{"k": "go", "p": Vector2(47.5, 25.8)}])
+	s.player = Vector2(44.05, 31.65)
+	s.store = {"plat": 96, "stal": 45, "motor": 12, "trad": 90, "kretskort": 14}
+	for i in 156:
+		s.tick()
+	return s
+
 static func build(name: String):
 	match name:
+		"central":
+			return warehouse()
 		"bilar":
 			return fleet()
 		"arbetslag":

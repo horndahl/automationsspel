@@ -73,6 +73,7 @@ func _init() -> void:
 	_map_tests()
 	_car_tests()
 	_fleet_tests()
+	_warehouse_tests()
 	_power_tests()
 	_net_tests()
 	_shape_tests()
@@ -397,6 +398,79 @@ func _fleet_tests() -> void:
 	var rows: Array = Hud.robot_rows(s, s.player, {})
 	check("filtret hittar tre utan syssla", rows.filter(func(r): return Panel.matches(r, Panel.Filter.FREE, "")).map(func(r): return r.id) == [22, 23, 24])
 	check("sökning på nummer träffar exakt och kan kombineras med syssla", rows.filter(func(r): return Panel.matches(r, Panel.Filter.ASSIGNED, "1")).size() == 1 and Panel.matches(rows[1], Panel.Filter.ALL, "SYSSLA 1") and not Panel.matches(rows[21], Panel.Filter.ASSIGNED, "22"))
+
+func _warehouse_tests() -> void:
+	print("centrallager")
+	var s = Demo.floor_phase()
+	var tool := {"kind": "central"}
+	s.unlocks.append("lager")
+	s.player = Vector2(40, 31.7)
+	s.store = {"plat": 150, "stal": 85, "motor": 30, "trad": 65}
+	check("ett vanligt lager räcker inte för att låsa upp centrallager", not s.tool_unlocked(tool))
+	s.unlocks.append_array(["lastbil", "barare", "bil", "robot"])
+	check("centrallagret tar två gånger två rutor och betalas en gång", s.build("floor", tool, 41, 29, 2, false) == null and s.store.plat == 120 and s.store.stal == 73 and s.store.motor == 28 and Game.tool_size(tool, 2) == Vector2i(2, 2))
+	var hub = s.world.at(41, 29)
+	if hub == null:
+		return
+	check("hela huset hör ihop, en byggdel kan inte överlappa", is_same(s.world.at(42, 30), hub) and s.build("floor", {"kind":"lager"}, 42, 30, 0, false) != null)
+	var small := Grid.make_sink(0, 0, 0, "depot")
+	small.inv = {"plat": 399}
+	hub.inv = {"plat": 1999}
+	check("ett vanligt lager har 20 platser, centrallagret har 100", Grid.storage_slots(small) == 20 and Grid.storage_slots(hub) == 100 and Grid.inv_room(hub, "plat") == 1 and Grid.inv_room(small, "plat") == 1)
+	check("sista platsen rymmer bara resten av samma bunt", not s.world.offer(s, 42, 29, "motor", 2) and s.world.offer(s, 41, 30, "plat", 1) and not s.world.offer(s, 42, 30, "plat", 3))
+	check("uttag från valfri hörnruta och påfyllning stannar vid taket", s.lager_take(42, 30, "plat", 40) == null and s.lager_put(41, 29, "plat", 60) == null and hub.inv.plat == B.HUB_CAP)
+	hub.inv = {"plat": 800}
+	s.place_car(Vector2(39.2, 30.0))
+	check("lastbilen når ett större lager", s.buy_truck() == null and s.toggle_car() == null and s.truck_depot() == hub)
+	s.truck_put("trad", 20)
+	check("lastbilen lossar över 400 och kan hämta tillbaka", s.truck_unload(42, 30, "trad", 20) == null and hub.inv.trad == 20 and s.truck_load(41, 29, "trad", 20) == null and not hub.inv.has("trad"))
+	s.toggle_car()
+	check("även önskemål och transportmål tar hänsyn till större lager", s.lager_want(41, 29, "motor", 1200) == null and hub.want.motor == 1200 and s.set_terminal(41, 29, "plat", 2000, 630) == null and s.set_terminal(41, 29, "plat", 2001, 0) != null)
+	check("ogiltiga utgångar, varor och hastigheter avvisas", not Game.valid_cmd(cmd("hub_output", [41, 29, 2, "motor", 10], s.player)) and s.hub_output(41, 29, 0, "okänd", 10) != null and s.hub_output(41, 29, 1, "", 7) != null)
+	for rot in 4:
+		var g := Grid.new()
+		var w: Dictionary = hub.duplicate(true)
+		w.rot = rot
+		w.inv = {"motor": 2, "plat": 2}
+		w.lanes[0].item = "motor"
+		w.lanes[1].item = "plat"
+		g.add(w)
+		var a := Grid.hub_exit(w, 0)
+		var b := Grid.hub_exit(w, 1)
+		g.add(Grid.make_belt(a.x, a.y, rot))
+		g.add(Grid.make_belt(b.x, b.y, rot))
+		g.tick(null)
+		check("två fysiska band och två portanslutningar, riktning %d" % rot, g.at(a.x, a.y).item == "motor" and g.at(b.x, b.y).item == "plat" and Grid.inv_total(w) == 2 and GridView.belt_gates(g, w).size() == 2)
+	for cell in [Vector2i(41, 28), Vector2i(40, 29)]:
+		s.world.add(Grid.make_sink(cell.x, cell.y, 0, "depot"))
+	check("lärlingen hittar den öppna sidan av ett centrallager med blockerat hörn", is_same(s._nearest_depot(Vector2(43.5, 30.5), "plat"), hub))
+	var before: int = s.store.plat
+	check("rivning ger tillbaka material och kvarvarande varor", s.remove_at("floor", 42, 30, false) == null and s.store.plat == before + 830 and s.world.at(41, 29) == null)
+	s = Demo.warehouse()
+	hub = s.world.at(41, 29)
+	var remote = s.world.at(-170, 52)
+	check("utpostens centrallager täcks av ett uppkopplat fältrelä", s.relay_covering(-170, 52) != null)
+	check("nätspel kan sätta ett målsaldo över 400 i ett centrallager", Game.valid_cmd(cmd("set_terminal", [41, 29, "stal", 900, 600], s.player)) and Game.valid_cmd(cmd("hub_name", [41, 29, "Bergvik"], s.player)))
+	var a_dest = s.world.at(46, 33)
+	var b_dest = s.world.at(37, 33)
+	check("tre egna saldon, kartan summerar även utposten", s.depots().filter(func(d): return d.has("hub")).size() == 3 and remote.inv.aluminium == 240 and not hub.inv.has("aluminium") and s.stock_totals().aluminium == 240)
+	check("bäraren lossar i centrallager och banden delar upp blandad last", hub.inv.stal > 40 and hub.inv.trad > 100 and a_dest.inv.keys() == ["motor"] and b_dest.inv.keys() == ["plat"])
+	var copy = Game.from_bytes(s.to_bytes())
+	var c := cmd("hub_output", [41, 29, 0, "off", 0], s.player)
+	check("portval och pågående utmatning återskapas på gästens dator", Game.valid_cmd(c) and s.exec_cmd(c) == null and copy.exec_cmd(c) == null and s.checksum() == copy.checksum())
+	var motors: int = hub.inv.motor
+	var plates: int = hub.inv.plat
+	ticks(s, 120)
+	ticks(copy, 120)
+	check("stängd A stoppar bara motorerna, B matar 30 plåt/min", hub.inv.motor == motors and hub.inv.plat == plates - 3 and s.checksum() == copy.checksum())
+	var saved = Game.from_text(s.to_text())
+	var reloaded = saved.world.at(42, 30)
+	check("lager, nummer, terminal och båda utgångarna följer med sparningen", reloaded.hub == 1 and reloaded.inv == hub.inv and reloaded.lanes == hub.lanes and reloaded.terminal.goal == 600 and saved.world.at(-170, 52).get("title", "") == "Västberget")
+	check("ett vanligt lager kan inte få två band eller mål över 400", s.hub_output(46, 33, 1, "", 0) != null and s.set_terminal(46, 33, "plat", 600, 0) != null)
+	s.buy_robot(40, 32)
+	s.lager_want(37, 33, "kretskort", 8)
+	ticks(s, 480)
+	check("en ledig lärling kan hämta varor ur ett centrallager", int(b_dest.inv.get("kretskort", 0)) == 8 and int(hub.inv.kretskort) == 50, [s.robots, b_dest.inv])
 
 func _power_tests() -> void:
 	print("el")
@@ -2725,7 +2799,8 @@ func _freight_tests() -> void:
 		{"k": "go", "p": Vector2(30.5, 28.5)}, {"k": "unload", "p": pb, "c": Vector2i(40, 33), "items": []}]
 	check("inspelning klarar en lång tur och retur över kartan", B.CARRIER_STEPS > 640 and Game.valid_cmd(cmd("buy_carrier", [route], pa)))
 	check("linjer och terminalregler är nätkommandon", Game.valid_cmd(cmd("teach_line", [1, route], pa)) and Game.valid_cmd(cmd("buy_for_line", [1], pa)) and Game.valid_cmd(cmd("assign_line", [2, 1], pa)) and Game.valid_cmd(cmd("set_terminal", [20, 33, "motor", 40, 5], pa)))
-	check("avvisa orimliga saldo-, reserv- och varuval", not Game.valid_cmd(cmd("set_terminal", [20, 33, "motor", 10, 11], pa)) and not Game.valid_cmd(cmd("set_terminal", [20, 33, "motor", 401, 5], pa)) and not Game.valid_cmd(cmd("set_terminal", [20, 33, "guld", 0, 0], pa)))
+	check("avvisa orimliga saldo-, reserv- och varuval", not Game.valid_cmd(cmd("set_terminal", [20, 33, "motor", 10, 11], pa)) and not Game.valid_cmd(cmd("set_terminal", [20, 33, "motor", B.HUB_CAP + 1, 5], pa)) and not Game.valid_cmd(cmd("set_terminal", [20, 33, "guld", 0, 0], pa)))
+	check("vanligt lager nekar 401 vid utförandet även om ett centrallager får ta emot mer", s.exec_cmd(cmd("set_terminal", [20, 33, "motor", 401, 5], pa)) != null and not a.has("terminal"))
 	s.buy_carrier(route)
 	var c: Dictionary = s.carriers[0]
 	check("ett saknat linjenummer kostar ingenting", s.buy_for_line(999) != null and s.store.motor == 54)

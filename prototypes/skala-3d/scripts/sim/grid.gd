@@ -594,6 +594,23 @@ static func inv_total(e: Dictionary) -> int:
 		n += int(inv[it])
 	return n
 
+static func hub_title(e: Dictionary) -> String:
+	return "%d · %s" % [e.hub, e.title] if e.has("title") else B.t("Warehouse %d") % e.hub
+
+static func storage_slots(e: Dictionary) -> int:
+	return B.HUB_SLOTS if e.has("hub") else B.LAGER_SLOTS
+
+static func storage_center(e: Dictionary) -> Vector2:
+	return Vector2(e.x + e.get("w", 1) * 0.5, e.y + e.get("h", 1) * 0.5)
+
+## A till vänster och B till höger sett i bandets färdriktning.
+static func hub_exit(e: Dictionary, lane: int) -> Vector2i:
+	match int(e.rot):
+		0: return Vector2i(e.x + lane, e.y - 1)
+		1: return Vector2i(e.x + 2, e.y + lane)
+		2: return Vector2i(e.x + 1 - lane, e.y + 2)
+	return Vector2i(e.x - 1, e.y + 1 - lane)
+
 ## Antal platser som används: varje vara ligger i buntar om B.STACK, en bunt per plats.
 static func inv_slots(e: Dictionary) -> int:
 	var n := 0
@@ -603,7 +620,9 @@ static func inv_slots(e: Dictionary) -> int:
 	return n
 
 ## Hur många till av `item` som får plats: resten av den påbörjade bunten plus de tomma platserna.
-static func inv_room(e: Dictionary, item: String, slots := B.LAGER_SLOTS) -> int:
+static func inv_room(e: Dictionary, item: String, slots := -1) -> int:
+	if slots < 0:
+		slots = storage_slots(e)
 	var have: int = int(e.get("inv", {}).get(item, 0))
 	var part: int = (B.STACK - have % B.STACK) % B.STACK
 	return part + (slots - inv_slots(e)) * B.STACK
@@ -779,6 +798,31 @@ func _ports_of(inst: Dictionary, ctx, v) -> Array:
 	_t_ports[inst.id] = [v, inst.x, inst.y, inst.rot, ports]
 	return ports
 
+func _hub_outputs(ctx, e: Dictionary) -> void:
+	for i in 2:
+		var lane: Dictionary = e.lanes[i]
+		if lane.cooldown > 0:
+			lane.cooldown -= 1
+			continue
+		if e.inv.is_empty() or lane.item == "off":
+			continue
+		var item: String = lane.item
+		if item != "" and not e.inv.has(item):
+			continue
+		var pos := hub_exit(e, i)
+		var belt = at(pos.x, pos.y)
+		if belt == null or belt.kind != "belt" or belt.rot != e.rot or belt.item != null:
+			continue
+		if item == "":
+			item = e.inv.keys()[0]
+		if offer(ctx, pos.x, pos.y, item, e.rot):
+			var remaining: int = e.inv[item] - 1
+			e.inv.erase(item)
+			if remaining > 0:
+				e.inv[item] = remaining
+			if lane.per_min > 0:
+				lane.cooldown = B.TICKS_PER_MIN / int(lane.per_min) - 1
+
 func tick(ctx) -> void:
 	if _t_rev != rev or _t_bs != belt_step:
 		_tick_cache()
@@ -903,6 +947,9 @@ func tick(ctx) -> void:
 			"sink":
 				# lagret lämnar ut på ett band som leder rakt bort från framsidan, en sort i taget i tur och ordning
 				if e.role != "depot":
+					continue
+				if e.has("hub"):
+					_hub_outputs(ctx, e)
 					continue
 				# Bara lyckade uttag startar en ny period. Väntan på nästa last ger
 				# inget uppdämt försprång som kan tömma hela lagret på en gång.
@@ -1065,7 +1112,7 @@ static func entity_cost(e: Dictionary, ctx = null) -> Dictionary:
 		"belt", "splitter", "sorter", "drill", "bridge", "rela", "odling": return B.LOGISTICS_COST[e.kind]
 		"vatska": return B.FLUID_PARTS[e.vt].cost
 		"power": return B.POWER[e.ptype].cost
-		"sink": return B.LOGISTICS_COST.lager if e.role == "depot" else {}
+		"sink": return B.LOGISTICS_COST.central if e.has("hub") else (B.LOGISTICS_COST.lager if e.role == "depot" else {})
 		"source": return B.LOGISTICS_COST.matare if e.role == "feeder" else {}
 	return {}
 

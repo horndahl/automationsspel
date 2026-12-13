@@ -7,6 +7,13 @@ const Grid = preload("res://scripts/sim/grid.gd")
 const Models = preload("res://scripts/models.gd")
 
 var hud
+var hub_id := 0
+var hubs := {}
+var hub_marks := {}
+var hub_list: VBoxContainer
+var hub_tab: Button
+var hub_title: Label
+var stock_title: Label
 var stock: VBoxContainer
 var stock_buttons := {}
 var stock_info: Label
@@ -57,6 +64,7 @@ func setup(owner_hud) -> void:
 	hud.map_zoom_btn = hud._top(B.t("Zoom in"), "sok", func():
 		hud.map_zoom = not hud.map_zoom
 		hud.map_vehicle = 0
+		hub_id = 0
 		hud.map_focus = null
 		hud.map_t = 0.0, B.t("The scroll wheel also zooms, in on the spot you point at"))
 	top.add_child(hud.map_zoom_btn)
@@ -67,7 +75,19 @@ func setup(owner_hud) -> void:
 	middle.add_child(stock_side)
 	var left: VBoxContainer = hud._column(6)
 	stock_side.add_child(left)
-	left.add_child(hud._group_label(B.t("In storage")))
+	hub_title = hud._group_label(B.t("Warehouses"))
+	left.add_child(hub_title)
+	hub_tab = hud._button(B.t("Show all storages"), func(): focus_hub(0))
+	hub_tab.add_theme_font_size_override("font_size", 13)
+	left.add_child(hub_tab)
+	var hub_scroll := ScrollContainer.new()
+	hub_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	left.add_child(hub_scroll)
+	hub_list = hud._column(3)
+	hub_scroll.add_child(hub_list)
+	stock_title = hud._group_label(B.t("In storage"))
+	stock_title.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	left.add_child(stock_title)
 	var sc: ScrollContainer = hud._scroll()
 	left.add_child(sc)
 	stock = hud._column(3)
@@ -173,11 +193,96 @@ func _key(line: Control, tex: Texture2D, caption: String, color := Color.WHITE, 
 	label.mouse_filter = MOUSE_FILTER_IGNORE
 	pair.add_child(label)
 
-func update_stock(s, totals: Dictionary) -> void:
-	stock_side.visible = not totals.is_empty()
-	if totals.is_empty():
+func focus_hub(id: int) -> void:
+	hub_id = 0 if hub_id == id else id
+	var d = hud.main.s.world.find_id(hub_id) if hub_id > 0 else null
+	hud.map_focus = Grid.storage_center(d) if d != null else null
+	hud.map_vehicle = 0
+	hud.map_zoom = d != null
+	hud.map_item = ""
+	hud.map_t = 0.0
+
+func locations(s, item: String) -> Array:
+	if hub_id == 0:
+		return s.depots_with(item)
+	var d = s.world.find_id(hub_id)
+	return [d] if d != null and d.get("inv", {}).has(item) else []
+
+func update_hubs(s):
+	var found := {}
+	var selected = null
+	for d in s.depots():
+		if not d.has("hub"):
+			continue
+		var id: int = d.id
+		found[id] = true
+		if id == hub_id:
+			selected = d
+		if not hubs.has(id):
+			var b: Button = hud._button("", func(): focus_hub(id))
+			b.icon = Models.icons.tool_icon({"kind":"central"})
+			b.toggle_mode = true
+			b.clip_text = true
+			b.custom_minimum_size.y = 31
+			b.add_theme_font_size_override("font_size", 13)
+			b.add_theme_constant_override("icon_max_width", 23)
+			b.size_flags_horizontal = SIZE_EXPAND_FILL
+			hub_list.add_child(b)
+			hubs[id] = b
+		var btn: Button = hubs[id]
+		var capacity := "%d/%d" % [Grid.inv_slots(d), B.HUB_SLOTS]
+		btn.text = Grid.hub_title(d) if d.has("title") else "%d   ·   %s" % [d.hub, capacity]
+		btn.set_pressed_no_signal(hub_id == id)
+		btn.tooltip_text = Grid.hub_title(d) + "  ·  " + capacity + "  (%d, %d)\n" % [d.x, d.y] + B.t("Click to locate this warehouse and see only its stock.")
+	for id in hubs.keys():
+		if not found.has(id):
+			hubs[id].queue_free()
+			hubs.erase(id)
+	if selected == null and hub_id != 0:
+		focus_hub(0)
+	hub_title.visible = not hubs.is_empty() and selected == null
+	hub_tab.visible = selected != null
+	hub_list.get_parent().visible = not hubs.is_empty()
+	hub_list.get_parent().custom_minimum_size.y = mini(3, hubs.size()) * 38
+	stock_title.text = B.t("In storage").to_upper() if selected == null else Grid.hub_title(selected).to_upper()
+	if selected != null and selected.inv.is_empty():
+		stock_title.text = B.t("Storage empty")
+	return selected
+
+func draw_hubs(at: Callable, inside: Rect2, dr: Rect2) -> void:
+	hub_marks.clear()
+	var map: TextureRect = hud.map_rect
+	var s = hud.main.s
+	if hud.map_item != "":
 		return
-	if stock_buttons.is_empty():
+	var player: Vector2 = at.call(s.player)
+	var limit := dr.grow(-16)
+	var occupied := marks.values()
+	occupied.append(player)
+	for d in s.depots():
+		if not hubs.has(d.id) or not d.has("hub") or not inside.has_point(Grid.storage_center(d)):
+			continue
+		var origin: Vector2 = at.call(Grid.storage_center(d))
+		var center := origin
+		for j in 25:
+			if j > 0:
+				center = origin + Vector2.LEFT.rotated((j - 1) * TAU / 8.0) * (34 + ((j - 1) / 8) * 31)
+			center = center.clamp(limit.position, limit.end)
+			if occupied.all(func(p): return center.distance_to(p) >= 32):
+				break
+		occupied.append(center)
+		hub_marks[d.id] = center
+		var color: Color = hud.ACCENT if hub_id == d.id else Color("49e4c5")
+		if origin.distance_to(center) > 5.0:
+			map.draw_line(origin.lerp(center, 0.33), center, color, 1.5, true)
+		map.draw_circle(center, 15.5, color)
+		map.draw_circle(center, 14, Color("0d1926"))
+		map.draw_texture_rect(hubs[d.id].icon, Rect2(center - Vector2(13, 9), Vector2(17, 18)), false)
+		map.draw_string(ThemeDB.fallback_font, center + Vector2(2, 4), str(d.hub), HORIZONTAL_ALIGNMENT_CENTER, 11, 12, Color.WHITE)
+
+func update_stock(s, totals: Dictionary) -> void:
+	stock_side.visible = not totals.is_empty() or not hubs.is_empty()
+	if stock_buttons.is_empty() and not totals.is_empty():
 		for it in B.ITEMS:
 			var item: String = it
 			var b: Button = hud._button(B.item_name(item), func():
@@ -204,7 +309,7 @@ func update_stock(s, totals: Dictionary) -> void:
 	stock_info.visible = hud.map_item != ""
 	if stock_info.visible:
 		var places := []
-		for d in s.depots_with(hud.map_item):
+		for d in locations(s, hud.map_item):
 			var dir := Game.trouble_where([{"x": d.x + 0.5, "y": d.y + 0.5}], s.player)
 			places.append("%d %s" % [d.inv[hud.map_item], dir if dir != "" else B.t("right here")])
 		stock_info.text = B.t("%s in %d storages") % [B.item_name(hud.map_item), places.size()]

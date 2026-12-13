@@ -10,7 +10,7 @@ func _initialize() -> void:
 
 func _run() -> void:
 	var args := OS.get_cmdline_user_args()
-	var demos := ["fel", "rorbro", "sortering", "insyn", "lagarbete", "produktion", "utpost", "transport", "expedition", "arbetslag"]
+	var demos := ["fel", "rorbro", "sortering", "insyn", "lagarbete", "produktion", "utpost", "transport", "expedition", "arbetslag", "central"]
 	if not demos.any(func(name): return args.has("--demo=" + name)):
 		push_error("Välj demo med --demo=" + " | ".join(demos))
 		quit(2)
@@ -29,6 +29,15 @@ func _run() -> void:
 		game.s.build("floor", {"kind": "belt"}, 37, 22, 0, false)
 		await _measure("restarted", 1.18)
 		assert(game.insyn[game.s.world.at(38, 19).id].meter.steps > 0)
+	elif args.has("--demo=central"):
+		game.hud.toggle_compact()
+		game.selected_id = game.s.world.at(41, 29).id
+		game.hud.refresh_context()
+		await _measure("warehouse", 0.96)
+		game.hud.show_map(true)
+		await _measure("hubs", 1.05)
+		_add_load(0, 24)
+		await _measure("hubs5k", 2.45)
 	elif args.has("--demo=arbetslag"):
 		game.hud.toggle_compact()
 		assert(game.s.robots.size() == 24 and game.s.robots.all(func(r): return r.chore != ""))

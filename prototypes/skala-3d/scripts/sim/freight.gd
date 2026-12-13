@@ -1,10 +1,11 @@
 extends RefCounted
 ## Transporter mellan lager. Allt mäts i simuleringssteg, även på gäster.
 const B = preload("res://scripts/sim/balance.gd")
+const Grid = preload("res://scripts/sim/grid.gd")
 const WAIT := ["wait_load", "wait_full", "wait_goal", "wait_filter", "wait_reserve", "lost"]
 
-static func valid_terminal(item: String, goal: int, reserve: int) -> bool:
-	return (item == "" and goal == 0 and reserve == 0) or (item in B.ITEMS and goal >= 0 and goal <= B.LAGER_CAP and reserve >= 0 and reserve <= B.LAGER_CAP and (goal == 0 or reserve <= goal))
+static func valid_terminal(item: String, goal: int, reserve: int, cap := B.LAGER_CAP) -> bool:
+	return (item == "" and goal == 0 and reserve == 0) or (item in B.ITEMS and goal >= 0 and goal <= cap and reserve >= 0 and reserve <= cap and (goal == 0 or reserve <= goal))
 
 static func accepts(st: Dictionary, it: String) -> bool:
 	return st.items.is_empty() or it in st.items
@@ -123,7 +124,7 @@ static func unload(s, c: Dictionary, st: Dictionary, e: Dictionary) -> String:
 			reason = "wait_filter"
 			continue
 		var goal := int(e.get("terminal", {}).get("goal", 0))
-		count += s._move(c.carry, e.inv, it, 0, B.LAGER_SLOTS, true, goal)
+		count += s._move(c.carry, e.inv, it, 0, Grid.storage_slots(e), true, goal)
 		if int(c.carry.get(it, 0)) > 0:
 			reason = "wait_goal" if goal > 0 and int(e.inv.get(it, 0)) >= goal else "wait_full"
 	if count > 0:

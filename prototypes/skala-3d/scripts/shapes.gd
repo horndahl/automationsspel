@@ -519,7 +519,7 @@ static func _ore(n: Node3D, kind: String, b: bool) -> void:
 				_crystal(n, pale, Vector3(-0.05, 0.06, -0.22), 0.065, 0.28, Vector3(-0.55, 0, -0.1))
 				_crystal(n, pale, Vector3(-0.27, 0.06, 0.18), 0.04, 0.18, Vector3(0.3, 0, 0.7))
 
-const NAMES := ["raffinaderi", "laddare", "power_batteribank", "item_is", "item_manlandare", "slutmontering", "item_ved", "ore_kristall", "item_kristall", "item_lins", "item_laser", "item_navigator", "slipverk", "power_sol", "power_vedpanna", "funnel",
+const NAMES := ["central", "raffinaderi", "laddare", "power_batteribank", "item_is", "item_manlandare", "slutmontering", "item_ved", "ore_kristall", "item_kristall", "item_lins", "item_laser", "item_navigator", "slipverk", "power_sol", "power_vedpanna", "funnel",
 	"item_savskott", "item_savbark", "item_harts", "plantskola", "odling", "savtrad",
 	"ror", "rorbro", "tank", "pump", "post", "extraktor", "destillator", "power_biokraft",
 	"smaltare", "fraktionator", "spjalkare", "ventil", "tappverk", "item_drivcell", "skordare"]
@@ -1611,6 +1611,59 @@ static func _cargo(n: Node3D, name: String) -> void:
 				for i in 3:
 					_part(n, _box(0.048, 0.085, 0.012), status if full or i == 0 else rim, Vector3(0.062 * (i - 1), 0.102, 0.079 * side))
 
+## Lastportarna vetter mot -Z. De två färgerna följer A och B i panelen.
+static func _warehouse(n: Node3D) -> void:
+	var steel := _mat(Color("a3bacc"), 0.0, 0.43, 0.46)
+	var navy := _mat(Color("264462"), 0.0, 0.55, 0.28)
+	var dark := _mat(Color("132438"), 0.0, 0.56, 0.20)
+	var white := _mat(Color("edf2ec"), 0.0, 0.40, 0.22)
+	var gold := _mat(Color("ffa422"), 0.08)
+	var teal := _mat(Color("18ccbe"), 0.18)
+	var glass := _mat(Color("85ddff"), 0.32, 0.18)
+	var lamp := _mat(Color("fff6ca"), 0.88)
+	_plinth(n, dark, steel, 1.94, 1.94)
+	_part(n, _box(1.76, 1.01, 1.54), navy, Vector3(0, 0.72, 0.10))
+	_part(n, _box(1.87, 0.14, 1.86), white, Vector3(0, 1.21, 0))
+	_part(n, _box(1.92, 0.055, 1.88), dark, Vector3(0, 1.305, 0))
+	_part(n, _box(1.79, 0.052, 1.74), steel, Vector3(0, 1.35, 0))
+	for sign_x in [-1, 1]:
+		var sx := float(sign_x)
+		var x := sx * 0.5
+		var paint := teal if sx < 0 else gold
+		# Ribbad fasad med ljusinsläpp och stötfångare.
+		for idx in 11:
+			_part(n, _box(0.026, 0.45, 0.033), steel, Vector3(sx * 0.886, 0.65, -0.57 + idx * 0.137))
+		_part(n, _box(0.052, 0.14, 1.51), glass, Vector3(sx * 0.882, 1.005, 0.1))
+		for z in [-0.70, 0.05, 0.81]:
+			_part(n, _box(0.105, 1.01, 0.095), white, Vector3(sx * 0.885, 0.713, z))
+			_part(n, _box(0.14, 0.27, 0.14), gold, Vector3(sx * 0.885, 0.31, z))
+		# Lastport, rullar och färgmarkerad skärm.
+		_part(n, _box(0.80, 0.81, 0.067), dark, Vector3(x, 0.605, -0.701))
+		for edge in [-0.39, 0.39]:
+			_part(n, _box(0.080, 0.71, 0.24), steel, Vector3(x + edge, 0.56, -0.795))
+			_part(n, _box(0.093, 0.28, 0.24), dark, Vector3(x + edge, 0.342, -0.798))
+		for j in 4:
+			_part(n, _cyl(0.037, 0.037, 0.69, 10), steel, Vector3(x, 0.24, -0.758 - j * 0.068), Vector3(0, 0, PI * 0.5))
+		_part(n, _box(0.93, 0.14, 0.38), paint, Vector3(x, 0.915, -0.83))
+		for edge in [-0.334, 0.334]:
+			_part(n, _box(0.13, 0.046, 0.042), lamp, Vector3(x + edge, 0.92, -1.019))
+		# Två takfönster, ventilationsgaller och vita sarger.
+		_part(n, _box(0.55, 0.068, 0.93), dark, Vector3(x, 1.39, 0.21))
+		for j in 4:
+			_part(n, _box(0.46, 0.04, 0.138), glass, Vector3(x, 1.43, -0.136 + j * 0.176))
+		_part(n, _box(0.57, 0.082, 0.082), paint, Vector3(x, 1.435, 0.60))
+		_part(n, _box(0.067, 0.116, 1.78), white, Vector3(sx * 0.883, 1.40, 0))
+		_part(n, _box(0.32, 0.085, 0.23), navy, Vector3(x, 1.41, -0.49))
+		for j in 4:
+			_part(n, _box(0.27, 0.026, 0.018), steel, Vector3(x, 1.457, -0.57 + j * 0.05))
+		_part(n, _box(0.74, 0.48, 0.082), dark, Vector3(x, 0.49, 0.897))
+		for j in 4:
+			_part(n, _box(0.66, 0.061, 0.032), steel, Vector3(x, 0.49 + j * 0.09, 0.944))
+		_part(n, _box(0.74, 0.058, 0.106), gold, Vector3(x, 0.84, 0.924))
+	_part(n, _box(1.82, 0.09, 0.16), dark, Vector3(0, 1.403, -0.77))
+	_ladder(n, white, Vector3(0, 0.21, 0.926), 1.19, 0.0)
+	_bake(n)
+
 static func build(name: String) -> Node3D:
 	if name == "ror":
 		return pipe(10) # rak sektion i verktygsraden
@@ -1635,6 +1688,8 @@ static func build(name: String) -> Node3D:
 		_ore(n, parts[1], parts[2] == "b")
 		return n
 	match name:
+		"central":
+			_warehouse(n)
 		"item_is":
 			var frozen := _mat(Color("65bde6"), 0.09, 0.18, 0.14)
 			var frost := _mat(Color("dcf6fc"), 0.08, 0.27)

@@ -58,6 +58,13 @@ static func _icon(img: Texture2D, px := 32) -> TextureRect:
 	rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	return rect
 
+## Snabbval för både terminalens mål och vad lärlingarna ska fylla på.
+static func stock_targets(e: Dictionary) -> Array:
+	var choices := [0, 1, 2, 4, 5, 8, 10, 12, 15, 20, 30, 40, 60, 80, 100, 120, 160, 200, 300, B.LAGER_CAP]
+	if e.has("hub"):
+		choices.append_array([500, 600, 800, 1000, 1200, 1500, 1800, B.HUB_CAP])
+	return choices
+
 ## Samma filter och saldon på kartan och direkt i lagerpanelen.
 static func terminal_editor(ui, e: Dictionary) -> VBoxContainer:
 	var col: VBoxContainer = ui._column(6)
@@ -84,7 +91,7 @@ static func terminal_editor(ui, e: Dictionary) -> VBoxContainer:
 	for key in ["goal", "reserve"]:
 		var goal: bool = key == "goal"
 		var values := []
-		for val in [0, 1, 2, 4, 5, 8, 10, 12, 15, 20, 30, 40, 60, 80, 100, 120, 160, 200, 300, B.LAGER_CAP]:
+		for val in stock_targets(e):
 			if val > 0 and ((goal and val < rule.reserve) or (not goal and rule.goal > 0 and val > rule.goal)):
 				continue
 			values.append([val, "∞" if goal and val == 0 else str(val)])
@@ -363,7 +370,7 @@ func _draw_industry(origin: Vector2, scale_map: float) -> void:
 				continue
 			var tex: Texture2D
 			if e.kind == "sink" and e.role == "depot":
-				tex = hud.item_icon(e.terminal.item) if e.has("terminal") else hud.Models.icons.tool_icon({"kind":"lager"})
+				tex = hud.item_icon(e.terminal.item) if e.has("terminal") else hud.Models.icons.tool_icon({"kind":"central" if e.has("hub") else "lager"})
 			elif e.kind in ["power", "vatska", "drill", "machine", "sorter", "splitter", "rela"]:
 				tex = hud.Models.icons.tool_icon(e)
 			elif e.kind == "instance":

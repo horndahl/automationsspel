@@ -212,6 +212,7 @@ const LOGISTICS_COST := {
 	"sorter": {"plat": 2, "kretskort": 1},
 	"bridge": {"plat": 4},
 	"lager": {"plat": 6},
+	"central": {"plat": 30, "stal": 12, "motor": 2},
 	"matare": {"plat": 8, "motor": 1},
 	"odling": {"plat": 8, "ved": 10},
 	"rela": {"plat": 20, "stal": 10, "kretskort": 10, "trad": 20},
@@ -219,10 +220,12 @@ const LOGISTICS_COST := {
 const FEEDER_CAP := 40
 const DEPOT_RATES := [0, 4, 6, 10, 12, 15, 30, 60] # varor/min, 0 följer bandets fulla fart
 const LAGER_SLOTS := 20 # platser i ett lager
+const HUB_SLOTS := 100 # centrallager, två oberoende utgångar
 ## Så mycket av varje vara ryggsäcken rymmer. Det som redan ligger över taket får ligga kvar,
 ## men mer går inte att plocka upp. Lager, flak och bärare är till för resten.
 const BAG_CAP := 200
 const STACK := 20 # en bunt: så många av samma vara ryms på en plats
+const HUB_CAP := HUB_SLOTS * STACK
 const LAGER_CAP := LAGER_SLOTS * STACK # fullt lager med hela buntar
 
 ## Det som går att förädla för hand, i den ordning kön betas av. Värdet är vad som måste vara upplåst först.
@@ -548,7 +551,7 @@ const RESEARCH := [
 	{"id": "bil2", "name": "Stronger motor", "icon": "model:car", "cost": {"motor": 30, "stal": 10}, "needs": "bil",
 		"text": "The car does 22 tiles a second instead of 16.", "fx": {"car_speed": 22.0}},
 	{"id": "lastbil", "name": "The Truck", "icon": "model:car", "cost": {"motor": 30, "stal": 20}, "needs": "bil2",
-		"text": "Build a flatbed on the car. It holds 8 stacks of 20. Drive up to a storage and load or unload without getting out.", "fx": {}, "unlocks": ["lastbil"]},
+		"text": "Build a flatbed on the car. It holds 8 stacks of 20. Drive up to a storage and load or unload without getting out. With Storage, also unlocks the central warehouse with two belt outputs.", "fx": {}, "unlocks": ["lastbil"]},
 	{"id": "barare", "name": "The Carrier", "icon": "tool:robot", "cost": {"motor": 40, "stal": 30}, "needs": "lastbil",
 		"text": "New helper: the carrier. Drive a route between storages once in the truck, and the carrier drives it again and again with 4 stacks of 20.", "fx": {}, "unlocks": ["barare"]},
 	{"id": "robot", "name": "Apprentice", "icon": "tool:robot", "cost": {"plat": 40, "motor": 10},

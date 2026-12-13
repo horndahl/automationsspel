@@ -14,9 +14,12 @@ static func clear_cell(s, c: Vector2i) -> bool:
 	return e == null or not (s.SOLID.has(e.kind) or e.kind == "source" or
 		(e.kind == "vatska" and B.FLUID_PARTS[e.vt].get("machine", false)))
 
-static func open_side(s, cell: Vector2i) -> bool:
-	for d in SIDES:
-		if clear_cell(s, cell + d):
+static func open_side(s, cell: Vector2i, size := Vector2i.ONE) -> bool:
+	for y in size.y:
+		if clear_cell(s, cell + Vector2i(size.x, y)) or clear_cell(s, cell + Vector2i(-1, y)):
+			return true
+	for x in size.x:
+		if clear_cell(s, cell + Vector2i(x, size.y)) or clear_cell(s, cell + Vector2i(x, -1)):
 			return true
 	return false
 

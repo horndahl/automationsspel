@@ -32,6 +32,7 @@ func tool_icon(t: Dictionary) -> Texture2D:
 		"inport": return model_icon("tool_inport", "hatch", 200.0)
 		"outport": return model_icon("tool_outport", "store", 200.0)
 		"lager": return model_icon("tool_lager", "store", 200.0)
+		"central": return model_icon("tool_central", "central", 155.0)
 		"matare": return model_icon("tool_matare", "matare", 200.0)
 		"rela": return model_icon("tool_rela", "rela", 35.0)
 		"vatska": return model_icon("tool_vatska_" + t.vt, t.vt, 35.0)
