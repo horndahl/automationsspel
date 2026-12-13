@@ -681,7 +681,7 @@ func act(op: String, a := []) -> void:
 	var c := {"op": op, "a": a}
 	if net.active:
 		var failure = net.send(c)
-		if failure != null and op in ["buy_car", "buy_box_truck", "dispatch_truck"]:
+		if failure != null and op in ["buy_car", "buy_truck", "buy_box_truck", "buy_box_for_line", "dispatch_truck"]:
 			car_pending = false
 			dispatch_exit = Vector2.INF
 		err(failure)
@@ -1459,6 +1459,7 @@ func _done(c: Dictionary, r) -> void:
 			hud.refresh_all()
 		"buy_truck":
 			if own:
+				car_pending = false
 				err(msg)
 				if msg == null:
 					play("build", -6.0)
@@ -1474,7 +1475,7 @@ func _done(c: Dictionary, r) -> void:
 						_route_stop("load" if c.op == "truck_load" else "unload", c.a[0], c.a[1], c.a[2])
 			# En flytt av gods ändrar varken forskningen eller verktygsraden.
 			hud.refresh_context()
-		"dispatch_truck", "park_truck":
+		"dispatch_truck", "park_truck", "buy_box_for_line":
 			if msg == null:
 				_active_vehicle = 0
 				net.sent_fleet = []
@@ -1482,7 +1483,12 @@ func _done(c: Dictionary, r) -> void:
 					remote.shown = 0
 			if own:
 				err(msg)
-				if c.op == "dispatch_truck":
+				if c.op == "buy_box_for_line":
+					car_pending = false
+					if msg == null:
+						play("build", -6.0)
+						hud.push_message(B.t("Box truck %d is running on line %d.") % [c.a[1], c.a[0]])
+				elif c.op == "dispatch_truck":
 					car_pending = false
 					if msg == null:
 						s.leave_car(dispatch_exit)
@@ -1567,7 +1573,7 @@ func _done(c: Dictionary, r) -> void:
 				selected_id = -1
 				set_tool({"kind": "select"})
 				if msg == null and c.op == "new_hall":
-					hud.push_message(B.t("An empty hall. Place containers from the toolbar in the frame and run belts between them and the ports at the edge."))
+					hud.push_message(B.t("Choose a container on the right, place it in the frame and connect the ports with belts."))
 			hud.refresh_all()
 		_:
 			if own:
@@ -4211,12 +4217,29 @@ func buy_vehicle(box := false) -> void:
 		act("buy_car")
 
 func car_button() -> void:
-	if s.car == null:
-		buy_vehicle()
-	elif not s.in_car and not s.near_car():
-		hud.show_map(true)
-	else:
-		switch_car()
+	if s.car == null and not s.has_unlock("bil"):
+		err(B.t("Research the Car first (F)."))
+		return
+	hud.show_map(true)
+	if s.car != null:
+		hud.focus_vehicle(s.car_no)
+	hud._update_map()
+
+func fit_flatbed(no: int) -> void:
+	if car_pending or view != "floor" or is_remote():
+		return
+	if no < 1 or no > s.cars.size() or s.car_distance(no) > Game.CAR_REACH or (s.in_car and no != s.car_no):
+		err(B.t("Walk up to the car first."))
+		return
+	s.car_no = no
+	car_pending = net.active
+	act("buy_truck")
+
+func buy_line_truck(line_id: int) -> void:
+	if car_pending:
+		return
+	car_pending = net.active
+	act("buy_box_for_line", [line_id, s.cars.size() + 1])
 
 func switch_car(no := 0) -> void:
 	if car_pending:
@@ -4995,6 +5018,33 @@ var selftest_log := []
 func _st(msg: String, ok: bool) -> void:
 	selftest_log.append(("ok   " if ok else "FEL  ") + msg)
 
+func _test_hall_picker() -> void:
+	var count: int = s.library.size()
+	for i in 20:
+		var m: Dictionary = s.get_module("m1").duplicate(true)
+		m.id = "test%d" % i
+		m.name = "Sensor XYZ" if i < 2 else "Test %d" % i
+		s.library.append(m)
+	hud.refresh_context()
+	var picker = hud.hall_picker
+	_st("hallen får ett rutnät med produktikoner", picker.grid.columns == 2 and picker.buttons.size() >= 20 and picker.buttons.test0.get_child(0).texture != null)
+	hud.focus_search()
+	var query: String = B.item_name(s.get_module("m1").versions[-1].card.outputs[0].item)
+	picker.search.text = query
+	picker.search.text_changed.emit(query)
+	_st("sökningen hittar även varan", picker.buttons.test0.visible and picker.buttons.test19.visible)
+	picker.search.text = "xyz"
+	picker.search.text_changed.emit("xyz")
+	_st("namnvarianter kan särskiljas efter filtrering", picker.buttons.test0.visible and picker.buttons.test1.visible and not picker.buttons.test2.visible and picker.buttons.test0.tooltip_text != picker.buttons.test1.tooltip_text)
+	picker.buttons.test1.pressed.emit()
+	_st("valet markeras utan att bygga om listan", tool.module_id == "test1" and hud.hall_picker == picker and picker.buttons.test1.button_pressed and picker.search.text == "xyz")
+	picker.search.text = "zzzzzz"
+	picker.search.text_changed.emit("zzzzzz")
+	_st("tomt sökresultat får en ledtråd", picker.empty.visible)
+	s.library.resize(count)
+	hud.refresh_context()
+	hud.hall_picker.buttons.m1.pressed.emit()
+
 func _selftest(f: int) -> void:
 	match f:
 		5:
@@ -5262,7 +5312,7 @@ func _selftest(f: int) -> void:
 			_st("Ny hall ger en större ram", s.bench_level() == 2 and s.bench.frame == B.HALL_START)
 			_st("hallens verktygsrad har containrar men inga maskiner", hud.palette().any(func(q): return q.tool.kind == "copy")
 				and not hud.palette().any(func(q): return q.tool.kind == "machine"))
-			set_tool({"kind": "copy", "module_id": "m1"})
+			_test_hall_picker()
 			left_press(Vector2i(3, 1))
 			var hc = s.bench.grid.at(3, 1)
 			_st("containern ställs i hallen med verktyget", hc != null and hc.kind == "instance")
@@ -5695,7 +5745,7 @@ func _selftest(f: int) -> void:
 				garage_demo.events.clear()
 				adopt(garage_demo)
 				_update_car(0.016)
-				hud.show_map(true)
+				hud.top_bar.get_node("VehiclesButton").pressed.emit()
 				hud._update_map()
 				var mp = hud.map_panel
 				_st("kartan har en ikon per råvara och en knapp per bil", mp.vehicles.size() == 4 and mp.resources.size() == B.RAW.size() and mp.resources.litium.icon != null)
@@ -5721,6 +5771,14 @@ func _selftest(f: int) -> void:
 				s.player = Vector2(26.5, 30.5)
 				buy_vehicle()
 				_st("en ny bil betalas och får ett nytt nummer", s.cars.size() == 5 and s.car_no == 5 and s.store.plat == 130)
+				hud.top_bar.get_node("VehiclesButton").pressed.emit()
+				_st("Bil visar byggen och flak för den valda bilen", mp.fit.visible and mp.buy.visible and mp.buy_box.visible and mp.board.visible)
+				mp.fit.pressed.emit()
+				hud.confirm.hide()
+				hud.confirm.confirmed.emit()
+				hud._update_map()
+				_st("flaket hamnar på rätt bil och kan inte köpas igen", s.vehicle_bed(5) != null and not mp.fit.visible and s.vehicle_bed(2) == null)
+				hud.close_window()
 				hud.show_robots(true)
 		403:
 			if not saving:
@@ -5942,6 +6000,17 @@ func _selftest(f: int) -> void:
 				hud.line_page.find_child("JoinTruck", true, false).pressed.emit()
 				_st("skåpet kan starta på sparad linje", not s.in_car and s.auto_truck(2) != null and s.lines.size() == 1)
 				act("park_truck", [2])
+				hud.show_lines(1)
+				var build_box = hud.line_page.find_child("BuildLineTruck", true, false)
+				var before_buy: Dictionary = s.store.duplicate()
+				build_box.pressed.emit()
+				_st("bygg skåplastbil visar pris före betalning", not build_box.disabled and hud.confirm.visible and s.store == before_buy)
+				hud.confirm.hide()
+				hud.confirm.confirmed.emit()
+				_st("linjen får en ny bil utan att byta spelarens fordon", s.cars.size() == 3 and s.auto_truck(3) != null and s.car_no == 2 and s.store == Grid.add_cost(before_buy, B.BOX_COST, -1))
+				if s.auto_truck(3) != null:
+					act("park_truck", [s.auto_truck(3).id])
+				hud.close_window()
 				selected_id = s.world.at(38, 43).id
 				act("set_terminal", [38, 43, "stal", 100, 20])
 				hud.refresh_context()

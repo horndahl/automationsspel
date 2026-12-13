@@ -654,7 +654,7 @@ func _demo() -> void:
 				main.act("build", ["floor", {"kind": "belt"}, c.x, c.y, 2])
 				main.act("build", ["floor", {"kind": "belt"}, c.x, c.y, 2]) # nekas: upptaget
 			100: main.act("build", ["floor", {"kind": "splitter"}, c.x, c.y, 3])
-			120: main.car_button()
+			120: main.buy_vehicle()
 			140: main.act("mine", [Vector2i(c.x, c.y)]) # nekas tyst: ingen malm där
 			200:
 				# river sitt första band igen

@@ -24,6 +24,8 @@ var vehicles := {}
 var fleet_title: Label
 var buy: Button
 var buy_box: Button
+var fit: Button
+var no_vehicles: Label
 var board: Button
 var resources := {}
 var ore := ""
@@ -119,6 +121,10 @@ func setup(owner_hud) -> void:
 	fleet_side.add_child(right)
 	fleet_title = hud._group_label(B.t("Vehicles"))
 	right.add_child(fleet_title)
+	no_vehicles = hud._small(B.t("Build your first vehicle here. Use G to get in or out."))
+	no_vehicles.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	no_vehicles.modulate = _faded
+	right.add_child(no_vehicles)
 	var park: ScrollContainer = hud._scroll()
 	right.add_child(park)
 	garage = hud._column(5)
@@ -131,7 +137,16 @@ func setup(owner_hud) -> void:
 		else:
 			hud.main.switch_car(_board_no), "", true)
 	right.add_child(board)
-	buy = hud._top(B.t("Build car"), "bil", hud.request_vehicle, B.t("Build another car for %s.") % Game.cost_text(B.CAR_COST))
+	fit = hud._button(B.t("Build flatbed"), func(): hud.request_flatbed(_board_no), B.t("Costs: %s") % Game.cost_text(B.TRUCK_COST))
+	fit.name = "FitFlatbed"
+	fit.icon = hud.vehicle_icon({})
+	fit.add_theme_constant_override("icon_max_width", 32)
+	fit.add_theme_font_size_override("font_size", 14)
+	right.add_child(fit)
+	buy = hud._button(B.t("Build car"), hud.request_vehicle, B.t("Costs: %s") % Game.cost_text(B.CAR_COST))
+	buy.icon = hud.vehicle_icon(null)
+	buy.add_theme_constant_override("icon_max_width", 28)
+	buy.add_theme_font_size_override("font_size", 14)
 	right.add_child(buy)
 	buy_box = hud.box_truck_button()
 	right.add_child(buy_box)
@@ -358,7 +373,8 @@ func _vehicle_row(no: int) -> Dictionary:
 
 func update_vehicles(s) -> void:
 	var unlocked: bool = s.has_unlock("lastbil")
-	fleet_side.visible = not s.cars.is_empty() or unlocked
+	fleet_side.visible = not s.cars.is_empty() or s.has_unlock("bil") or unlocked
+	no_vehicles.visible = s.cars.is_empty()
 	fleet_side.custom_minimum_size.x = 222 if unlocked else 192
 	fleet_title.text = "%s   %d" % [B.t("Vehicles").to_upper(), s.cars.size()]
 	for no in vehicles.keys():
@@ -400,7 +416,9 @@ func update_vehicles(s) -> void:
 	elif board.visible:
 		var title: String = vehicles[_board_no].title.text
 		board.text = (B.t("Get out of %s") if s.in_car else B.t("Get in %s")) % title.to_lower()
-	buy.visible = floor_view and not s.in_car
+	fit.visible = board.visible and unlocked and s.vehicle_bed(_board_no) == null
+	fit.disabled = hud.main.car_pending
+	buy.visible = floor_view and not s.in_car and s.has_unlock("bil")
 	buy.disabled = hud.main.car_pending
 	buy_box.visible = buy.visible and unlocked
 	buy_box.disabled = buy.disabled

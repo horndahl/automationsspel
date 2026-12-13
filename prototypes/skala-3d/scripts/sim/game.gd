@@ -945,7 +945,7 @@ func near_car() -> bool:
 ## Kliver i eller ur bilen. null om det gick.
 func toggle_car(no := 0, camera_side := Vector2.ZERO):
 	if car == null:
-		return B.t("You have no car. Build one in the backpack (Q).")
+		return B.t("You have no car. Open Car at the top to build one.")
 	if not in_car:
 		if no > 0:
 			if no > cars.size() or car_distance(no) > CAR_REACH:
@@ -1985,6 +1985,7 @@ const CMD_ARGS := {
 	"teach_line": [TYPE_INT, TYPE_ARRAY],
 	"assign_line": [TYPE_INT, TYPE_INT],
 	"buy_for_line": [TYPE_INT],
+	"buy_box_for_line": [TYPE_INT, TYPE_INT],
 	"delete_line": [TYPE_INT],
 	"set_terminal": [TYPE_INT, TYPE_INT, TYPE_STRING, TYPE_INT, TYPE_INT],
 	"scrap_carrier": [TYPE_INT],
@@ -2071,6 +2072,7 @@ static func valid_cmd(c) -> bool:
 		"reseal": return a[0] in ["update", "fork"]
 		"teach_robot": return _valid_steps(a[1])
 		"buy_box_truck": return a[0] > 0
+		"buy_box_for_line": return a[0] > 0 and a[1] > 0
 		"buy_carrier": return _valid_route(a[0])
 		"dispatch_truck":
 			if not c.car or not c.pos.is_finite() or not is_finite(a[2]):
@@ -3727,6 +3729,9 @@ func vehicle_name(no: int) -> String:
 func buy_box_truck(no: int):
 	if in_car:
 		return B.t("Get out of the car to build (G).")
+	return _pay_box_truck(no)
+
+func _pay_box_truck(no: int):
 	if not has_unlock("lastbil"):
 		return B.t("Research Freight vehicles first (F).")
 	var key = bed_key(cmd_from if cmd_car_no > 0 else garage, no)
@@ -3949,26 +3954,74 @@ func buy_carrier(steps: Array):
 	_build_carrier(_new_line(next_carrier_id, clean))
 	return null
 
+func _truck_route_error(route: Array) -> String:
+	if not has_unlock("barare"):
+		return B.t("Research the Carrier first (F).")
+	if carriers.size() >= B.CARRIER_MAX:
+		return B.t("At most %d vehicles can run automatically.") % B.CARRIER_MAX
+	var issue := _route_error(route)
+	return issue if issue != "" else Freight.truck_route_error(route)
+
+## En ny skåplastbil börjar vid första lastningen. Äldre rutter saknar riktning,
+## så där ger nästa skilda vägpunkt bilens längdriktning.
+func line_truck_start(id: int) -> Dictionary:
+	var entry = line_by_id(id)
+	if entry == null:
+		return {"error": B.t("This line no longer exists.")}
+	var route: Array = entry.route
+	var issue := _truck_route_error(route)
+	if issue != "":
+		return {"error": issue}
+	var first := -1
+	for i in route.size():
+		var st: Dictionary = route[i]
+		if st.k != "go" and _depot_at(st.c.x, st.c.y) == null:
+			return {"error": B.t("Missing storage")}
+		if st.k == "load" and first < 0:
+			first = i
+	var stop: Dictionary = route[first]
+	var angle: float = stop.get("dir", 0.0)
+	if not stop.has("dir"):
+		for offset in range(1, route.size()):
+			var d: Vector2 = route[(first + offset) % route.size()].p - stop.p
+			if d.length_squared() > 0.01:
+				angle = atan2(-d.x, -d.y)
+				break
+	if not _box_clear(stop.p, angle, -1):
+		return {"error": B.t("No room for a box truck at the first pickup. Record the stop on open ground.")}
+	return {"error": "", "entry": entry, "pos": stop.p, "dir": angle, "step": first}
+
+## Betala först när linjen är kontrollerad. Fordonslistan är lokal för ägaren,
+## men betalning, last och föraren på linjen är gemensamma i nätspel.
+func buy_box_for_line(id: int, no: int):
+	var start := line_truck_start(id)
+	if start.error != "":
+		return start.error
+	var owner = cmd_from if cmd_car_no > 0 else garage
+	# I nätspel är bara lastutrymmena gemensamma. Jämför aldrig med en annan spelares lokala fordonslista.
+	if not net_mode and is_same(owner, garage) and no != cars.size() + 1:
+		return B.t("The vehicle list changed. Select the line again.")
+	var issue = _pay_box_truck(no)
+	if issue != null:
+		return issue
+	if is_same(owner, garage) and no == cars.size() + 1:
+		cars.append({"x": start.pos.x, "y": start.pos.y, "dir": start.dir})
+	_start_truck(start.entry, no, start.pos, start.dir, start.step)
+	return null
+
 ## Skåplastbilen behåller sitt fordonsnummer. När den kör en linje finns
 ## lasten bara i linjens fordon, aldrig i två inventarier eller i ryggsäcken.
 func dispatch_truck(steps: Array, line_id: int, angle: float):
 	var b = bed()
 	if not in_car or not is_box(b) or b.has("driver_id"):
 		return B.t("Get in an available box truck first.")
-	if not has_unlock("barare"):
-		return B.t("Research the Carrier first (F).")
-	if carriers.size() >= B.CARRIER_MAX:
-		return B.t("At most %d vehicles can run automatically.") % B.CARRIER_MAX
 	var entry = line_by_id(line_id)
 	if line_id > 0 and entry == null:
 		return B.t("This line no longer exists.")
 	var route: Array = _clean_route(steps) if entry == null else entry.route
-	var bad := _route_error(route)
+	var bad := _truck_route_error(route)
 	if bad != "":
 		return bad
-	var match_error := Freight.truck_route_error(route)
-	if match_error != "":
-		return match_error
 	for it in b.inv:
 		if not route.any(func(st): return st.k == "unload" and Freight.accepts(st, it)):
 			return B.t("Unload %s first. No stop on this route accepts it.") % B.item_name(it).to_lower()
@@ -3985,17 +4038,22 @@ func dispatch_truck(steps: Array, line_id: int, angle: float):
 		return B.t("Drive onto the recorded route before starting this truck.")
 	if entry == null:
 		entry = _new_line(next_carrier_id, route)
-	var c := {"id": next_carrier_id, "line": entry.id, "route": route,
-		"truck": cmd_car_no if cmd_car_no > 0 else car_no, "owner": cmd_from if cmd_car_no > 0 else garage,
-		"x": player.x, "y": player.y, "dir": angle, "step": first, "prog": 0, "state": "go", "carry": b.inv}
-	if first == route.size() - 1 and route_open(route) and c.carry.is_empty():
+	var back: bool = first == route.size() - 1 and route_open(route) and b.inv.is_empty()
+	_start_truck(entry, cmd_car_no if cmd_car_no > 0 else car_no, player, angle, first, back)
+	return null
+
+func _start_truck(entry: Dictionary, no: int, pos: Vector2, angle: float, first: int, back := false) -> void:
+	var owner = cmd_from if cmd_car_no > 0 else garage
+	var b: Dictionary = beds[bed_key(owner, no)]
+	var c := {"id": next_carrier_id, "line": entry.id, "route": entry.route, "truck": no, "owner": owner,
+		"x": pos.x, "y": pos.y, "dir": angle, "step": first, "prog": 0, "state": "go", "carry": b.inv}
+	if back:
 		c.back = true
 	b.inv = {}
 	b.driver_id = next_carrier_id
 	carriers.append(c)
 	next_carrier_id += 1
 	_sync_truck(c)
-	return null
 
 func _sync_truck(c: Dictionary) -> void:
 	if not is_same(c.owner, garage) or c.truck > cars.size():

@@ -360,11 +360,9 @@ var flow_overlay: FlowOverlay
 var root: Control
 var top_bar: HBoxContainer
 var pack_label: RichTextLabel
-var car_btn: Button
-var more_cars: Button
-var truck_btn: Button
-var box_btn: Button
 var order_label: RichTextLabel
+const HallPicker = preload("res://scripts/hall_picker.gd")
+var hall_picker: HallPicker
 var context_box: VBoxContainer
 var context_panel: PanelContainer
 var inspector: RichTextLabel
@@ -837,7 +835,7 @@ func _fit_top() -> void:
 			if b.text != "" and not b.tooltip_text.begins_with(b.text):
 				b.tooltip_text = b.text + "\n" + b.tooltip_text
 		width += b.get_combined_minimum_size().x + 4
-	for action in ["hjalp", "logg", "bil", "karta", "larlingar", "bibliotek", "produktion", "expedition", "recept", "meny", "forskning"]:
+	for action in ["hjalp", "logg", "karta", "larlingar", "bibliotek", "produktion", "expedition", "recept", "meny", "bil", "forskning"]:
 		if width <= space or not actions.has(action):
 			continue
 		var b: Button = actions[action]
@@ -877,7 +875,9 @@ func refresh_top() -> void:
 	expedition_btn.add_theme_color_override("icon_normal_color", ACCENT)
 	top_bar.add_child(expedition_btn)
 	top_bar.add_child(_top(B.t("Map"), "karta", func(): show_map(not map_visible()), B.t("M: the whole world, with what has stopped")))
-	top_bar.add_child(_top(B.t("Car"), "bil", func(): main.car_button(), B.t("Build a car or get in and out of the nearest vehicle (G)")))
+	var vehicles := _top(B.t("Car"), "bil", main.car_button, B.t("Find and build vehicles, fit a flatbed or open a line. G gets in and out."))
+	vehicles.name = "VehiclesButton"
+	top_bar.add_child(vehicles)
 	top_bar.add_child(_top(B.t("Log"), "logg", func(): show_log(not log_visible()), B.t("J: the messages that have faded away")))
 	top_bar.add_child(_top(B.t("Help"), "hjalp", func(): show_help(not help_visible()), B.t("H: all keys")))
 	if main.view == "floor":
@@ -904,34 +904,6 @@ func _build_pack() -> void:
 	v.add_child(hb)
 	pack_label = _rich(274)
 	v.add_child(pack_label)
-	car_btn = _button(B.t("Build car"), func(): main.car_button(), B.t("The car is almost three times as fast as you. G gets in and out."))
-	car_btn.icon = Models.icons.model_icon("car", "car", 35.0, 28)
-	car_btn.add_theme_font_size_override("font_size", 14)
-	car_btn.expand_icon = false
-	car_btn.add_theme_constant_override("icon_max_width", 28)
-	var cs := StyleBoxFlat.new()
-	cs.bg_color = Color("334558")
-	cs.set_corner_radius_all(6)
-	cs.set_content_margin_all(6)
-	car_btn.add_theme_stylebox_override("normal", cs)
-	var ch := cs.duplicate()
-	ch.bg_color = Color("42617c")
-	car_btn.add_theme_stylebox_override("hover", ch)
-	var vehicles := HBoxContainer.new()
-	car_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	vehicles.add_child(car_btn)
-	more_cars = _button(B.t("+ Car"), request_vehicle, B.t("Build another car for %s.") % Game.cost_text(B.CAR_COST))
-	more_cars.add_theme_font_size_override("font_size", 14)
-	vehicles.add_child(more_cars)
-	v.add_child(vehicles)
-	truck_btn = _button(B.t("Build flatbed"), func(): main.act("buy_truck", []), B.t("Fit a flatbed with %d stacks to this car. Load and unload at a storage without getting out.") % B.TRUCK_SLOTS)
-	truck_btn.add_theme_stylebox_override("normal", cs)
-	truck_btn.add_theme_stylebox_override("hover", ch)
-	truck_btn.visible = false
-	v.add_child(truck_btn)
-	box_btn = box_truck_button()
-	box_btn.visible = false
-	v.add_child(box_btn)
 	p.add_child(v)
 	root.add_child(p)
 
@@ -957,30 +929,55 @@ func box_truck_button() -> Button:
 	btn.add_theme_font_size_override("font_size", 14)
 	return btn
 
-func request_box_truck() -> void:
-	if main.s.in_car or main.view != "floor" or main.car_pending or main.is_remote():
+func request_box_truck(line_id := 0) -> void:
+	if main.car_pending:
 		return
-	_vehicle_offer(true)
+	if line_id > 0:
+		var start: Dictionary = main.s.line_truck_start(line_id)
+		if start.error != "":
+			main.err(start.error)
+			return
+		_vehicle_offer("line", line_id)
+	elif not main.s.in_car and main.view == "floor" and not main.is_remote():
+		_vehicle_offer("box")
 
 func request_vehicle() -> void:
-	if main.s.in_car or main.view != "floor" or main.car_pending:
+	if main.s.in_car or main.view != "floor" or main.car_pending or main.is_remote():
 		return
-	_vehicle_offer(false)
+	_vehicle_offer("car")
+
+func request_flatbed(no: int) -> void:
+	if not main.car_pending:
+		_vehicle_offer("flatbed", no)
 
 var _offer: HBoxContainer
 
 ## Samma modell, material och fordonsnummer i köpdialogen och på kartan.
-func _vehicle_offer(box: bool) -> void:
+func _vehicle_offer(kind: String, target := 0) -> void:
 	var s = main.s
 	var no: int = s.cars.size() + 1
-	var cost: Dictionary = B.BOX_COST if box else B.CAR_COST
+	var box := kind in ["box", "line"]
+	var cost: Dictionary = B.BOX_COST if box else B.TRUCK_COST if kind == "flatbed" else B.CAR_COST
+	var title := (B.t("Box truck %d") if box else B.t("Car %d")) % no
+	var detail := B.t("%d stacks · %d tiles/s") % [B.BOX_SLOTS, B.BOX_SPEED] if box else B.t("The car is almost three times as fast as you. G gets in and out.")
+	confirm.ok_button_text = B.t("Build box truck") if box else B.t("Build car")
+	_confirm_cb = main.buy_vehicle.bind(box)
+	if kind == "line":
+		title += "  ·  " + B.t("Line %d") % target
+		detail = B.t("%d stacks · Starts at the first pickup stop.") % B.BOX_SLOTS
+		_confirm_cb = main.buy_line_truck.bind(target)
+	elif kind == "flatbed":
+		title = B.t("Car %d") % target
+		detail = B.t("%d stacks · The car keeps its number.") % B.TRUCK_SLOTS
+		confirm.ok_button_text = B.t("Build flatbed")
+		_confirm_cb = main.fit_flatbed.bind(target)
 	if _offer:
 		_offer.free()
 	_offer = HBoxContainer.new()
 	_offer.add_theme_constant_override("separation", 16)
 	confirm.add_child(_offer)
 	var preview := TextureRect.new()
-	preview.texture = Models.icons.box_truck_icon() if box else vehicle_icon(null)
+	preview.texture = Models.icons.box_truck_icon() if box else vehicle_icon({} if kind == "flatbed" else null)
 	preview.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	preview.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	preview.custom_minimum_size = Vector2(108, 98)
@@ -988,8 +985,8 @@ func _vehicle_offer(box: bool) -> void:
 	var col := _column(7)
 	col.alignment = BoxContainer.ALIGNMENT_CENTER
 	_offer.add_child(col)
-	col.add_child(_h((B.t("Box truck %d") if box else B.t("Car %d")) % no))
-	col.add_child(_grey(B.t("%d stacks · %d tiles/s") % [B.BOX_SLOTS, B.BOX_SPEED] if box else B.t("The car is almost three times as fast as you. G gets in and out.")))
+	col.add_child(_h(title))
+	col.add_child(_grey(detail))
 	var prices := HBoxContainer.new()
 	prices.add_theme_constant_override("separation", 10)
 	col.add_child(prices)
@@ -1003,8 +1000,6 @@ func _vehicle_offer(box: bool) -> void:
 		price.add_child(label)
 	confirm.title = B.t("Vehicles")
 	confirm.dialog_text = ""
-	confirm.ok_button_text = B.t("Build box truck") if box else B.t("Build car")
-	_confirm_cb = main.buy_vehicle.bind(box)
 	confirm.reset_size()
 	confirm.popup_centered()
 
@@ -1241,6 +1236,9 @@ func _fit_context() -> void:
 		right_col.offset_top = y
 	var total := maxf(100.0, root.size.y - (135.0 if streamlined() else 208.0) - (y - 12.0))
 	var reserve := minf(want + 26.0, total * 0.54) if context_panel.visible else 0.0
+	# Ge biblioteket mer plats. Sidouppdragen finns kvar om man rullar i orderpanelen.
+	if hall_picker != null and hall_picker.search.visible:
+		reserve = maxf(reserve, total - maxf(88, order_label.get_combined_minimum_size().y))
 	var orders := 0.0 if streamlined() else minf(order_scroll.get_child(0).get_combined_minimum_size().y, total - reserve)
 	order_scroll.custom_minimum_size = Vector2(372, orders)
 	context_scroll.custom_minimum_size = Vector2(372, minf(want, maxf(0, total - orders - 26)))
@@ -3732,6 +3730,11 @@ func _build_book() -> void:
 	book_panel.add_child(hb)
 
 func focus_search() -> void:
+	if not window_visible() and hall_picker != null and hall_picker.search.visible:
+		hall_picker.search.grab_focus()
+		hall_picker.search.select_all()
+		context_scroll.ensure_control_visible(hall_picker.search)
+		return
 	if robots_visible():
 		rob_panel.search.grab_focus()
 		rob_panel.search.select_all()
@@ -4834,7 +4837,10 @@ func refresh_tools() -> void:
 			# egna containrar ur biblioteket: blå ram, så att de syns mot husen som spelet ger
 			b.add_theme_stylebox_override("normal", _flat(Color(0.35, 0.6, 1.0, 0.09), Color(0.5, 0.72, 1.0, 0.5), 3, 4))
 			b.add_theme_stylebox_override("hover", _flat(Color(0.35, 0.6, 1.0, 0.2), Color(0.6, 0.8, 1.0, 0.8), 3, 4))
-		b.icon = Models.icons.tool_icon(p.tool)
+		if main.view == "bench" and p.tool.kind == "copy":
+			b.icon = HallPicker.product_icon(self, s.get_module(p.tool.module_id))
+		else:
+			b.icon = Models.icons.tool_icon(p.tool)
 		b.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		b.vertical_icon_alignment = VERTICAL_ALIGNMENT_TOP
 		b.expand_icon = true
@@ -4894,15 +4900,21 @@ func refresh_context() -> void:
 		return
 	var s = main.s
 	var sel = s.grid_of(main.view).find_id(main.selected_id) if main.selected_id >= 0 else null
+	var hall: bool = main.view == "bench" and s.bench_level() >= 2
+	# Band, portar och containrar delar panel så att namn, sökning och rulläge ligger kvar.
+	var kind: String = "hall" if hall and main.tool.kind not in ["machine", "sorter"] else main.tool.kind
 	var key := "%s|%s|%s|%s|%d|%s|%s|%s|%d|%s" % [main.view, s.phase, str(s.bench.editing), s.bench.name, s.library.size(),
-		str(sel.id if sel else -1), str(sel.get("recipe", "") if sel else ""), main.tool.kind, s.unlocks.size(), str(s.bench.frame)]
+		str(sel.id if sel else -1), str(sel.get("recipe", "") if sel else ""), kind, s.unlocks.size(), str(s.bench.frame)]
 	if main.view == "bench":
 		key += "|servo%d" % ProbePlan.bench_servo(s)
 	if s.in_car and s.has_truck():
 		var td = s.truck_depot()
 		var cargo: Dictionary = s.bed()
 		key += "|last%d|%d|%d|%d|%d" % [s.car_no, 0 if Game.is_box(cargo) else hash(cargo), hash(s.store), td.id if td != null else -1, hash(td.get("inv", {})) if td != null and not td.has("hub") else 0]
-	key += "|%s|%s|%s|%d|%d|%s|%s" % [str(s.sites_missing()) if not s.sites.is_empty() else "", lib_open, main.robot_key(), s.templates.size(), s.sites.size(), str(main.tool.get("tid", "")) + str(main.tool.get("module_id", "")), ",".join(main.bench_mates())]
+	if hall:
+		key += "|hall|" + ",".join(main.bench_mates())
+	else:
+		key += "|%s|%s|%s|%d|%d|%s|%s" % [str(s.sites_missing()) if not s.sites.is_empty() else "", lib_open, main.robot_key(), s.templates.size(), s.sites.size(), str(main.tool.get("tid", "")) + str(main.tool.get("module_id", "")), ",".join(main.bench_mates())]
 	if sel != null and sel.kind == "sink" and sel.get("role", "") == "depot":
 		key += "|ports%s|%d|%d|%d|%d" % [GridView.inlets(main.world_view.nodes.get(sel.id)), s.depots().size(), s.order_idx, s.side_idx, s.ice_idx]
 		key += "|%d|%d|%d|%d" % [0 if sel.has("hub") else hash(sel.get("inv", {})), hash(s.store), sel.get("per_min", 0), hash(sel.get("terminal", {}))]
@@ -4937,6 +4949,8 @@ func refresh_context() -> void:
 				if pick.get_popup().visible:
 					return
 	if key == context_key:
+		if hall_picker != null:
+			hall_picker.select_tool(main.tool)
 		if not _box_ui.is_empty():
 			_update_box_totals()
 		if flow_id >= 0 and sel != null:
@@ -4959,12 +4973,14 @@ func refresh_context() -> void:
 	_junction_slots.clear()
 	_inside_rows.clear()
 	_inside_status = null
+	var query := hall_picker.search.text if hall_picker != null and hall else ""
+	hall_picker = null
 	for c in context_box.get_children():
 		context_box.remove_child(c)
 		c.queue_free()
 	name_edit = null
 	if main.view == "bench":
-		_context_bench(sel)
+		_context_bench(sel, query)
 	else:
 		_context_floor(sel)
 	context_panel.visible = context_box.get_child_count() > 0
@@ -5065,7 +5081,7 @@ func _item_options(only_raw := false) -> Array:
 		items.append([it, B.item_name(it)])
 	return items
 
-func _context_bench(sel) -> void:
+func _context_bench(sel, query: String) -> void:
 	var s = main.s
 	if s.phase == "bench":
 		context_box.add_child(_h(B.t("Workbench")))
@@ -5128,25 +5144,11 @@ func _context_bench(sel) -> void:
 			main.set_tool({"kind": "inport"})))
 		context_box.add_child(prow)
 		if is_hall:
-			# alla containrar i biblioteket: verktygsraden rymmer bara de första
-			context_box.add_child(_h(B.t("Containers (%d)") % s.library.filter(func(m): return s.module_level(m.id) < s.bench_level()).size()))
-			var flow := HFlowContainer.new()
-			flow.add_theme_constant_override("h_separation", 6)
-			flow.add_theme_constant_override("v_separation", 6)
-			for m in s.library:
-				if s.module_level(m.id) >= s.bench_level():
-					continue
-				var mid: String = m.id
-				var card: Dictionary = m.versions[-1].card
-				var gives := ", ".join(card.outputs.map(func(o): return "%s %.0f/min" % [B.t(B.ITEM_INFO[o.item].name), o.rate]))
-				var needs := ", ".join(card.inputs.map(func(i): return "%s %.0f/min" % [B.t(B.ITEM_INFO[i.item].name), i.rate]))
-				var cb := _button(B.tname(m.name), func(): main.set_tool({"kind": "copy", "module_id": mid}), B.t("Gives: %s\nNeeds: %s") % [gives, needs if needs != "" else B.t("nothing")])
-				cb.toggle_mode = true
-				cb.button_pressed = main.tool.kind == "copy" and main.tool.get("module_id", "") == mid
-				flow.add_child(cb)
-			context_box.add_child(flow)
-			context_box.add_child(_p(B.t("[color=#aaaaaa]A hall is built from containers. Choose a container below or in the toolbar and place it in the frame, and run belts between the containers' ports and the hall's ports at the edge. The containers cost nothing here: the hall costs the sum of them when you place it. If you change a container later, the hall follows.[/color]")))
-		context_box.add_child(_p(B.t("[color=#aaaaaa]Ports sit in the dark edge around the frame. The in port / out port tool places them; right-click removes. Click a port to change its item. The test run feeds the in ports without limit.[/color]")))
+			hall_picker = HallPicker.new()
+			hall_picker.setup(self, query)
+			context_box.add_child(hall_picker)
+		else:
+			context_box.add_child(_p(B.t("[color=#aaaaaa]Ports sit in the dark edge around the frame. The in port / out port tool places them; right-click removes. Click a port to change its item. The test run feeds the in ports without limit.[/color]")))
 	# recept för monteringsverktyget och filter för sorteraren
 	if main.tool.kind == "machine" and main.tool.mtype == "montering":
 		var r := HBoxContainer.new()
@@ -6681,34 +6683,6 @@ func _update_texts() -> void:
 		parts.append(B.t("[color=#ff7a6a][b]%d without power[/b] (drills and containers, %d kW) standing still[/color]") % [pw.dark, pw.dark_kw])
 	pack_label.text = "\n".join(parts)
 	pack_label.visible = not parts.is_empty()
-	if car_btn:
-		more_cars.visible = main.view == "floor" and s.car != null and not s.in_car
-		car_btn.icon = vehicle_icon(s.bed())
-		car_btn.tooltip_text = B.t("Build a car or get in and out of the nearest vehicle (G)")
-		box_btn.visible = main.view == "floor" and not main.is_remote() and s.has_unlock("lastbil") and not s.in_car
-		box_btn.disabled = main.car_pending
-		if box_btn.visible:
-			box_btn.modulate = Color.WHITE if s.can_pay(B.BOX_COST) else Color(1, 1, 1, 0.75)
-		car_btn.visible = main.view == "floor" and (s.car != null or s.has_unlock("bil"))
-		if s.car == null:
-			car_btn.text = B.t("Build car · ") + s.cost_text(B.CAR_COST)
-			car_btn.disabled = false # går alltid att trycka på; saknas varor säger spelet vad som fattas
-			car_btn.modulate = Color.WHITE if s.can_pay(B.CAR_COST) else Color(1, 1, 1, 0.75)
-		else:
-			if not s.in_car and not s.near_car():
-				car_btn.text = B.t("Find cars  ·  M")
-			else:
-				var vname: String = s.vehicle_name(s.car_no)
-				car_btn.text = (B.t("Get out of %s (G)") if s.in_car else B.t("Get in %s (G)")) % vname.to_lower()
-				if s.auto_truck(s.car_no) != null:
-					car_btn.text = B.t("Lines") + "  ·  G"
-					car_btn.tooltip_text = B.t("Park the truck on its line before getting in.")
-			car_btn.disabled = false
-			car_btn.modulate = Color.WHITE
-	if truck_btn:
-		truck_btn.visible = main.view == "floor" and s.near_car() and s.has_unlock("lastbil") and s.bed() == null
-		truck_btn.text = B.t("Build flatbed · ") + s.cost_text(B.TRUCK_COST)
-		truck_btn.modulate = Color.WHITE if s.can_pay(B.TRUCK_COST) else Color(1, 1, 1, 0.75)
 	var pack_width := 212 if main.view == "bench" else 274
 	if pack_label.custom_minimum_size.x != pack_width:
 		pack_label.custom_minimum_size.x = pack_width

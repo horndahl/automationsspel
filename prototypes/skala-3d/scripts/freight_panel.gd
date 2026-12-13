@@ -165,13 +165,26 @@ func setup(ui, entry: Dictionary) -> void:
 	legend.name = "Legend"
 	legend.add_child(zoom)
 	left.add_child(legend)
-	var command := _row()
+	var vehicles_row := _row()
 	var buy: Button = hud._cta(B.t("Add carrier"), func(): hud.main.act("buy_for_line", [line.id]),
 		B.t("Costs %s. The carrier starts driving the route at once.") % B.cost_label(B.CARRIER_COST), true)
-	buy.disabled = s.carriers.size() >= B.CARRIER_MAX
-	if buy.disabled:
-		buy.tooltip_text = B.t("At most %d vehicles can run automatically.") % B.CARRIER_MAX
-	command.add_child(buy)
+	vehicles_row.add_child(buy)
+	var truck: Button = hud._cta(B.t("Build box truck"), hud.request_box_truck.bind(line.id),
+		B.t("Costs %s. Starts at the first pickup and carries %d stacks.") % [B.cost_label(B.BOX_COST), B.BOX_SLOTS])
+	truck.name = "BuildLineTruck"
+	truck.icon = hud.vehicle_icon({"box": true})
+	truck.add_theme_constant_override("icon_max_width", 28)
+	vehicles_row.add_child(truck)
+	for button in [buy, truck]:
+		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		if s.carriers.size() >= B.CARRIER_MAX:
+			button.disabled = true
+			button.tooltip_text = B.t("At most %d vehicles can run automatically.") % B.CARRIER_MAX
+	if not s.has_unlock("lastbil"):
+		truck.disabled = true
+		truck.tooltip_text = B.t("Research Freight vehicles first (F).")
+	left.add_child(vehicles_row)
+	var command := _row()
 	var change: Button = hud._cta(B.t("Record again"), func(): hud.main.record_line(line.id),
 		B.t("Drive the new route in a flatbed or box truck. Carriers switch at the next stop and keep their cargo."))
 	change.disabled = hud.main.route_rec != null or members.any(func(c): return c.has("truck"))
@@ -180,10 +193,9 @@ func setup(ui, entry: Dictionary) -> void:
 	command.add_child(change)
 	if members.is_empty():
 		command.add_child(hud._button(B.t("Remove"), func(): hud.main.act("delete_line", [line.id])))
-	else:
-		var cost := _text(B.t("Vehicles %d/%d") % [s.carriers.size(), B.CARRIER_MAX], 14, BLUE, true)
-		cost.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-		command.add_child(cost)
+	var count := _text(B.t("Vehicles %d/%d") % [s.carriers.size(), B.CARRIER_MAX], 14, BLUE, true)
+	count.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	command.add_child(count)
 	left.add_child(command)
 	if s.in_car and Game.is_box(s.bed()) and hud.main.route_rec == null:
 		var join: Button = hud._cta(B.t("Start %s on this line") % s.vehicle_name(s.car_no).to_lower(), func(): hud.main.dispatch_truck(line.id),

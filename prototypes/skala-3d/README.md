@@ -100,7 +100,9 @@ Kör du på en stam med bilen, släpet eller skåplastbilen faller trädet i fä
 3. Välj **Starta lastbil**. Du kliver ur och [samma bil kör tillbaka för nästa lass](screenshots/lastrutt.png), upp till 480 varor per tur. **Bygg bärare** ger i stället rutten till en ny liten bärare.
 4. Klicka på bilen eller öppna **M → Transport** för att följa lasten. **Parkera lastbil** stannar bilen där den är, med godset kvar. Använd **G** intill den för att köra själv.
 
-Linjen finns kvar under **B → Linjer**. Med skåplastbilen på den inspelade vägen kan du starta den på linjen igen. Parkera skåplastbilarna före en ny inspelning av samma linje. Bilen behöver fri väg för hela skåpet. Om du bygger i vägen väntar den tills hindret är borta.
+Linjen finns kvar under **B → Linjer**. Välj en linje och tryck [**Bygg skåplastbil**](screenshots/linjekop.png) för att köpa en ny bil direkt på rutten. Den kostar 80 plåt, 30 stål och 12 motorer och börjar vid det första laststoppet. Bärare och skåplastbilar delar på sex platser för automatisk körning. Med **Parkera lastbil** kan du ta över den nya bilen själv.
+
+Har du redan en skåplastbil kan du starta den på linjen när du står på den inspelade vägen. Parkera skåplastbilarna före en ny inspelning av samma linje. Bilen behöver fri väg för hela skåpet. Om du bygger i vägen väntar den tills hindret är borta.
 
 ## Lagerbehov och räckvidd
 
@@ -391,7 +393,7 @@ Snabbare band ändrar inte de containrar som redan står ute. Deras takt mättes
 En container är en fabrik av maskiner. **Hallen** är nästa nivå: en fabrik av containrar. Den låses upp med forskningsprojektet Hallen (60 motorer, 30 kretskort, efter Större ram II).
 
 1. Gå in på ritbordet (Tab) och tryck **Ny hall**. Ramen är 20 × 16 från början och kan bli 30 × 24.
-2. Verktygsraden har band, delare, sorterare, bandbro och dina förseglade containrar, men inga maskiner. Ställ containrar i ramen. De kostar ingenting på ritbordet.
+2. Välj en container i [rutnätet till höger](screenshots/hallval.png) eller via verktygsraden och ställ den i ramen. Varje ruta visar produktens ikon, takt per minut och storleken i hallen. Håll pekaren över en ruta för att se alla in- och utvaror. Har du fler än fyra containrar kan du söka på namn eller produkt med **Ctrl+F**. Du betalar först när du bygger hallen.
 3. Dra band mellan containrarnas portar och hallens portar i den mörka kanten. Containrarna går medan du bygger, så du ser om de får det de behöver.
 4. Försegla. Hallen hamnar i biblioteket med ett eget kort: vad den ger, vad den behöver och vad den kostar (summan av containrarna och banden).
 5. Ställ ut den i världen som en container. Lådan är som alltid halva ramen, så en hall på 20 × 16 blir en byggnad på 10 × 8 rutor. Den drar el för alla maskiner i alla sina containrar.
@@ -409,8 +411,8 @@ Forska fram **Godsfordon** efter **Starkare motor** för 30 motorer och 20 stål
 
 | Fordon | Så bygger du | Kostnad | Last |
 | --- | --- | --- | --- |
-| Flakbil | Välj **Bygg flak** vid en vanlig bil | 40 plåt, 10 stål, 4 motorer utöver bilen | 8 buntar, högst 160 varor |
-| Skåplastbil | Stå till fots på öppen mark och välj **M → Bygg skåplastbil** | 80 plåt, 30 stål, 12 motorer för hela fordonet | 24 buntar, högst 480 varor |
+| Flakbil | Gå fram till bilen. Öppna **Bil** högst upp, välj bilen och tryck **Bygg flak** | 40 plåt, 10 stål, 4 motorer utöver bilen | 8 buntar, högst 160 varor |
+| Skåplastbil | Välj **Bil → Bygg skåplastbil** till fots på öppen mark eller **B → Linjer → Bygg skåplastbil** på en sparad linje | 80 plåt, 30 stål, 12 motorer för hela fordonet | 24 buntar, högst 480 varor |
 
 Flakbilen håller bilens fart. Släpet svänger kring dragkroken och lasten syns på flaket. Skåplastbilen har ett fast skåp och tre axlar. Den kör i högst 14 rutor per sekund och behöver mer svängrum. Varje fordon har egen last, även i nätspel.
 
@@ -594,7 +596,7 @@ Designen bakom står i `coordination/projects/automationsspel/design/foradlingss
   - **På avstånd** (mer än två rutor) använder han en malmskärare. Strålen går från mynningen till malmen med glöd och gnistor vid träffen.
   - Stenarna krymper i takt med att rutan töms.
 - **Bilen:**
-  - Knappen "Bygg bil" under ryggsäcken bygger en terrängbil av 30 plåt, 6 motorer och 20 tråd. Den ställs bredvid dig. Bygg fler till samma pris med **+ Bil** eller **Bygg bil** på kartan. Varje bil kan få ett eget flak.
+  - Öppna **Bil** högst upp för att hitta och bygga fordon på kartan. **Bygg bil** ställer en ny terrängbil bredvid dig för 30 plåt, 6 motorer och 20 tråd. Varje bil kan få ett eget flak.
   - **G** kliver i närmaste bil eller ur den du kör. Avsluta eller avbryt en eventuell ruttinspelning innan du kliver ur.
   - I bilen är **W** gas, **A** och **D** ratt och **S** broms och back. Bilen svänger bara när den rullar. Toppfarten är 16 rutor per sekund framåt och 7 bakåt (till fots går du 6). Kameran backar lite så att du ser längre.
   - Du kan inte bryta eller bygga från bilen. Kliv ur först.

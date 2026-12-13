@@ -117,6 +117,7 @@ func _init() -> void:
 	_haul_range_tests()
 	_probe_tests()
 	_truck_route_tests()
+	_buy_line_truck_tests()
 	_skordare_tests()
 	_overflow_tests()
 	_lang_tests()
@@ -4480,6 +4481,59 @@ func _probe_tests() -> void:
 	var loaded = Game.from_text(restored.to_text())
 	ticks(loaded, 3 * B.TICKS_PER_MIN)
 	check("ordern går i mål efter omladdning med samma band och byggnader", loaded.order_idx == 6 and loaded.world.entities.size() == factory.world.entities.size() and loaded.unlocks.count("recipe:servo_par") == 1)
+
+func _buy_line_truck_tests() -> void:
+	print("bygg skåplastbil på sparad linje")
+	var s = Demo.build("lastrutt")
+	var start: Vector2 = s.player
+	s.in_car = false
+	s.cars[1].x = 49.0
+	s.player = Vector2(35, 35)
+	s.world.at(38, 43).inv = {}
+	# Äldre inspelning börjar före lastningen och har ingen sparad riktning.
+	var route := [{"k": "go", "p": Vector2(42.4, 29)},
+		{"k": "load", "p": start, "c": Vector2i(38, 30), "items": ["stal"]},
+		{"k": "go", "p": Vector2(42.4, 38)},
+		{"k": "unload", "p": Vector2(42.4, 44.5), "c": Vector2i(38, 43), "items": ["stal"]}]
+	var entry: Dictionary = s._new_line(s.next_carrier_id, route)
+	s.next_carrier_id += 1
+	var cmd := {"op": "buy_box_for_line", "a": [entry.id, 3], "pos": s.player, "car": false, "vehicle": 2}
+	var bag: Dictionary = s.store.duplicate()
+	check("bara giltiga linje- och fordonsnummer godtas", Game.valid_cmd(cmd) and not Game.valid_cmd(dict_with(cmd, "a", [1, 0])) and s.exec_cmd(dict_with(cmd, "a", [99, 3])) != null and s.exec_cmd(dict_with(cmd, "a", [1, 5])) != null)
+	route[1].items = ["motor"]
+	check("fel varufilter stoppar köp", s.exec_cmd(cmd) != null)
+	route[1].items = ["stal"]
+	var wall = s.world.add(Grid.make_drill(42, 31, 1, "metall"))
+	check("lastplatsen måste rymma skåpet", s.exec_cmd(cmd) != null)
+	s.world.remove(wall.id)
+	s.store.plat = 0
+	check("ingen gratis lastbil när plåten är slut", s.exec_cmd(cmd) != null)
+	s.store.plat = bag.plat
+	s.carriers.resize(B.CARRIER_MAX)
+	check("bärare och skåp delar gräns", s.exec_cmd(cmd) != null)
+	s.carriers.clear()
+	check("nekade köp lämnar material och fordon orörda", s.cars.size() == 2 and s.store == bag and s.vehicle_bed(3) == null)
+	var host = Game.from_bytes(s.to_bytes())
+	var guest = Game.from_bytes(s.to_bytes())
+	guest.garage = "Ada"
+	host.net_mode = true
+	guest.net_mode = true
+	var send := dict_with(cmd, "garage", "Ada")
+	send.from = 7
+	check("bara gästen får bilen men båda ser samma förare och kostnad", host.exec_cmd(send) == null and guest.exec_cmd(send) == null and host.cars.size() == 2 and guest.cars.size() == 3 and guest.auto_truck(3) != null and host.checksum() == guest.checksum())
+	var error = s.exec_cmd(cmd)
+	var driver = s.auto_truck(3)
+	check("första laststoppet får ett nytt skåp utan att spelaren flyttas", error == null and driver != null and driver.line == entry.id and driver.step == 1 and Vector2(driver.x, driver.y) == start and s.player == cmd.pos and s.car_no == 2 and not s.in_car, error)
+	if driver == null:
+		return
+	check("en betalning och ingen dubblett", s.exec_cmd(cmd) != null and s.cars.size() == 3 and s.carriers.size() == 1 and s.store == Grid.add_cost(bag, B.BOX_COST, -1))
+	var saved = Game.from_bytes(s.to_bytes())
+	ticks(s, 240)
+	ticks(saved, 240)
+	check("köpt lastbil levererar efter omladdning", s.checksum() == saved.checksum() and saved.world.at(38, 43).inv.get("stal", 0) >= 480)
+	check("den nya bilen kan parkeras och köras manuellt", s.park_truck(driver.id) == null and s.auto_truck(3) == null and s.lines.size() == 1 and Game.is_box(s.vehicle_bed(3)))
+	s.player = Vector2(driver.x, driver.y)
+	check("G kan välja samma bil efter parkering", s.toggle_car(3) == null and s.car_no == 3)
 
 func _truck_route_tests() -> void:
 	print("skåplastbil på linje")
