@@ -31,8 +31,27 @@ static func snap(s, view: String, cell: Vector2i, fallback: int) -> int:
 			candidates.append(d)
 	return candidates[0] if candidates.size() == 1 else fallback
 
-static func _anchor(s, grid, cell: Vector2i, other: Vector2i, start: bool, pipe: bool, item: String) -> Dictionary:
+## En ritning har samma anslutningar som den färdiga byggnaden. Läs bara dess geometri.
+static func _planned_part(s, q: Dictionary) -> Dictionary:
+	var e: Dictionary = q.t.duplicate()
+	e.merge({"x": q.x, "y": q.y, "w": q.w, "h": q.h, "rot": q.rot})
+	match e.kind:
+		"lager", "central":
+			e.kind = "sink"
+		"matare":
+			e.kind = "source"
+			e.item = "kristall"
+		"copy":
+			var m = s.get_module(e.module_id)
+			if m != null:
+				e.kind = "instance"
+				e.version = m.versions.size()
+	return e
+
+static func _anchor(s, grid, cell: Vector2i, other: Vector2i, start: bool, pipe: bool, item: String, pending: Dictionary) -> Dictionary:
 	var e = grid.at(cell.x, cell.y)
+	if e == null and pending.has(cell):
+		e = _planned_part(s, pending[cell])
 	if e == null:
 		return {"cell": cell, "dir": -1, "item": ""}
 	if not pipe and e.kind in ["belt", "source", "drill", "machine"] and start:
@@ -47,7 +66,7 @@ static func _anchor(s, grid, cell: Vector2i, other: Vector2i, start: bool, pipe:
 			var edge := Vector2i(p.ax, p.ay)
 			var pos: Vector2i = edge + STEP[p.outward]
 			var score := edge.distance_squared_to(cell) * 100.0 + pos.distance_to(other)
-			if score < dist and grid.at(pos.x, pos.y) == null:
+			if score < dist and grid.at(pos.x, pos.y) == null and not pending.has(pos):
 				best = {"cell": pos, "dir": p.outward if start else Grid.opposite(p.outward), "item": p.item if p.item != null else ""}
 				dist = score
 		return best
@@ -88,35 +107,48 @@ static func _anchor(s, grid, cell: Vector2i, other: Vector2i, start: bool, pipe:
 	nearest.options = choices
 	return nearest
 
-static func _free(s, grid, view: String, pos: Vector2i) -> bool:
-	if grid.at(pos.x, pos.y) != null:
+static func _reachable(s, pos: Vector2i, sites: bool) -> bool:
+	return s.can_reach_site(pos.x, pos.y) if sites else s.in_reach(pos.x, pos.y)
+
+static func _free(s, grid, view: String, pos: Vector2i, taken: Dictionary, sites: bool) -> bool:
+	if grid.at(pos.x, pos.y) != null or taken.has(pos):
 		return false
-	if view == "floor" and (not s.in_reach(pos.x, pos.y) or (not s.sites.is_empty() and s.site_at(pos.x, pos.y) != null)):
+	if view == "floor" and not _reachable(s, pos, sites):
 		return false
 	return s.in_bounds(view, pos.x, pos.y, 1, 1)
 
-## Kortaste lediga väg. Börja med raka steg. Passera aldrig genom en befintlig ledning.
-static func _path(s, grid, view: String, a: Dictionary, b: Dictionary, pipe: bool) -> Array:
-	# Börja vid alla lediga fästen. Den närmaste kanten kan ligga i en återvändsgränd.
-	var queue := []
+## Avståndet till rektangeln runt målen är en undre gräns för återstående steg.
+static func _rank(c: Vector2i, box: Rect2i, steps: int, index: int) -> Vector3i:
+	var d := (c - c.clamp(box.position, box.end - Vector2i.ONE)).abs()
+	return Vector3i(-steps - d.x - d.y, -d.x - d.y, -index)
+
+## A* mellan alla lediga fästen. Ett relä kan täcka längre drag än en breddsökning hinner med.
+static func _path(s, grid, view: String, a: Dictionary, b: Dictionary, pipe: bool, taken: Dictionary, sites: bool) -> Array:
+	var queue: Array[Vector3i] = []
+	var points: Array[Vector2i] = []
 	var from := {}
-	var seen := {}
+	var steps := {}
+	var closed := {}
 	var goals := {}
 	var last: Vector2i = b.cell
+	var box := Rect2i(last, Vector2i.ONE)
 	for target in b.get("options", [b]):
-		if _free(s, grid, view, target.cell):
+		if _free(s, grid, view, target.cell, taken, sites):
 			goals[target.cell] = target.dir
+			box = box.merge(Rect2i(target.cell, Vector2i.ONE))
 	if goals.is_empty():
 		return []
 	for src in a.get("options", [a]):
-		if _free(s, grid, view, src.cell):
-			queue.append(src.cell)
+		if _free(s, grid, view, src.cell, taken, sites):
+			var rank := _rank(src.cell, box, 0, points.size())
+			queue.insert(queue.bsearch(rank), rank)
+			points.append(src.cell)
 			from[src.cell] = src.cell
-			seen[src.cell] = true
-	var head := 0
-	while head < queue.size() and head < LIMIT:
-		var c: Vector2i = queue[head]
-		head += 1
+			steps[src.cell] = 0
+	while not queue.is_empty() and closed.size() < LIMIT:
+		var c: Vector2i = points[-queue.pop_back().z]
+		if closed.has(c):
+			continue
 		if goals.has(c):
 			b.dir = goals[c]
 			var cells := [c]
@@ -124,42 +156,54 @@ static func _path(s, grid, view: String, a: Dictionary, b: Dictionary, pipe: boo
 				c = from[c]
 				cells.push_front(c)
 			return cells
+		closed[c] = true
 		var forward := STEP.find(c - from[c])
 		if forward < 0:
 			forward = 1 if last.x > c.x else (3 if last.x < c.x else (2 if last.y > c.y else 0))
 		for turn in [0, 1, 3, 2]:
 			var d: int = (forward + turn) % 4
 			var nxt: Vector2i = c + STEP[d]
-			if seen.has(nxt):
+			var cost: int = steps[c] + 1
+			if closed.has(nxt) or cost >= steps.get(nxt, LIMIT + 1):
 				continue
 			if not pipe and goals.get(nxt, -1) >= 0 and d == Grid.opposite(goals[nxt]):
 				continue
-			seen[nxt] = true
-			if not _free(s, grid, view, nxt):
+			if not _free(s, grid, view, nxt, taken, sites):
+				closed[nxt] = true
 				continue
+			steps[nxt] = cost
 			from[nxt] = c
-			queue.append(nxt)
+			var rank := _rank(nxt, box, cost, points.size())
+			queue.insert(queue.bsearch(rank), rank)
+			points.append(nxt)
 	return []
 
-static func plan(s, view: String, t: Dictionary, start: Vector2i, end: Vector2i, rot: int) -> Dictionary:
+static func plan(s, view: String, t: Dictionary, start: Vector2i, end: Vector2i, rot: int, sites := false) -> Dictionary:
 	var grid = s.grid_of(view)
 	var pipe: bool = t.kind == "vatska"
-	var result := {"cells": [], "dirs": [], "cost": {}, "target": end, "error": B.t("No clear route. Choose another endpoint.")}
-	if view == "floor" and s.in_car:
+	var result := {"sites": sites, "cells": [], "dirs": [], "cost": {}, "target": end, "error": B.t("No clear route. Choose another endpoint.")}
+	if sites and (view != "floor" or not s.has_unlock("robot")):
+		result.error = B.t("Research the Apprentice first (F): it is apprentices that build build sites.")
+		return result
+	if view == "floor" and s.in_car and not sites:
 		result.error = B.t("Get out of the car to build (G).")
 		return result
 	if not supports(t) or not s.tool_unlocked(t) or (pipe and view != "floor"):
 		return result
-	var a := _anchor(s, grid, start, end, true, pipe, "")
+	var taken: Dictionary = s.site_cells() if view == "floor" else {}
+	var pending := taken if sites else {}
+	var a := _anchor(s, grid, start, end, true, pipe, "", pending)
 	if a.is_empty():
 		return result
-	var b := _anchor(s, grid, end, start, false, pipe, a.item)
+	var b := _anchor(s, grid, end, start, false, pipe, a.item, pending)
 	if b.is_empty():
 		return result
-	if view == "floor" and (not a.get("options", [a]).any(func(p): return s.in_reach(p.cell.x, p.cell.y)) or not b.get("options", [b]).any(func(p): return s.in_reach(p.cell.x, p.cell.y))):
-		result.error = B.t("Too far away – go closer.")
-		return result
-	var cells := _path(s, grid, view, a, b, pipe)
+	if view == "floor":
+		for edge in [a, b]:
+			if not edge.get("options", [edge]).any(func(p): return _reachable(s, p.cell, sites)):
+				result.error = s.reach_error(edge.cell.x, edge.cell.y, 1, 1, sites)
+				return result
+	var cells := _path(s, grid, view, a, b, pipe, taken, sites)
 	if cells.is_empty():
 		return result
 	result.cells = cells
@@ -184,6 +228,8 @@ static func plan(s, view: String, t: Dictionary, start: Vector2i, end: Vector2i,
 		var unit: Dictionary = s.tool_cost(t)
 		for it in unit:
 			result.cost[it] = unit[it] * cells.size()
-		if not s.can_pay(result.cost):
+		if sites and cells.size() > B.SITE_MAX - s.sites.size():
+			result.error = B.t("The route needs %d build sites. Space left for %d.") % [cells.size(), B.SITE_MAX - s.sites.size()]
+		elif not sites and not s.can_pay(result.cost):
 			result.error = B.t("The backpack doesn't have enough (%s).") % B.cost_label(result.cost)
 	return result

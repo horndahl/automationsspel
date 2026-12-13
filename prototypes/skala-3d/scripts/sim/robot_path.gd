@@ -23,14 +23,17 @@ static func open_side(s, cell: Vector2i, size := Vector2i.ONE) -> bool:
 			return true
 	return false
 
-## En visad ståplats går först. Om den byggts över, välj en ledig sida av arbetsplatsen.
-static func _ends(s, to: Vector2, work: Vector2i) -> Dictionary:
+## En visad ståplats går först. Nya byggnader saknas i rutnätet, så använd hela
+## ritningens omkrets och låt sökningen välja en nåbar sida.
+static func _ends(s, to: Vector2, work: Vector2i, site_size: Vector2i) -> Dictionary:
 	var cell := Vector2i(to.floor())
-	if clear_cell(s, cell):
+	if site_size == Vector2i.ZERO and clear_cell(s, cell):
 		var mid := Vector2(cell) + HALF
 		return {cell: to.clamp(mid - HALF * 0.5, mid + HALF * 0.5)}
 	var e = s.world.at(work.x, work.y)
-	var box := Rect2i(work, Vector2i.ONE) if e == null else Rect2i(e.x, e.y, e.w, e.h)
+	var box := Rect2i(work, site_size)
+	if site_size == Vector2i.ZERO:
+		box = Rect2i(work, Vector2i.ONE) if e == null else Rect2i(e.x, e.y, e.w, e.h)
 	var ends := {}
 	for d in SIDES:
 		var side := Vector2i(0, 1) if d.x != 0 else Vector2i(1, 0)
@@ -42,8 +45,8 @@ static func _ends(s, to: Vector2, work: Vector2i) -> Dictionary:
 	return ends
 
 ## Gles A* med heltalskostnad och fast turordning. Inget rutnät över hela världen.
-static func _search(s, start: Vector2i, to: Vector2, work: Vector2i) -> PackedVector2Array:
-	var ends := _ends(s, to, work)
+static func _search(s, start: Vector2i, to: Vector2, work: Vector2i, site_size := Vector2i.ZERO) -> PackedVector2Array:
+	var ends := _ends(s, to, work, site_size)
 	var path := PackedVector2Array()
 	if ends.is_empty():
 		return path
@@ -104,7 +107,7 @@ static func _can_step(s, a: Vector2i, b: Vector2i) -> bool:
 	return clear_cell(s, b) and (a.x == b.x or a.y == b.y or
 		(clear_cell(s, Vector2i(a.x, b.y)) and clear_cell(s, Vector2i(b.x, a.y))))
 
-static func walk(s, r: Dictionary, to: Vector2, work: Vector2i, speed: float, state: String) -> bool:
+static func walk(s, r: Dictionary, to: Vector2, work: Vector2i, speed: float, state: String, site_size := Vector2i.ZERO) -> bool:
 	var here := Vector2(r.x, r.y)
 	var route = r.get("route")
 	if route != null and route.to == to and route.work == work:
@@ -116,7 +119,7 @@ static func walk(s, r: Dictionary, to: Vector2, work: Vector2i, speed: float, st
 	else:
 		route = null
 	if route == null:
-		var points := _search(s, Vector2i(here.floor()), to, work)
+		var points := _search(s, Vector2i(here.floor()), to, work, site_size)
 		route = {"to": to, "work": work, "points": points, "i": 0}
 		r["route"] = route
 		if points.is_empty():

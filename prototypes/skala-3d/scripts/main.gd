@@ -70,6 +70,7 @@ var relay_rings_root: Node3D = null
 var relay_rings_key := ""
 var ghost_relay_ring: MeshInstance3D = null
 var _remote_hint_ms := 0
+var _site_refresh_pending := false
 var teach = null # {"robot": id, "steps": []} medan jag visar en syssla
 var robot_nodes := {} # id -> Node3D
 var selected_carrier := -1 # bäraren som är vald i världen
@@ -1232,27 +1233,19 @@ func do_remove(v: String, x: int, y: int) -> void:
 func _restore_cmd(v: String, e):
 	if e == null:
 		return null
-	if e.kind == "source" and e.role == "feeder":
-		return {"op": "build", "a": [v, {"kind": "matare"}, int(e.x), int(e.y), int(e.rot)]}
-	if e.kind == "source" or (e.kind == "sink" and e.role != "depot"):
+	if (e.kind == "source" and e.role != "feeder") or (e.kind == "sink" and e.role != "depot"):
 		if v != "bench" or s.phase != "floor":
 			return null
 		for p in s.bench.ports:
 			if Grid.port_id(p) == e.get("port_id", ""):
 				return {"op": "place_port", "a": [int(e.x), int(e.y), p.dir, p.item]}
 		return null
-	var t = null
-	match e.kind:
-		"belt", "bridge", "splitter", "drill", "rela", "odling": t = {"kind": e.kind}
-		"vatska": t = {"kind": "vatska", "vt": e.vt}
-		"sorter": t = {"kind": "sorter", "filter": e.filter}
-		"power": t = {"kind": "power", "ptype": e.ptype}
-		"machine": t = {"kind": "machine", "mtype": e.mtype, "recipe": e.recipe}
-		"instance": t = {"kind": "copy", "module_id": e.module_id}
-		"sink": t = {"kind": "central" if e.has("hub") else "lager"}
+	var t = Game.tool_of(e)
+	if e.kind == "machine" and v == "bench":
+		t = {"kind": "machine", "mtype": e.mtype, "recipe": e.recipe}
 	if t == null:
 		return null
-	if v == "floor" and not s.in_reach(int(e.x), int(e.y), int(e.w), int(e.h)):
+	if v == "floor" and (is_remote() or not s.in_reach(int(e.x), int(e.y), int(e.w), int(e.h))):
 		return {"op": "place_site", "a": [t, int(e.x), int(e.y), int(e.rot)]}
 	return {"op": "build", "a": [v, t, int(e.x), int(e.y), int(e.rot)]}
 
@@ -1353,6 +1346,11 @@ func do_rot(v: String, x: int, y: int, r: int) -> void:
 func _run_cmds(cmds: Array) -> void:
 	for c in cmds:
 		_done(c, s.exec_cmd(c))
+
+## Ett långt drag ger många byggkommandon men kräver bara en uppdatering av panelerna.
+func _refresh_sites() -> void:
+	_site_refresh_pending = false
+	hud.refresh_context()
 
 ## Efter ett kört kommando: felmeddelanden och följder för den som gjorde det, och uppdaterad HUD för alla.
 func _done(c: Dictionary, r) -> void:
@@ -1543,7 +1541,7 @@ func _done(c: Dictionary, r) -> void:
 				err(msg)
 				if msg != null and drag != null and drag.kind in ["site_belt", "pipe"]:
 					drag = null
-				elif msg == null:
+				elif msg == null and not _site_refresh_pending:
 					play("click", -10.0)
 					var sx: int = int(c.a[1])
 					var sy: int = int(c.a[2])
@@ -1551,10 +1549,12 @@ func _done(c: Dictionary, r) -> void:
 					if not s.in_reach(sx, sy, size.x, size.y):
 						var rel = s.relay_covering(sx, sy, size.x, size.y)
 						var now_ms := Time.get_ticks_msec()
-						if rel != null and s.relay_stats(rel).idle == 0 and now_ms - _remote_hint_ms > 15000:
+						if rel != null and now_ms - _remote_hint_ms > 15000 and s.relay_stats(rel).idle == 0:
 							_remote_hint_ms = now_ms
 							hud.push_message(B.t("Build site placed. No idle apprentice is at this outpost yet."))
-			hud.refresh_all()
+			if msg == null and not _site_refresh_pending:
+				_site_refresh_pending = true
+				_refresh_sites.call_deferred()
 		"set_site_rot":
 			pass
 		"delete_template":
@@ -3481,7 +3481,7 @@ func _update_mall() -> void:
 		if stamp_ghost.visible:
 			stamp_ghost.position = Vector3(hover.x, 0, hover.y)
 			var fit: int = s.stamp_fit(tm.id, hover.x, hover.y)
-			Models.set_override(stamp_ghost, ghost_ok if fit == tm.parts.size() and s.can_reach_site(hover.x, hover.y, int(tm.w), int(tm.h)) else (ghost_bad if fit == 0 else site_mat))
+			Models.set_override(stamp_ghost, ghost_ok if fit == tm.parts.size() else (ghost_bad if fit == 0 else site_mat))
 	# byggplatserna
 	var skey := "%d:%d:%d:%d" % [s.get_instance_id(), s.next_site_id, s.sites.size(), s.site_rev]
 	if skey != site_key:
@@ -4144,7 +4144,7 @@ func _enter_bench(force := false) -> void:
 	view = "bench"
 	selected_id = -1
 	s.set_mining(null)
-	if tool.kind in ["drill", "power", "mall", "stamp", "rela", "odling", "central", "vatska"] or (tool.kind == "copy" and s.bench_level() < 2):
+	if tool.kind in ["drill", "power", "mall", "stamp", "rela", "odling", "lager", "central", "matare", "vatska"] or (tool.kind == "copy" and s.bench_level() < 2):
 		tool = {"kind": "select"}
 	play("enter", -8.0)
 	hud.refresh_all()
@@ -4255,10 +4255,11 @@ func start_plan(c: Vector2i) -> void:
 
 func plan_to(c: Vector2i, force := false) -> void:
 	var grid = s.grid_of(view)
-	var key := [grid.get_instance_id(), grid.rev, c, rot, s.tick_n / 5, s.player]
+	var key := [grid.get_instance_id(), grid.rev, c, rot, s.tick_n / 5, s.player, is_remote(), s.next_site_id, s.sites.size(), s.site_rev]
 	if force or drag.key != key:
 		drag.key = key
-		drag.plan = Planner.plan(s, view, tool, drag.start, c, rot)
+		var planned := _remote_site_tool(tool, drag.start) or _remote_site_tool(tool, c)
+		drag.plan = Planner.plan(s, view, tool, drag.start, c, rot, planned)
 
 func finish_plan(c) -> void:
 	if c == null or not Planner.supports(tool):
@@ -4274,10 +4275,13 @@ func finish_plan(c) -> void:
 	undo_gesture += 1
 	for i in plan.cells.size():
 		var p: Vector2i = plan.cells[i]
-		do_build(view, tool, p.x, p.y, plan.dirs[i])
+		if plan.sites:
+			act("place_site", [tool, p.x, p.y, plan.dirs[i]])
+		else:
+			do_build(view, tool, p.x, p.y, plan.dirs[i])
 	if tool.kind == "belt":
 		rot = plan.dirs[-1]
-		hud.refresh_tools()
+		hud.refresh_tool_hint()
 
 func belt_heading(c: Vector2i) -> int:
 	if c == _manual_cell:
@@ -4396,7 +4400,7 @@ func _key(ev: InputEventKey) -> void:
 				rot = belt_heading(hover)
 				_manual_cell = hover
 			rot = (rot + (3 if ev.shift_pressed else 1)) % 4
-			hud.refresh_tools()
+			hud.refresh_tool_hint()
 		KEY_Z:
 			rotate_camera(-1)
 		KEY_X:
@@ -4491,8 +4495,8 @@ func finish_mark() -> void:
 	mark = null
 	act("save_template", [a.x, a.y, b.x, b.y, ""])
 
-## Det som går att lägga som byggplats med Shift+klick. Band dras, så de byggs alltid direkt.
-const SITE_KINDS := ["copy", "drill", "power", "lager", "central", "splitter", "sorter", "rela", "odling", "vatska"]
+## Med Shift+klick vid spelaren. Band och bandbro har egna dragkommandon.
+const SITE_KINDS := ["copy", "drill", "power", "lager", "central", "splitter", "sorter", "rela", "odling", "vatska", "matare"]
 
 ## Sant om klicket ska lägga en byggplats åt en lärling i stället för att bygga direkt:
 ## verktyget kommer från "Lärling bygger", eller Shift hålls nere.
@@ -4502,17 +4506,19 @@ func as_site(t: Dictionary, shift: bool) -> bool:
 	return t.get("site", false) or (shift and t.kind in SITE_KINDS and s.has_unlock("robot"))
 
 func can_plan_remote(t: Dictionary) -> bool:
-	return t.kind in SITE_KINDS or t.kind in ["belt", "bridge", "matare"]
+	return Game.site_kind(t.kind)
 
-## Sant om verktyget används på distans (utanför gubbens egen räckvidd i fjärrvy eller inom ett relä):
-## då läggs alltid en byggplats som lärlingar på platsen bygger ur lokala lager.
+## I fjärrvyn väljer man alltid lärlingsbygge, även när gubben råkar vara nära.
+## I vanlig vy används reläet först utanför den egna räckvidden.
 func _remote_site_tool(t: Dictionary, c: Vector2i) -> bool:
 	if view != "floor" or not can_plan_remote(t):
 		return false
+	if is_remote():
+		return true
 	var sz := Game.tool_size(t, rot, s)
 	if s.in_reach(c.x, c.y, sz.x, sz.y):
 		return false
-	return is_remote() or s.in_relay(c.x, c.y, sz.x, sz.y) or s.relay_dark_covering(c.x, c.y, sz.x, sz.y) != null
+	return s.in_relay(c.x, c.y, sz.x, sz.y) or s.relay_dark_covering(c.x, c.y, sz.x, sz.y) != null
 
 ## En rörsträcka kan börja i en färdig maskin eller i dess ritning vid utposten.
 func _pipe_start(c: Vector2i, planned: bool):
@@ -4655,6 +4661,7 @@ func drag_to(cell: Vector2i) -> void:
 	if drag != null and drag.kind == "plan":
 		plan_to(cell)
 		return
+	var start_rot := rot
 	while drag != null and drag.last != cell:
 		var last: Vector2i = drag.last
 		var nxt := last
@@ -4744,7 +4751,8 @@ func drag_to(cell: Vector2i) -> void:
 					return
 		rot = dir
 		drag.last = nxt
-	hud.refresh_tools()
+	if rot != start_rot:
+		hud.refresh_tool_hint()
 
 # ---------- försegling (anropas från HUD) ----------
 
@@ -5325,11 +5333,56 @@ func _selftest(f: int) -> void:
 			var refinery_site = s.site_at(ref_at.x + 2, ref_at.y + 2)
 			_st("fjärrklick lägger en byggplats för hela raffinaderiet", refinery_site != null and refinery_site.t.vt == "raffinaderi" and s.store == stock_before)
 			set_tool({"kind": "vatska", "vt": "ror"})
+			var pipe_button = hud.tools_box.get_child(0)
 			left_press(ref_at + Vector2i.ONE)
 			drag_to(ref_at + Vector2i(5, 1))
+			drag_to(ref_at + Vector2i(5, 1))
+			_st("ett rördrag behåller verktygsradens knappar", is_same(pipe_button, hud.tools_box.get_child(0)))
 			drag = null
 			var last_pipe = s.site_at(ref_at.x + 5, ref_at.y + 1)
 			_st("rör kan dras från en väntande maskin utan att ta ur ryggsäcken", last_pipe != null and last_pipe.t.vt == "ror" and s.store == stock_before)
+			var test_keys: Array = s.unlocks.duplicate()
+			s.unlocks.append_array(["lastbil", "odling", "matare", "sol", "biokraft", "batteribank", "skordare", "batteri", "fraktion"])
+			var available: Array = hud.palette().map(func(p): return p.tool)
+			var floor_tools: Array = available.filter(func(t): return t.kind not in ["select", "robot"])
+			for vt in B.FLUID_PARTS:
+				var liquid_tool := {"kind": "vatska", "vt": vt}
+				if hud.tool_opens_menu(liquid_tool):
+					floor_tools.append(liquid_tool)
+			for m in s.library:
+				floor_tools.append({"kind": "copy", "module_id": m.id})
+			_st("alla byggverktyg i golvmenyn, rörmenyn och biblioteket kan fjärrplaneras", floor_tools.all(
+				func(t): return _remote_site_tool(t, ref_at) and _ghost_model(t) != ""))
+			_st("menyerna täcker alla upplåsta byggdelar", B.LOGISTICS_COST.keys().all(func(k): return available.any(func(t): return t.kind == k))
+				and B.POWER.keys().all(func(k): return available.has({"kind": "power", "ptype": k}))
+				and B.FLUID_PARTS.keys().all(func(k): return floor_tools.has({"kind": "vatska", "vt": k})))
+			var home_pos: Vector2 = s.player
+			s.player = Vector2(ref_at)
+			var near_pos := ref_at + Vector2i(-2, 0)
+			set_tool({"kind": "matare"})
+			left_press(near_pos)
+			_st("även nära spelaren ger fjärrvyn byggplatser och använder lagren", s.site_at(near_pos.x, near_pos.y) != null
+				and s.world.at(near_pos.x, near_pos.y) == null and s.store == stock_before)
+			s.player = home_pos
+			var tank_at := ref_at + Vector2i(8, 1)
+			set_tool({"kind": "vatska", "vt": "tank"})
+			left_press(tank_at)
+			set_tool({"kind": "vatska", "vt": "ror"})
+			start_plan(ref_at + Vector2i(5, 1))
+			plan_to(tank_at)
+			_st("Ctrl-drag fäster i rörets och tankens ritningar", drag.plan.sites and drag.plan.error == "" and drag.plan.cells.size() == 2)
+			finish_plan(tank_at)
+			var end_pipe = s.site_at(tank_at.x - 1, tank_at.y)
+			_st("Ctrl-drag med rör gör byggplatser utan att ta ur ryggsäcken", end_pipe != null and end_pipe.t.vt == "ror" and s.store == stock_before)
+			var store_at := ref_at + Vector2i(6, 5)
+			set_tool({"kind": "central"})
+			left_press(store_at)
+			set_tool({"kind": "belt"})
+			start_plan(store_at + Vector2i(-4, 0))
+			finish_plan(store_at)
+			var end_belt = s.site_at(store_at.x - 1, store_at.y)
+			_st("Ctrl-drag med band går in i ett planerat centrallager", end_belt != null and end_belt.t.kind == "belt" and end_belt.rot == 1 and s.store == stock_before)
+			s.unlocks = test_keys
 			_key(esc)
 			_key(esc)
 			_st("Esc i fjärrvy lägger undan verktyget och tar kameran hem", not is_remote() and tool.kind == "select")

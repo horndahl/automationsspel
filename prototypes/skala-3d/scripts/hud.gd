@@ -1356,6 +1356,9 @@ func _update_hint() -> void:
 		var cost := B.cost_label(plan.cost) if not plan.cost.is_empty() else B.t("free")
 		if main.build_error:
 			main.build_hint = plan.error
+		elif plan.sites:
+			var count := B.t("1 tile") if plan.cells.size() == 1 else B.t("%d tiles") % plan.cells.size()
+			main.build_hint = "  ·  ".join([count, cost, B.t("Apprentice builds")])
 		elif plan.cells.size() == 1:
 			main.build_hint = B.t("1 tile  ·  %s  ·  Release to build") % cost
 		else:
@@ -2443,7 +2446,9 @@ func _update_library() -> void:
 		lib_box.add_child(line_page)
 		line_page.setup(self, entry)
 		return
-	var info := _small(B.t("Place: you build it yourself from the backpack and nearby storages. Apprentice builds: you lay a build site, and an idle apprentice fetches the material from the storages. Shift+click does the same with what you hold in your hand. A template is always stamped as build sites."))
+	var remote: bool = main.view == "floor" and main.is_remote()
+	var info := _small(B.t("In remote view, place a copy or stamp a template. An idle apprentice collects materials from storage and builds it.")
+		if remote else B.t("Place: you build it yourself from the backpack and nearby storages. Apprentice builds: you lay a build site, and an idle apprentice fetches the material from the storages. Shift+click does the same with what you hold in your hand. A template is always stamped as build sites."))
 	info.add_theme_color_override("font_color", Color(0.7, 0.7, 0.7))
 	info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	info.custom_minimum_size = Vector2(cols * 372, 0)
@@ -4304,6 +4309,8 @@ func palette() -> Array:
 		out.append({"label": B.t("Storage"), "tool": {"kind": "lager"}})
 		if s.tool_unlocked({"kind": "central"}):
 			out.append({"label": B.t("Warehouse"), "tool": {"kind": "central"}})
+		if s.has_unlock("matare"):
+			out.append({"label": B.t("Feeder"), "tool": {"kind": "matare"}})
 		if s.has_unlock("odling"):
 			out.append({"label": B.t("Planter bed"), "tool": {"kind": "odling"}})
 		if s.has_unlock("aluminium"):
@@ -4388,6 +4395,7 @@ static func tool_about(t: Dictionary) -> String:
 		"drill": return B.t("Mines the ore it stands on and puts it on the belt in front. Draws %d kW.") % B.POWER_DRILL_KW
 		"central": return B.t("Holds %d stacks on 2 × 2 tiles. Set the item and speed separately for each of the two front belts.") % B.HUB_SLOTS
 		"lager": return B.t("Holds %d stacks. Belts and apprentices leave items here, and builds are paid from storages within reach.") % B.LAGER_SLOTS
+		"matare": return B.t("Feeds crystals onto the belt in front. Refill it by hand or with an apprentice.")
 		"rela": return B.t("Gives remote control within %d tiles when powered. Draws %d kW.") % [int(B.RELAY_RADIUS), B.RELAY_KW]
 		"odling": return B.t("Four saplings grow into sap trees here. Click to harvest and plant. Harvesting wears the soil.")
 		"vatska":
@@ -4840,12 +4848,22 @@ func refresh_tools() -> void:
 			main.play("click", -14.0)
 			main.set_tool(t))
 		tools_box.add_child(b)
+	refresh_tool_hint()
+
+## När bandet svänger räcker det att ändra riktningen i tipsraden.
+func refresh_tool_hint() -> void:
+	var s = main.s
 	var dirs := [B.t("north"), B.t("east"), B.t("south"), B.t("west")]
 	var where := B.t("Workbench") if main.view == "bench" and s.phase == "bench" else (B.t("Drawing board") if main.view == "bench" else B.t("World"))
 	var kind: String = main.tool.kind
 	var hint := tool_hint(kind, main.view == "floor", s.has_unlock("robot") and kind in main.SITE_KINDS)
 	var turns: bool = kind in ["belt", "splitter", "sorter", "drill", "machine", "copy", "lager", "central", "matare", "inport", "outport"] or main.tool.get("vt") == "ventil"
-	if kind == "vatska" and main.tool.vt == "ror":
+	if main.view == "floor" and main.is_remote() and main.can_plan_remote(main.tool):
+		if kind == "belt" or main.tool.get("vt") == "ror":
+			hint = B.t("Drag to place build sites · Ctrl+drag to route around obstacles · Esc to finish")
+		else:
+			hint = B.t("Click to place a build site · An apprentice collects the materials from storage · Esc to finish")
+	elif kind == "vatska" and main.tool.vt == "ror":
 		hint = B.t("Drag to lay pipe · Ctrl+drag to plan · Right-click to remove")
 	elif kind == "belt":
 		hint = B.t("Ctrl+drag to plan · R to adjust · C to copy · Ctrl+Z to undo")
@@ -6149,15 +6167,17 @@ func _library_card(m: Dictionary, in_window := false) -> Control:
 	gap.add_theme_constant_override("margin_top", 4)
 	gap.add_child(row)
 	var in_hall: bool = main.view == "bench" and s.bench_level() > lvl
-	row.add_child(_cta(B.t("Place in the hall") if in_hall else B.t("Place"), func():
-		if in_window:
-			show_library(false)
-		main.set_tool({"kind": "copy", "module_id": mid}), B.t("Hold a copy in your hand and click where it should stand. You build it yourself."), true))
+	var remote: bool = main.view == "floor" and main.is_remote()
+	if not remote:
+		row.add_child(_cta(B.t("Place in the hall") if in_hall else B.t("Place"), func():
+			if in_window:
+				show_library(false)
+			main.set_tool({"kind": "copy", "module_id": mid}), B.t("Hold a copy in your hand and click where it should stand. You build it yourself."), true))
 	if main.view == "floor" and s.has_unlock("robot"):
 		row.add_child(_cta(B.t("Apprentice builds"), func():
 			if in_window:
 				show_library(false)
-			main.set_tool({"kind": "copy", "module_id": mid, "site": true}), B.t("Click where it should stand: it becomes a build site, and an idle apprentice fetches the material from the storages and builds")))
+			main.set_tool({"kind": "copy", "module_id": mid, "site": true}), B.t("Click where it should stand: it becomes a build site, and an idle apprentice fetches the material from the storages and builds"), remote))
 	row.add_child(_cta(B.t("Change") if in_window else B.t("Change on the drawing board"), func():
 		if in_window:
 			show_library(false)
@@ -6225,6 +6245,7 @@ func _part_name(t: Dictionary) -> String:
 		"drill": return B.t("drill")
 		"central": return B.t("Warehouse")
 		"lager": return B.t("storage")
+		"matare": return B.t("Feeder")
 		"rela": return B.t("field relay")
 		"odling": return B.t("planter bed")
 		"vatska": return B.t(B.FLUID_PARTS[t.vt].name).to_lower()
@@ -6424,7 +6445,7 @@ func _context_floor(sel) -> void:
 		for m in s.library:
 			if main.tool.kind == "copy" and main.tool.get("module_id", "") == m.id:
 				context_box.add_child(_library_card(m))
-				if main.tool.get("site", false):
+				if main.is_remote() or main.tool.get("site", false):
 					context_box.add_child(_p(B.t("[color=#8fd8ff]Click where it should stand. It becomes a build site that an idle apprentice builds from the storages.[/color]")))
 	if main.tool.kind == "vatska" and not tool_opens_menu(main.tool):
 		context_box.add_child(_p("[color=#aaaaaa]" + fluid_about(main.tool.vt) + "[/color]"))

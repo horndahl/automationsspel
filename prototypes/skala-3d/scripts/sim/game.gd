@@ -1013,8 +1013,8 @@ func relay_covering(x: int, y: int, w := 1, h := 1):
 	var p := Vector2(x + w / 2.0, y + h / 2.0)
 	var best = null
 	var bd := 1e18
-	for e in world.entities:
-		if e.kind != "rela" or not relay_online(e):
+	for e in relays():
+		if not relay_online(e):
 			continue
 		var d := p.distance_to(Vector2(e.x + e.w / 2.0, e.y + e.h / 2.0))
 		if d <= B.RELAY_RADIUS and d < bd:
@@ -1027,8 +1027,8 @@ func relay_dark_covering(x: int, y: int, w := 1, h := 1):
 	var p := Vector2(x + w / 2.0, y + h / 2.0)
 	var best = null
 	var bd := 1e18
-	for e in world.entities:
-		if e.kind != "rela" or relay_online(e):
+	for e in relays():
+		if relay_online(e):
 			continue
 		var d := p.distance_to(Vector2(e.x + e.w / 2.0, e.y + e.h / 2.0))
 		if d <= B.RELAY_RADIUS and d < bd:
@@ -1040,15 +1040,13 @@ func in_relay(x: int, y: int, w := 1, h := 1) -> bool:
 	return relay_covering(x, y, w, h) != null
 
 func can_reach_site(x: int, y: int, w := 1, h := 1) -> bool:
-	return in_reach(x, y, w, h) or in_relay(x, y, w, h)
+	return in_relay(x, y, w, h) or in_reach(x, y, w, h)
 
 ## Tom sträng om rutan nås (för hand eller via fältrelä); annars tydligt besked om varför.
 func reach_error(x: int, y: int, w := 1, h := 1, allow_relay := true) -> String:
-	if in_reach(x, y, w, h):
+	if (allow_relay and in_relay(x, y, w, h)) or in_reach(x, y, w, h):
 		return ""
 	if allow_relay:
-		if in_relay(x, y, w, h):
-			return ""
 		if relay_dark_covering(x, y, w, h) != null:
 			return B.t("The field relay has no power – connect power to build remotely.")
 		if has_unlock("rela"):
@@ -2062,7 +2060,7 @@ static func valid_cmd(c) -> bool:
 		"flight_control": return a[0] in ["launch", "return", "pause", "speed"]
 		"build": return a[0] in VIEWS and a[4] >= 0 and a[4] <= 3 and _valid_tool(a[1])
 		"remove_at": return a[0] in VIEWS
-		"place_site": return a[3] >= 0 and a[3] <= 3 and _valid_tool(a[0])
+		"place_site": return a[3] >= 0 and a[3] <= 3 and _valid_tool(a[0]) and site_kind(a[0].kind)
 		"set_site_rot": return a[2] >= 0 and a[2] <= 3
 		"set_rot": return a[0] in VIEWS and a[3] >= 0 and a[3] <= 3
 		"queue_craft": return a[1] > 0
@@ -4219,6 +4217,7 @@ func _tick_carriers() -> void:
 ## Verktyget som bygger entiteten igen, eller null om den inte hör hemma i en mall.
 static func tool_of(e: Dictionary):
 	match e.kind:
+		"source": return {"kind": "matare"} if e.role == "feeder" else null
 		"belt", "bridge", "splitter", "drill", "rela", "odling": return {"kind": e.kind}
 		"sorter": return {"kind": "sorter", "filter": e.filter}
 		"power": return {"kind": "power", "ptype": e.ptype}
@@ -4289,6 +4288,15 @@ func delete_template(id: String):
 	templates.erase(m)
 	return null
 
+## Indexera en gång per drag eller mall, inte en gång per undersökt ruta.
+func site_cells() -> Dictionary:
+	var taken := {}
+	for q in sites:
+		for dy in int(q.h):
+			for dx in int(q.w):
+				taken[Vector2i(q.x + dx, q.y + dy)] = q
+	return taken
+
 func site_at(x: int, y: int):
 	for q in sites:
 		if x >= q.x and y >= q.y and x < q.x + q.w and y < q.y + q.h:
@@ -4300,8 +4308,14 @@ func _drop_sites_under(x: int, y: int, w: int, h: int) -> void:
 		return
 	sites = sites.filter(func(q): return q.x + q.w <= x or x + w <= q.x or q.y + q.h <= y or y + h <= q.y)
 
+## Samma golvverktyg i fjärrvyn, mallarna och nätkommandona.
+static func site_kind(kind: String) -> bool:
+	return B.LOGISTICS_COST.has(kind) or kind in ["copy", "power", "vatska"]
+
 ## Varför delen inte kan stå på (x, y), eller "" om den kan.
 func _site_block(tl: Dictionary, x: int, y: int, rot: int, taken: Dictionary) -> String:
+	if not site_kind(tl.kind):
+		return B.t("Unknown tool.")
 	if not tool_unlocked(tl) or (tl.kind == "copy" and get_module(tl.module_id) == null):
 		return B.t("Not unlocked yet.")
 	var sz := tool_size(tl, rot, self)
@@ -4329,21 +4343,36 @@ func _site_block(tl: Dictionary, x: int, y: int, rot: int, taken: Dictionary) ->
 		return prepare_fluid(part, world.fluid_links(part))
 	return ""
 
-## Hur många av mallens delar som får plats med hörnet på (x, y). För spökbilden.
+## Samma resultat i förhandsvisningen och vid klick, även vid reläets kant.
+func _stamp_layout(m: Dictionary, x: int, y: int) -> Dictionary:
+	var taken := site_cells()
+	var parts := []
+	var error := ""
+	var local := in_reach(x, y, int(m.w), int(m.h))
+	for q in m.parts:
+		if sites.size() + parts.size() >= B.SITE_MAX:
+			error = B.t("There are already %d build sites waiting.") % B.SITE_MAX
+			break
+		var px: int = x + int(q.x)
+		var py: int = y + int(q.y)
+		var sz := tool_size(q.t, int(q.rot), self)
+		# Lokala mallar placeras som tidigare med mitten inom räckhåll.
+		# På distans prövas varje del mot alla uppkopplade reläer.
+		if not local and not can_reach_site(px, py, sz.x, sz.y):
+			if error == "":
+				error = reach_error(px, py, sz.x, sz.y)
+			continue
+		if _site_block(q.t, px, py, int(q.rot), taken) != "":
+			continue
+		parts.append({"t": q.t, "x": px, "y": py, "rot": int(q.rot), "w": sz.x, "h": sz.y})
+		for dy in sz.y:
+			for dx in sz.x:
+				taken[Vector2i(px + dx, py + dy)] = true
+	return {"parts": parts, "error": error}
+
 func stamp_fit(id: String, x: int, y: int) -> int:
 	var m = template_by_id(id)
-	if m == null:
-		return 0
-	var taken := {}
-	for q in sites:
-		for dy in int(q.h):
-			for dx in int(q.w):
-				taken[Vector2i(q.x + dx, q.y + dy)] = true
-	var n := 0
-	for q in m.parts:
-		if _site_block(q.t, x + int(q.x), y + int(q.y), int(q.rot), taken) == "":
-			n += 1
-	return n
+	return 0 if m == null else _stamp_layout(m, x, y).parts.size()
 
 ## Stämplar mallen med hörnet på (x, y): varje del som får plats blir en byggplats.
 func stamp(id: String, x: int, y: int):
@@ -4352,33 +4381,21 @@ func stamp(id: String, x: int, y: int):
 	var m = template_by_id(id)
 	if m == null:
 		return B.t("The template doesn't exist.")
-	var re := reach_error(x, y, int(m.w), int(m.h), true)
-	if re != "":
-		return re
-	var taken := {}
-	for q in sites:
-		for dy in int(q.h):
-			for dx in int(q.w):
-				taken[Vector2i(q.x + dx, q.y + dy)] = true
-	var placed := 0
-	for q in m.parts:
-		if sites.size() >= B.SITE_MAX:
-			break
-		var px: int = x + int(q.x)
-		var py: int = y + int(q.y)
-		if _site_block(q.t, px, py, int(q.rot), taken) != "":
-			continue
-		var sz := tool_size(q.t, int(q.rot), self)
-		sites.append({"id": next_site_id, "t": q.t.duplicate(true), "x": px, "y": py, "rot": int(q.rot), "w": sz.x, "h": sz.y, "by": 0})
-		next_site_id += 1
-		for dy in sz.y:
-			for dx in sz.x:
-				taken[Vector2i(px + dx, py + dy)] = true
-		placed += 1
+	var layout := _stamp_layout(m, x, y)
+	var placed: int = layout.parts.size()
 	if placed == 0:
-		return B.t("Nothing in the template fits here.")
+		return layout.error if layout.error != "" else B.t("Nothing in the template fits here.")
+	for part in layout.parts:
+		part.t = part.t.duplicate(true)
+		part.id = next_site_id
+		part.by = 0
+		sites.append(part)
+		next_site_id += 1
 	if placed < m.parts.size():
-		say(B.t("%d of %d parts in %s fitted. Drills need ore under them, and the tiles must be free.") % [placed, m.parts.size(), m.name])
+		if layout.error != "":
+			say(B.t("%d of %d parts placed. %s") % [placed, m.parts.size(), layout.error])
+		else:
+			say(B.t("%d of %d parts in %s fitted. Drills need ore under them, and the tiles must be free.") % [placed, m.parts.size(), m.name])
 	log_event("stamp", {"parts": placed})
 	return null
 
@@ -4588,11 +4605,14 @@ func _tick_builder(r: Dictionary, spd: float, quick: int) -> bool:
 				Grid.inv_add(dep2, it, -take)
 				r.carry[it] = int(r.carry.get(it, 0)) + take
 		return true
-	var stand := Vector2(q.x + q.w / 2.0, q.y + q.h + 0.6)
-	if not RobotPath.walk(self, r, stand, Vector2i(q.x, q.y), spd, "tobuild"):
+	var solid: bool = q.t.kind in ["drill", "copy", "power", "lager", "central", "rela", "odling", "matare"] or (
+		q.t.kind == "vatska" and B.FLUID_PARTS[q.t.vt].get("machine", false))
+	var stand := Vector2(q.x + q.w / 2.0, q.y + q.h / 2.0)
+	var size := Vector2i(q.w, q.h) if solid else Vector2i.ZERO
+	if not RobotPath.walk(self, r, stand, Vector2i(q.x, q.y), spd, "tobuild", size):
 		return true
 	r.state = "build"
-	if not net_mode and q.t.kind in ["drill", "copy", "power", "lager", "central", "rela"] and covers_player(int(q.x), int(q.y), int(q.w), int(q.h)):
+	if not net_mode and solid and covers_player(int(q.x), int(q.y), int(q.w), int(q.h)):
 		return true # väntar tills gubben har gått ur vägen
 	r.prog = int(r.prog) + 1
 	if int(r.prog) < B.ROBOT_BUILD_TICKS / quick:

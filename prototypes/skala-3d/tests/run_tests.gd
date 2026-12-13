@@ -100,6 +100,7 @@ func _init() -> void:
 	_trouble_tests()
 	_site_copy_tests()
 	_rela_tests()
+	_relay_catalog_tests()
 	_music_tests()
 	_haul_tests()
 	_odling_tests()
@@ -2161,8 +2162,12 @@ func _mall_tests() -> void:
 	var c = null
 	for y in range(B.OLD_WORLD.position.y, B.OLD_WORLD.end.y - 12):
 		for x in range(B.OLD_WORLD.position.x, B.OLD_WORLD.end.x - 8):
-			if c == null and s.stamp_fit("t1", x, y) == 6 and s.world.is_free(x, y + 2, 6, 9):
+			s.player = Vector2(x + 3.0, y + 4.5)
+			if s.stamp_fit("t1", x, y) == 6 and s.world.is_free(x, y + 2, 6, 9):
 				c = Vector2i(x, y)
+				break
+		if c != null:
+			break
 	check("det finns en plats för mallen", c != null)
 	if c == null:
 		return
@@ -2636,7 +2641,7 @@ func _site_copy_tests() -> void:
 	check("kommandot för byggplatsen godkänns", Game.valid_cmd(cmd("place_site", [{"kind": "copy", "module_id": mid}, 1, 2, 0], pp))
 		and not Game.valid_cmd(cmd("place_site", [{"kind": "hittepå"}, 1, 2, 0], pp)) and not Game.valid_cmd(cmd("place_site", [{"kind": "copy", "module_id": mid}, 1, 2, 7], pp)))
 	var Main = load("res://scripts/main.gd")
-	check("band läggs aldrig som byggplats, men borrar, kraft, lager och containrar gör det", not ("belt" in Main.SITE_KINDS) and not ("bridge" in Main.SITE_KINDS)
+	check("Shift+klick låter band behålla sitt dragkommando medan borrar, kraft, lager och containrar blir byggplatser", not ("belt" in Main.SITE_KINDS) and not ("bridge" in Main.SITE_KINDS)
 		and "copy" in Main.SITE_KINDS and "drill" in Main.SITE_KINDS and "power" in Main.SITE_KINDS and "lager" in Main.SITE_KINDS)
 	s.player = Vector2(c.x + sz.x + 3.5, c.y + 1.5)
 	check("också ett lager går att lägga som byggplats", s.place_site({"kind": "lager"}, c.x + sz.x + 1, c.y, 0) == null and s.sites.size() == 1 and s.sites[0].t.kind == "lager", s.sites)
@@ -3323,6 +3328,115 @@ func _carrier_tests() -> void:
 		s.store = Grid.add_cost(s.store, B.CARRIER_COST)
 		s.buy_carrier(route)
 	check("det finns ett tak för antalet bärare", s.carriers.size() == B.CARRIER_MAX and s.buy_carrier(route).begins_with("Du kan ha högst"))
+
+func _relay_catalog_tests() -> void:
+	print("alla verktyg vid fältreläet")
+	var s = Demo.floor_phase()
+	Demo.hall_draft(s)
+	var hall: Dictionary = s.seal()
+	s.free_copies = 0
+	s.unlocks.append_array(["rela", "robot", "mall", "sorter", "lastbil", "odling", "matare", "sol", "biokraft", "batteribank",
+		"vatska", "aluminium", "batteri", "skordare", "fraktion"])
+	var ice := Vector2i(B.ICE_FIELD)
+	var c := ice + Vector2i(1, 13)
+	s.player = Vector2(ice) + Vector2(2.5, 12.0)
+	s.store = {"plat": 100, "stal": 100, "motor": 30, "kretskort": 50, "trad": 100}
+	s.build("floor", {"kind": "rela"}, ice.x + 4, ice.y + 9, 0)
+	s.build("floor", {"kind": "power", "ptype": "vind"}, ice.x + 7, ice.y + 9, 0)
+	s.build("floor", {"kind": "lager"}, ice.x + 1, ice.y + 10, 0)
+	var depot = s.world.at(ice.x + 1, ice.y + 10)
+	s.buy_robot(ice.x + 2, ice.y + 11)
+	s.player = Vector2(36.0, 20.0)
+	s.store = {}
+	ticks(s, 5)
+	var r = s.robots[0]
+	var tools := []
+	for kind in B.LOGISTICS_COST:
+		tools.append({"kind": kind, "filter": "metall"} if kind == "sorter" else {"kind": kind})
+	for pt in B.POWER:
+		tools.append({"kind": "power", "ptype": pt})
+	for vt in B.FLUID_PARTS:
+		tools.append({"kind": "vatska", "vt": vt})
+	tools.append({"kind": "copy", "module_id": "m1"})
+	tools.append({"kind": "copy", "module_id": hall.module_id})
+	for t in tools:
+		var pos := c
+		if t.kind == "drill":
+			pos = ice + Vector2i(0, 2)
+		elif t.get("vt") == "pump":
+			pos = Vector2i(4, -194) # strand strax innanför täckningsgränsen
+		var cost: Dictionary = s.tool_cost(t)
+		for it in cost:
+			Grid.inv_add(depot, it, cost[it])
+		var order := cmd("place_site", [t, pos.x, pos.y, 1], s.player)
+		var issue = s.exec_cmd(order)
+		var pending = s.site_at(pos.x, pos.y)
+		for i in 300:
+			if s.sites.is_empty():
+				break
+			s.tick_n += 1
+			s._tick_builder(r, 1.0, 1)
+		var part = s.world.at(pos.x, pos.y)
+		check("fjärrbygge ur lager %s" % str(t), Game.valid_cmd(order) and issue == null and pending != null
+			and part != null and Game.tool_of(part) == t and part.w == pending.w and part.h == pending.h
+			and s.sites.is_empty() and s.store.is_empty() and r.carry.is_empty() and depot.inv.is_empty(),
+			[issue, r.state, depot.inv, r.carry, Game.tool_of(part) if part != null else null])
+		if part != null:
+			s.world.remove(part.id)
+	# Ett nytt centrallager får inte byggas ovanpå lärlingen när södra kanten är spärrad.
+	for dx in 2:
+		s.world.add(Grid.make_power("pole", c.x + dx, c.y + 2))
+	for it in B.LOGISTICS_COST.central:
+		Grid.inv_add(depot, it, B.LOGISTICS_COST.central[it])
+	s.place_site({"kind": "central"}, c.x, c.y, 0)
+	ticks(s, 350)
+	var hub = s.world.at(c.x, c.y)
+	check("lärlingen bygger från en öppen sida av hela ritningen", hub != null and hub.has("hub")
+		and not Rect2i(c, Vector2i(2, 2)).has_point(Vector2i(floori(r.x), floori(r.y))), [r.x, r.y, r.state])
+	s.unlocks.erase("aluminium")
+	check("reläet kräver fortfarande upplåst teknik", s.place_site({"kind": "vatska", "vt": "raffinaderi"}, c.x + 4, c.y, 0) != null and s.sites.is_empty())
+	s.unlocks.append("aluminium")
+	var bench_tool := {"kind": "machine", "mtype": "press"}
+	check("en bänkmaskin blir ingen omöjlig byggplats", not Game.valid_cmd(cmd("place_site", [bench_tool, c.x + 4, c.y, 0], s.player))
+		and s.place_site(bench_tool, c.x + 4, c.y, 0) != null and s.sites.is_empty())
+	var a := c + Vector2i(-20, 6)
+	var b := c + Vector2i(26, 6)
+	var belt := {"kind": "belt"}
+	var pipe := {"kind": "vatska", "vt": "ror"}
+	s.in_car = true
+	var plan := Planner.plan(s, "floor", belt, a, b, 0, true)
+	check("Ctrl-drag når över utposten med tom ryggsäck även från bilen", plan.error == "" and plan.cells.size() >= 47
+		and plan.cells.all(func(p): return s.in_relay(p.x, p.y)) and s.sites.is_empty(), [plan.error, plan.cells.size()])
+	s.in_car = false
+	var outside := Planner.plan(s, "floor", pipe, a, c + Vector2i(55, 0), 0, true)
+	check("distansplanering stoppar hela draget vid täckningsgränsen", outside.error == B.t("Too far away – outside field relay coverage.") and outside.cells.is_empty(), outside)
+	var rel = s.relays()[0]
+	var pw: float = rel.pw
+	rel.pw = 0.0
+	var dark := Planner.plan(s, "floor", belt, a, b, 0, true)
+	check("Ctrl-drag förklarar ett strömlöst relä", dark.error == B.t("The field relay has no power – connect power to build remotely.") and dark.cells.is_empty())
+	rel.pw = pw
+	var left := c + Vector2i(0, 5)
+	var right := left + Vector2i(7, 0)
+	s.place_site({"kind": "vatska", "vt": "raffinaderi"}, left.x, left.y, 0)
+	s.place_site({"kind": "vatska", "vt": "tank"}, right.x, right.y, 0)
+	s.place_site({"kind": "central"}, left.x + 4, left.y, 0)
+	var route := Planner.plan(s, "floor", pipe, left + Vector2i.ONE, right, 1, true)
+	check("rör fäster i maskinritningar och går runt väntande byggnader", route.error == "" and route.cells.size() >= 4
+		and route.cells.all(func(p): return s.site_at(p.x, p.y) == null), route)
+	s.clear_sites()
+	# Två delar. Den östra ligger precis utanför cirkeln.
+	s.templates.append({"id": "kant", "name": "Kant", "w": 3, "h": 1, "parts": [
+		{"t": {"kind": "matare"}, "x": 0, "y": 0, "rot": 1}, {"t": belt, "x": 2, "y": 0, "rot": 1}]})
+	var edge := ice + Vector2i(43, 10)
+	check("stämpelns förhandsvisning och klick tar bara med delar inom täckningen", s.stamp_fit("kant", edge.x, edge.y) == 1
+		and s.stamp("kant", edge.x, edge.y) == null and s.sites.size() == 1 and s.sites[0].t.kind == "matare", s.sites)
+	s.clear_sites()
+	for i in B.SITE_MAX - 2:
+		s.sites.append({"x": 100 + i, "y": 120, "w": 1, "h": 1, "t": belt})
+	var full := Planner.plan(s, "floor", belt, a, a + Vector2i(3, 0), 0, true)
+	check("förhandsvisningen stoppar för långa drag innan någon del läggs", full.error == B.t("The route needs %d build sites. Space left for %d.") % [4, 2]
+		and s.sites.size() == B.SITE_MAX - 2, full)
 
 func _rela_tests() -> void:
 	print("fältreläet")
