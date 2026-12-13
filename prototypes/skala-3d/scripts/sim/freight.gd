@@ -70,12 +70,41 @@ static func connect_line(c: Dictionary, line: Dictionary) -> void:
 	else:
 		c.pending = true
 
+# Trepunktsvändning runt bakaxeln: fram i en kvartscirkel, motsatt rattutslag
+# bakåt i en kvartscirkel och fram till samma punkt med hytten vänd åt andra hållet.
+const TURN_RADIUS := 4.0
+const REAR_AXLE := 1.51
+const TURN_ARC := 22
+const TURN_TICKS := 2 * TURN_ARC + 15
+
+static func turn_pose(turn: Dictionary, tick: int) -> Vector3:
+	var d: float = turn.dir
+	var p: Vector2 = turn.p
+	var a := PI
+	var forward := 0.0
+	var side := 0.0
+	if tick < 2 * TURN_ARC:
+		var reverse := tick >= TURN_ARC
+		var t := float(tick % TURN_ARC) / TURN_ARC
+		# Sänk farten före varje riktningsbyte.
+		a = ((1.0 if reverse else 0.0) + smoothstep(0.0, 1.0, t)) * PI / 2.0
+		forward = TURN_RADIUS * (2.0 - sin(a) if reverse else sin(a)) + REAR_AXLE * (cos(a) - 1.0)
+		side = TURN_RADIUS * (1.0 - absf(cos(a))) + REAR_AXLE * sin(a)
+	else:
+		var t := float(tick - 2 * TURN_ARC) / (TURN_TICKS - 2 * TURN_ARC)
+		forward = 2.0 * (TURN_RADIUS - REAR_AXLE) * (1.0 - t * t * (2.0 - t))
+	p += Vector2(-sin(d), -cos(d)) * forward + Vector2(-cos(d), sin(d)) * side * turn.side
+	return Vector3(p.x, p.y, wrapf(d + turn.side * a, -PI, PI))
+
 ## Tiden till nästa verkliga stopp, inklusive steget vid varje passerad
 ## vägpunkt. Vändande fordon kör förbi mellanstoppen på tillbakavägen.
 static func arrival(s, c: Dictionary) -> Dictionary:
 	var cursor := {"route": c.route, "step": c.step, "back": c.get("back", false)}
 	var pos := Vector2(c.x, c.y)
 	var ticks := 0
+	if c.has("turn"):
+		pos = c.turn.p
+		ticks = TURN_TICKS - c.turn.tick
 	for i in 2 * c.route.size():
 		var st: Dictionary = c.route[cursor.step]
 		var distance := pos.distance_to(st.p)

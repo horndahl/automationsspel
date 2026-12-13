@@ -31,6 +31,8 @@ const DY := [-1, 0, 1, 0]
 
 var s # Game
 var args := {}
+const MINI_CFG := "user://skala3d_karta.cfg"
+var mini_zoom := Hud.MINI_DEFAULT
 var saving := true
 var acc := 0.0
 var speed := 1
@@ -210,6 +212,12 @@ func _ready() -> void:
 	if args.has("lang"):
 		B.set_lang(args.lang) # för skärmbilder och prov: --lang=sv eller --lang=en, sparas inte
 	saving = not (args.has("demo") or args.has("selftest") or args.has("shot") or args.has("load") or args.has("host") or args.has("join"))
+	if saving and not args.has("save"):
+		var map_cfg := ConfigFile.new()
+		if map_cfg.load(MINI_CFG) == OK:
+			var level = map_cfg.get_value("minimap", "zoom", Hud.MINI_DEFAULT)
+			if typeof(level) == TYPE_INT and level >= 0 and level < Hud.MINI_SIZES.size():
+				mini_zoom = level
 	if args.has("save"):
 		save_path = args.save
 		saving = true
@@ -458,7 +466,17 @@ func _exit_tree() -> void:
 	_save_join()
 	preload("res://scripts/shapes.gd").free_templates()
 
-## Byter språk direkt: rutorna byggs om och skyltarna i världen ritas om. Spelet självt rörs inte.
+## Lokal inställning. Varken sparvärlden eller andra spelares kartor påverkas.
+func set_mini_zoom(level: int) -> void:
+	if level == mini_zoom or level < 0 or level >= Hud.MINI_SIZES.size():
+		return
+	mini_zoom = level
+	if (saving or own_saving) and not args.has("save"):
+		var cfg := ConfigFile.new()
+		cfg.set_value("minimap", "zoom", level)
+		cfg.save(MINI_CFG)
+
+## Byter språk direkt och ritar om skyltarna i världen.
 func set_language(l: String, store := true) -> void:
 	if l == B.lang:
 		return
@@ -681,7 +699,7 @@ func act(op: String, a := []) -> void:
 	var c := {"op": op, "a": a}
 	if net.active:
 		var failure = net.send(c)
-		if failure != null and op in ["buy_car", "buy_truck", "buy_box_truck", "buy_box_for_line", "dispatch_truck"]:
+		if failure != null and op in ["buy_car", "buy_truck", "buy_box_truck", "buy_box_for_line", "dispatch_truck", "save_line", "buy_carrier", "teach_carrier", "teach_line"]:
 			car_pending = false
 			dispatch_exit = Vector2.INF
 		err(failure)
@@ -831,16 +849,17 @@ func dispatch_truck(line_id := 0) -> void:
 	car_pending = net.active
 	act("dispatch_truck", [route_steps() if line_id == 0 else [], line_id, float(s.car.dir)])
 
-func finish_route() -> void:
-	if route_rec == null:
+func finish_route(save_only := false) -> void:
+	if route_rec == null or car_pending:
 		return
 	if route_rec.get("overflow", false):
 		err(B.t("The recording is full. Cancel and record a shorter route."))
 		return
+	car_pending = net.active
 	if route_rec.has("line"):
 		act("teach_line", [route_rec.line, route_steps()])
 	elif int(route_rec.carrier) < 0:
-		act("buy_carrier", [route_steps()])
+		act("save_line" if save_only else "buy_carrier", [route_steps()])
 	else:
 		act("teach_carrier", [int(route_rec.carrier), route_steps()])
 
@@ -890,7 +909,7 @@ func carrier_key() -> String:
 		k += "|%s|%d|%d|%s|%d" % [cb.state, hash(cb.carry), cb.line, cb.get("pending", false), s.lines.size()]
 	return k
 
-const CARRIER_STATE := {"blocked": "road blocked", "go": "driving", "load": "loading", "unload": "unloading", "wait_load": "waiting for items", "wait_full": "waiting, the storage is full",
+const CARRIER_STATE := {"turning": "turning around", "blocked": "road blocked", "go": "driving", "load": "loading", "unload": "unloading", "wait_load": "waiting for items", "wait_full": "waiting, the storage is full",
 	"lost": "can't find the storage", "idle": "has no route", "wait_goal": "target reached", "wait_filter": "check terminal filter", "wait_reserve": "stock reserved"}
 
 func _update_carriers(dt: float) -> void:
@@ -922,6 +941,7 @@ func _update_carriers(dt: float) -> void:
 			carrier_nodes[id] = {"n": nn, "key": -1}
 			if box:
 				nn.rotation.y = c.dir
+				carrier_nodes[id].front = [nn.get_node("SteerL"), nn.get_node("SteerR")]
 				carrier_nodes[id].wheels = BoxTruck.WHEELS.map(func(nm): return nn.find_child(nm, true, false))
 		var cn: Dictionary = carrier_nodes[id]
 		var n: Node3D = cn.n
@@ -937,6 +957,11 @@ func _update_carriers(dt: float) -> void:
 			n.position = np
 		if box:
 			n.rotation.y = lerp_angle(n.rotation.y, c.dir, minf(1.0, dt * 12.0))
+			var steer := 0.0
+			if c.has("turn") and c.turn.tick < 2 * Game.Freight.TURN_ARC:
+				steer = c.turn.side * (1.0 if c.turn.tick < Game.Freight.TURN_ARC else -1.0) * atan(B.BOX_WHEELBASE / Game.Freight.TURN_RADIUS)
+			for axle in cn.front:
+				axle.rotation.y = lerp_angle(axle.rotation.y, steer, minf(1.0, dt * 10.0))
 			if speed > 0.01:
 				var spin := speed * dt / BoxTruck.RADIUS * signf(-move.dot(n.basis.z))
 				for w in cn.wheels:
@@ -1505,13 +1530,17 @@ func _done(c: Dictionary, r) -> void:
 						stop_watch()
 					hud.push_message(B.t("Truck parked with its cargo. The line is saved."))
 			hud.refresh_all()
-		"buy_carrier", "teach_carrier", "teach_line":
+		"buy_carrier", "save_line", "teach_carrier", "teach_line":
 			if own:
+				car_pending = false
 				err(msg)
 				if msg == null:
 					route_rec = null
 					play("build", -6.0)
-					if c.op == "buy_carrier":
+					if c.op == "save_line":
+						hud.show_lines(r.id)
+						hud.push_message(B.t("Line %d saved without a vehicle.") % r.id)
+					elif c.op == "buy_carrier":
 						selected_carrier = s.next_carrier_id - 1
 						hud.push_message(B.t("The carrier is built and drives the route by itself. Click it to see what it is doing, give it a new route or scrap it."))
 					else:
@@ -1526,6 +1555,8 @@ func _done(c: Dictionary, r) -> void:
 		"scrap_carrier":
 			if own:
 				err(msg)
+				if msg == null and selected_carrier == c.a[0]:
+					selected_carrier = -1
 			hud.refresh_all()
 		"save_template":
 			if own:
@@ -1596,6 +1627,9 @@ func set_speed(sp: int) -> void:
 	hud.refresh_top()
 
 ## Sant när man skriver i ett textfält: då ska tangenterna inte flytta gubben.
+func _can_search() -> bool:
+	return not _typing() or hud.book_visible() or hud.robots_visible() or hud.production_panel.visible or hud.library_visible() or (not hud.window_visible() and hud.hall_picker != null and hud.hall_picker.search.visible)
+
 func _typing() -> bool:
 	return get_viewport().gui_get_focus_owner() is LineEdit
 
@@ -4360,7 +4394,7 @@ func _input(ev: InputEvent) -> void:
 	# Även när ett sökfält har fokus ska Esc stänga det aktuella fönstret.
 	if ev is InputEventKey and ev.pressed and not ev.echo and preview == null and hud != null:
 		var close: bool = ev.keycode == KEY_ESCAPE and (hud.window_visible() or hud.menu_visible())
-		var search: bool = ev.ctrl_pressed and ev.keycode == KEY_F and (not _typing() or hud.book_visible() or hud.robots_visible() or hud.production_panel.visible)
+		var search: bool = ev.ctrl_pressed and ev.keycode == KEY_F and _can_search()
 		if close or search:
 			_key(ev)
 			get_viewport().set_input_as_handled()
@@ -4384,7 +4418,7 @@ func _key(ev: InputEventKey) -> void:
 	if k == KEY_ESCAPE and hud.window_visible():
 		hud.close_window()
 		return
-	if k == KEY_F and ev.ctrl_pressed and (not _typing() or hud.book_visible() or hud.robots_visible() or hud.production_panel.visible):
+	if k == KEY_F and ev.ctrl_pressed and _can_search():
 		hud.focus_search()
 		return
 	if _typing():
@@ -5045,6 +5079,88 @@ func _test_hall_picker() -> void:
 	hud.refresh_context()
 	hud.hall_picker.buttons.m1.pressed.emit()
 
+func _test_library_picker() -> void:
+	hud.lib_tab = "container"
+	hud.show_library(true)
+	var p = hud.lib_picker
+	hud.focus_search()
+	var product := B.item_name(s.get_module("m1").versions[-1].card.outputs[0].item)
+	p.search.text = product
+	p.search.text_changed.emit(product)
+	_st("biblioteket söker på produkt och visar en vald ritning", p.search.has_focus() and p.buttons.m1.visible and hud._lib_details.find_child("DesignPlan", true, false) != null)
+	p.buttons.m1.pressed.emit()
+	hud.lib_box.find_child("LibraryTab_hall", true, false).pressed.emit()
+	var halls = hud.lib_picker
+	var id: String = s.library[-1].id
+	_st("hallar har egna ikoner och eget sökfält", halls.buttons.has(id) and not halls.buttons.has("m1") and halls.search.text == "" and halls.buttons[id].get_child(0).texture != null)
+	halls.search.text = "zzzzzz"
+	halls.search.text_changed.emit("zzzzzz")
+	_st("ingen träff döljer byggval för föregående ritning", halls.empty.visible and hud._lib_details.get_child_count() == 0)
+	halls.search.text = "provhall"
+	halls.search.text_changed.emit("provhall")
+	_st("sökningen väljer hallen utan att skapa nya rutor", halls == hud.lib_picker and halls.buttons[id].button_pressed)
+	hud.lib_box.find_child("LibraryTab_container", true, false).pressed.emit()
+	_st("flikbyte återställer sökning och val", hud.lib_picker.search.text == product and hud.lib_picker.active == "m1")
+	hud.close_window()
+
+func _test_minimap_walk() -> void:
+	var start: Vector2 = s.player
+	var depot: int = selected_id
+	s.player.x -= 2
+	_update_camera(1)
+	hud._update_mini_content(0.016)
+	_st("gång släpper kartans lagerfokus utan att stänga lagret", not hud._mini_haul and selected_id == depot and hud._mini_view.get_center().is_equal_approx(s.player))
+	var perspective := zoom_target
+	var wheel := InputEventMouseButton.new()
+	wheel.button_index = MOUSE_BUTTON_WHEEL_DOWN
+	wheel.pressed = true
+	hud.mini_rect.gui_input.emit(wheel)
+	_st("mushjulet ändrar bara minikartan", mini_zoom == Hud.MINI_DEFAULT + 1 and zoom_target == perspective and hud._mini_view.size.x == 168 and not hud._mini_haul)
+	for i in [3, 2, 1, 0]:
+		if i == 3:
+			hud._mini_out.pressed.emit()
+		else:
+			hud._mini_in.pressed.emit()
+		var before: Rect2 = hud._mini_view
+		s.player.x -= 1
+		_update_camera(1)
+		hud._update_mini_content(0.016)
+		_st("östra kartkanten rullar vid gång i zoomläge %d" % i, hud._mini_view.position.x < before.position.x - 0.9 and hud._mini_view.size == Vector2(Hud.MINI_SIZES[i]))
+	hud._mini_out.pressed.emit()
+	s.player = start
+	_update_camera(1)
+
+func _test_full_route() -> void:
+	adopt(Demo.build("lastrutt"))
+	start_route()
+	act("truck_load", [38, 30, "stal", 20])
+	s.player = Vector2(42.4, 44.5)
+	s.car.y = s.player.y
+	act("truck_unload", [38, 43, "", 0])
+	var recording := route_steps()
+	s.buy_carrier(recording)
+	for i in B.CARRIER_MAX - 1:
+		s.buy_for_line(1)
+	hud.refresh_context()
+	var panel = hud.context_box
+	var before: Dictionary = s.store.duplicate()
+	_st("full flotta erbjuder linje utan fordonsköp", panel.find_child("SaveRoute", true, false) != null and panel.find_child("BuildRouteCarrier", true, false) == null)
+	panel.find_child("ManageFleet", true, false).pressed.emit()
+	hud.line_page.find_child("ScrapCarrier1", true, false).pressed.emit()
+	_st("skrotning under inspelning kräver bekräftelse", hud.confirm.visible and s.carriers.size() == B.CARRIER_MAX)
+	hud.confirm.hide()
+	hud.confirm.canceled.emit()
+	hud.close_window()
+	_st("avbruten skrotning behåller inspelning och last", route_steps() == recording and before == s.store)
+	panel.find_child("SaveRoute", true, false).pressed.emit()
+	var id: int = hud.line_page.line.id
+	_st("spara linje öppnar rätt tomma linje", route_rec == null and id != 1 and s.line_members(id).is_empty() and s.store == before)
+	hud.line_page.find_child("MoveCarrierHere", true, false).item_selected.emit(1)
+	hud.confirm.hide()
+	hud.confirm.confirmed.emit()
+	_st("en bärare kan flyttas utan köp när alla platser används", s.line_members(id).size() == 1 and s.carriers.size() == B.CARRIER_MAX and s.store == before)
+	hud.close_window()
+
 func _selftest(f: int) -> void:
 	match f:
 		5:
@@ -5319,6 +5435,7 @@ func _selftest(f: int) -> void:
 			Demo.hall_draft(s)
 			act("seal", ["Provhall"])
 			_st("hallen förseglas och hamnar i biblioteket", s.library.size() >= 2 and s.module_level(s.library[-1].id) == 2 and s.library[-1].name == "Provhall")
+			_test_library_picker()
 			act("new_design", [])
 			_st("Nytt utkast ger ett vanligt ritbord igen", s.bench_level() == 1 and s.bench.frame == Vector2i(B.BENCH_W, B.BENCH_H))
 			toggle_bench(true)
@@ -5873,7 +5990,7 @@ func _selftest(f: int) -> void:
 				rot = 0
 				_update_ghost()
 				_update_haul_ring()
-				_st("bandverktyget döljer räckvidd och återställer minikartan", not haul_ring.visible and hud._mini_region().size == Vector2(Hud.MINI_TILES))
+				_st("bandverktyget döljer räckvidd och återställer minikartan", not haul_ring.visible and hud._mini_region().size == Vector2(Hud.MINI_SIZES[Hud.MINI_DEFAULT]))
 				_st("peka med bandet för en blå port utan att bygga", inlet_preview != null and inlet_preview.visible and not ghost_arrow.visible and inlet_preview.position.is_equal_approx(Vector3(41, 0, 30.5)) and s.world.at(40, 30) == null)
 				_manual_cell = hover
 				_update_ghost()
@@ -5909,7 +6026,9 @@ func _selftest(f: int) -> void:
 				left_press(Vector2i(38, 30))
 				hud._update_mini_content(0.016)
 				_st("till fots visar minikartan det valda lagrets räckvidd", hud._mini_haul and haul_center() == Vector2(39, 31))
+				_test_minimap_walk()
 				switch_car(2)
+				_update_camera(2) # kameran får följa med från platsen intill bilen
 				hud._update_mini_content(0.016)
 				_st("skåplastbilen frigör minikartan även intill världens kant", s.in_car and selected_id == -1 and not hud._mini_haul and hud._mini_view.get_center().is_equal_approx(s.player))
 				left_press(Vector2i(38, 30))
@@ -5944,7 +6063,7 @@ func _selftest(f: int) -> void:
 				hud.close_window()
 				_update_car(0.016)
 				_st("nytt skåp behåller både full last och flak på övriga fordon", s.cars.size() == 3 and s.car_no == 3 and s.store.plat == plate - B.BOX_COST.plat and s.vehicle_bed(2).inv.motor == 140 and parking[2].has_meta("box_truck") and not parking[2].has_node("Trailer") and s.bed().inv.is_empty())
-				s.player = Vector2(46.9, 31.7)
+				s.player = Vector2(s.cars[0].x + 1.0, s.cars[0].y + 1.2)
 				switch_car(1)
 				_update_car(0.016)
 				_st("vid fordonsbyte återkommer flakbilens släp och ursprungliga last", s.in_car and s.car_no == 1 and not car_node.has_meta("box_truck") and truck_bed.visible and s.bed().inv.motor == 40)
@@ -6022,6 +6141,7 @@ func _selftest(f: int) -> void:
 		412:
 			if not saving:
 				hud.close_window()
+				_test_full_route()
 				adopt(Demo.finale())
 				hud.show_expedition(true)
 				var cargo = hud.expedition_panel

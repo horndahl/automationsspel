@@ -2326,6 +2326,11 @@ var lib_panel: PanelContainer
 var lib_box: VBoxContainer
 var lib_tab := "alla"
 var lib_key := "-"
+var lib_picker: HallPicker
+var _lib_state := {}
+var _lib_details: VBoxContainer
+var _lib_current := ""
+var _lib_world := 0
 const FreightPanel = preload("res://scripts/freight_panel.gd")
 const LIB_TABS := [["alla", "All"], ["container", "Containers"], ["hall", "Halls"], ["mall", "Templates"], ["linje", "Lines"]]
 var line_id := 0
@@ -2391,18 +2396,25 @@ func _update_library() -> void:
 		lib_tab = "alla"
 	var key := "%s|%s|%d|%d|%d|%s|%s|%d|%d" % [lib_tab, str(s.library.map(func(m): return [m.id, m.name, m.versions.size()])), s.templates.size(), s.free_copies,
 		s.containers().size(), main.view, str(main.tool.get("tid", "")) + str(main.tool.get("module_id", "")), s.unlocks.size(), int(vp.x)]
-	key += "|%d" % s.lines.size()
+	key += "|%d|%s|%d" % [s.lines.size(), vp.y >= 800, s.get_instance_id()]
 	if lib_tab == "linje":
 		key += "|%s|%d|%s" % [s.in_car, s.car_no, main.route_rec != null]
 		key += "|%d|%d|%d|%d" % [s.get_instance_id(), s.world.rev, hash(s.lines.map(func(l): return [l.id, l.rev])), hash(s.carriers.map(func(c): return [c.id, c.line]))]
 	if key == lib_key:
 		return
 	lib_key = key
+	if _lib_world != s.get_instance_id():
+		_lib_state.clear()
+		_lib_world = s.get_instance_id()
+	elif lib_picker != null:
+		_lib_state[_lib_current] = {"query": lib_picker.search.text, "active": lib_picker.active}
+	_lib_current = lib_tab
+	lib_picker = null
+	_lib_details = null
 	line_page = null
 	for c in lib_box.get_children():
 		lib_box.remove_child(c)
 		c.queue_free()
-	var cols := 2
 	var head := HBoxContainer.new()
 	head.add_theme_constant_override("separation", 8)
 	var tabs := ButtonGroup.new()
@@ -2419,6 +2431,7 @@ func _update_library() -> void:
 		var b := _button("%s (%d)" % [tb[1], n], func():
 			lib_tab = id
 			_update_library())
+		b.name = "LibraryTab_" + id
 		b.toggle_mode = true
 		b.button_group = tabs
 		b.button_pressed = lib_tab == id
@@ -2444,31 +2457,60 @@ func _update_library() -> void:
 		lib_box.add_child(line_page)
 		line_page.setup(self, entry)
 		return
-	var remote: bool = main.view == "floor" and main.is_remote()
-	var info := _small(B.t("In remote view, place a copy or stamp a template. An idle apprentice collects materials from storage and builds it.")
-		if remote else B.t("Place: you build it yourself from the backpack and nearby storages. Apprentice builds: you lay a build site, and an idle apprentice fetches the material from the storages. Shift+click does the same with what you hold in your hand. A template is always stamped as build sites."))
-	info.add_theme_color_override("font_color", Color(0.7, 0.7, 0.7))
-	info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	info.custom_minimum_size = Vector2(cols * 372, 0)
-	lib_box.add_child(info)
 	var entries := library_entries(s, lib_tab)
 	if entries.is_empty():
 		lib_box.add_child(_p(B.t("[color=#aaaaaa]Nothing here yet. Seal a bench to get a container, and mark an area in the world to get a template.[/color]")))
 		return
-	var scroll := _scroll(cols * 372 + 16, 200)
-	var grid := GridContainer.new()
-	grid.columns = cols
-	grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	grid.add_theme_constant_override("h_separation", 8)
-	grid.add_theme_constant_override("v_separation", 8)
-	for en in entries:
-		var card: Control = _library_card(en[1], true) if en[0] == "modul" else _template_card(en[1], true)
-		card.custom_minimum_size = Vector2(364, 0)
-		card.size_flags_vertical = Control.SIZE_FILL
-		card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		grid.add_child(card)
-	scroll.add_child(grid)
-	lib_box.add_child(scroll)
+	var body := HBoxContainer.new()
+	body.add_theme_constant_override("separation", 16)
+	body.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	lib_box.add_child(body)
+	var state: Dictionary = _lib_state.get(lib_tab, {})
+	lib_picker = HallPicker.new()
+	lib_picker.custom_minimum_size.x = 390
+	lib_picker.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	lib_picker.size_flags_stretch_ratio = 1.15
+	body.add_child(lib_picker)
+	lib_picker.setup_library(self, entries, state.get("query", ""), state.get("active", ""))
+	if lib_tab == "mall":
+		lib_picker.search.placeholder_text = B.t("Name")
+		lib_picker.search.tooltip_text = B.t("Name") + "  (Ctrl+F)"
+	var side := _scroll(372, 160)
+	body.add_child(side)
+	_lib_details = _column(10)
+	side.add_child(_lib_details)
+	lib_picker.selected.connect(_show_library_selection)
+	_show_library_selection(lib_picker.active)
+
+## En detaljpanel i stället för att bygga alla recept och knappar på nytt vid varje sökning.
+func _show_library_selection(id: String) -> void:
+	for child in _lib_details.get_children():
+		_lib_details.remove_child(child)
+		child.queue_free()
+	if id == "":
+		return
+	var m = main.s.get_module(id)
+	if m != null:
+		_lib_details.add_child(_library_card(m, true))
+	else:
+		var plan = main.s.template_by_id(id)
+		if plan == null:
+			return
+		_lib_details.add_child(_template_card(plan, true))
+	var help := B.t("Place the copy yourself using materials from your backpack and nearby storage.")
+	if m == null:
+		help = B.t("Stamp the template to create build sites for your apprentices.")
+	elif main.view == "bench" and main.s.bench_level() > main.s.module_level(id):
+		help = B.t("Place the container in the frame and connect its ports with belts.")
+	elif main.is_remote():
+		help = B.t("In remote view, place a copy or stamp a template. An idle apprentice collects materials from storage and builds it.")
+	elif main.s.has_unlock("robot"):
+		help += " " + B.t("Shift+click lets an apprentice fetch the materials and build it instead.")
+	var info := _small(help)
+	info.add_theme_color_override("font_color", MUTED)
+	info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_lib_details.add_child(info)
+	_lib_details.get_parent().scroll_vertical = 0
 
 func show_research(v: bool) -> void:
 	_set_window(research_panel, v)
@@ -2894,36 +2936,108 @@ func _build_minimap() -> void:
 	mini_panel.grow_horizontal = Control.GROW_DIRECTION_END
 	mini_panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	mini_rect = Control.new()
-	mini_rect.custom_minimum_size = Vector2(MINI_W, MINI_W * MINI_TILES.y / MINI_TILES.x)
+	mini_rect.custom_minimum_size = Vector2(MINI_W, MINI_W * MINI_SIZES[0].y / MINI_SIZES[0].x)
 	mini_rect.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	mini_rect.mouse_filter = Control.MOUSE_FILTER_STOP
 	mini_rect.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
-	mini_rect.tooltip_text = B.t("The area around you. Click to open the map (M).")
-	mini_rect.gui_input.connect(func(ev):
-		if ev is InputEventMouseButton and ev.pressed and ev.button_index == MOUSE_BUTTON_LEFT:
-			main.play("click", -12.0)
-			var center = main.haul_center()
-			if center != null:
-				show_haul_map(center)
-			else:
-				show_map(true))
+	mini_rect.gui_input.connect(_mini_input)
+	mini_rect.mouse_force_pass_scroll_events = false
 	mini_rect.clip_contents = true
 	mini_overlay = Control.new()
 	mini_overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
 	mini_overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	mini_overlay.draw.connect(_draw_minimap)
 	mini_rect.add_child(mini_overlay)
+	_build_mini_controls()
 	mini_panel.add_child(mini_rect)
 	mini_panel.visible = false
 	root.add_child(mini_panel)
 
-## I bilen följer vi kameran ända ut till staketet. Till fots får hela utsnittet plats i världen.
-func _mini_region() -> Rect2:
-	var focus = main.haul_center()
+func _mini_input(ev: InputEvent) -> void:
+	if not (ev is InputEventMouseButton and ev.pressed):
+		return
+	match ev.button_index:
+		MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN:
+			mini_rect.accept_event()
+			_zoom_mini(-1 if ev.button_index == MOUSE_BUTTON_WHEEL_UP else 1)
+		MOUSE_BUTTON_LEFT:
+			main.play("click", -12.0)
+			var center = _mini_center()
+			if center != null:
+				show_haul_map(center)
+			else:
+				show_map(true)
+
+func _build_mini_controls() -> void:
+	var bar := HBoxContainer.new()
+	bar.add_theme_constant_override("separation", 2)
+	mini_rect.add_child(bar)
+	bar.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
+	bar.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	bar.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	bar.offset_right = -5
+	bar.offset_bottom = -5
+	_mini_out = _button("−", _zoom_mini.bind(1), B.t("Zoom out"))
+	_mini_in = _button("+", _zoom_mini.bind(-1), B.t("Zoom in"))
+	_mini_width = Label.new()
+	_mini_width.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_mini_width.custom_minimum_size.x = 34
+	_mini_width.size_flags_vertical = Control.SIZE_FILL
+	_mini_width.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_mini_width.mouse_filter = Control.MOUSE_FILTER_STOP
+	_mini_width.add_theme_font_size_override("font_size", 13)
+	_mini_width.add_theme_stylebox_override("normal", _flat(Color("101e2de8"), Color.TRANSPARENT, 2, 1))
+	for b in [_mini_out, _mini_in]:
+		b.custom_minimum_size = Vector2(26, 25)
+		b.add_theme_font_size_override("font_size", 17)
+		b.add_theme_stylebox_override("normal", _flat(Color("101e2df2"), Color("7999ae"), 2, 0))
+		b.add_theme_stylebox_override("hover", _flat(Color("284a60"), ACCENT, 2, 0))
+		b.add_theme_stylebox_override("pressed", _flat(Color("55412b"), ACCENT, 2, 0))
+		b.add_theme_stylebox_override("disabled", _flat(Color("101e2dd9"), Color.TRANSPARENT, 2, 0))
+	bar.add_child(_mini_out)
+	bar.add_child(_mini_width)
+	bar.add_child(_mini_in)
+
+func _zoom_mini(delta: int) -> void:
+	var lower := MINI_HAUL if _mini_center() != null else 0
+	var level := clampi(maxi(main.mini_zoom, lower) + delta, lower, MINI_SIZES.size() - 1)
+	if level == maxi(main.mini_zoom, lower):
+		return
+	main.set_mini_zoom(level)
+	mini_t = 0.0
+	_update_mini_content(0.0)
+
+func _mini_controls() -> void:
+	var size := Vector2i(_mini_view.size)
+	_mini_width.text = str(size.x)
+	var tip := B.t("%d × %d tiles. Scroll over the minimap or use − and +.") % [size.x, size.y]
+	_mini_width.tooltip_text = tip
+	mini_rect.tooltip_text = tip + "\n" + (B.t("Green dots mark storages within range. The apprentice must also be within %d tiles of the pickup.") % int(B.HAUL_RANGE) if _mini_haul else B.t("The area around you. Click to open the map (M)."))
+	_mini_out.disabled = size == MINI_SIZES[-1]
+	_mini_in.disabled = size == MINI_SIZES[MINI_HAUL if _mini_haul else 0]
+	_mini_in.tooltip_text = B.t("The full storage range must fit on the minimap.") if _mini_haul and _mini_in.disabled else B.t("Zoom in")
+
+## Visa räckvidden tills spelaren går vidare. Lagerpanelen kan vara öppen
+## även när man lämnar lagret. Vid utplacering följer kartan fortfarande markören.
+func _mini_center():
+	var center = main.haul_center()
+	if center == null or main.tool.kind != "select":
+		_mini_depot = -1
+		return center
+	if _mini_depot != main.selected_id:
+		_mini_depot = main.selected_id
+		_mini_at_pick = main.s.player
+	elif main.s.player != _mini_at_pick:
+		_mini_at_pick = Vector2.INF
+		return null
+	return center
+
+## Gång och körning följer samma kamera, även där kartan har tomma marginaler.
+func _mini_region(focus = _mini_center()) -> Rect2:
 	var cen: Vector2 = focus if focus != null else Vector2(main.focus.x, main.focus.z)
-	var tiles := Vector2(HAUL_TILES if focus != null else MINI_TILES)
+	var tiles := Vector2(MINI_SIZES[maxi(main.mini_zoom, MINI_HAUL if focus != null else 0)])
 	var corner := cen - tiles * 0.5
-	if focus != null or not main.s.in_car:
+	if focus != null:
 		corner = corner.clamp(MINI_WORLD.position, MINI_WORLD.end - tiles)
 	return Rect2(corner, tiles)
 
@@ -3017,7 +3131,8 @@ func _draw_minimap() -> void:
 		c.draw_polyline(pts, Color("101e2d99"), 3, true)
 		c.draw_polyline(pts, Color("d6f5ffd9"), 1.3, true)
 		c.draw_line(pts[0], pts[1], ACCENT, 2, true)
-	_draw_haul_area(c, bounds, _mini_view, true)
+	if _mini_haul:
+		_draw_haul_area(c, bounds, _mini_view, true)
 	var s = main.s
 	for i in s.cars.size():
 		if s.in_car and i + 1 == s.car_no:
@@ -3079,12 +3194,13 @@ func _update_minimap(dt: float) -> void:
 
 func _update_mini_content(dt: float) -> void:
 	var s = main.s
-	_mini_view = _mini_region()
-	var show_range := _mini_view.size == Vector2(HAUL_TILES)
-	if show_range != _mini_haul:
-		_mini_haul = show_range
+	var center = _mini_center()
+	var previous := _mini_view.size
+	_mini_view = _mini_region(center)
+	if _mini_view.size != previous or _mini_haul != (center != null):
+		_mini_haul = center != null
+		_mini_controls()
 		mini_t = 0.0
-		mini_rect.tooltip_text = B.t("Green dots mark storages within range. The apprentice must also be within %d tiles of the pickup.") % int(B.HAUL_RANGE) if show_range else B.t("The area around you. Click to open the map (M).")
 	mini_overlay.queue_redraw()
 	mini_t -= dt
 	# Utsnittet flyttas varje bildruta. Läs bara in ny terräng när marginalen tar slut.
@@ -3217,10 +3333,16 @@ var _mini_view := Rect2()
 var _mini_buffer := Rect2i()
 var _mini_texture: ImageTexture
 var mini_t := 0.0
-const MINI_TILES := Vector2i(96, 76) # rutor minikartan visar
-# Samma bildförhållande som MINI_TILES med plats för hela räckvidden.
-const HAUL_TILES := Vector2i(168, 133)
+# Samma bildförhållande i varje steg. Lagerområdet får alltid plats, även i närvyn.
+const MINI_SIZES := [Vector2i(96, 76), Vector2i(120, 95), Vector2i(168, 133), Vector2i(216, 171)]
+const MINI_DEFAULT := 1
+const MINI_HAUL := 2
+var _mini_in: Button
+var _mini_out: Button
+var _mini_width: Label
 var _mini_haul := false
+var _mini_depot := -1
+var _mini_at_pick := Vector2.INF
 const MINI_W := 230.0 # bredd på skärmen
 var _map_base: Image = null
 var _map_ore: Image
@@ -3730,6 +3852,11 @@ func _build_book() -> void:
 	book_panel.add_child(hb)
 
 func focus_search() -> void:
+	if library_visible():
+		if lib_picker != null:
+			lib_picker.search.grab_focus()
+			lib_picker.search.select_all()
+		return
 	if not window_visible() and hall_picker != null and hall_picker.search.visible:
 		hall_picker.search.grab_focus()
 		hall_picker.search.select_all()
@@ -6131,14 +6258,47 @@ func _library_line(label: String, items: Array, empty := "") -> HBoxContainer:
 	row.add_child(flow)
 	return row
 
-## Ett kort per modul i biblioteket: namn, vad den ger, vad den behöver, vad en kopia kostar, och två knappar.
+## Ritningen ritas bara för det valda kortet, i samma rutnät som på ritbordet.
+func _draw_design(plan: Control, v: Dictionary) -> void:
+	var frame := Vector2(v.frame)
+	var k := floorf(minf(plan.size.x / (frame.x + 2), plan.size.y / (frame.y + 2)))
+	if k < 2:
+		return
+	var origin := ((plan.size - frame * k) * 0.5).floor()
+	plan.draw_rect(Rect2(Vector2.ZERO, plan.size), Color("112536"))
+	for x in int(frame.x) + 1:
+		var a := origin + Vector2(x * k, 0)
+		plan.draw_line(a, a + Vector2(0, frame.y * k), Color("2c4354"))
+	for y in int(frame.y) + 1:
+		var a := origin + Vector2(0, y * k)
+		plan.draw_line(a, a + Vector2(frame.x * k, 0), Color("2c4354"))
+	for e in v.entities:
+		var bounds := Rect2(origin + Vector2(e.x, e.y) * k, Vector2(e.w, e.h) * k)
+		if e.kind == "belt":
+			plan.draw_rect(bounds, Color("425d72"))
+			var d := Vector2(Grid.DX[e.rot], Grid.DY[e.rot]) * k * 0.24
+			var h := bounds.get_center() + d * 0.5
+			plan.draw_polyline(PackedVector2Array([h - d + d.orthogonal(), h, h - d - d.orthogonal()]), Color("c2dcec"), 1.2, true)
+		else:
+			var hall_part: bool = e.kind == "instance"
+			plan.draw_rect(bounds.grow(-0.5), Color("225c66") if hall_part else Color("385574"))
+			var tex: Texture2D = Models.icons.tool_icon({"kind":"copy", "module_id": e.module_id} if hall_part else e)
+			if tex != null:
+				var side := minf(bounds.size.x, bounds.size.y)
+				plan.draw_texture_rect(tex, Rect2(bounds.get_center() - Vector2.ONE * side * 0.5, Vector2.ONE * side), false)
+	for p in v.ports:
+		var cell := Vector2(Grid.bench_port_cell(p, v.frame))
+		var rect := Rect2(origin + cell * k, Vector2.ONE * k).grow(-1)
+		plan.draw_rect(rect, Color("55d8c6") if p.dir == "in" else ACCENT)
+
+## Ett kort för den valda ritningen, med produktion, kostnad och byggval.
 func _library_card(m: Dictionary, in_window := false) -> Control:
 	var s = main.s
 	var v: Dictionary = m.versions[-1]
 	var mid: String = m.id
 	var copies: int = s.containers().filter(func(e): return e.module_id == mid).size()
 	var wrap := MarginContainer.new()
-	wrap.add_theme_constant_override("margin_top", 8)
+	wrap.add_theme_constant_override("margin_top", 0 if in_window else 8)
 	var card := _surface(Color("1d3348"), 14, 12, EDGE) if in_window else _panel(Color(1, 1, 1, 0.07))
 	wrap.add_child(card)
 	var box := VBoxContainer.new()
@@ -6150,10 +6310,34 @@ func _library_card(m: Dictionary, in_window := false) -> Control:
 	name_l.add_theme_font_size_override("font_size", 17)
 	name_l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	name_l.clip_text = true
-	head.add_child(name_l)
 	var lvl: int = int(v.get("level", 1))
-	head.add_child(_grey("%sv%d · %d %s" % ["Hall · " if lvl >= 2 else "", m.versions.size(), copies, B.t("copy") if copies == 1 else B.t("copies")]))
+	var meta := "v%d · %d %s" % [m.versions.size(), copies, B.t("copy") if copies == 1 else B.t("copies")]
+	if in_window:
+		var model := TextureRect.new()
+		model.texture = Models.icons.tool_icon({"kind": "copy", "module_id": mid, "level": lvl})
+		model.custom_minimum_size = Vector2(56, 52)
+		model.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		model.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		head.add_child(model)
+		var title := _column(2)
+		title.alignment = BoxContainer.ALIGNMENT_CENTER
+		head.add_child(title)
+		name_l.tooltip_text = name_l.text
+		name_l.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		title.add_child(name_l)
+		var dims := Grid.box_size(v.frame)
+		title.add_child(_grey("%s  ·  %d×%d  ·  %s" % [B.t("Hall") if lvl >= 2 else B.t("container").capitalize(), dims.x, dims.y, meta]))
+	else:
+		head.add_child(name_l)
+		head.add_child(_grey(("Hall · " if lvl >= 2 else "") + meta))
 	box.add_child(head)
+	if in_window:
+		var plan := Control.new()
+		plan.name = "DesignPlan"
+		plan.custom_minimum_size.y = 156
+		plan.draw.connect(_draw_design.bind(plan, v))
+		plan.tooltip_text = B.t("Drawing board · %d × %d tiles. Green ports are inputs and orange ports are outputs.") % [v.frame.x, v.frame.y]
+		box.add_child(plan)
 	box.add_child(_library_line(B.t("Gives"), v.card.outputs.map(func(o): return [o.item, "%.0f/min" % o.rate])))
 	box.add_child(_library_line(B.t("Needs"), v.card.inputs.map(func(i): return [i.item, "%.0f/min" % i.rate])))
 	var cost := []
@@ -6192,7 +6376,7 @@ func _template_card(m: Dictionary, in_window := false) -> Control:
 	var s = main.s
 	var tid: String = m.id
 	var wrap := MarginContainer.new()
-	wrap.add_theme_constant_override("margin_top", 8)
+	wrap.add_theme_constant_override("margin_top", 0 if in_window else 8)
 	var held: bool = main.tool.kind == "stamp" and main.tool.tid == tid
 	var card := _panel(Color(0.56, 0.85, 1.0, 0.16) if held else Color(1, 1, 1, 0.07))
 	wrap.add_child(card)
@@ -6331,6 +6515,9 @@ func _route_block() -> void:
 	head.add_child(title)
 	head.add_child(_button(B.t("Cancel"), func(): main.cancel_route()))
 	context_box.add_child(head)
+	var full: bool = s.carriers.size() >= B.CARRIER_MAX and not editing
+	if full:
+		context_box.add_child(_p("[color=#ffd27a]" + B.t("All %d vehicle slots are in use. Save the line or free a slot.") % B.CARRIER_MAX + "[/color]"))
 	var hint := ""
 	if rec.get("overflow", false):
 		hint = B.t("The recording is full. Cancel and record a shorter route.")
@@ -6338,24 +6525,46 @@ func _route_block() -> void:
 		hint = B.t("Load from a storage to record a pickup.")
 	elif not stops.any(func(st): return st.k == "unload"):
 		hint = B.t("Drive to another storage and unload.")
-	elif box and not editing:
-		hint = Game.Freight.truck_route_error(stops)
-	if not stops.is_empty():
-		context_box.add_child(_p(s.route_text(stops)))
 	if hint != "":
 		context_box.add_child(_p("[color=#ffd27a]" + hint + "[/color]"))
-		return
-	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", 6)
-	if editing:
+	var row := HFlowContainer.new()
+	row.add_theme_constant_override("h_separation", 6)
+	row.add_theme_constant_override("v_separation", 5)
+	if hint == "" and editing:
 		row.add_child(_cta(B.t("Done: new route"), func(): main.finish_route(), B.t("All carriers on this line will switch at the next stop."), true))
+	elif hint == "":
+		if not full:
+			if box:
+				var issue := Game.Freight.truck_route_error(stops)
+				if issue == "":
+					var start := _cta(B.t("Start truck"), func(): main.dispatch_truck(), truck_tip, true)
+					start.name = "DispatchTruck"
+					row.add_child(start)
+				else:
+					context_box.add_child(_p("[color=#ffd27a]" + issue + "[/color]"))
+			var build := _cta(B.t("Build carrier") if box else B.t("Done: build carrier"), func(): main.finish_route(), B.t("Costs %s. The carrier starts driving the route at once.") % B.cost_label(B.CARRIER_COST), not box)
+			build.name = "BuildRouteCarrier"
+			row.add_child(build)
+		var save := _cta(B.t("Save line"), main.finish_route.bind(true), B.t("Keep the recording without buying a vehicle. Assign one in Lines whenever you like."), full)
+		save.name = "SaveRoute"
+		row.add_child(save)
+	if full:
+		var manage := _button(B.t("Manage vehicles"), func(): show_lines(s.carriers[0].line if not s.carriers.is_empty() else 0), B.t("Park a truck or scrap a carrier. Your recording stays open."))
+		manage.name = "ManageFleet"
+		row.add_child(manage)
+	if row.get_child_count() > 0:
+		context_box.add_child(row)
 	else:
-		if box:
-			var start := _cta(B.t("Start truck"), func(): main.dispatch_truck(), truck_tip, true)
-			start.name = "DispatchTruck"
-			row.add_child(start)
-		row.add_child(_cta(B.t("Build carrier") if box else B.t("Done: build carrier"), func(): main.finish_route(), B.t("Costs %s. The carrier starts driving the route at once.") % B.cost_label(B.CARRIER_COST), not box))
-	context_box.add_child(row)
+		row.free()
+	if not stops.is_empty():
+		context_box.add_child(_p(s.route_text(stops)))
+
+func scrap_carrier_button(id: int) -> Button:
+	var refund := B.t("Gives back %s. The cargo ends up in the backpack.") % B.cost_label(B.CARRIER_COST)
+	var btn := _button(B.t("Scrap"), func():
+		ask(B.t("Scrap carrier %d? The line is kept.") % id + "\n" + refund, B.t("Scrap"), func(): main.act("scrap_carrier", [id])), refund)
+	btn.name = "ScrapCarrier" + str(id)
+	return btn
 
 func park_truck_button(id: int) -> Button:
 	var btn := _button(B.t("Park truck"), func(): main.act("park_truck", [id]), B.t("Stop here and keep the cargo. You can reuse the line."))
@@ -6398,7 +6607,7 @@ func _context_carrier() -> void:
 		box.add_child(_p(s.route_text(line.route)))
 	var row := HBoxContainer.new()
 	row.add_child(_button(B.t("Record again"), func(): main.record_line(cb.line), B.t("Drive the new route in a flatbed or box truck. Carriers switch at the next stop and keep their cargo.")))
-	row.add_child(_button(B.t("Scrap"), func(): main.act("scrap_carrier", [id]), B.t("Gives back %s. The cargo ends up in the backpack.") % B.cost_label(B.CARRIER_COST)))
+	row.add_child(scrap_carrier_button(id))
 	box.add_child(row)
 
 func _context_floor(sel) -> void:

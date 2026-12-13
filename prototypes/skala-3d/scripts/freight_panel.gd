@@ -208,7 +208,12 @@ func setup(ui, entry: Dictionary) -> void:
 	add_child(_scroll)
 	var details: VBoxContainer = hud._column(8)
 	_scroll.add_child(details)
+	if hud.main.route_rec != null:
+		var note := _text(B.t("Recording in progress. Close Lines to continue."), 14, GOLD)
+		note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		details.add_child(note)
 	details.add_child(hud._group_label(B.t("Vehicles on this line")))
+	_offer_transfer(details)
 	for c in members:
 		_vehicle(details, c)
 	if members.is_empty():
@@ -225,6 +230,26 @@ func _zoom() -> void:
 	var b: Button = canvas.get_parent().get_node("Legend/Zoom")
 	b.text = B.t("Fit line") if _wide else B.t("Whole world")
 	canvas.queue_redraw()
+
+## En ny linje kan ta över ett befintligt fordon utan att spelaren först skrotar det.
+func _offer_transfer(box: Control) -> void:
+	var choices := [[0, B.t("Move a carrier here…")]]
+	for c in hud.main.s.carriers:
+		if not c.has("truck") and c.line != line.id:
+			var source = hud.main.s.line_by_id(c.line)
+			if source != null:
+				choices.append([c.id, F.vehicle_name(c) + "  ·  " + title(source)])
+	if choices.size() == 1:
+		return
+	var pick: OptionButton = hud._options(choices, 0, func(id):
+		if id != 0:
+			var tip := B.t("Move carrier %d to line %d?") % [id, line.id] + "\n" + B.t("Change line at the next stop. The carrier keeps its cargo.")
+			hud.ask(tip, B.t("Move here"), hud.main.act.bind("assign_line", [id, line.id])))
+	pick.name = "MoveCarrierHere"
+	pick.fit_to_longest_item = false
+	pick.tooltip_text = B.t("Change line at the next stop. The carrier keeps its cargo.")
+	pick.item_selected.connect(func(_i): pick.select(0))
+	box.add_child(pick)
 
 func _vehicle(box: Control, c: Dictionary) -> void:
 	var panel := PanelContainer.new()
@@ -246,7 +271,9 @@ func _vehicle(box: Control, c: Dictionary) -> void:
 	var eta := _text("", 14)
 	bottom.add_child(eta)
 	col.add_child(bottom)
-	if c.has("truck") and is_same(c.owner, hud.main.s.garage):
+	if not c.has("truck"):
+		row.add_child(hud.scrap_carrier_button(id))
+	elif is_same(c.owner, hud.main.s.garage):
 		col.add_child(hud.park_truck_button(id))
 	box.add_child(panel)
 	vehicles.append({"c": c, "state": state, "load_text": load_text, "image": image, "eta": eta})

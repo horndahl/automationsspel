@@ -118,6 +118,7 @@ func _init() -> void:
 	_probe_tests()
 	_truck_route_tests()
 	_buy_line_truck_tests()
+	_save_line_tests()
 	_skordare_tests()
 	_overflow_tests()
 	_lang_tests()
@@ -4535,6 +4536,50 @@ func _buy_line_truck_tests() -> void:
 	s.player = Vector2(driver.x, driver.y)
 	check("G kan välja samma bil efter parkering", s.toggle_car(3) == null and s.car_no == 3)
 
+func _save_line_tests() -> void:
+	print("rutt utan köp")
+	var s = Demo.build("lastrutt")
+	var route := [{"k": "load", "p": s.player, "c": Vector2i(38, 30), "items": ["stal"]},
+		{"k": "unload", "p": Vector2(42.4, 44.5), "c": Vector2i(38, 43), "items": ["stal"]}]
+	s.buy_carrier(route)
+	for i in B.CARRIER_MAX - 1:
+		s.buy_for_line(1)
+	s.store.clear()
+	var cmd := {"op": "save_line", "a": [route], "vehicle": 2, "car": true, "pos": s.player}
+	check("full trafikflotta och tom ryggsäck", s.carriers.size() == B.CARRIER_MAX and s.buy_carrier(route) != null)
+	check("en ofullständig linje kan inte sparas", Game.valid_cmd(cmd) and not Game.valid_cmd(dict_with(cmd, "a", [[{"k":"go"}]])) and s.save_line([route[0]]) != null and s.lines.size() == 1)
+	var copy = Game.from_bytes(s.to_bytes())
+	var result = s.exec_cmd(cmd)
+	copy.exec_cmd(cmd)
+	check("sparad linje kostar inga resurser eller platser", result is Dictionary and s.lines.size() == 2 and s.carriers.size() == B.CARRIER_MAX and s.store.is_empty() and s.checksum() == copy.checksum())
+	var loaded = Game.from_bytes(s.to_bytes())
+	var id: int = loaded.lines[-1].id
+	var c = loaded.carriers[0]
+	c.carry = {"stal": 12}
+	check("ledig linje överlever omladdning och tar emot en bärare med last", loaded.line_members(id).is_empty() and loaded.assign_line(c.id, id) == null and loaded.line_members(id).size() == 1 and c.carry == {"stal": 12})
+	check("skrotning frigör plats och lämnar tillbaka lasten", loaded.scrap_carrier(c.id) == null and loaded.store.stal == B.CARRIER_COST.stal + 12 and loaded.lines.size() == 2)
+	check("återvunnet material kan bygga en ny bärare på den sparade linjen", loaded.buy_for_line(id) == null and loaded.carriers.size() == B.CARRIER_MAX and loaded.line_members(id).size() == 1 and loaded.next_carrier_id > id)
+
+func _test_turn(s) -> void:
+	var c = s.auto_truck(2)
+	for i in 12:
+		s._tick_carriers()
+	check("returen börjar med en vändning på fri mark", c.has("turn") and c.state == "turning" and c.x > 43 and s._box_clear(Vector2(c.x, c.y), c.dir, -1))
+	var saved = Game.from_bytes(s.to_bytes())
+	var wall = s.world.add(Grid.make_drill(47, 47, 1, "metall"))
+	for i in 20:
+		s._tick_carriers()
+	check("ett nybyggt hinder pausar vändningen", c.state == "blocked" and c.has("turn"))
+	s.world.remove(wall.id)
+	for i in 120:
+		s._tick_carriers()
+		if c.state == "go" and c.y < 44:
+			break
+	check("skåpet kör framåt mot lastningen när hindret försvinner", c.y < 44 and cos(c.dir) > 0.99 and s.car.dir == c.dir)
+	for i in 60:
+		saved._tick_carriers()
+	check("sparning mitt i svängen återtar den utan att ändra rutten", not saved.auto_truck(2).has("turn") and cos(saved.car.dir) > 0.99 and saved.car.y < 44 and saved.lines.size() == 1)
+
 func _truck_route_tests() -> void:
 	print("skåplastbil på linje")
 	var s = Demo.build("lastrutt")
@@ -4559,9 +4604,10 @@ func _truck_route_tests() -> void:
 	if ok != null:
 		return
 	s.leave_car(spot)
+	_test_turn(Game.from_bytes(s.to_bytes()))
 	var c = s.auto_truck(2)
 	check("ingen dubbel förare eller skrotning av lastbilen", s.exec_cmd(raw) != null and s.toggle_car(2) != null and s.scrap_carrier(c.id) != null and s.carriers.size() == 1)
-	for i in 100:
+	for i in 100 + Game.Freight.TURN_TICKS:
 		s._tick_carriers()
 		if Game.carrier_load(c) > 0:
 			break
@@ -4573,8 +4619,9 @@ func _truck_route_tests() -> void:
 	copy.player = Vector2(c.x, c.y)
 	check("föraren kan ta över och starta samma linje igen", copy.toggle_car(2) == null and copy.dispatch_truck([], c.line, PI) == null and copy.lines.size() == 1 and copy.auto_truck(2).carry == {"stal": 480})
 	copy = Game.from_bytes(s.to_bytes())
-	ticks(s, 300)
-	ticks(copy, 300)
+	# Två leveranser omfattar nu tre vändningar sedan första lastningen.
+	ticks(s, 300 + 3 * Game.Freight.TURN_TICKS)
+	ticks(copy, 300 + 3 * Game.Freight.TURN_TICKS)
 	check("flera fulla vändor efter sparning utan dubblerad last", s.checksum() == copy.checksum() and b.inv.get("stal", 0) >= 960 and int(a.inv.get("stal", 0)) + int(b.inv.get("stal", 0)) + Game.carrier_load(c) == 1440, [a.inv, b.inv, c])
 	var host = Demo.build("lastrutt")
 	host.beds[Game.bed_key("Ada", 2)] = {"box": true, "inv": {}}
@@ -4589,13 +4636,13 @@ func _truck_route_tests() -> void:
 	guest.leave_car(spot)
 	for sim in [host, guest]:
 		var wall = sim.world.add(Grid.make_drill(42, 37, 1, "metall"))
-		for i in 55:
+		for i in 55 + Game.Freight.TURN_TICKS:
 			sim._tick_carriers()
 		check("lastbilen stannar för en ny byggnad", sim.carriers[0].state == "blocked" and sim.carriers[0].y > 40.0)
 		sim.world.remove(wall.id)
 		sim.set_terminal(38, 30, "stal", 0, 1000)
 		sim.set_terminal(38, 43, "stal", 400, 0)
-		for i in 200:
+		for i in 200 + Game.Freight.TURN_TICKS:
 			sim._tick_carriers()
 	check("skåpet följer terminalens mål och reserv när vägen öppnas", guest.world.at(38, 43).inv.get("stal", 0) == 400 and guest.world.at(38, 30).inv.stal == 1040, guest.carriers[0])
 	check("båda följer samma lastbil utan att flytta värdens egen", host.checksum() == guest.checksum() and host.car.y == host_y and guest.car.y != host_y + 13.0 and guest.car.y == guest.carriers[0].y)

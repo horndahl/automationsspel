@@ -1979,6 +1979,7 @@ const CMD_ARGS := {
 	"new_hall": [],
 	"buy_truck": [],
 	"buy_carrier": [TYPE_ARRAY],
+	"save_line": [TYPE_ARRAY],
 	"dispatch_truck": [TYPE_ARRAY, TYPE_INT, TYPE_FLOAT],
 	"park_truck": [TYPE_INT],
 	"teach_carrier": [TYPE_INT, TYPE_ARRAY],
@@ -2073,7 +2074,7 @@ static func valid_cmd(c) -> bool:
 		"teach_robot": return _valid_steps(a[1])
 		"buy_box_truck": return a[0] > 0
 		"buy_box_for_line": return a[0] > 0 and a[1] > 0
-		"buy_carrier": return _valid_route(a[0])
+		"buy_carrier", "save_line": return _valid_route(a[0])
 		"dispatch_truck":
 			if not c.car or not c.pos.is_finite() or not is_finite(a[2]):
 				return false
@@ -3943,6 +3944,19 @@ func _build_carrier(entry: Dictionary) -> void:
 	log_event("carrier_built", {"steps": route.size()})
 	events.append({"kind": "carrier_built"})
 
+## Linjer och fordon delar nummerföljd. En sparad linje reserverar sitt nummer,
+## men varken material eller en plats bland de automatiska fordonen.
+func save_line(steps: Array):
+	if not has_unlock("barare"):
+		return B.t("Research the Carrier first (F).")
+	var clean := _clean_route(steps)
+	var issue := _route_error(clean)
+	if issue != "":
+		return issue
+	var entry := _new_line(next_carrier_id, clean)
+	next_carrier_id += 1
+	return {"id": entry.id}
+
 func buy_carrier(steps: Array):
 	var clean := _clean_route(steps)
 	var bad := _route_error(clean)
@@ -4206,11 +4220,73 @@ func _carrier_next(c: Dictionary) -> void:
 	else:
 		c.step = (i + 1) % n
 
+## Prova båda sidor innan lastbilen lämnar vägen. Spara bara startläget och
+## steget så att en påbörjad vändning går att återuppta efter laddning.
+func _begin_truck_turn(c: Dictionary) -> bool:
+	for side in [1, -1]:
+		var turn := {"p": Vector2(c.x, c.y), "dir": c.dir, "side": side, "tick": 0}
+		var clear := true
+		for i in range(1, Freight.TURN_TICKS + 1):
+			var pose := Freight.turn_pose(turn, i)
+			if not _box_clear(Vector2(pose.x, pose.y), pose.z, -1):
+				clear = false
+				break
+		if clear:
+			c.turn = turn
+			c.erase("retry_turn")
+			return true
+	return false
+
+func _truck_pose(c: Dictionary, pos: Vector2, angle: float) -> bool:
+	if not _box_clear(pos, angle, -1):
+		if c.state != "blocked":
+			c.waiting = tick_n
+		c.state = "blocked"
+		return false
+	c.erase("waiting")
+	c.dir = angle
+	c.x = pos.x
+	c.y = pos.y
+	_sync_truck(c)
+	return true
+
+func _turn_truck(c: Dictionary) -> void:
+	var tick: int = c.turn.tick + 1
+	var pose := Freight.turn_pose(c.turn, tick)
+	if not _truck_pose(c, Vector2(pose.x, pose.y), pose.z):
+		return # ett nytt hinder kan ha byggts mitt i svängen
+	c.state = "turning"
+	c.turn.tick = tick
+	if tick >= Freight.TURN_TICKS:
+		c.erase("turn")
+		c.state = "go"
+
+func _drive_line_truck(c: Dictionary, st: Dictionary, d: Vector2, distance: float, travel: float) -> bool:
+	var heading: float = st.dir if st.has("dir") else atan2(-d.x, -d.y)
+	if c.get("back", false) and st.has("dir"):
+		heading += PI
+	if absf(angle_difference(c.dir, heading)) > PI * 0.65:
+		# Backa bara ut ur trånga lägen tills en vändning ryms. Kontrollera
+		# på nytt efter två rutor, även på äldre linjer med få vägpunkter.
+		var pos := Vector2(c.x, c.y)
+		if not c.has("retry_turn") or pos.distance_squared_to(c.retry_turn) >= 4.0:
+			if _begin_truck_turn(c):
+				_turn_truck(c)
+				return false
+			c.retry_turn = pos
+		heading += PI
+	else:
+		c.erase("retry_turn")
+	return _truck_pose(c, Vector2(c.x, c.y) + d / distance * travel, lerp_angle(c.dir, heading, travel / distance))
+
 func _tick_carriers() -> void:
 	var spd: float = B.CARRIER_SPEED / B.TPS
 	for c in carriers:
 		if c.route.is_empty():
 			c.state = "idle"
+			continue
+		if c.has("turn"):
+			_turn_truck(c)
 			continue
 		var st: Dictionary = c.route[int(c.step) % c.route.size()]
 		var d: Vector2 = st.p - Vector2(c.x, c.y)
@@ -4218,21 +4294,8 @@ func _tick_carriers() -> void:
 		if len > 0.05:
 			var m := minf(len, spd)
 			if c.has("truck"):
-				var pos := Vector2(c.x, c.y) + d / len * m
-				# Inspelad riktning fungerar även när lastbilen backar ut från ett stopp.
-				var heading: float = st.dir if st.has("dir") else atan2(-d.x, -d.y)
-				if not st.has("dir") and absf(angle_difference(c.dir, heading)) > PI / 2.0:
-					heading += PI
-				var angle := lerp_angle(c.dir, heading, m / len)
-				if not _box_clear(pos, angle, -1):
-					if c.state != "blocked":
-						c.waiting = tick_n
-					c.state = "blocked"
+				if not _drive_line_truck(c, st, d, len, m):
 					continue
-				c.dir = angle
-				c.x = pos.x
-				c.y = pos.y
-				_sync_truck(c)
 			else:
 				c.x += d.x / len * m
 				c.y += d.y / len * m

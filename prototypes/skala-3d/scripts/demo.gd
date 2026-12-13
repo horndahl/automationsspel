@@ -605,7 +605,8 @@ static func freight_yard():
 	s.hub_name(38, 30, "Verkstaden")
 	s.hub_name(38, 43, "Södra depån")
 	s.world.at(38, 30).inv = {"stal": 400, "plat": 180, "motor": 140, "kretskort": 60}
-	s.place_car(Vector2(45.9, 30.6))
+	# Håll vändplatserna vid båda ändarna av lastbilsrutten fria.
+	s.place_car(Vector2(46.5, 36.0))
 	s.car.dir = PI
 	s.buy_truck()
 	s.bed().inv = {"motor": 40, "trad": 20, "kretskort": 8}

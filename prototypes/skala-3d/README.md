@@ -79,7 +79,9 @@ Gamla sparningar med Sondmodul får också Servopar. Befintliga ritningar behål
 
 ## Flakbil och skåplastbil
 
-[Minikartan följer bilen](screenshots/minikarta-bil.png) även i kompakt vy (**F2**) och vid världens kant. Pilen visar åt vilket håll bilen är vänd. När du kliver in försvinner räckvidden för det lager du hade valt. När du skickar iväg skåplastbilen på en linje stannar kartan hos dig.
+[Minikartan](screenshots/minikarta-zoom.png) följer dig till fots och i bilen, även vid världens kant. Rulla över minikartan eller tryck på **−** och **+**. Siffran mellan knapparna visar bredden i rutor. Du kan välja 96, 120, 168 eller 216. Standard är 120 och i vanligt spel sparas valet på din dator. Klicka på kartan för att öppna världskartan.
+
+Väljer du ett lager anpassas kartan så att räckvidden syns. När du går vidare släpper kartan lagret, även om lagerpanelen är öppen. I bilen syns riktningspilen även i kompakt vy (**F2**). När du skickar iväg skåplastbilen på en linje stannar kartan hos dig.
 
 Kör du på en stam med bilen, släpet eller skåplastbilen faller trädet i färdriktningen. Det gäller även när du backar. Trädet växer upp igen efter ett speldygn om rutan är fri. För att få ved och skott behöver du hugga trädet eller låta en lärling göra det.
 
@@ -101,6 +103,8 @@ Kör du på en stam med bilen, släpet eller skåplastbilen faller trädet i fä
 4. Klicka på bilen eller öppna **M → Transport** för att följa lasten. **Parkera lastbil** stannar bilen där den är, med godset kvar. Använd **G** intill den för att köra själv.
 
 Linjen finns kvar under **B → Linjer**. Välj en linje och tryck [**Bygg skåplastbil**](screenshots/linjekop.png) för att köpa en ny bil direkt på rutten. Den kostar 80 plåt, 30 stål och 12 motorer och börjar vid det första laststoppet. Bärare och skåplastbilar delar på sex platser för automatisk körning. Med **Parkera lastbil** kan du ta över den nya bilen själv.
+
+På en öppen rutt gör skåplastbilen en [trepunktsvändning](screenshots/lastbil-vander.png) vid ändstoppen. Lämna gärna plats framför och på ena sidan om lastbilen. Om det är trångt backar den längs den inspelade vägen tills det finns plats att vända. Du kan också köra in hela vägen tillbaka till första stoppet för att skapa en slinga.
 
 Har du redan en skåplastbil kan du starta den på linjen när du står på den inspelade vägen. Parkera skåplastbilarna före en ny inspelning av samma linje. Bilen behöver fri väg för hela skåpet. Om du bygger i vägen väntar den tills hindret är borta.
 
@@ -335,7 +339,7 @@ Starta `Prova-ror.cmd` eller kör `spela.cmd -- --demo=rorbro --lang=sv`. I fabr
 
 **Ångra och gör om.** **Ctrl+Z** ångrar den senaste lokala placeringen, vridningen eller rivningen i enspelarläge. Ett sammanhängande drag räknas som ett steg. **Ctrl+Y** eller **Ctrl+Shift+Z** gör om det. Stå inom räckhåll och se till att du har plats och material. Produktionen fortsätter under tiden. Varor på rivna band återställs inte. När en bandbro ångras går bandet i den ursprungliga riktningen tillbaka med den vara som just då färdas på det.
 
-**Biblioteket** i panelen till höger visar varje modul med bilder av vad den ger, vad den drar och vad den kostar. Knappen *Dölj* fäller ihop det, *Visa* fäller ut det.
+Öppna **Biblioteket (B)** och välj [Containrar](screenshots/bibliotek-containrar.png) eller [Hallar](screenshots/bibliotek-hallar.png). Tryck **Ctrl+F** och skriv namnet eller varan som tillverkas. Välj en ruta för att se ritningen, vad den ger och behöver samt byggkostnaden. Gröna portar tar emot varor och orange portar skickar ut dem. När du byter flik ligger sökningen och valet kvar i varje flik.
 
 Beställningarna 1–6 leder fram till sondmodulen. Den sjunde kräver månlandare och den åttonde fyller expeditionens lastfack. I fritt spel räknas rekord för takt, yta och kostnad.
 
@@ -428,7 +432,9 @@ Flakbilen håller bilens fart. Släpet svänger kring dragkroken och lasten syns
 
 1. Kliv i en flakbil eller skåplastbil med **G**. Välj **Spela in en rutt åt en bärare** i flakbilen eller **Spela in rutt** i skåplastbilen.
 2. Kör till ett lager och lasta på, kör till ett annat och lossa. Varje gång du lastar eller lossar blir det ett stopp, och vägen du kör däremellan blir bärarens väg. Trycker du Klar långt från det första lagret (mer än 6 rutor) kör bäraren samma väg tillbaka, utan att stanna vid stoppen på hemvägen. Kör du själv tillbaka till det första lagret innan du trycker Klar går rutten runt, och bäraren följer din hemväg.
-3. Välj **Bygg bärare** (30 plåt, 10 stål, 6 motorer). Bäraren ställs där rutten börjar och sätter igång.
+3. Välj **Bygg bärare** (30 plåt, 10 stål, 6 motorer) för att börja köra direkt, eller **Spara linje** om du vill välja fordon senare.
+
+Om alla sex platser är upptagna kan du [spara linjen utan att köpa ett fordon](screenshots/linje-full.png). Under **B → Linjer** kan du välja **Flytta en bärare hit**. Bäraren behåller lasten och byter linje vid nästa stopp. För att frigöra en plats under inspelning, välj **Hantera fordon** och skrota en bärare eller parkera din skåplastbil. Stäng fönstret för att fortsätta med samma inspelning.
 
 - Bäraren bär 4 buntar om 20 och kör 7 rutor i sekunden. Du går 6 och bilen kör 16.
 - Den lastar de sorter du lastade vid stoppet. Använde du **Lasta på allt** tar den allt som finns. Detsamma gäller när den lossar.
@@ -514,7 +520,7 @@ Norr om garaget och långt i sydost finns **kol**, de svarta stenarna. Första g
 
 - **Smältverket** (2×2) gör stål av 2 metall och 1 kol, 15 stål/min.
 - **Maskinerna är verb.** En tom press, ugn eller dragverk ställer om sig efter råvaran som kommer in. Dragverket drar kolfiber av kol, och ugnen bränner grafit av kol. En skylt på maskinen visar vad den gör när det inte är det vanliga.
-- **Biblioteket (B)** är ett eget fönster med alla containrar, hallar och mallar som kort i ett rutnät, med flikar. Högerkolumnen visar bara en knapp dit och det du håller i handen.
+- **Biblioteket (B)** visar containrar, hallar och mallar i ett sökbart rutnät med en separat vy för den valda ritningen. Under **Linjer** hanterar du fordon och sparade rutter.
 - **Verktygsraden** visar priset som varuikoner med antal. Det du inte har råd med är rött, räknat på ryggsäcken och lager inom räckhåll. Håll pekaren över ett verktyg så står det vad det gör, vad det kostar och vad som fattas.
 - **Strand.** Runt sjöarna ligger en remsa sand, blöt närmast vattnet, och skummet slår in i en smal rand. Strandlinjen är ojämn och följer inte rutorna (`strand.png`).
 - **Menyraden** har en ikon framför varje knapp. **Borrarna** får på håll en list runt överkanten i lägets färg, som containrarna: grön arbetar, röd fullt ut, orange tomt fält, blinkande gul ingen el (`menyrad_ikoner.png`). Varje maskin i verktygsraden har en egen hjälptext som räknas fram ur dess recept.
