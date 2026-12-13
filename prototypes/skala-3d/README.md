@@ -26,13 +26,14 @@ Spelets regel: **en färdig fabrik blir en maskin.** Det du bygger i arbetsbänk
 | `Prova-skaplastbil.cmd` | startar vid Verkstaden med en skåplastbil och en flakbil. Autosparning är avstängd. |
 | `Prova-centrallager.cmd` | visar en blå ingång för tråd, två utgångar för motorer och plåt samt en bärare som levererar stål. Autosparning är avstängd. |
 | `Prova-bilar.cmd` | visar fyra bilar på kartan och 24 lärlingar. Autosparning är avstängd. |
+| `Prova-tio-platar.cmd` | öppnar [Tio plåtar till](#tio-plåtar-till) med en fullastad landare och två lärlingar. Autosparning är avstängd. |
 | `Prova-expedition.cmd` | öppnar Jordens sista order med ett avbrott i batterileveransen. Autosparning är avstängd. |
 | `Prova-transport.cmd` | visar två bärare på aluminiumlinjen och en tredje som kör batterier i båda riktningarna. Autosparning är avstängd. |
 | `Prova-utpost.cmd` | öppnar bauxitgruvan med raffinaderi, batterislinga och en bärare på väg till kajen. Autosparning är avstängd. |
 | `Prova-produktion.cmd` | öppnar produktionsöversikten med två motorlinjer, vätskor och en bruten kopparförbindelse. Autosparning är avstängd. |
 | `Prova-ror.cmd` | öppnar fabriken vid sjön på svenska med vätskorna upplåsta och autosparning avstängd |
 | `redigera.cmd` | öppnar projektet i Godot-editorn (F5 kör spelet) |
-| `testa.cmd` | kör 1 084 tester utan fönster |
+| `testa.cmd` | kör 1 114 tester utan fönster |
 | `modeller.cmd` | genererar om modellerna i `models/` från `blender/make_models.py` |
 
 Vanliga spel sparas automatiskt var tionde sekund och när fönstret stängs. Filen heter `skala3d.sav` och ligger i Godots användarmapp. **Huvudmenyn** (Esc eller *Meny* i menyraden) visas när spelet startar. Den pausar enspelarläget. *Spara spel* skapar en namngiven kopia i mappen `sparade` bredvid `skala3d.sav`. När autosparning är på och speltiden har nått en minut lägger *Nytt spel* och *Ladda spel* först undan omgången under `Auto <datum>`.
@@ -116,7 +117,28 @@ När Norrsken har fått en månlandare per minut i tre minuter öppnas expeditio
 
 En montering gör fem kraftmoduler per minut. Två laddare räcker för att hålla den i gång. Batteriet sitter kvar i modulen, så om du använder batteribanker behöver de en egen returväg. I demot finns kretskort, laddade batterier, tryckkärl och biodrivmedel i lager för en hel expedition.
 
-Låt banden gå direkt till kajen eller bygg ett mellanlager och ställ in **Band ut**. Kajen reserverar det som behövs till landaren och säljer överskottet. Varje vara räknas en gång. Lastningen tar fem spelminuter med tillgång till alla tre varorna. Tar en vara slut står klockan still tills en ny leverans kommer. Köerna och lasten finns kvar även när du sparar och laddar om. När [allt är ombord](screenshots/expedition-klar.png) kan du bygga vidare på jorden. Själva avfärden kommer i en senare etapp.
+Låt banden gå direkt till kajen eller bygg ett mellanlager och ställ in **Band ut**. Kajen reserverar det som behövs till landaren och säljer överskottet. Varje vara räknas en gång. Lastningen tar fem spelminuter med tillgång till alla tre varorna. Tar en vara slut står klockan still tills en ny leverans kommer. Köerna och lasten finns kvar även när du sparar och laddar om. När [allt är ombord](screenshots/expedition-klar.png) kan du fortsätta bygga på jorden eller välja **Tio plåtar till** i expeditionsfönstret.
+
+## Tio plåtar till
+
+Du gjorde de första tio plåtarna. Nu är det lärlingens tur. Landaren tar med sig en enda plåtlinje. Lärlingen ska använda den för att bygga en till.
+
+[Starta demot](Prova-tio-platar.cmd) utan autosparning. I din egen fabrik trycker du **O** när lastningen är klar.
+
+1. Välj [ritning, byggmall och lärling](screenshots/tio-prov.png). Prova **Gryning** med **Kompakt**. En press och nio band väger motsvarande 14 plåt. Med de två yttre banden kostar kopian 16 plåt.
+2. Klicka på **Prova på jorden**. Den övre linjen A försörjer bygget. De turkosa markeringarna visar vad som återstår. Välj **Följ** för att gå nära, **Översikt** för att se båda linjerna. Knapparna vid följkameran styr tid och paus på byggytan. Jordfabriken kan fortsätta arbeta.
+3. Välj **Åk till månen** efter godkänt prov. [Vid landningen](screenshots/tio-landning.png) börjar båda lagren tomma igen. Din lärling fjärrstyr en enhet på månen med sina uppgraderingar. Sysslan på jorden fortsätter.
+4. Följ det nedre bandet. Bara plåt som når lager B från den nya kopian räknas. **Esc** stänger fönstret, **O** återgår till bygget. Du kan spara mitt i försöket. Välj **Fortsätt bygga** efter tionde plåten eller gör ett nytt prov med en annan ritning. Omprov behåller lasten och din första målgång.
+
+![Kopian på månen har levererat fyra av de sista tio plåtarna. I panelen syns hur mycket varje borr och linje gjort.](screenshots/tio-platar.png)
+
+### Bygg en egen lösning
+
+Öppna ritbordet med **Tab**. Dra ett band från en ingång för metall till en press, och fortsätt till en utgång på motsatt vägg. Försegla en container med bara plåt i byggkostnaden och bara plåt som utvara. Om ritningen behöver ändras får du råd i lastvalet. Välj **Ritbordet** för att ändra och försegla igen.
+
+**Kompakt** lägger en bandruta på varje sida. **Bred** lägger tre. Du kan också stämpla en egen mall med den valda containern och ett till tre raka band åt höger på varje sida. De två sidorna får ha olika längd. De yttre banden ingår i vad lärlingen måste bygga. Prova vad de extra rutorna gör med sluttiden.
+
+Provkörningen och månbygget hör till den delade fabriken i nätspel. Om någon ändrar last avbryts det pågående försöket för alla. Var och en styr sin egen kamera.
 
 ## Följ frakten från gruvan till kajen
 
@@ -609,7 +631,10 @@ scripts/junction_path.gd varans väg mellan inlopp och valt utlopp i delare och 
 scripts/path_planner.gd  placering, riktning, hinder och kostnad för ett drag
 scripts/supply_graph.gd  anslutningar till den valda containern eller ledningen
 scripts/routing_overlay.gd  förhandsvisning, markeringar och flödespilar
-tests/run_tests.gd       1 084 tester
+scripts/sim/moon.gd      provkörning, avfärd, självbygge och slutresultat
+scripts/moon_view.gd     kamera och byggyta för provet och månen
+scripts/finale_panel.gd  val av last och uppföljning av båda linjerna
+tests/run_tests.gd       1 114 tester
 tests/varor.gd           jämförelsebild av fyndigheter, varor och utpostens maskiner
 tests/frame_times.gd     bildtidsmätning i en separat demovärld
 tests/tio_platar.gd      isolerat designprov där en lärling bygger en andra plåtlinje
@@ -729,6 +754,17 @@ Den 13 december 2026 kördes `tests/frame_times.gd` med `--demo=skapbil` på en 
 | Skåplastbil i rörelse | 248,9 | 4,88 | 11,77 | 0 |
 | Karta med 5 281 byggdelar och 578 driftstopp | 86,0 | 15,53 | 18,42 | 0 |
 
+### Bildtider för Tio plåtar till
+
+Den 13 december 2026 kördes `tests/frame_times.gd` med `--demo=tio` på en RTX 2070 SUPER i 1600 × 900. Provet mätte 600 bilder per vy efter 120 uppvärmningsbilder. I de två sista vyerna arbetade jordfabriken med 5 382 byggdelar och 576 driftstopp medan månbygget pågick. Simuleringen höll cirka 20 steg per sekund utan avbrott i någon vy.
+
+| Vy | Bilder/s | p95 i ms | Längsta bild i ms | Bilder över 20 ms |
+| --- | ---: | ---: | ---: | ---: |
+| Provyta på jorden, byggytan i ×4 | 191,5 | 6,65 | 14,99 | 0 |
+| Månbygge, översikt | 202,8 | 5,87 | 7,33 | 0 |
+| Följ lärlingen med stor jordfabrik | 98,6 | 14,00 | 17,65 | 0 |
+| Expeditionen stängd med stor jordfabrik | 99,0 | 13,71 | 19,69 | 0 |
+
 ### Startargument
 
 Spelets argument skrivs efter `--`:
@@ -741,6 +777,7 @@ Spelets argument skrivs efter `--`:
 - `--demo=skapbil --lang=sv --zoom=0.93 --yaw=-38 --compact` öppnar Verkstaden med båda godsfordonen och två centrallager.
 - `--demo=central --select=central --lang=sv --zoom=0.98 --yaw=-26 --compact` öppnar centrallager 1. Byt `--select=central` mot `--map` för att se alla tre på kartan.
 - `--demo=bilar --lang=sv --map --compact --zoom=0.94` öppnar kartan med fyra bilar. Byt `--map` mot `--larlingar` för att öppna lärlingslistan direkt. `--demo=arbetslag` sätter alla 24 i arbete i åtta lag.
+- `--demo=tio --lang=sv --zoom=0.94 --compact --last=tio` öppnar provytan för Tio plåtar till.
 - `--demo=expedition --lang=sv --compact --zoom=0.94 --last` visar Jordens sista order. Välj `--last=stopp` för det trasiga bandet eller `--last=kaj` för att se landaren i världen.
 - `--demo=transport --lang=sv --linjer=2 --terminal=1` öppnar aluminiumlinjen vid gruvan. Välj `--linjer=1 --terminal=3` för att ändra batterireserven.
 - `--default-lang=sv` används av Windows-paketet. Det väljer svenska om spelaren ännu inte valt språk i inställningarna.

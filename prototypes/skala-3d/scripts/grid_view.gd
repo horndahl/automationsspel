@@ -19,6 +19,7 @@ var is_world := false
 var hide_ports := false # insyn: luckor och förråd ritas inte
 var show_arrows := false
 var hide_port_names := false
+var small_stage := false # fast, avgränsad spelplan i expeditionsfönstret
 var game # Game, för containrarnas kort och etiketter
 
 var nodes := {} # id -> Node3D
@@ -95,7 +96,7 @@ func _depart(part: Dictionary, dir: int) -> void:
 func _ready() -> void:
 	# En öppen container har ett känt, litet antal möjliga laster, även
 	# med två spår per bro. Reservera inte en hel värld per varuslag.
-	var places: int = grid.entities.size() * 2 + 8 if hide_ports and grid != null else 0
+	var places: int = grid.entities.size() * 2 + 32 if small_stage else (grid.entities.size() * 2 + 8 if hide_ports and grid != null else 0)
 	for mode in [0, 1, -1]:
 		var m := ShaderMaterial.new()
 		m.shader = Models.BELT_SHADER
@@ -1095,7 +1096,7 @@ func animate(dt: float, frac: float) -> void:
 	_ensure_cache()
 	_visible_records()
 	var now := Time.get_ticks_msec() / 1000.0
-	if hide_ports:
+	if hide_ports or small_stage:
 		var ticks := float(grid.transport_tick() + 1) + frac
 		now = ticks / B.TPS
 		for mat in belt_mats.values():
@@ -1239,7 +1240,7 @@ func animate(dt: float, frac: float) -> void:
 						dl.text = Grid.hub_title(e) + "  ·  %d/%d" % [slots, B.HUB_SLOTS]
 						continue
 					if dl:
-						dl.visible = not (far_view and is_world)
+						dl.visible = not small_stage and not (far_view and is_world)
 						if dl.visible:
 							var dt_txt := B.t("Storage %d") % Grid.inv_total(e)
 							dl.position.y = 1.0
@@ -1295,8 +1296,8 @@ func animate(dt: float, frac: float) -> void:
 				p["ringed"] = far_view
 				var lbl: Label3D = p.label
 				# skyltens text sätts ihop några gånger i sekunden, inte i varje bild
-				if lbl and lbl.visible != (not lod and not opened):
-					lbl.visible = not lod and not opened
+				if lbl and lbl.visible != (not small_stage and not lod and not opened):
+					lbl.visible = not small_stage and not lod and not opened
 				if lbl and not lod and (_lod_k + int(e.id)) % 6 == 0:
 					var mdef = ctx.get_module(e.module_id)
 					var txt := "%s v%d" % [B.tname(mdef.name) if mdef else "?", e.version]

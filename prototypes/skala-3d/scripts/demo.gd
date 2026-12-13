@@ -576,6 +576,32 @@ static func freight_yard():
 	s.store = {"plat": 185, "stal": 72, "motor": 40, "trad": 90, "kretskort": 24}
 	return s
 
+## Fullastad landare, en egen plåtlinje och två lärlingar. Ingen provkörning
+## eller avfärd har gjorts. Spelaren fattar båda besluten.
+static func finale():
+	var s = expedition()
+	s.build("floor", {"kind": "belt"}, 38, 30, 1, false)
+	s.order_idx = B.ORDERS.size()
+	s.flow_hold = 0
+	for it in B.EXPEDITION:
+		s.payload[it] = []
+		for i in s.payload_goal(it):
+			s.payload[it].append(s.tick_n - B.LOAD_TICKS)
+	s.unlocks.append_array(["robot", "mall"])
+	s.buy_robot(38, 33)
+	s.buy_robot(39, 33)
+	s.new_design()
+	var g := Grid.new()
+	for i in 10:
+		g.add(Grid.make_machine("press", i, 1, 1) if i == 1 else Grid.make_belt(i, 1, 1))
+	load_bench(s, false, {"entities": g.entities, "ports": [
+		{"edge": 3, "offset": 1, "dir": "in", "item": "metall"},
+		{"edge": 1, "offset": 1, "dir": "out", "item": null}]})
+	s.seal("Gryning")
+	s.events.clear()
+	s.messages.clear()
+	return s
+
 static func build(name: String):
 	match name:
 		"skapbil":
@@ -588,6 +614,8 @@ static func build(name: String):
 			return fleet(true)
 		"expedition":
 			return expedition()
+		"tio":
+			return finale()
 		"utpost":
 			return outpost()
 		"transport":

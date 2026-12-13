@@ -7,6 +7,9 @@ const Game = preload("res://scripts/sim/game.gd")
 const RobotPath = preload("res://scripts/sim/robot_path.gd")
 const Production = preload("res://scripts/sim/production.gd")
 const Freight = preload("res://scripts/sim/freight.gd")
+const Moon = preload("res://scripts/sim/moon.gd")
+var flight: Moon
+var first_landing := {}
 
 const SAVE_VERSION := 3
 const SOLID := {"drill": true, "instance": true, "workbench": true, "sink": true, "power": true, "rela": true, "odling": true}
@@ -1357,6 +1360,55 @@ func expedition_open() -> bool:
 func loaded() -> bool:
 	return order_idx >= B.ORDERS.size()
 
+## Samma kommandon i ensamspel och på nätet. Ingen kan skicka en färdig
+## maskin eller ett resultat. Värden hämtar ritningen ur biblioteket.
+func rehearse(mid: String, version: int, pilot: int, stamp: String):
+	if flight != null:
+		return B.t("Return to the manifest before changing the loadout.")
+	var p := Moon.prepare(self, mid, version, pilot, stamp)
+	if p.has("error"):
+		return p.error
+	p.serial = tick_n
+	flight = Moon.new()
+	flight.setup(Game.new(), self, p)
+	log_event("rehearsal", {"module": mid, "pilot": pilot})
+	return null
+
+func flight_control(action: String, serial: int):
+	if flight == null or flight.plan.serial != serial:
+		return B.t("The loadout has changed.")
+	match action:
+		"launch":
+			if flight.lunar or not flight.finished() or not loaded():
+				return B.t("Pass the Earth trial before launch.")
+			var p := flight.plan
+			if robot_by_id(p.pilot) == null:
+				return B.t("Choose an apprentice on Earth and try again.")
+			flight = Moon.new()
+			flight.setup(Game.new(), self, p, true)
+			log_event("launch", {"module": p.mid, "pilot": p.pilot})
+		"return":
+			flight = null
+		"pause": flight.paused = not flight.paused
+		"speed": flight.speed = 4 if flight.speed == 1 else 1
+	return null
+
+func _tick_flight() -> void:
+	if not flight.running():
+		return
+	flight.advance()
+	if flight.stalled():
+		say(B.t("Construction stopped. Check the supplies in Expedition (O)."))
+	elif flight.finished():
+		if not flight.lunar:
+			say(B.t("Trial passed. Open Expedition (O) to launch when ready."))
+			return
+		var p := flight.plan
+		if first_landing.is_empty():
+			first_landing = {"name": p.name, "version": p.version, "pilot": p.pilot, "ticks": flight.sim.tick_n}
+			log_event("ten_more_plates", first_landing)
+		say(B.t("Ten plates on the Moon! %s · Apprentice %d") % [p.name, p.pilot])
+
 func loading_ticks() -> int:
 	return B.LOAD_TICKS if loaded() else (flow_hold if expedition_open() else 0)
 
@@ -1407,7 +1459,7 @@ func _complete_order() -> void:
 		say(B.t("Done: %s. %s") % [B.t(o.text), B.t(nxt.flavor)])
 	if nxt == null:
 		log_event("goal_reached")
-		say(B.t("The lander is fully loaded. Norrsken has secured the cargo. You can keep building."))
+		say(B.t("Lander ready. Open Expedition (O) to try your plate line."))
 
 ## Bergslagets beställning just nu, eller null om kolet inte är hittat eller stegen är klar.
 func current_side_order():
@@ -1805,6 +1857,8 @@ func _tick_wave() -> void:
 
 ## Allt en spelare kan göra med den delade världen. Värdet är argumentens typer; TYPE_NIL = text eller null.
 const CMD_ARGS := {
+	"rehearse": [TYPE_STRING, TYPE_INT, TYPE_INT, TYPE_STRING],
+	"flight_control": [TYPE_STRING, TYPE_INT],
 	"build": [TYPE_STRING, TYPE_DICTIONARY, TYPE_INT, TYPE_INT, TYPE_INT],
 	"remove_at": [TYPE_STRING, TYPE_INT, TYPE_INT],
 	"set_rot": [TYPE_STRING, TYPE_INT, TYPE_INT, TYPE_INT],
@@ -1919,6 +1973,7 @@ static func valid_cmd(c) -> bool:
 		if ty == TYPE_STRING and a[i].length() > 40:
 			return false
 	match c.op:
+		"flight_control": return a[0] in ["launch", "return", "pause", "speed"]
 		"build": return a[0] in VIEWS and a[4] >= 0 and a[4] <= 3 and _valid_tool(a[1])
 		"remove_at": return a[0] in VIEWS
 		"place_site": return a[3] >= 0 and a[3] <= 3 and _valid_tool(a[0])
@@ -1991,6 +2046,10 @@ static func _valid_tool(t: Dictionary) -> bool:
 ## Det av spelet som ska vara lika på alla datorer. Gubbarna, bilarna, loggen och meddelandena hör inte dit.
 func net_state() -> Dictionary:
 	var d := _net_state()
+	if flight != null:
+		d["flight"] = flight.data()
+	if not first_landing.is_empty():
+		d["first_landing"] = first_landing
 	if not felled.is_empty() or not chop_hits.is_empty():
 		d["trad"] = [felled, chop_hits]
 	if not research_queue.is_empty():
@@ -4335,6 +4394,8 @@ func tick() -> void:
 		_record_bench_hist()
 		_tick_records()
 	_tick_orders()
+	if flight != null:
+		_tick_flight()
 	production.tick()
 
 func _record_bench_hist() -> void:
@@ -5044,7 +5105,7 @@ func bench_has_content() -> bool:
 
 # ---------- sparning ----------
 
-const FIELDS := ["tick_n", "play_ms", "phase", "store", "unlocks", "order_idx", "order_count", "flow_hold", "payload", "flow_buckets",
+const FIELDS := ["first_landing", "tick_n", "play_ms", "phase", "store", "unlocks", "order_idx", "order_count", "flow_hold", "payload", "flow_buckets",
 	"flow_cur", "side_idx", "side_count", "side_hold", "ice_idx", "ice_count", "ice_hold", "ore_used", "research_done", "research_active", "research_paid", "research_queue", "library", "next_module_id", "player", "cars", "car_no", "in_car", "mined_total", "free_copies", "records", "log", "last_action_ms", "messages", "craft", "craft_prog", "crew", "tree", "robots", "chores", "next_robot_id", "next_chore_id",
 	"templates", "next_template_id", "sites", "next_site_id", "beds", "carriers", "next_carrier_id", "lines", "felled", "chop_hits"]
 
@@ -5077,6 +5138,8 @@ func to_dict() -> Dictionary:
 		d[f] = get(f)
 	d.bench = {"frame": bench.frame, "grid": bench.grid.to_data(), "ports": bench.ports, "editing": bench.editing, "name": bench.name, "level": bench_level()}
 	d.world = world.to_data()
+	if flight != null:
+		d["flight"] = flight.data()
 	return d
 
 static func from_text(txt: String):
@@ -5091,6 +5154,11 @@ static func from_dict(d):
 			s.set(f, d[f])
 	s.bench = {"frame": d.bench.frame, "grid": Grid.from_data(d.bench.grid), "ports": d.bench.ports, "editing": d.bench.editing, "name": d.bench.name, "level": int(d.bench.get("level", 1))}
 	s.world = Grid.from_data(d.world)
+	if d.has("flight") and s.loaded():
+		var p: Dictionary = d.flight.plan
+		if s.get_version(p.mid, p.version) != null:
+			s.flight = Moon.new()
+			s.flight.setup(Game.new(), s, p, d.flight.lunar, d.flight)
 	if not d.has("cars"):
 		s.car = d.get("car")
 	s.car_no = clampi(s.car_no, 1, maxi(1, s.cars.size()))

@@ -7,6 +7,7 @@ const Models = preload("res://scripts/models.gd")
 const SITE := Vector3(62.5, 0.02, 8.0)
 const BAYS := [Color("68c6ff"), Color("51e791"), Color("ffa039")]
 static var hull: Mesh
+static var ship_mesh: Mesh
 var bins := {}
 var last_step := -1
 
@@ -153,6 +154,7 @@ static func _build() -> Mesh:
 	S._part(dish, S._cyl(0.52, 0.17, 0.23, 16), frost, Vector3.ZERO)
 	S._part(dish, S._cyl(0.045, 0.04, 0.4, 8), ink, Vector3(0, 0.27, 0))
 	S._part(dish, S._ball(0.081, 0.162), gold, Vector3(0, 0.48, 0))
+	ship_mesh = Models.one_surface(S.merged(ship))
 	var mesh := Models.one_surface(S.merged(deck))
 	deck.free()
 	return mesh

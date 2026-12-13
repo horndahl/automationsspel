@@ -10,7 +10,7 @@ func _initialize() -> void:
 
 func _run() -> void:
 	var args := OS.get_cmdline_user_args()
-	var demos := ["fel", "rorbro", "sortering", "insyn", "lagarbete", "produktion", "utpost", "transport", "expedition", "arbetslag", "central", "skapbil"]
+	var demos := ["fel", "rorbro", "sortering", "insyn", "lagarbete", "produktion", "utpost", "transport", "expedition", "arbetslag", "central", "skapbil", "tio"]
 	if not demos.any(func(name): return args.has("--demo=" + name)):
 		push_error("Välj demo med --demo=" + " | ".join(demos))
 		quit(2)
@@ -59,6 +59,28 @@ func _run() -> void:
 		await _measure("workers5k", 2.45)
 		game.hud.show_map(true)
 		await _measure("map5k", 2.45)
+	elif args.has("--demo=tio"):
+		game.hud.toggle_compact()
+		game.hud.show_expedition(true)
+		var cargo = game.hud.expedition_panel
+		cargo.action.pressed.emit()
+		var final = cargo.finale
+		final.primary.pressed.emit()
+		await _measure("trial", 0.94)
+		for i in 600:
+			game.s._tick_flight()
+		game.hud.show_expedition(true)
+		assert(game.s.flight.finished() and not game.s.flight.lunar)
+		final.primary.pressed.emit()
+		for i in 90:
+			game.s._tick_flight()
+		assert(game.s.flight.lunar and not game.s.flight.finished())
+		await _measure("moon", 0.94)
+		_add_load(0, 24)
+		game.hud.show_expedition(true)
+		final.follow.pressed.emit()
+		await _measure("follow5k", 2.45)
+		await _measure("hidden5k", 2.45)
 	elif args.has("--demo=expedition"):
 		game.hud.toggle_compact()
 		game.hud.show_expedition(true)

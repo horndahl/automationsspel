@@ -297,7 +297,9 @@ func _ready() -> void:
 		hud.show_library(true)
 	if args.has("last") and args.has("demo"):
 		hud.show_expedition(true)
-		if args.last == "kaj" and s.expedition_open():
+		if args.last == "tio" and s.loaded():
+			hud.expedition_panel.show_finale(true)
+		elif args.last == "kaj" and s.expedition_open():
 			hud.expedition_panel.show_pad()
 		elif args.last == "stopp" and s.expedition_open():
 			hud.expedition_panel._investigate()
@@ -2089,7 +2091,7 @@ func launch_rocket() -> void:
 	rocket_state = {"phase": "countdown", "t": 0.0}
 
 func _animate_landmarks(dt: float) -> void:
-	if s.expedition_open():
+	if s.expedition_open() and (s.flight == null or not s.flight.lunar):
 		if lander == null:
 			lander = Lander.new()
 			lander.position = Lander.SITE
@@ -3102,6 +3104,11 @@ func _handle_events() -> void:
 					audio.play_at("remove", Vector3(ev.at.x, 0.5, ev.at.y), -8.0)
 			"seal":
 				play("seal", -3.0)
+			"ten_more_plates":
+				play("order", -2.0)
+				audio.play_jingle()
+			"launch":
+				play("seal", -4.0)
 			"order_done":
 				play("order", -2.0)
 				audio.play_jingle()
@@ -5573,6 +5580,46 @@ func _selftest(f: int) -> void:
 				_update_car(0.016)
 				_st("vid fordonsbyte återkommer flakbilens släp och ursprungliga last", s.in_car and s.car_no == 1 and not car_node.has_meta("box_truck") and truck_bed.visible and s.bed().inv.motor == 40)
 		412:
+			if not saving:
+				hud.close_window()
+				adopt(Demo.finale())
+				hud.show_expedition(true)
+				var cargo = hud.expedition_panel
+				_st("full last låser upp provytan", cargo.action.visible and cargo.action.text == B.t("Ten more plates"))
+				cargo.action.pressed.emit()
+				var mission = cargo.finale
+				_st("Gryning förhandsvisas utan avfärd", s.flight == null and mission.stage.visible and mission._config.cost == 16)
+				mission.line.select(0)
+				mission.line.item_selected.emit(0)
+				_st("fel ritning ger besked och väg till ritbordet", mission.primary.disabled and mission.editing.visible and not mission.detail.text.is_empty())
+				mission.line.select(2)
+				mission.line.item_selected.emit(2)
+				mission.pilot.select(1)
+				mission.pilot.item_selected.emit(1)
+				mission.primary.pressed.emit()
+				mission.pause.pressed.emit()
+				mission.follow.pressed.emit()
+				_st("andra lärlingen kan följas och pausas", s.flight.paused and s.flight.plan.pilot == 2 and mission.stage.follow)
+				mission.pause.pressed.emit()
+				for i in 480:
+					s._tick_flight()
+				mission.refresh()
+				_st("provet väntar på ett eget klick", mission.primary.visible and mission.primary.text == B.t("Launch for the Moon") and s.first_landing.is_empty())
+				mission.primary.pressed.emit()
+				_st("landaren åker med två tomma lager", s.flight.lunar and s.flight.approach > 0 and mission.progress.value == 0)
+				hud.close_window()
+				for i in 260:
+					s._tick_flight()
+				hud.show_expedition(true)
+				mission.speed.pressed.emit()
+				_st("expeditionen fortsätter när fönstret är stängt", mission.visible and s.flight.sim.tick_n == 180 and s.flight.speed == 4)
+				for i in 400:
+					s._tick_flight()
+				mission.refresh()
+				_st("bara kopian gör klart sista ordern", mission.progress.value == 10 and mission.latest.text.contains("Gryning") and mission.latest.text.contains(B.t("Apprentice %d") % 2) and s.first_landing.pilot == 2)
+				mission.primary.pressed.emit()
+				_st("fortsätt bygga stänger fönstret", not hud.window_visible())
+		414:
 			for l in selftest_log:
 				print("SJÄLVTEST ", l)
 			print("SJÄLVTEST klart: %d fel" % selftest_log.filter(func(x): return x.begins_with("FEL")).size())

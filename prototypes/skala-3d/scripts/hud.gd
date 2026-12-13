@@ -2013,6 +2013,7 @@ func show_expedition(v: bool) -> void:
 	_set_window(expedition_panel, v)
 	if v:
 		expedition_panel.refresh()
+		expedition_panel.show_finale(main.s.loaded() and (main.s.flight != null or expedition_panel.finale != null))
 
 func show_production(v: bool) -> void:
 	_set_window(production_panel, v)
@@ -6298,8 +6299,13 @@ func _update_texts() -> void:
 			order_btn.text = ob
 	if o == null:
 		var r: Dictionary = s.records
-		order_label.text = B.t("[b]Lander fully loaded  ·  O[/b]\nProbe modules: %.0f/min\nRecords: best %.1f/min · smallest area %s · lowest cost %s") % [
-			s.flow_rate("sondmodul"), r.best_rate, str(r.min_area if r.min_area != null else "–"), str(r.min_cost if r.min_cost != null else "–")]
+		var headline := B.t("Ten more plates")
+		if s.flight != null:
+			headline = (B.t("Moon") if s.flight.lunar else B.t("Earth  /  Trial")) + "  ·  %d/10" % s.flight.plates(1)
+		elif not s.first_landing.is_empty():
+			headline = B.t("Order complete")
+		order_label.text = B.t("[b]%s  ·  O[/b]\nProbe modules: %.0f/min\nRecords: best %.1f/min · smallest area %s · lowest cost %s") % [
+			headline, s.flow_rate("sondmodul"), r.best_rate, str(r.min_area if r.min_area != null else "–"), str(r.min_cost if r.min_cost != null else "–")]
 	else:
 		var prog := ""
 		if o.kind == "expedition":

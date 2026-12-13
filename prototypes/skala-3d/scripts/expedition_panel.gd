@@ -20,6 +20,9 @@ var title: Label
 var hint: Label
 var action: Button
 var location: Button
+const FinalePanel = preload("res://scripts/finale_panel.gd")
+var body: HBoxContainer
+var finale: FinalePanel
 var _stamp := []
 
 static func _text(caption: String, size_px := 15, col := TEXT, expand := false) -> Label:
@@ -55,7 +58,7 @@ static func duration(ticks: int) -> String:
 
 func setup(view) -> void:
 	hud = view
-	var body := _row(16)
+	body = _row(16)
 	add_child(body)
 	var left: VBoxContainer = hud._column(12)
 	left.custom_minimum_size.x = 393
@@ -198,6 +201,18 @@ func _bay(parent: Control, it: String, color: Color) -> void:
 	rows[it] = {"box": shell, "count": count, "bar": bar, "buffer": buffer, "rate": rate, "follow": carrier, "detail": detail,
 		"normal": hud._flat(Color("192f43"), STEEL, 14, 10), "alert": hud._flat(Color("322d2b"), Color("d69445"), 14, 10)}
 
+func show_finale(open: bool) -> void:
+	if open and finale == null:
+		finale = FinalePanel.new()
+		add_child(finale)
+		finale.setup(self)
+	body.visible = not open
+	if finale != null:
+		finale.visible = open
+	hud.page_title.text = B.t("Ten more plates") if open else B.t("Earth's final order")
+	if open:
+		finale.refresh()
+
 func refresh() -> void:
 	var s = hud.main.s
 	if not s.expedition_open():
@@ -205,7 +220,12 @@ func refresh() -> void:
 		return
 	if preview == null:
 		setup(hud)
-	var key := [s.get_instance_id(), s.tick_n / 4, s.world.rev, s.order_idx]
+	if finale != null and finale.visible:
+		if s.loaded():
+			finale.refresh()
+			return
+		show_finale(false)
+	var key := [s.get_instance_id(), s.tick_n / 4, s.world.rev, s.order_idx, s.flight != null, s.flight != null and s.flight.lunar]
 	if _stamp == key:
 		return
 	_stamp = key
@@ -239,11 +259,19 @@ func refresh() -> void:
 		r.rate.add_theme_color_override("font_color", AMBER if blocked else MINT)
 	clock.text = "%s  /  %s" % [duration(s.loading_ticks()), duration(B.LOAD_TICKS)]
 	timeline.value = s.loading_ticks()
+	location.show()
 	title.add_theme_color_override("font_color", AMBER if waiting != "" else MINT)
-	action.visible = waiting != ""
+	action.visible = waiting != "" or s.loaded()
 	if s.loaded():
 		title.text = B.t("Fully loaded")
-		hint.text = B.t("The cargo is secured. The lander stays on Earth while you continue building.")
+		action.text = B.t("Ten more plates")
+		location.visible = s.flight == null or not s.flight.lunar
+		hint.text = B.t("Choose a plate line and an apprentice. Try them here before launch.")
+		if s.flight != null:
+			title.text = B.t("Moon") if s.flight.lunar else B.t("Earth  /  Trial")
+			hint.text = B.t("Follow your apprentice and the copy in Ten more plates.")
+		elif not s.first_landing.is_empty():
+			hint.text = B.t("Ten plates on the Moon! %s · Apprentice %d") % [s.first_landing.name, s.first_landing.pilot]
 	elif waiting != "":
 		title.text = B.t("Loading paused")
 		var source := Report.stalled_source(s, waiting)
@@ -276,6 +304,9 @@ func _supply_text(s, it: String, carrier) -> String:
 
 func _investigate() -> void:
 	var s = hud.main.s
+	if s.loaded():
+		show_finale(true)
+		return
 	var it: String = s.waiting_for()
 	if it.is_empty():
 		return
