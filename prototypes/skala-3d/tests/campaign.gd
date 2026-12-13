@@ -17,6 +17,8 @@ var driven := 0.0
 var walked := 0.0
 var actions := 0
 var last_order := 0
+# Kontrollomgång med samma leveranser och samma slutlager men enbart grundreceptet.
+var paired := not OS.get_cmdline_user_args().has("--single-servos")
 
 func _init() -> void:
 	started = Time.get_ticks_msec()
@@ -452,26 +454,29 @@ func workshop() -> void:
 	belt(Vector2i(20, 18))
 	depot(OUT)
 
-func batch(it: String, n: int) -> void:
+func batch(it: String, n: int, recipe := "") -> void:
 	if failed:
 		return
 	design(it)
 	if failed:
 		return
-	var inputs: Dictionary = B.RECIPES[it].inputs
+	var r: Dictionary = B.RECIPES[it if recipe.is_empty() else recipe]
+	check(r.output == it and n % r.count == 0, "Hel serie av " + it)
+	var cycles: int = n / r.count
+	var inputs: Dictionary = r.inputs
 	supply("plat", 30)
 	supply("trad", 30)
 	line(it, WORK)
 	var i := 0
 	for raw in inputs:
-		deposit(FEEDS[i], raw, n * int(inputs[raw]))
+		deposit(FEEDS[i], raw, cycles * int(inputs[raw]))
 		i += 1
-	var deadline: int = s.tick_n + (n * int(B.RECIPES[it].seconds) + 35) * B.TPS
+	var deadline: int = s.tick_n + (cycles * int(r.seconds) + 35) * B.TPS
 	while not failed and stock(OUT, it)<n and s.tick_n<deadline:
 		tick(5)
 	if not failed and stock(OUT, it) != n:
 		var inst = s.world.at(WORK.x, WORK.y)
-		print("Stannad ", inst, " kort ", s.get_version(recipes[it], 1).card)
+		print("Stannad ", inst, " kort ", s.get_module(recipes[it]).versions[-1].card)
 		check(false, "Tillverkade %d av %d %s" % [stock(OUT, it), n, it])
 	fetch(OUT, it, n)
 	if not failed:
@@ -551,22 +556,34 @@ func second_factory() -> void:
 	check(s.side_idx == 3, "linser till Bergslaget")
 	note("Lager " + str(s.store))
 
+func upgrade_servos() -> void:
+	if failed:
+		return
+	var mid: String = recipes.servo
+	s.open_module(mid)
+	s.set_recipe(s.bench.grid.at(1, 1).id, "servo_par")
+	expect(s.reseal("update"), "Uppdatera servolinjen")
+	if failed:
+		return
+	var card: Dictionary = s.get_version(mid, 2).card
+	check(card.outputs[0].item == "servo" and is_equal_approx(card.outputs[0].rate, 20.0), "Servopar ska ge 20/min")
+	note("Servopar  %.2f/min" % card.outputs[0].rate)
+	s.new_design()
+
 func probes() -> void:
-	# Sondmoduler till både kund och forskning. Kör serier på samma yta.
-	batch("wafer", 80)
-	batch("kretskort", 80)
-	batch("wafer", 85)
-	batch("sensor", 85)
-	batch("wafer", 50)
-	batch("kretskort", 50)
-	batch("servo", 60)
+	# Ta fram den första sändningen innan vi bygger upp lagret till hallen.
+	batch("wafer", 55 if paired else 80)
+	batch("kretskort", 20 if paired else 45)
+	batch("sensor", 35)
+	batch("servo", 10)
+	save_view("research")
 	research("sond")
-	for i in 2:
-		batch("wafer", 50)
-		batch("kretskort", 50)
-		batch("servo", 50)
-	batch("ram", 95)
-	batch("sondmodul", 75)
+	if paired:
+		upgrade_servos()
+	batch("servo", 50, "servo_par" if paired else "servo")
+	batch("ram", 25)
+	batch("sondmodul", 25)
+	save_view("probes")
 	ship(DOCK, "sondmodul", 25, 6)
 	batch("stal", 94)
 	research("ram2")
@@ -574,6 +591,17 @@ func probes() -> void:
 	note("Lager " + str(s.store))
 
 func navigation() -> void:
+	# 40 till Slutmontering, 10 till fem landare. Samma servoritning som till kajen.
+	batch("wafer", 75 if paired else 90)
+	batch("kretskort", 75 if paired else 90)
+	batch("wafer", 50)
+	batch("sensor", 50)
+	batch("wafer", 50 if paired else 85)
+	batch("kretskort", 50 if paired else 85)
+	batch("servo", 100, "servo_par" if paired else "servo")
+	batch("ram", 70)
+	batch("sondmodul", 50)
+	check(bag("sondmodul") == 50, "Moduler till forskning och fem landare")
 	batch("stal", 90)
 	batch("wafer", 90)
 	batch("kretskort", 90)

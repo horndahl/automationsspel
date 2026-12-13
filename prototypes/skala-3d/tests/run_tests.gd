@@ -114,6 +114,7 @@ func _init() -> void:
 	_tend_full_tests()
 	_haul_status_tests()
 	_haul_range_tests()
+	_probe_tests()
 	_skordare_tests()
 	_overflow_tests()
 	_lang_tests()
@@ -4275,6 +4276,75 @@ func _smart_robot_tests() -> void:
 	check("en isolerad ståplats får lärlingen att leta efter samma malm intill", r.tc != null and r.tc != ore and int(r.carry.get("metall", 0)) > 0, r)
 
 ## Andreas 2026-12-11: lagerrutan ska säga om någon levererar dit.
+func _probe_tests() -> void:
+	print("från kretskort till sondmoduler")
+	var Plan = preload("res://scripts/probe_plan.gd")
+	var plan = Plan.new()
+	var s = Game.new_game()
+	s.phase = "floor"
+	s.order_idx = 4
+	s.unlocks.append_array(["montering", "floor", "lager"])
+	check("en saknad ugn visas före elektronikprojekten", Plan.next_project(s) == "ugn")
+	s.unlocks.append_array(B.research_def("ugn").unlocks)
+	s._complete_order()
+	check("kretskortsordern betalar hela Sensor", Plan.next_project(s) == "sensor" and s.research_stock("kretskort") == B.research_def("sensor").cost.kretskort)
+	s.start_research("sensor")
+	s._tick_research()
+	check("betalda kort är kvar i räknaren bara för rätt projekt", s.research_stock("kretskort", "sensor") == 20 and s.research_stock("kretskort", "servo") == 18)
+	s.queue_research("servo")
+	s.queue_research("sond")
+	ticks(s, 12 * B.TPS)
+	check("rådet följer kön till Servo", Plan.next_project(s) == "servo" and s.research_waiting() and plan.guide(s).contains("motor"))
+	var depot := Grid.make_sink(80, 80, 1, "depot")
+	s.world.add(depot)
+	Grid.inv_add(depot, "kretskort", 20)
+	s.store.motor = 20
+	ticks(s, 12 * B.TPS)
+	check("forskningen hittar även kretskort i fjärrlager", Plan.next_project(s) == "sond" and s.research_active == "sond" and s.research_stock("kretskort") == 0)
+	s.store.sensor = 10
+	Grid.inv_add(depot, "servo", 9)
+	ticks(s, 8 * B.TPS)
+	check("sista servot behövs för båda recepten", s.research_stock("servo", "sond") == 9 and not s.has_unlock("recipe:servo_par") and not s.has_unlock("recipe:sondmodul"))
+	s.store.servo = 1
+	ticks(s, B.TPS)
+	check("Sondmodul ger två recept utan att ändra grundreceptet", Plan.next_project(s) == "" and s.has_unlock("recipe:sondmodul") and s.has_unlock("recipe:servo_par") and B.RECIPES.servo.count == 1)
+	check("takterna kommer från antal delar per sond och kajens beställning", [Plan.target("ram"), Plan.target("servo"), Plan.target("sensor"), Plan.target("sondmodul")] == [6, 12, 6, 6])
+	var factory = Demo.probe_line()
+	plan.sample(factory)
+	var mid: String = Plan.servo_module(factory)
+	check("demots enda servolinje begränsar kajen till fem", mid != "" and plan.reading("servo") == "10/12" and factory.flow_rate("sondmodul") == 5 and plan.guide(factory).contains("Servopar"))
+	# Samma ritning kan stå i en annan fabrik där det är något annat som fattas.
+	var stalled = Game.from_bytes(factory.to_bytes())
+	for missing in ["sensor", "ram", "servo", "kajen"]:
+		stalled.production = Production.new()
+		for it in Plan.PARTS:
+			stalled.production.made(it, Plan.target(it) - (1 if it == missing else 0))
+		stalled.production.made("sondmodul", 6 if missing == "kajen" else 5)
+		for i in B.TICKS_PER_MIN:
+			stalled.production.tick()
+		var help: String = plan.guide(stalled)
+		check("vägledning för " + missing, help.to_lower().contains(missing), help)
+	var old: Dictionary = factory.snapshot()
+	old.unlocks.erase("recipe:servo_par")
+	var restored = Game.from_dict(old)
+	plan.sample(restored)
+	check("äldre upplåsning får Servopar men ingen gammal statistik", restored.has_unlock("recipe:servo_par") and restored.research_is_done("sond") and plan.reading("servo") == "–/12")
+	restored.open_module(mid)
+	var servo: int = Plan.bench_servo(restored)
+	var orig: Dictionary = restored.get_version(mid, 1)
+	check("den gamla ritningen behåller 10/min", servo >= 0 and orig.card.outputs[0].rate == 10.0)
+	restored.set_recipe(servo, "servo_par")
+	var change: Dictionary = restored.seal().preview
+	check("samma portar, två motorer per kort och 20 servon i minuten", change.new_ports == 0 and change.port_changes.is_empty() and change.next.card.inputs[0].rate == 20.0 and change.next.card.inputs[1].rate == 10.0 and change.next.card.outputs[0].rate == 20.0)
+	restored.apply_reseal(change, "update")
+	check("en redan uppgraderad ritning föreslås inte igen", Plan.bench_servo(restored) < 0 and Plan.servo_module(restored) == "" and orig.card.outputs[0].rate == 10.0)
+	ticks(restored, 2 * B.TICKS_PER_MIN)
+	plan.sample(restored)
+	check("kopian når 6/min efter omförsegling", plan.rate("servo") >= 12 and restored.flow_rate("sondmodul") == 6 and restored.flow_hold > 0 and plan.guide(restored).contains("40"))
+	var loaded = Game.from_text(restored.to_text())
+	ticks(loaded, 3 * B.TICKS_PER_MIN)
+	check("ordern går i mål efter omladdning med samma band och byggnader", loaded.order_idx == 6 and loaded.world.entities.size() == factory.world.entities.size() and loaded.unlocks.count("recipe:servo_par") == 1)
+
 func _haul_range_tests() -> void:
 	print("räckvidd för lagerbehov")
 	var Hud = load("res://scripts/hud.gd")

@@ -184,6 +184,7 @@ const RECIPES := {
 	"kretskort_harts": {"inputs": {"wafer": 1, "harts": 1}, "output": "kretskort", "count": 1, "seconds": 4, "name": "Circuit board (resin)"},
 	# ritningar (alternativa recept)
 	"trad_folie": {"inputs": {"folie": 1}, "output": "trad", "count": 3, "seconds": 2, "name": "Wire from foil"},
+	"servo_par": {"inputs": {"motor": 2, "kretskort": 1}, "output": "servo", "count": 2, "seconds": 6, "name": "Servo pair"},
 	"motor_stal": {"inputs": {"stal": 1, "trad": 2}, "output": "motor", "count": 1, "seconds": 5, "name": "Motor (steel)"},
 }
 
@@ -202,7 +203,7 @@ const MACHINES := {
 	"slutmontering": {"name": "Final assembly", "w": 4, "h": 4, "fixed": "manlandare", "hall_only": true,
 		"cost": {"plat": 60, "stal": 40, "motor": 20, "kretskort": 10}},
 	"montering": {"name": "Assembler", "w": 2, "h": 2, "fixed": "",
-		"recipes": ["motor", "motor_stal", "ram", "kretskort", "kretskort_harts", "tryckkarl", "sensor", "servo", "sondmodul", "laser", "navigator", "batteri", "kraftmodul"], "cost": {"plat": 6, "trad": 6}},
+		"recipes": ["motor", "motor_stal", "ram", "kretskort", "kretskort_harts", "tryckkarl", "sensor", "servo", "servo_par", "sondmodul", "laser", "navigator", "batteri", "kraftmodul"], "cost": {"plat": 6, "trad": 6}},
 }
 
 const LOGISTICS_COST := {
@@ -496,11 +497,11 @@ const ORDERS := [
 		"unlocks": [], "reward": {"plat": 120, "trad": 80},
 		"flavor": "Power your drills and containers with wind. Research Belt bridge and Storage (F). Research can use stored goods. The dock sells every delivery."},
 	{"id": 5, "text": "Circuit boards 10/min for 2 min", "kind": "flow", "item": "kretskort", "amount": 10, "minutes": 2,
-		"unlocks": [], "reward": {"plat": 150, "trad": 100, "kretskort": 10},
-		"flavor": "Save 20 motors for the Furnace (F). Smelt 2 silicon into 1 wafer. Assemble each wafer with 2 wire to make a circuit board."},
+		"unlocks": [], "reward": {"plat": 150, "trad": 100, "kretskort": 20},
+		"flavor": "Research the Furnace (F) with 20 motors. Combine 1 wafer and 2 wire. This order pays 20 boards, enough to research Sensor."},
 	{"id": 6, "text": "Probe module 6/min for 3 min", "kind": "flow", "item": "sondmodul", "amount": 6, "minutes": 3,
 		"unlocks": [], "reward": {},
-		"flavor": "Research Sensor, Servo and Probe module (F). Feed 1 frame, 2 servos and 1 sensor into an assembler. Keep 40 probe modules for Final assembly."},
+		"flavor": "Research Sensor, Servo and Probe module. The last project lets one assembler make both servos for each module."},
 	{"id": 7, "text": "Moon lander 1/min for 3 min", "kind": "flow", "item": "manlandare", "amount": 1, "minutes": 3,
 		"unlocks": ["recipe:kraftmodul"], "reward": {},
 		"flavor": "Choose New hall on the drawing board (Tab). Feed 2 probe modules, 1 navigator and 4 frames into Final assembly. Seal the hall and power it on the floor."},
@@ -541,7 +542,7 @@ const RESEARCH := [
 	{"id": "servo", "name": "Servo", "icon": "item:servo", "cost": {"motor": 20, "kretskort": 20}, "needs": "sensor",
 		"text": "New recipe in the assembler: servo = 1 motor + 1 circuit board.", "fx": {}, "unlocks": ["recipe:servo"]},
 	{"id": "sond", "name": "Probe module", "icon": "item:sondmodul", "cost": {"servo": 10, "sensor": 10}, "needs": "servo",
-		"text": "New recipe in the assembler: probe module = 1 frame + 2 servos + 1 sensor.", "fx": {}, "unlocks": ["recipe:sondmodul"]},
+		"text": "Assemble 1 frame, 2 servos and 1 sensor into a probe module. Select Servo pair to turn 2 motors and 1 board into 2 servos.", "fx": {}, "unlocks": ["recipe:sondmodul", "recipe:servo_par"]},
 	{"id": "smaltverk", "name": "Smelter", "icon": "machine:smaltverk", "cost": {"motor": 30}, "when": "kol",
 		"when_text": "Put coal in your backpack. Mine it or collect it from storage.",
 		"text": "New building: the smelter, which makes steel from 2 metal and 1 coal.", "fx": {}, "unlocks": ["smaltverk"]},

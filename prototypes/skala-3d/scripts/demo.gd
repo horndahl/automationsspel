@@ -387,6 +387,50 @@ static func _depot(s, cell: Vector2i, rot: int, item: String, n := 0, rate := 0)
 	if rate > 0:
 		s.lager_rate(cell.x, cell.y, rate)
 
+## I mitten gör en vanlig servolinje tio servon i minuten. Öppna originalet,
+## byt monteringen till Servopar och försegla igen utan att flytta ett band.
+static func probe_line():
+	var s = bench_phase()
+	s.seal()
+	s.order_idx = 5
+	s.unlocks.erase("bil") # Håll Frostviken och fordonsköpen utanför den här övningen.
+	s.unlocks.append_array(["ugn", "recipe:kretskort", "recipe:ram", "recipe:sensor", "recipe:servo"])
+	s.unlocks.append_array(B.research_def("sond").unlocks)
+	s.store = {"plat": 160, "trad": 120, "motor": 20, "kretskort": 20}
+	for job in [["ram", 34, 12], ["servo", 34, 16], ["sensor", 34, 20], ["sondmodul", 42, 16]]:
+		var recipe: String = job[0]
+		var inputs: Array = B.RECIPES[recipe].inputs.keys()
+		s.new_design()
+		s.bench.ports = []
+		s.set_frame(8, 6)
+		s.build("bench", {"kind": "machine", "mtype": "montering", "recipe": recipe}, 4, 3, 1, false)
+		s.place_port(8, 3, "out", null)
+		line(s, [Vector2i(6, 3), Vector2i(7, 3)], "bench")
+		for i in inputs.size():
+			var y := 3 if inputs.size() == 1 else 1 + 2 * i
+			s.place_port(-1, y, "in", inputs[i])
+			line(s, [Vector2i(0, y), Vector2i(4, y), Vector2i(4, 4 if y == 5 else 3)], "bench")
+			if recipe != "sondmodul":
+				var row: int = job[2] + y / 2
+				_depot(s, Vector2i(30, row), 1, inputs[i], 180)
+				line(s, [Vector2i(31, row), Vector2i(33, row)])
+		var result: Dictionary = s.seal()
+		s.place_copy(result.module_id, job[1], job[2], 0, false)
+	s.new_design()
+	line(s, [Vector2i(38, 13), Vector2i(40, 13), Vector2i(40, 16), Vector2i(42, 16)])
+	line(s, [Vector2i(38, 17), Vector2i(42, 17)])
+	line(s, [Vector2i(38, 21), Vector2i(40, 21), Vector2i(40, 18), Vector2i(42, 18)])
+	line(s, [Vector2i(46, 17), Vector2i(52, 17)])
+	# En turbin räcker till de fyra monteringarna. Håll bandens inlopp fria.
+	s.build("floor", {"kind": "power", "ptype": "vind"}, 42, 12, 0, false)
+	for post in [Vector2i(37, 15), Vector2i(37, 19), Vector2i(44, 15)]:
+		s.build("floor", {"kind": "power", "ptype": "pole"}, post.x, post.y, 0, false)
+	s.player = Vector2(39.5, 18.5)
+	for i in 90 * B.TPS:
+		s.tick()
+	s.events.clear()
+	return s
+
 static func _module_factory(s) -> void:
 	s.new_design()
 	s.bench.ports = []
@@ -414,7 +458,7 @@ static func _module_factory(s) -> void:
 static func expedition():
 	var s = outpost(false)
 	s.unlocks.append_array(["lastbil", "barare", "frostviken", "recipe:kraftmodul", "ugn", "recipe:kretskort", "recipe:ram",
-		"recipe:sensor", "recipe:servo", "recipe:sondmodul", "hall", "slutmontering"])
+		"recipe:sensor", "recipe:servo", "recipe:sondmodul", "recipe:servo_par", "hall", "slutmontering"])
 	s.order_idx = B.ORDERS.size() - 1
 	s.side_idx = B.SIDE_ORDERS.size()
 	s.ice_idx = B.ICE_ORDERS.size()
@@ -604,6 +648,8 @@ static func finale():
 
 static func build(name: String):
 	match name:
+		"sond":
+			return probe_line()
 		"skapbil":
 			return freight_yard()
 		"behov":

@@ -11,7 +11,7 @@ func _initialize() -> void:
 
 func _run() -> void:
 	var args := OS.get_cmdline_user_args()
-	var demos := ["fel", "rorbro", "sortering", "insyn", "lagarbete", "produktion", "utpost", "transport", "expedition", "arbetslag", "central", "skapbil", "tio"]
+	var demos := ["fel", "rorbro", "sortering", "insyn", "lagarbete", "produktion", "utpost", "transport", "expedition", "arbetslag", "central", "skapbil", "tio", "sond"]
 	if not demos.any(func(name): return args.has("--demo=" + name)):
 		push_error("Välj demo med --demo=" + " | ".join(demos))
 		quit(2)
@@ -30,6 +30,20 @@ func _run() -> void:
 		game.s.build("floor", {"kind": "belt"}, 37, 22, 0, false)
 		await _measure("restarted", 1.18)
 		assert(game.insyn[game.s.world.at(38, 19).id].meter.steps > 0)
+	elif args.has("--demo=sond"):
+		game.hud.order_open = true
+		await _measure("probes", 1.75)
+		game.hud.step_button.pressed.emit()
+		assert(game.hud.book_visible() and game.hud.probe_plan.edit.visible)
+		await _measure("plan_probes", 1.75, true)
+		game.hud.probe_plan.edit.pressed.emit()
+		assert(game.view == "bench" and game.s.bench.editing == "m3")
+		await _measure("servo", 1.05)
+		game.toggle_bench(true)
+		_add_load(0, 24)
+		game.hud.show_book(true, "sondmodul")
+		game.set_speed(4)
+		await _measure("probes5k_x4", 2.45)
 	elif args.has("--demo=skapbil"):
 		game.hud.toggle_compact()
 		await _measure("cargo", 0.92)

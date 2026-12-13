@@ -1400,6 +1400,11 @@ func _done(c: Dictionary, r) -> void:
 					var pe = s.bench.grid.at(c.a[0], c.a[1])
 					selected_id = pe.id if pe != null else -1 # porten byggs om och får nytt nummer
 			hud.refresh_all()
+		"set_recipe":
+			if own and c.a[1] == "servo_par":
+				var machine = s.bench.grid.find_id(c.a[0])
+				if machine != null and machine.get("recipe") == "servo_par" and s.bench.editing != null:
+					hud.push_message(B.t("Servo pair selected. Seal again to update the copies."))
 		"open_module":
 			if own and view != "bench":
 				toggle_bench(true)
@@ -5667,6 +5672,43 @@ func _selftest(f: int) -> void:
 				mission.primary.pressed.emit()
 				_st("fortsätt bygga stänger fönstret", not hud.window_visible())
 		414:
+			if not saving:
+				var early = Demo.floor_phase()
+				early.order_idx = 5
+				early.unlocks.append_array(B.research_def("ugn").unlocks)
+				early.store.kretskort = 20
+				adopt(early)
+				hud._update_texts()
+				_st("sondordern visar nästa projekt och hur mycket som finns", hud.step_button.visible and hud.step_text.text.contains("20/20"))
+				hud.step_button.pressed.emit()
+				_st("genvägen öppnar Sensor utan att betala eller ändra kön", hud.research_visible() and hud.research_displayed == "sensor" and s.research_active.is_empty() and s.store.kretskort == 20)
+				hud.close_window()
+				adopt(Demo.probe_line())
+				hud._update_texts()
+				_st("servotakten markeras även med infällt uppdrag", hud.step_button.visible and hud.step_text.text.contains("10/12"))
+				hud.step_button.pressed.emit()
+				var plan = hud.probe_plan
+				_st("sondlinjen öppnar rätt recept och visar verklig takt", hud.book_visible() and hud.book_item == "sondmodul" and plan.cells.servo.amount.text == "10/12" and plan.cells.sondmodul.amount.text == "5/6")
+				if is_instance_valid(plan.edit) and plan.edit.visible:
+					plan.edit.pressed.emit()
+					_st("servoritningen öppnas utan att byta recept", view == "bench" and s.bench.editing == "m3" and s.bench.grid.at(4, 3).recipe == "servo")
+					_st("servolinjens namn följer språket och behåller den sparade nyckeln", hud.name_edit.text == B.tname("Servo line") and hud.design_name() == "Servo line")
+					var upgrade = hud.context_box.get_children().filter(func(c): return c is Button and c.text.contains(B.recipe_name("servo_par")))
+					_st("en enda servomontering får ett direktval", upgrade.size() == 1)
+					if not upgrade.is_empty():
+						upgrade[0].pressed.emit()
+						_st("servopar ändrar bara utkastet", s.bench.grid.at(4, 3).recipe == "servo_par" and s.get_module("m3").versions.size() == 1)
+						do_seal()
+						_st("förhandsvisningen visar 10 till 20 servon", preview != null and preview.rates[0].before == 10.0 and preview.rates[0].after == 20.0)
+						resolve_preview("update")
+						_st("uppdatera alla ger kopian den nya ritningen", s.get_module("m3").versions.size() == 2)
+				else:
+					_st("ett tomt ritbord kan öppna servolinjen", false)
+				_leave_bench()
+				hud.show_book(true, "sondmodul")
+				_st("knappen föreslår inte samma uppgradering två gånger", not plan.edit.visible)
+				hud.close_window()
+		416:
 			for l in selftest_log:
 				print("SJÄLVTEST ", l)
 			print("SJÄLVTEST klart: %d fel" % selftest_log.filter(func(x): return x.begins_with("FEL")).size())

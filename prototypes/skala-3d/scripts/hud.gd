@@ -4,6 +4,7 @@ extends CanvasLayer
 const B = preload("res://scripts/sim/balance.gd")
 const Grid = preload("res://scripts/sim/grid.gd")
 
+const ProbePlan = preload("res://scripts/probe_plan.gd")
 const Graph = preload("res://scripts/supply_graph.gd")
 const RoutingOverlay = preload("res://scripts/routing_overlay.gd")
 var routing: RoutingOverlay
@@ -995,6 +996,55 @@ var order_scroll: ScrollContainer
 var order_open := false # uppdragstexterna utfällda
 var order_btn: Button
 var _order_init := false
+var step_button: Button
+var step_text: RichTextLabel
+var side_orders: RichTextLabel
+var probe_plan := ProbePlan.new()
+
+func _open_order_step() -> void:
+	var s = main.s
+	var o = s.current_order()
+	if o == null or o.item not in ["kretskort", "sondmodul"]:
+		return
+	var project := ProbePlan.next_project(s)
+	if project == "" or (o.item == "kretskort" and project != "ugn"):
+		show_book(true, o.item)
+		book_details.scroll_vertical = 0
+		return
+	research_sel = project
+	show_research(true)
+	_restore_tree.call_deferred(research_scroll, Vector2i(-1, -1), research_cards[project].position)
+
+func _order_step(s, o, tight: bool) -> void:
+	step_button.visible = not tight and o != null and o.item in ["kretskort", "sondmodul"] and s.research_open()
+	if not step_button.visible:
+		return
+	var project := ProbePlan.next_project(s)
+	var parts := []
+	if o.item == "kretskort" and project != "ugn":
+		parts.append(dot("kretskort") + "  " + B.t("Circuit board") + "  ·  " + B.t("Recipes"))
+		step_button.tooltip_text = B.t("K: what leads to what")
+	elif project != "":
+		var r = B.research_def(project)
+		var status := B.t("Research")
+		if s.research_active == project:
+			status = "%d %%" % int(s.research_progress() * 100)
+		elif project in s.research_queue:
+			status = B.t("Queued · %d") % (s.research_queue.find(project) + 1)
+		parts.append("[b]%s[/b] · %s" % [B.t(r.name), status])
+		for it in r.cost:
+			var n: int = mini(r.cost[it], s.research_stock(it, project))
+			var color := ProbePlan.GOOD if n >= r.cost[it] else ProbePlan.LOW
+			parts.append("%s [color=#%s]%d/%d[/color]" % [dot(it), color.to_html(false), n, r.cost[it]])
+		step_button.tooltip_text = B.t("Open this research project. Includes paid items, backpack and all storage.")
+	else:
+		probe_plan.sample(s)
+		parts.append("[b]%s[/b]" % B.t("Probe line"))
+		for it in ProbePlan.PARTS:
+			parts.append("%s [color=#%s]%s[/color]" % [dot(it), probe_plan.tint(it).to_html(false), probe_plan.reading(it, true)])
+		parts.append("/min")
+		step_button.tooltip_text = B.t("Open the probe line to compare production with the order.")
+	step_text.text = "  ".join(parts)
 
 ## Kajen räknar de senaste 60 avslutade sekunderna. Visa återstående
 ## tid avrundad uppåt, så att sista sekunden aldrig ser färdig ut.
@@ -1008,7 +1058,11 @@ func _rate_text(rate: float, amount: int, hold: int, minutes: int, full: bool) -
 	var short_time := (B.t("%s left") % left) if on_track else left
 	return "[b]%.0f / %d[/b] /min   ·   %s\n%s" % [rate, amount, short_time, _bar(float(hold) / total if on_track else rate / amount)]
 
-static func order_guide(s, o: Dictionary) -> String:
+static func order_guide(s, o: Dictionary, plan = null) -> String:
+	if o.item == "kretskort" and s.research_is_done("ugn"):
+		return B.t("Smelt 2 silicon into 1 wafer and add 2 wire in an assembler. Deliver 10 boards/min to earn 20 boards for research.")
+	if o.item == "sondmodul":
+		return (ProbePlan.new() if plan == null else plan).guide(s)
 	if o.item == "manlandare":
 		if not s.has_unlock("kol") or not s.research_is_done("tryck"):
 			return B.t("Mine coal or take some from storage. Research Smelter and Pressure vessel (F) for the navigator.")
@@ -1056,6 +1110,23 @@ func _build_order() -> void:
 	ovb.add_theme_constant_override("separation", 6)
 	order_label = _rich(356)
 	ovb.add_child(order_label)
+	step_button = _button("", _open_order_step)
+	step_button.icon = ui_icon("hoger")
+	step_button.icon_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	step_button.add_theme_constant_override("icon_max_width", 16)
+	step_button.custom_minimum_size = Vector2(356, 38)
+	step_button.visible = false
+	step_text = _rich(0)
+	step_text.add_theme_font_size_override("normal_font_size", 14)
+	step_text.add_theme_font_size_override("bold_font_size", 14)
+	step_text.set_anchors_preset(Control.PRESET_FULL_RECT)
+	step_text.offset_left = 10
+	step_text.offset_right = -28
+	step_text.offset_top = 8
+	step_button.add_child(step_text)
+	ovb.add_child(step_button)
+	side_orders = _rich(356)
+	ovb.add_child(side_orders)
 	# rutan visar bara vara, takt och mätare. Uppdragstexten fälls ut med ett klick.
 	order_btn = _button("", func():
 		order_open = not order_open
@@ -3622,6 +3693,11 @@ func show_book(v: bool, item := "") -> void:
 		var o = main.s.current_order()
 		book_item = o.item if o != null else "sondmodul"
 	_update_book()
+	_refresh_probe_plan()
+
+func _refresh_probe_plan() -> void:
+	if book_visible() and book_item == "sondmodul" and is_instance_valid(probe_plan.heading) and probe_plan.heading.is_inside_tree():
+		probe_plan.refresh(main.s)
 
 func book_visible() -> bool:
 	return book_panel.visible
@@ -3835,8 +3911,10 @@ func _rebuild_book() -> void:
 		"drivcell": _book_station("tappverk")
 	if rid != "":
 		book_right.add_child(Models.icons.recipe_row(rid, 40, 20))
+		if item == "sondmodul" and recipe_known("servo_par"):
+			probe_plan.build(self, book_right)
 		# hela kedjan ner till råvarorna
-		book_right.add_child(_group_label(B.t("The whole chain")))
+		book_right.add_child(_group_label(B.t("Standard recipe chain") if item in ["servo", "sondmodul", "manlandare"] and recipe_known("servo_par") else B.t("The whole chain")))
 		var tree := Tree.new()
 		tree.hide_root = false
 		tree.custom_minimum_size = Vector2(540, 160)
@@ -4056,7 +4134,10 @@ func push_error(t: String) -> void:
 	_render_messages()
 
 func design_name() -> String:
-	return name_edit.text if name_edit != null and is_instance_valid(name_edit) else ""
+	if not is_instance_valid(name_edit):
+		return ""
+	var original: String = main.s.bench.name
+	return original if name_edit.text == B.tname(original) else name_edit.text
 
 ## I nätspel delar alla samma ritbord. Står någon annan där och det finns något på det
 ## krävs ett andra klick innan det ersätts. Sant om det är fritt fram.
@@ -4697,6 +4778,8 @@ func refresh_context() -> void:
 	var sel = s.grid_of(main.view).find_id(main.selected_id) if main.selected_id >= 0 else null
 	var key := "%s|%s|%s|%s|%d|%s|%s|%s|%d|%s" % [main.view, s.phase, str(s.bench.editing), s.bench.name, s.library.size(),
 		str(sel.id if sel else -1), str(sel.get("recipe", "") if sel else ""), main.tool.kind, s.unlocks.size(), str(s.bench.frame)]
+	if main.view == "bench":
+		key += "|servo%d" % ProbePlan.bench_servo(s)
 	if s.in_car and s.has_truck():
 		var td = s.truck_depot()
 		var cargo: Dictionary = s.bed()
@@ -4880,10 +4963,10 @@ func _context_bench(sel) -> void:
 		hb.add_child(Label.new())
 		hb.get_child(0).text = B.t("Name:")
 		name_edit = LineEdit.new()
-		name_edit.text = s.bench.name
+		name_edit.text = B.tname(s.bench.name)
 		name_edit.custom_minimum_size = Vector2(220, 0)
 		name_edit.text_submitted.connect(func(t):
-			if s.bench.editing != null:
+			if s.bench.editing != null and t != B.tname(s.bench.name):
 				main.act("rename_module", [s.bench.editing, t.left(40)])
 			else:
 				refresh_all())
@@ -4899,6 +4982,12 @@ func _context_bench(sel) -> void:
 				if bench_free("new_hall"):
 					main.act("new_hall"), B.t("A bigger drawing board where you place containers instead of machines")))
 		context_box.add_child(row)
+		var servo := ProbePlan.bench_servo(s)
+		if servo >= 0:
+			context_box.add_child(_cta(B.t("Switch to Servo pair  ·  20/min"), func():
+				if ProbePlan.bench_servo(s) == servo:
+					main.act("set_recipe", [servo, "servo_par"])
+					refresh_context(), B.t("Changes this drawing only. Seal again to update copies."), true))
 		var mates: Array = main.bench_mates()
 		if not mates.is_empty():
 			context_box.add_child(_p(B.t("[color=#ffd75a]%s is at the drawing board too. You are changing the same board.[/color]") % B.t(" and ").join(mates)))
@@ -6283,6 +6372,7 @@ func update(dt: float) -> void:
 			expedition_panel.refresh()
 		if production_panel.visible:
 			production_panel.refresh()
+		_refresh_probe_plan()
 		page_tabs[rob_panel].visible = main.s.has_unlock("robot") or robots_visible()
 	t_acc = 0.0
 	_update_texts()
@@ -6490,9 +6580,10 @@ func _update_texts() -> void:
 		for u in o.unlocks:
 			un.append(B.t("recipe ") + B.recipe_name(u.substr(7)).to_lower() if u.begins_with("recipe:") else B.t(B.UNLOCK_NAMES.get(u, u)))
 		order_label.text = B.t("[color=#aaaaaa]ORDER %d OF %d · NORRSKEN RYMDTEKNIK[/color]\n%s [b]%s[/b]\n%s%s%s") % [
-			o.id, B.ORDERS.size(), dot(o.item), B.t(o.text), prog, "\n[color=#bbbbbb]%s[/color]" % order_guide(s, o) if full else "",
+			o.id, B.ORDERS.size(), dot(o.item), B.t(o.text), prog, "\n[color=#bbbbbb]%s[/color]" % order_guide(s, o, probe_plan) if full else "",
 			(B.t("\n[color=#aaaaaa]Unlocks: %s[/color]") % ", ".join(un)) if un.size() > 0 and full else ""]
 	# Bergslagets beställning (kolgrenen)
+	var details := ""
 	var so = s.current_side_order()
 	var io = s.current_ice_order()
 	var both: bool = (so != null and io != null) or tight # två sidokunder samtidigt: då får de korta texter
@@ -6510,14 +6601,14 @@ func _update_texts() -> void:
 		var sun := []
 		for u in so.unlocks:
 			sun.append(B.t("blueprint ") + B.recipe_name(u.substr(7)).to_lower() if u.begins_with("recipe:") else B.t(B.UNLOCK_NAMES.get(u, u)))
-		order_label.text += B.t("\n\n[color=#aaaaaa]BERGSLAGET %d OF %d[/color]\n%s [b]%s[/b]\n%s") % [so.id, B.SIDE_ORDERS.size(), dot(so.item), B.t(so.text), sp]
+		details += B.t("\n\n[color=#aaaaaa]BERGSLAGET %d OF %d[/color]\n%s [b]%s[/b]\n%s") % [so.id, B.SIDE_ORDERS.size(), dot(so.item), B.t(so.text), sp]
 		# rutan får inte växa över biblioteket: med tre kunder får sidokunderna korta texter
 		if full and not both:
-			order_label.text += "\n[color=#bbbbbb]%s[/color]" % B.t(so.flavor)
+			details += "\n[color=#bbbbbb]%s[/color]" % B.t(so.flavor)
 		if not sun.is_empty() and full:
-			order_label.text += B.t("\n[color=#aaaaaa]Gives: %s[/color]") % ", ".join(sun)
+			details += B.t("\n[color=#aaaaaa]Gives: %s[/color]") % ", ".join(sun)
 	elif s.has_unlock("kol"):
-		order_label.text += B.t("\n\n[color=#aaaaaa]BERGSLAGET · all orders done[/color]")
+		details += B.t("\n\n[color=#aaaaaa]BERGSLAGET · all orders done[/color]")
 	# Frostvikens beställning (isen långt norrut)
 	if io != null:
 		var ip := ""
@@ -6526,12 +6617,15 @@ func _update_texts() -> void:
 		else:
 			var irate: float = s.flow_rate(io.item)
 			ip = _rate_text(irate, io.amount, s.ice_hold, io.minutes, full)
-		order_label.text += B.t("\n\n[color=#aaaaaa]FROSTVIKEN DRIVMEDEL %d OF %d[/color]\n%s [b]%s[/b]\n%s") % [io.id, B.ICE_ORDERS.size(), dot(io.item), B.t(io.text), ip]
+		details += B.t("\n\n[color=#aaaaaa]FROSTVIKEN DRIVMEDEL %d OF %d[/color]\n%s [b]%s[/b]\n%s") % [io.id, B.ICE_ORDERS.size(), dot(io.item), B.t(io.text), ip]
 		if full:
-			order_label.text += "\n[color=#bbbbbb]%s[/color]" % B.t(io.short if both else io.flavor)
+			details += "\n[color=#bbbbbb]%s[/color]" % B.t(io.short if both else io.flavor)
 	elif s.has_unlock("frostviken"):
-		order_label.text += B.t("\n\n[color=#aaaaaa]FROSTVIKEN DRIVMEDEL · all orders done[/color]")
-	order_label.text = order_label.text.replace("\n\n[color=#aaaaaa]", "\n[color=#aaaaaa]").replace("#aaaaaa", "#95b8ce").replace("#bbbbbb", "#b8cbd9")
+		details += B.t("\n\n[color=#aaaaaa]FROSTVIKEN DRIVMEDEL · all orders done[/color]")
+	_order_step(s, o, tight)
+	order_label.text = order_label.text.replace("#aaaaaa", "#95b8ce").replace("#bbbbbb", "#b8cbd9")
+	side_orders.visible = not details.is_empty()
+	side_orders.text = details.strip_edges().replace("\n\n[color=#aaaaaa]", "\n[color=#aaaaaa]").replace("#aaaaaa", "#95b8ce").replace("#bbbbbb", "#b8cbd9")
 	# granskaren: det musen pekar på
 	inspector.text = _inspect()
 	inspector_panel.visible = flow_id < 0 and inspector.text != "" and main.build_hint == ""

@@ -6,7 +6,25 @@ Två körningar från ett helt nytt garage nådde alla åtta huvudorder, sex ord
 
 ![Den genomspelade fabrikens egen plåtlinje efter landningen](screenshots/kampanj-mane.png)
 
-## Så gick omgången
+## Från kretskort till sondmoduler
+
+Den första omgången i version `8de2b74` gjorde **75 sondmoduler före första leveransen**. Bara 25 gick till kajen. De andra 50 behövdes först senare, 40 till forskning och 10 till fem månlandare. I båda nya provomgångarna levererades de första 25 direkt. Fabriken gjorde resten efter sondordern.
+
+| Speltid vid ×1 | Förra provet | Ny ordning med vanliga servon | Ny ordning med Servopar |
+| --- | ---: | ---: | ---: |
+| Kretskortsorder klar | 00:44:14 | 00:44:14 | 00:44:14 |
+| Sondorder klar | 02:40:58 | 01:43:57 | 01:38:07 |
+| **Tid mellan orderna** | **1:56:44** | **59:43** | **53:53** |
+| Månlandarorder klar | 03:43:04 | 03:41:23 | 03:23:53 |
+| Tionde plåten på månen | 05:45:25 | 05:43:43 | 05:26:13 |
+
+**Vad sparar receptet?** Jämför de två högra kolumnerna. Båda fick 20 kretskort för order fem och forskade fram Sondmodul med de första 10 servona och 10 sensorerna. I den högra kolumnen fick originalritningen därefter receptet Servopar. Det sparade 75 kretskort och lika många wafers för de följande 150 servona. Samma väg och samma leveranser tog 5 minuter och 50 sekunder mindre fram till sondordern och 17 minuter och 30 sekunder mindre fram till månen.
+
+**Vad flyttades fram?** Den större skillnaden mot det första provet beror främst på att fabriken väntade med lagret för månlandarna. Båda nya omgångarna innehåller fortfarande drygt 31 minuter med bland annat Bergslagets order, kristaller och utbyggnad mellan kretskortsordern och de första sensorerna. Parallella fabriker eller en annan ordning kan ge andra tider.
+
+[Prova samma förbättring i en färdig fabrik](README.md#från-kretskort-till-sondmoduler). I det separata demot gör en servolinje 10 servon i minuten och kajen får fem moduler. Efter omförsegling med samma portar och band håller kajen sex moduler i minuten under tre minuter. En sparning från före bytet får det nya receptet och behåller den gamla servoritningen.
+
+## Så gick omgången med Servopar
 
 [Testrutinen](tests/campaign.gd) kör spelreglerna steg för steg utan att invänta realtid. Den går mellan byggplatser, bryter malm, ritar på bänken, betalar för forskning och byggnader och kör flakbil med gas och ratt. Den använder två fordonsrutter och återanvänder samma produktionsyta för olika serier. Ingen demofabrik, förfylld ryggsäck eller gratis forskning används. Spelets ordinarie första gratiskopia ingår.
 
@@ -19,18 +37,18 @@ Tiderna nedan är simuleringstid vid normal fart. De omfattar transporter, tillv
 | 00:07:10 | 20 motorer och den första motorritningen |
 | 00:30:15 | 45 motorer per minut i två minuter vid kajen |
 | 00:44:14 | Kretskortsordern klar |
-| 02:40:58 | Sondmoduler i rätt takt efter utbyggnad och kristallbrytning |
-| 03:43:04 | Månlandarordern klar med egen hall och slutmontering |
-| 05:07:23 | Bergslagets sjätte order klar efter förädling i nordväst |
-| 05:39:14 | Frostvikens fjärde order klar efter is och drivceller |
-| 05:40:50 | Sparning och omladdning under lastning |
-| 05:44:20 | 50 is, 30 drivceller och 20 kraftmoduler ombord |
-| 05:44:32 | Jordprovet godkänt med plåtritning version 1 |
-| 05:45:09 | Paus och omladdning efter tre plåtar i lager B på månen |
-| 05:45:25 | Tionde plåten från kopian och sparad första landning |
-| 05:45:30 | Tillbaka på jorden, omladdat och fortsatt bygge kontrollerat |
+| 01:38:07 | Sondmoduler i rätt takt efter utbyggnad och kristallbrytning |
+| 03:23:53 | Månlandarordern klar med egen hall och slutmontering |
+| 04:48:11 | Bergslagets sjätte order klar efter förädling i nordväst |
+| 05:20:02 | Frostvikens fjärde order klar efter is och drivceller |
+| 05:21:37 | Sparning och omladdning under lastning |
+| 05:25:07 | 50 is, 30 drivceller och 20 kraftmoduler ombord |
+| 05:25:19 | Jordprovet godkänt med plåtritning version 1 |
+| 05:25:57 | Paus och omladdning efter tre plåtar i lager B på månen |
+| 05:26:13 | Tionde plåten från kopian och sparad första landning |
+| 05:26:18 | Tillbaka på jorden, omladdat och fortsatt bygge kontrollerat |
 
-Båda omgångarna avslutades efter **414 606 spelsteg** med 28 genomförda forskningsprojekt och 211 byggdelar. Testspelaren färdades ungefär 9 895 rutor till fots och 886 med bil. På aluminiumrutten föll 42 träd och på isrutten 5.
+Omgången med Servopar avslutades efter **391 563 spelsteg**. Kontrollomgången med vanliga servon tog **412 563 steg**. Båda slutade med 28 genomförda forskningsprojekt och 211 byggdelar. Testspelaren färdades ungefär 9 749 rutor till fots och 886 med bil. På aluminiumrutten föll 42 träd och på isrutten 5.
 
 ## Det som ändrades under provet
 
@@ -41,6 +59,10 @@ Båda omgångarna avslutades efter **414 606 spelsteg** med 28 genomförda forsk
 - [Lagrets behov](screenshots/behov-liten.png) visar hur mycket andra lager kan avvara. [Cirkeln på kartan](screenshots/behov-karta.png) har samma radie som lärlingens uppdrag. Testerna omfattar 60 och 61 rutor, befintliga reservationer och lärlingens avstånd till hämtningen.
 
 ## Flyt och nätspel
+
+**Sondlinjen** provades i 1 600 × 900 på RTX 2070 SUPER. Efter 120 uppvärmningsbilder mättes 600 bilder per vy. I provfabriken var 95:e percentilen 5,02 ms med beställningen öppen, 4,76 ms i receptboken och 2,66 ms på ritbordet. Vid ×4 med 5 238 byggdelar och öppen receptbok blev motsvarande tid 15,98 ms, längsta bilden 22,00 ms och fyra bilder över 20 ms. Simuleringen nådde 80,2 spelsteg/s med ett överskridande av bildens tidsbudget.
+
+**Tidigare transportprov och nätprov i `8de2b74`**
 
 Samma provfabrik med 5 320 byggdelar, sex bärare och öppet transportfönster. RTX 2070 SUPER, 1 600 × 900, 600 mätta bilder per fart efter uppvärmning. 95:e percentilen är den tid som 95 procent av bilderna höll sig inom.
 
@@ -60,8 +82,10 @@ Kör från projektmappen med Godot på sökvägen. Utan argument efter skriptnam
 
 ```powershell
 godot --headless --path . -s res://tests/campaign.gd
+godot --headless --path . -s res://tests/campaign.gd -- --single-servos
+godot --path . --disable-vsync --resolution 1600x900 -s res://tests/frame_times.gd -- --demo=sond --lang=sv --mute --tid=0.3 --prof --samples=600
 godot --headless --path . -s res://tests/run_tests.gd
 godot --path . --disable-vsync --resolution 1600x900 -s res://tests/frame_times.gd -- --demo=transport --large --lang=sv --mute --tid=0.3 --prof --samples=600
 ```
 
-Nästa spelprov bör låta en ny spelare hitta vägen själv. Följ särskilt sträckan mellan kretskort och sondmoduler som tog nästan två speltimmar i den här lösningen. Ett parallellt bygge kan ge en annan tid. En hel gemensam kampanj på två datorer och en ren Windows-installation återstår att prova.
+Nästa spelprov bör låta en ny spelare hitta vägen själv. Följ om spelaren upptäcker forskningsgenvägen, hittar den begränsande delen och förseglar om servolinjen. En hel gemensam kampanj på två datorer och en ren Windows-installation återstår att prova.

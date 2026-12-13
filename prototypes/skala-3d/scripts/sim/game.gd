@@ -566,13 +566,15 @@ func research_waiting() -> bool:
 	if r == null:
 		return false
 	for it in r.cost:
-		if int(r.cost[it]) > int(research_paid.get(it, 0)) and _research_stock(it) > 0:
+		if int(r.cost[it]) > int(research_paid.get(it, 0)) and research_stock(it) > 0:
 			return false
 	return true
 
 ## Forskningen betalas ur ryggsäcken och ur alla lager, var de än står.
-func _research_stock(it: String) -> int:
+func research_stock(it: String, project := "") -> int:
 	var n: int = int(store.get(it, 0))
+	if project != "" and project == research_active:
+		n += int(research_paid.get(it, 0))
 	for e in depots():
 		n += int(e.get("inv", {}).get(it, 0))
 	return n
@@ -5264,6 +5266,9 @@ static func from_dict(d):
 	if not d.has("cars") and s.beds.has(1) and not s.beds.has(0):
 		s.beds[0] = s.beds[1]
 		s.beds.erase(1)
+	# Tidigare gav Sondmodul bara grundreceptet. Befintliga servolinjer behåller sitt recept.
+	if s.has_unlock("recipe:sondmodul") and not s.has_unlock("recipe:servo_par"):
+		s.unlocks.append("recipe:servo_par")
 	# Sista steget i äldre sparningar var den sjunde beställningen.
 	if not d.has("payload") and s.expedition_open():
 		s.flow_hold = 0

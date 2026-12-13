@@ -24,6 +24,7 @@ Spelets regel: **en färdig fabrik blir en maskin.** Det du bygger i arbetsbänk
 | `Prova-insyn.cmd` | öppnar två motorlinjer där den nedre saknar koppar. Autosparning är avstängd. |
 | `Prova-larlingar.cmd` | visar tre lärlingar som delar upp ett malmfält och går runt en solpanel. Autosparning är avstängd. |
 | `Prova-skaplastbil.cmd` | startar vid Verkstaden med en skåplastbil och en flakbil. Autosparning är avstängd. |
+| `Prova-sondlinjen.cmd` | öppnar [sondlinjen](#från-kretskort-till-sondmoduler) med en servolinje att förbättra. Autosparning är avstängd. |
 | `Prova-lagerbehov.cmd` | visar lärlingarnas räckvidd med två lager på var sin sida om gränsen. Autosparning är avstängd. |
 | `Prova-centrallager.cmd` | visar en blå ingång för tråd, två utgångar för motorer och plåt samt en bärare som levererar stål. Autosparning är avstängd. |
 | `Prova-bilar.cmd` | visar fyra bilar på kartan och 24 lärlingar. Autosparning är avstängd. |
@@ -34,7 +35,7 @@ Spelets regel: **en färdig fabrik blir en maskin.** Det du bygger i arbetsbänk
 | `Prova-produktion.cmd` | öppnar produktionsöversikten med två motorlinjer, vätskor och en bruten kopparförbindelse. Autosparning är avstängd. |
 | `Prova-ror.cmd` | öppnar fabriken vid sjön på svenska med vätskorna upplåsta och autosparning avstängd |
 | `redigera.cmd` | öppnar projektet i Godot-editorn (F5 kör spelet) |
-| `testa.cmd` | kör 1 158 tester utan fönster |
+| `testa.cmd` | kör 1 177 tester utan fönster |
 | `modeller.cmd` | genererar om modellerna i `models/` från `blender/make_models.py` |
 
 Vanliga spel sparas automatiskt var tionde sekund och när fönstret stängs. Filen heter `skala3d.sav` och ligger i Godots användarmapp. **Huvudmenyn** (Esc eller *Meny* i menyraden) visas när spelet startar. Den pausar enspelarläget. *Spara spel* skapar en namngiven kopia i mappen `sparade` bredvid `skala3d.sav`. När autosparning är på och speltiden har nått en minut lägger *Nytt spel* och *Ladda spel* först undan omgången under `Auto <datum>`.
@@ -53,6 +54,27 @@ Vanliga spel sparas automatiskt var tionde sekund och när fönstret stängs. Fi
 [Genomspelningen](GENOMSPELNING.md) följer alla 18 beställningar från en ny värld till tio plåtar på månen och fortsatt byggande på jorden. Där finns även provresultat och instruktioner för att köra om kampanjen.
 
 **Visa uppdragstexten** visar råd för nästa steg. För en order som kräver jämn takt visar den övre mätaren vad som nått kajen under de senaste 60 avslutade sekunderna. Den undre visar hur länge takten har hållits. Sjunker takten under målet börjar den tiden om. Vid jordens sista order får du i stället behålla det som redan är lastat.
+
+## Från kretskort till sondmoduler
+
+När du klarar kretskortsordern får du **20 kretskort**. De räcker till Sensor. Har du redan forskat fram den kan du använda korten till Servo. Under nästa order visar knappen i [uppdraget](screenshots/sondforskning.png) vad du har i ryggsäcken och alla lager samt vad som redan är betalt för just det projektet. Ett klick öppnar rätt projekt. Du bestämmer när det ska starta.
+
+| Steg | Gör så här |
+| --- | --- |
+| Sensor | Ta ett kretskort och en wafer till monteringen. |
+| Servo | Forska med 20 motorer och 20 kretskort. En motor och ett kretskort ger ett servo. |
+| Sondmodul | Forska med 10 sensorer och 10 servon. Nu får du också receptet **Servopar**. |
+| Till kajen | Montera 1 ram, 2 servon och 1 sensor. Skicka 6 moduler i minuten under tre minuter. |
+
+[**Prova-sondlinjen.cmd**](Prova-sondlinjen.cmd) öppnar [en fabrik som når fem moduler i minuten](screenshots/sondlinje.png). Autosparning är avstängd.
+
+1. Klicka på **Sondlinje** i beställningen. [Receptboken](screenshots/sondplan.png) visar hur många delar fabriken gör per minut och vad som krävs för sex moduler. En vanlig servolinje klarar 10 av 12 servon.
+2. Välj **Öppna servolinjen på ritbordet** och **Byt till Servopar**. Med två motorer och ett kretskort får du två servon på sex sekunder.
+3. Klicka på **Försegla igen**. Granska ändringen från 10 till 20 servon i minuten och välj **Uppdatera alla**. Återgå till fabriken med **Tab**. Kajen räknar de senaste 60 avslutade sekunderna.
+
+Gamla sparningar med Sondmodul får också Servopar. Befintliga ritningar behåller sitt recept. Genvägen till originalet visas när en enda ritning passar och ritbordet är tomt. Har du flera ritningar kan du öppna rätt original i biblioteket och själv välja recept i varje montering.
+
+**Tillverkning och leverans mäts separat.** Produktionsvärdena gäller hela fabriken och mäts vid containrarnas eller hallarnas yttre portar. Delar som används helt inuti samma låda syns därför inte separat. Lager kan täcka ett underskott. Vid serietillverkning kan du lägga 25 färdiga moduler i ett lager som matar kajen med 6/min. Vänta med de 40 som går till forskningen Slutmontering. Kajen säljer allt som når den.
 
 ## Flakbil och skåplastbil
 
@@ -326,7 +348,7 @@ Beställningarna 1–3 låser fortfarande upp borren, monteringen, delaren och f
 | Logistik | Bandbro → Lager → Sorterare | tre byggnader |
 | Utvinning | Borr II → Borr III → Sparsam borrning | 45/min, 60/min, var tredje malm kostar inget av fältet |
 | Utvinning | Borr II → Handverktyg → Stövlar och kikare | dubbelt så fort för hand, sedan fortare gång och längre räckhåll |
-| Elektronik | Ugn → Sensor → Servo → Sondmodul | ugnen med kretskort och ramar, sedan ett recept per steg |
+| Elektronik | Ugn → Sensor → Servo → Sondmodul | ugnen med kretskort och ramar, sensorer och servon, sedan sondmoduler och Servopar |
 | Stål | Smältverk → Kolkraftverk | smältverket (kräver att du har hittat kol), sedan kraftverket |
 | Stål | Smältverk → Tryckkärl → Motor av stål → Tråd av folie | ett recept eller en ritning per steg |
 | Farkoster | Bilen → Starkare motor | bilen går att bygga, sedan 22 rutor i sekunden i stället för 16 |
@@ -631,6 +653,7 @@ scripts/scenery.gd       gräs, buskar, träd, stenar, berg och vatten, byggda i
 scripts/main.gd          kamera, gubbe, inmatning, bänkens bord, insyn, ljud, sparning, självtest
 scripts/sim/freight.gd   linjebyten, ankomsttid, reservering och lossning
 scripts/freight_panel.gd linjekarta, bärare och terminalernas inställningar
+scripts/probe_plan.gd    nästa forskningssteg, servoritning och uppmätt takt för sondordern
 scripts/hud.gd           verktygsrad, ryggsäck, beställning, bänk/ritbord, bibliotek, granskare, förhandsvisning
 scripts/models.gd        modellregister
 scripts/icons.gd         ikoner av modellerna (varor, verktyg) och receptskyltar
@@ -651,7 +674,7 @@ scripts/routing_overlay.gd  förhandsvisning, markeringar och flödespilar
 scripts/sim/moon.gd      provkörning, avfärd, självbygge och slutresultat
 scripts/moon_view.gd     kamera och byggyta för provet och månen
 scripts/finale_panel.gd  val av last och uppföljning av båda linjerna
-tests/run_tests.gd       1 158 tester
+tests/run_tests.gd       1 177 tester
 tests/campaign.gd        från ett nytt spel till tio plåtar på månen och fritt spel
 tests/varor.gd           jämförelsebild av fyndigheter, varor och utpostens maskiner
 tests/frame_times.gd     bildtidsmätning i en separat demovärld
@@ -796,6 +819,7 @@ Spelets argument skrivs efter `--`:
 - `--demo=central --select=central --lang=sv --zoom=0.98 --yaw=-26 --compact` öppnar centrallager 1. Byt `--select=central` mot `--map` för att se alla tre på kartan.
 - `--demo=bilar --lang=sv --map --compact --zoom=0.94` öppnar kartan med fyra bilar. Byt `--map` mot `--larlingar` för att öppna lärlingslistan direkt. `--demo=arbetslag` sätter alla 24 i arbete i åtta lag.
 - `--demo=tio --lang=sv --zoom=0.94 --compact --last=tio` öppnar provytan för Tio plåtar till.
+- `--demo=sond --lang=sv --orders --zoom=1.75` visar servolinjen. Lägg till `--book=sondmodul` för att se produktionsmålen.
 - `--demo=expedition --lang=sv --compact --zoom=0.94 --last` visar Jordens sista order. Välj `--last=stopp` för det trasiga bandet eller `--last=kaj` för att se landaren i världen.
 - `--demo=transport --lang=sv --linjer=2 --terminal=1` öppnar aluminiumlinjen vid gruvan. Välj `--linjer=1 --terminal=3` för att ändra batterireserven.
 - `--default-lang=sv` används av Windows-paketet. Det väljer svenska om spelaren ännu inte valt språk i inställningarna.
