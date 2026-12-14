@@ -5,13 +5,15 @@ const HALF := Vector2(0.5, 0.5)
 const SIDES := [Vector2i.RIGHT, Vector2i.DOWN, Vector2i.LEFT, Vector2i.UP]
 const DIAGS := [Vector2i(1, 1), Vector2i(-1, 1), Vector2i(-1, -1), Vector2i(1, -1)]
 const NEED := [3, 6, 12, 9] # de två sidornas bitar för varje diagonal
-const LIMIT := 1200
+const LOCAL_LIMIT := 96
 
 static func clear_cell(s, c: Vector2i) -> bool:
 	if not B.in_world(c.x, c.y) or s.terrain_at(c.x, c.y) != "":
 		return false
-	var e = s.world.at(c.x, c.y)
-	return e == null or not (s.SOLID.has(e.kind) or e.kind == "source" or
+	return not _solid(s, s.world.at(c.x, c.y))
+
+static func _solid(s, e) -> bool:
+	return e != null and (s.SOLID.has(e.kind) or e.kind == "source" or
 		(e.kind == "vatska" and B.FLUID_PARTS[e.vt].get("machine", false)))
 
 static func open_side(s, cell: Vector2i, size := Vector2i.ONE) -> bool:
@@ -44,7 +46,96 @@ static func _ends(s, to: Vector2, work: Vector2i, site_size: Vector2i) -> Dictio
 				ends[c] = Vector2(c) + HALF
 	return ends
 
-## Gles A* med heltalskostnad och fast turordning. Inget rutnät över hela världen.
+## Långa uppdrag kan gå tvärs över världen. Dela ett söknät mellan
+## lärlingarna i samma värld. Godot söker i C++ och hoppar över raka delar.
+## Cache och köordning lagras aldrig i sparfilen. Endast den valda vägen sparas.
+const WORLD := Rect2i(B.WORLD_X0, B.WORLD_Y0, B.WORLD_W, B.WORLD_H)
+var grid: AStarGrid2D
+var _world := 0
+var _rev := -1
+var _failed := {}
+
+func prepare(s) -> void:
+	var id: int = s.world.get_instance_id()
+	if _world == id and _rev == s.world.rev:
+		return
+	var changed = s.world.changes_since(_rev) if _world == id else null
+	_world = id
+	_rev = s.world.rev
+	_failed.clear()
+	if changed != null:
+		for entry in changed:
+			var area := Rect2i(entry[1], entry[2], entry[3], entry[4]).intersection(WORLD)
+			for y in range(area.position.y, area.end.y):
+				for x in range(area.position.x, area.end.x):
+					var c := Vector2i(x, y)
+					grid.set_point_solid(c, not clear_cell(s, c))
+		return
+	if grid == null:
+		grid = AStarGrid2D.new()
+		grid.region = WORLD
+		grid.diagonal_mode = AStarGrid2D.DIAGONAL_MODE_ONLY_IF_NO_OBSTACLES
+		grid.default_compute_heuristic = AStarGrid2D.HEURISTIC_OCTILE
+		grid.default_estimate_heuristic = AStarGrid2D.HEURISTIC_OCTILE
+		grid.jumping_enabled = true
+		grid.update()
+	else:
+		grid.fill_solid_region(WORLD, false)
+	var terrain: PackedByteArray = s.terrain
+	if terrain.size() != WORLD.get_area():
+		terrain = s.make_terrain()
+	for kind in [1, 2]:
+		var i := terrain.find(kind)
+		while i >= 0:
+			grid.set_point_solid(WORLD.position + Vector2i(i % B.WORLD_W, i / B.WORLD_W))
+			i = terrain.find(kind, i + 1)
+	for e in s.world.entities:
+		if _solid(s, e):
+			grid.fill_solid_region(Rect2i(e.x, e.y, e.w, e.h))
+
+func _long_path(s, start: Vector2i, ends: Dictionary) -> PackedVector2Array:
+	var path := PackedVector2Array()
+	if not WORLD.has_point(start):
+		return path
+	prepare(s)
+	# Fasta mål och samma gångväg ger samma svar tills någon bygger eller river.
+	# Behåll även misslyckade sökningar, så att en instängd lärling kan vänta billigt.
+	var key := [start, ends.keys()]
+	if _failed.has(key):
+		return path
+	# Om någon hunnit bygga på lärlingen måste den fortfarande kunna gå ut.
+	var blocked := grid.is_point_solid(start)
+	if blocked:
+		grid.set_point_solid(start, false)
+	var goals := ends.keys()
+	while not goals.is_empty():
+		var at := 0
+		for i in range(1, goals.size()):
+			if start.distance_squared_to(goals[i]) < start.distance_squared_to(goals[at]):
+				at = i
+		var goal: Vector2i = goals.pop_at(at)
+		var points := grid.get_id_path(goal, start)
+		if points.is_empty():
+			continue
+		# Hoppen beskriver sökningen. Lärlingen går och kontrollerar hörn ruta för ruta.
+		var cell := start
+		for i in range(points.size() - 2, -1, -1):
+			var step := (points[i] - cell).sign()
+			while cell != points[i]:
+				cell += step
+				path.append(Vector2(cell) + HALF)
+		if path[-1] != ends[goal]:
+			path.append(ends[goal])
+		break
+	if blocked:
+		grid.set_point_solid(start)
+	if path.is_empty():
+		if _failed.size() >= 128:
+			_failed.clear()
+		_failed[key] = true
+	return path
+
+## Behåll det lokala vägvalet för korta uppdrag, även i små fabriker utan söknät.
 static func _search(s, start: Vector2i, to: Vector2, work: Vector2i, site_size := Vector2i.ZERO) -> PackedVector2Array:
 	var ends := _ends(s, to, work, site_size)
 	var path := PackedVector2Array()
@@ -55,6 +146,8 @@ static func _search(s, start: Vector2i, to: Vector2, work: Vector2i, site_size :
 		return path
 	if not open_side(s, start):
 		return path
+	if start.distance_squared_to(Vector2i(to.floor())) > 16 * 16:
+		return s.walk_map._long_path(s, start, ends)
 	# Sök baklänges från alla möjliga ståplatser. Ett inbyggt mål upptäcks
 	# då utan att vi söker igenom hela fabriken utanför hindret.
 	var open: Array[Vector3i] = []
@@ -67,7 +160,9 @@ static func _search(s, start: Vector2i, to: Vector2, work: Vector2i, site_size :
 	var prev := {}
 	var closed := {}
 	var free := {start: true}
-	while not open.is_empty() and closed.size() < LIMIT:
+	while not open.is_empty():
+		if closed.size() >= LOCAL_LIMIT:
+			return s.walk_map._long_path(s, start, ends)
 		var cell := cells[open.pop_back().z]
 		if closed.has(cell):
 			continue

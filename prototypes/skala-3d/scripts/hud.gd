@@ -3475,14 +3475,38 @@ func _map_structures(s) -> Image:
 	var key := [s.world.get_instance_id(), s.world.rev, s.relays().map(func(e): return s.relay_online(e))]
 	if key == _building_key:
 		return _building_layer
-	_building_key = key
-	var img: Image = _map_base.duplicate()
+	var same_world: bool = not _building_key.is_empty() and _building_key[0] == key[0]
+	var changes = s.world.changes_since(_building_key[1]) if same_world else null
 	var x0 := B.WORLD_X0
 	var y0 := B.WORLD_Y0
 	var mw := B.WORLD_W
 	var mh := B.WORLD_H
 	var bounds := Rect2i(0, 0, mw, mh)
-	for e in s.world.entities:
+	var img: Image = _building_layer
+	var parts: Array = s.world.entities
+	if same_world and (key[1] == _building_key[1] or changes != null):
+		# Återställ rivna ytor från markbilden. Läs dagens innehåll först
+		# efter alla ändringar, även om samma ruta byggts om flera gånger.
+		var dirty := {}
+		if changes != null:
+			for change in changes:
+				var patch := Rect2i(change[1] - x0, change[2] - y0, change[3], change[4]).intersection(bounds)
+				if not patch.has_area():
+					continue
+				img.blit_rect(_map_base, patch, patch.position)
+				for y in range(patch.position.y, patch.end.y):
+					for x in range(patch.position.x, patch.end.x):
+						var e = s.world.at(x + x0, y + y0)
+						if e != null:
+							dirty[e.id] = e
+		if _building_key[2] != key[2]:
+			for e in s.relays():
+				dirty[e.id] = e
+		parts = dirty.values()
+	else:
+		img = _map_base.duplicate()
+	_building_key = key
+	for e in parts:
 		if e.x >= x0 + mw or e.y >= y0 + mh or e.x + e.w <= x0 or e.y + e.h <= y0:
 			continue
 		var col := Color(0.16, 0.17, 0.2)
@@ -5075,11 +5099,16 @@ func refresh_context() -> void:
 		str(sel.id if sel else -1), str(sel.get("recipe", "") if sel else ""), kind, s.unlocks.size(), str(s.bench.frame)]
 	if main.view == "bench":
 		key += "|servo%d" % ProbePlan.bench_servo(s)
-	if s.in_car and s.has_truck():
+	var driving: bool = s.in_car and s.has_truck() and main.view == "floor" and main.teach == null
+	if driving:
 		var td = s.truck_depot()
 		var cargo: Dictionary = s.bed()
 		key += "|last%d|%d|%d|%d|%d" % [s.car_no, 0 if Game.is_box(cargo) else hash(cargo), hash(s.store), td.id if td != null else -1, hash(td.get("inv", {})) if td != null and not td.has("hub") else 0]
-	if hall:
+	if driving:
+		# Lastpanelen visar inga byggen. Behåll knapparna när en lärling
+		# skaffar material, en byggplats blir klar eller biblioteket ändras.
+		key += "|%s|%d" % [main.carrier_key(), s.lines.size()]
+	elif hall:
 		key += "|hall|" + ",".join(main.bench_mates())
 	else:
 		key += "|%s|%s|%s|%d|%d|%s|%s" % [str(s.sites_missing()) if not s.sites.is_empty() else "", lib_open, main.robot_key(), s.templates.size(), s.sites.size(), str(main.tool.get("tid", "")) + str(main.tool.get("module_id", "")), ",".join(main.bench_mates())]
@@ -5090,9 +5119,10 @@ func refresh_context() -> void:
 			key += "|" + str(s.haul_status(sel, it))
 	if sel != null and sel.kind == "sorter":
 		key += "|" + sel.filter
-	for m in s.library:
-		key += "|%s%d" % [m.name, m.versions.size()]
-	key += "|%d|%d" % [s.free_copies, s.containers().size()]
+	if not driving:
+		for m in s.library:
+			key += "|%s%d" % [m.name, m.versions.size()]
+		key += "|%d|%d" % [s.free_copies, s.containers().size()]
 	key += "|" + str(main.tool.get("vt", ""))
 	if sel != null and sel.get("ptype") == "batteribank":
 		key += "|" + str(sel.get("out", {}).is_empty())

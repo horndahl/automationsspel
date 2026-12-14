@@ -154,7 +154,8 @@ var _storage_hover := []
 var _storage_layout := ""
 var _storage_part := {}
 var ghost_reach: MeshInstance3D # ytan en elstolpe eller ett kraftverk försörjer
-var wires: MeshInstance3D # elledningarna
+var wire_chunks := {} # ledningar per 32 × 32 rutor
+var wire_material: StandardMaterial3D
 var wires_key := ""
 var ghost_ok: StandardMaterial3D
 var ghost_bad: StandardMaterial3D
@@ -255,6 +256,8 @@ func _ready() -> void:
 		zoom = float(args.zoom); zoom_target = zoom
 	if args.has("yaw"):
 		yaw = deg_to_rad(float(args.yaw)); yaw_target = yaw
+	if not s.robots.is_empty():
+		s.walk_map.prepare(s)
 	Models.icons = Icons.new()
 	add_child(Models.icons)
 	_setup_environment()
@@ -592,6 +595,8 @@ func adopt(g, keep := false) -> void:
 	_active_vehicle = 0
 	_fleet_size = 0
 	s = g
+	if not s.robots.is_empty():
+		s.walk_map.prepare(s)
 	hud.map_vehicle = 0
 	hud.map_panel.hub_id = 0
 	hud.map_focus = null
@@ -1757,7 +1762,9 @@ func _ground_mask() -> ImageTexture:
 ## Slitaget i marken: en bild över hela världen där varje byggd ruta är ljus. Markens shader gör den till
 ## packad jord med ojämn kant. Byggs om när något byggs eller rivs, högst två gånger i sekunden.
 var wear_tex: ImageTexture
-var wear_key := ""
+var wear_world := 0
+var wear_rev := -1
+var wear_data := PackedByteArray()
 var wear_t := 0.0
 var grid_now := 0.14
 const WEAR := {"belt": 150, "bridge": 150, "power": 120}
@@ -1781,6 +1788,28 @@ static func wear_bytes(entities: Array) -> PackedByteArray:
 				data[i] = maxi(data[i], v if inside else ring)
 	return data
 
+## Slitaget i en ruta är högsta värdet för byggnaden och grannarnas kant.
+## Svagaste mitt (120) är starkare än kraftigaste kant (114).
+static func patch_wear(data: PackedByteArray, g: Grid, changes: Array) -> void:
+	var idx := g.index()
+	for c in changes:
+		var area := Rect2i(c[1], c[2], c[3], c[4]).grow(1)
+		area = area.intersection(Rect2i(B.WORLD_X0, B.WORLD_Y0, B.WORLD_W, B.WORLD_H))
+		for y in range(area.position.y, area.end.y):
+			for x in range(area.position.x, area.end.x):
+				var center = idx.get(Vector2i(x, y))
+				var v := 0
+				if center != null:
+					v = WEAR.get(center.kind, 255)
+				else:
+					for dy in range(-1, 2):
+						for dx in range(-1, 2):
+							var e = idx.get(Vector2i(x + dx, y + dy))
+							if e != null:
+								v = maxi(v, WEAR.get(e.kind, 255))
+					v = v * 45 / 100
+				data[(y - B.WORLD_Y0) * B.WORLD_W + (x - B.WORLD_X0)] = v
+
 func _update_wear(dt: float) -> void:
 	# rutnätet syns tydligt bara när det behövs: med ett byggverktyg i handen
 	var want := 0.14 if tool.kind != "select" else 0.035
@@ -1788,12 +1817,18 @@ func _update_wear(dt: float) -> void:
 		grid_now = move_toward(grid_now, want, dt * 0.5)
 		ground_mat.set_shader_parameter("grid_k", grid_now)
 	wear_t -= dt
-	var key := "%d|%d" % [s.world.get_instance_id(), s.world.rev]
-	if key == wear_key or wear_t > 0.0 or wear_tex == null:
+	var id: int = s.world.get_instance_id()
+	if (id == wear_world and wear_rev == s.world.rev) or wear_t > 0.0 or wear_tex == null:
 		return
-	wear_key = key
+	var changes = s.world.changes_since(wear_rev) if id == wear_world else null
+	if changes == null:
+		wear_data = wear_bytes(s.world.entities)
+	else:
+		patch_wear(wear_data, s.world, changes)
+	wear_rev = s.world.rev
+	wear_world = id
 	wear_t = 0.5
-	wear_tex.update(Image.create_from_data(B.WORLD_W, B.WORLD_H, false, Image.FORMAT_R8, wear_bytes(s.world.entities)))
+	wear_tex.update(Image.create_from_data(B.WORLD_W, B.WORLD_H, false, Image.FORMAT_R8, wear_data))
 
 func _build_ground() -> void:
 	var root := Node3D.new()
@@ -1806,7 +1841,7 @@ func _build_ground() -> void:
 	ground_mat.set_shader_parameter("snow", Vector3(B.ICE_FIELD.x, B.ICE_FIELD.y, B.SNOW_R))
 	wear_tex = ImageTexture.create_from_image(Image.create(B.WORLD_W, B.WORLD_H, false, Image.FORMAT_R8))
 	ground_mat.set_shader_parameter("wear", wear_tex)
-	wear_key = ""
+	wear_world = 0
 	var plane := PlaneMesh.new()
 	plane.size = Vector2(B.WORLD_W + 400, B.WORLD_H + 400)
 	var mi := MeshInstance3D.new()
@@ -3969,23 +4004,43 @@ func _update_wires() -> void:
 	if key == wires_key:
 		return
 	wires_key = key
-	if wires == null:
-		wires = MeshInstance3D.new()
-		var wm := StandardMaterial3D.new()
-		wm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		wm.vertex_color_use_as_albedo = true
-		wm.cull_mode = BaseMaterial3D.CULL_DISABLED
-		wires.material_override = wm
-		wires.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		add_child(wires)
-	if s.power_links.is_empty():
-		wires.mesh = null
-		return
-	var st := SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	# Låt ledningar i resten av världen behålla sitt nät av trianglar.
+	var groups := {}
 	for l in s.power_links:
 		var a := _wire_point(l[0])
 		var b := _wire_point(l[1])
+		var block := Vector2i(floori(a.x) >> 5, floori(a.z) >> 5)
+		if not groups.has(block):
+			groups[block] = []
+		groups[block].append([a, b, l[2]])
+	for block in wire_chunks.keys():
+		if not groups.has(block):
+			wire_chunks[block].node.queue_free()
+			wire_chunks.erase(block)
+	for block in groups:
+		var entry = wire_chunks.get(block)
+		if entry == null:
+			var node := MeshInstance3D.new()
+			if wire_material == null:
+				wire_material = StandardMaterial3D.new()
+				wire_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+				wire_material.vertex_color_use_as_albedo = true
+				wire_material.cull_mode = BaseMaterial3D.CULL_DISABLED
+			node.material_override = wire_material
+			node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			add_child(node)
+			entry = {"node":node, "lines":[]}
+			wire_chunks[block] = entry
+		if entry.lines != groups[block]:
+			entry.lines = groups[block]
+			entry.node.mesh = _wire_mesh(entry.lines)
+
+static func _wire_mesh(lines: Array) -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for l in lines:
+		var a: Vector3 = l[0]
+		var b: Vector3 = l[1]
 		var col := Color("512e1a") if l[2] else Color("101722")
 		var w := 0.016 if l[2] else 0.022
 		var along := (b - a)
@@ -4004,7 +4059,7 @@ func _update_wires() -> void:
 				for v in [prev - off, prev + off, q + off, prev - off, q + off, q - off]:
 					st.add_vertex(v)
 			prev = q
-	wires.mesh = st.commit()
+	return st.commit()
 
 # ---------- insyn ----------
 

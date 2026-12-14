@@ -178,6 +178,7 @@ func sync() -> void:
 	if built_rev == grid.rev:
 		return
 	var ch = grid.changes_since(built_rev)
+	var patch: bool = not _blocks.is_empty() and _c_rev == built_rev and grid.entities.size() >= 700
 	built_rev = grid.rev
 	if ch != null:
 		# bara byggen och rivningar sedan sist: rita om det som står på och intill de rutorna.
@@ -187,6 +188,8 @@ func sync() -> void:
 		for c in ch:
 			var gone: int = c[5]
 			if gone >= 0:
+				if patch:
+					_uncache(gone, c[1], c[2])
 				_passes.erase(gone)
 				_passes.erase(-gone)
 				_turns.erase(gone)
@@ -216,8 +219,12 @@ func sync() -> void:
 		for id in todo:
 			# En ersatt granne kan ha en annan tur i simuleringen även om
 			# modell och riktning är desamma. Räkna då om överlämningen.
+			if patch:
+				_uncache(id, todo[id].x, todo[id].y)
 			_c_ent.erase(id)
 			_sync_one(todo[id])
+		if patch:
+			_ensure_cache(todo.values())
 		return
 	var alive := {}
 	for e in grid.entities:
@@ -878,26 +885,40 @@ var _visible_belts := []
 var _visible_parts := []
 var _visible_anim := []
 
-func _index_blocks() -> void:
-	_blocks.clear()
-	_visible_blocks = Rect2i()
-	if not is_world or grid.entities.size() < 700:
+## Ett nytt bygge ändrar formen även på intilliggande band och broar.
+## Ta bort just dessa poster ur sina block innan de räknas om.
+func _uncache(id: int, x: int, y: int) -> void:
+	_c_ent.erase(id)
+	var key := Vector2i(x >> 4, y >> 4)
+	var block = _blocks.get(key)
+	if block == null:
 		return
-	for i in 3:
-		var records: Array = [_belts, _others, _anim][i]
-		for rec in records:
-			var e: Dictionary = rec if i == 1 else rec[0]
-			var key := Vector2i(int(e.x) >> 4, int(e.y) >> 4)
-			if not _blocks.has(key):
-				_blocks[key] = [[], [], []]
-			_blocks[key][i].append(rec)
+	for kind in 3:
+		var records: Array = block[kind]
+		for i in records.size():
+			var e: Dictionary = records[i] if kind == 1 else records[i][0]
+			if e.id == id:
+				records.remove_at(i)
+				break
+	if block[0].is_empty() and block[1].is_empty() and block[2].is_empty():
+		_blocks.erase(key)
 
 func _visible_records() -> void:
-	if _blocks.is_empty() or not view_rect.has_area():
+	if _blocks.is_empty():
 		_visible_belts = _belts
 		_visible_parts = _others
 		_visible_anim = _anim
 		_visible_blocks = Rect2i()
+		return
+	if not view_rect.has_area():
+		_visible_belts = []
+		_visible_parts = []
+		_visible_anim = []
+		_visible_blocks = Rect2i()
+		for block in _blocks.values():
+			_visible_belts.append_array(block[0])
+			_visible_parts.append_array(block[1])
+			_visible_anim.append_array(block[2])
 		return
 	var box := view_rect.grow(4.0)
 	var first := Vector2i(floori(box.position.x - 12) >> 4, floori(box.position.y - 12) >> 4)
@@ -917,29 +938,41 @@ func _visible_records() -> void:
 				_visible_parts.append_array(data[1])
 				_visible_anim.append_array(data[2])
 
-func _ensure_cache() -> void:
+func _ensure_cache(changed = null) -> void:
 	if _c_rev == built_rev and is_same(_c_grid, grid):
 		return
 	_c_rev = built_rev
 	_c_grid = grid
-	_anim = []
-	_belts = []
-	_others = []
+	_visible_blocks = Rect2i()
 	_arrows_key = ""
-	var old := _c_ent
-	_c_ent = {}
-	for e in grid.entities:
+	var old := {}
+	if changed == null:
+		changed = grid.entities
+		old = _c_ent
+		_c_ent = {}
+		_blocks = {}
+		_anim = []
+		_belts = []
+		_others = []
+	var lists := [_belts, _others, _anim]
+	var large: bool = is_world and grid.entities.size() >= 700
+	for e in changed:
+		if large:
+			var key := Vector2i(int(e.x) >> 4, int(e.y) >> 4)
+			if not _blocks.has(key):
+				_blocks[key] = [[], [], []]
+			lists = _blocks[key]
 		var node = nodes.get(e.id)
 		var was = old.get(e.id, null)
 		if was != null and is_same(was[0], node):
 			# noden står kvar sedan sist, så det som räknades ut för den gäller fortfarande
 			_c_ent[e.id] = was
 			if was[1] != null:
-				_belts.append(was[1])
+				lists[0].append(was[1])
 			if was[2]:
-				_others.append(e)
+				lists[1].append(e)
 			if was[3] != null:
-				_anim.append(was[3])
+				lists[2].append(was[3])
 			continue
 		var rec := [node, null, false, null]
 		_c_ent[e.id] = rec
@@ -959,7 +992,7 @@ func _ensure_cache() -> void:
 					var dinv := Vector3(DX[din], 0, DY[din])
 					rec[1] = [e, shape, int(e.x), int(e.y), c - dinv * 0.5 + dout * 0.5, dout, dinv, rot_y(din), rot_y(r)]
 				rec[1].append(Bridge.early(grid, e, Bridge.inlet(r, shape)))
-				_belts.append(rec[1])
+				lists[0].append(rec[1])
 			"bridge", "splitter", "sorter":
 				rec[2] = true
 				if e.kind == "bridge":
@@ -971,7 +1004,7 @@ func _ensure_cache() -> void:
 				else:
 					rec.append(node.get_node("Turntable"))
 					rec.append(node.get_node("Stop"))
-				_others.append(e)
+				lists[1].append(e)
 		var n: Node3D = node
 		if n == null:
 			continue
@@ -1024,8 +1057,7 @@ func _ensure_cache() -> void:
 				if not smoke.has(e.id) and not fx.has(e.id):
 					continue # band och annat som står stilla
 		rec[3] = [e, n, p]
-		_anim.append(rec[3])
-	_index_blocks()
+		lists[2].append(rec[3])
 
 ## Varningssymbolerna ritas i ett gemensamt 2D-lager ovanför fabriken.
 var alert_mode := "symbol"

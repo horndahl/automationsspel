@@ -80,9 +80,9 @@ static func clean_name(nm: String, fallback := "Guest") -> String:
 ## Reglernas version: båda måste köra samma regler, annars går världarna isär.
 static func version() -> int:
 	var t := ""
-	for f in ["balance", "game", "grid", "freight", "distribution"]:
+	for f in ["balance", "game", "grid", "freight", "distribution", "robot_path"]:
 		t += FileAccess.get_file_as_string("res://scripts/sim/%s.gd" % f).replace("\r", "")
-	return t.hash()
+	return (t + FileAccess.get_sha256(Game.TERRAIN_PATH)).hash()
 
 ## Datorns adresser i det lokala nätverket, för att visa för den som ska ansluta.
 static func local_addresses() -> Array:

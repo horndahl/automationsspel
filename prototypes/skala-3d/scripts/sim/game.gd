@@ -34,6 +34,7 @@ var flow_cur := {}
 var bench := {} # frame, grid, ports, editing, name, level (1 = container, 2 = hall)
 var bench_hist := []
 var world: Grid
+var walk_map := RobotPath.new() # härledd ur marken och byggnaderna, ingår inte i sparningen
 var library := [] # {id, name, versions: [{frame, entities, ports, card}]}
 var next_module_id := 1
 var player := B.PLAYER_START
@@ -348,8 +349,28 @@ static func hill_height(f: float) -> float:
 	var t := clampf(f / 0.045, 0.0, 1.0)
 	return 3.2 * t * t * (3.0 - 2.0 * t) + f * 22.0
 
-## Marken på rutan: "berg", "vatten" eller "" (fri mark).
+## En byte per ruta. Samma terräng för alla sparningar, framräknad med
+## tools/bake_terrain.gd. Utanför kartan behöver landskapet fortfarande brus.
+const TERRAIN_PATH := "res://scripts/sim/terrain.bin"
+const GROUND := ["", "berg", "vatten"]
+static var terrain := FileAccess.get_file_as_bytes(TERRAIN_PATH) if FileAccess.file_exists(TERRAIN_PATH) else PackedByteArray()
+
+static func make_terrain() -> PackedByteArray:
+	var data := PackedByteArray()
+	data.resize(B.WORLD_W * B.WORLD_H)
+	var i := 0
+	for y in range(B.WORLD_Y0, B.WORLD_Y1):
+		for x in range(B.WORLD_X0, B.WORLD_X1):
+			data[i] = GROUND.find(_terrain_at(x, y))
+			i += 1
+	return data
+
 static func terrain_at(x: int, y: int) -> String:
+	if terrain.size() == B.WORLD_W * B.WORLD_H and B.in_world(x, y):
+		return GROUND[terrain[(y - B.WORLD_Y0) * B.WORLD_W + (x - B.WORLD_X0)]]
+	return _terrain_at(x, y)
+
+static func _terrain_at(x: int, y: int) -> String:
 	if B.OLD_WORLD.has_point(Vector2i(x, y)):
 		return ""
 	if hill_field(x + 0.5, y + 0.5) > 0.0:
@@ -1003,14 +1024,8 @@ func in_reach(x: int, y: int, w := 1, h := 1) -> bool:
 
 # ---------- fältreläer (fjärrstyrning plats för plats) ----------
 
-var _relay_key := []
-var _relay_list: Array = []
 func relays() -> Array:
-	var key := [world.get_instance_id(), world.rev]
-	if key != _relay_key:
-		_relay_key = key
-		_relay_list = world.entities.filter(func(e): return e.kind == "rela")
-	return _relay_list
+	return _catalog().relays
 
 func relay_online(e: Dictionary) -> bool:
 	if not power_required():
@@ -1607,24 +1622,49 @@ func _tick_side_orders() -> void:
 ## Det i världen som står still just nu, och varför: {"id", "what", "kind", "item", "x", "y"}.
 ## `kind` är "starve" (väntar på en vara), "noel" (ingen el), "empty" (borr på tomt fält) eller "lost" (bärare utan lager).
 ## En container som är full ut räknas inte: det betyder oftast bara att nästa led inte hinner med.
-# Borrar, containrar och reläer följer elnätets revision. Banden påverkar
-# varken vilka maskiner som kan larma eller ordningen på uppgraderingar.
-var _equipment_key := []
-var _equipment := []
-var _containers := []
+## En gemensam genomgång i byggordning. Varje nytillkommen del läggs
+## bara till sist. En rivning eller annan ändring förnyar listorna.
+var _catalog_id := 0
+var _catalog_rev := -1
+var _catalog_size := 0
+var _groups := {}
+
+func _catalog() -> Dictionary:
+	var id := world.get_instance_id()
+	if _catalog_id == id and _catalog_rev == world.parts_rev:
+		return _groups
+	if _catalog_id != id or world.parts_rev - _catalog_rev != world.entities.size() - _catalog_size:
+		_groups = {"power":[], "users":[], "equipment":[], "instances":[], "depots":[], "beds":[], "relays":[], "fluids":[]}
+		_catalog_size = 0
+	for i in range(_catalog_size, world.entities.size()):
+		var e: Dictionary = world.entities[i]
+		match e.kind:
+			"power":
+				_groups.power.append(e)
+				if e.ptype == "biokraft":
+					_groups.fluids.append(e)
+			"sink":
+				if e.role == "depot":
+					_groups.depots.append(e)
+			"odling":
+				_groups.beds.append(e)
+			"vatska":
+				_groups.fluids.append(e)
+			"drill", "instance", "rela":
+				_groups.equipment.append(e)
+				if e.kind == "instance":
+					_groups.instances.append(e)
+				elif e.kind == "rela":
+					_groups.relays.append(e)
+		if Grid.power_user(e):
+			_groups.users.append(e)
+	_catalog_id = id
+	_catalog_rev = world.parts_rev
+	_catalog_size = world.entities.size()
+	return _groups
 
 func containers() -> Array:
-	var key := [world.get_instance_id(), world.power_rev]
-	if key != _equipment_key:
-		_equipment_key = key
-		_equipment = []
-		_containers = []
-		for e in world.entities:
-			if e.kind in ["instance", "drill", "rela"]:
-				_equipment.append(e)
-				if e.kind == "instance":
-					_containers.append(e)
-	return _containers
+	return _catalog().instances
 
 ## Felöversikten, kartan och minikartan delar samma lista i en halv sekund.
 var _trouble_key := []
@@ -1641,8 +1681,7 @@ func troubles() -> Array:
 func _troubles_now() -> Array:
 	var out := []
 	var need_el := power_required()
-	containers()
-	for e in _equipment:
+	for e in _catalog().equipment:
 		var kind := ""
 		var item := ""
 		if e.kind == "instance":
@@ -1932,6 +1971,7 @@ func _tick_wave() -> void:
 		inst.flow.reason = "väntar på material"
 		return
 	pay(diff)
+	var old_size := Vector2i(inst.w, inst.h)
 	inst.version = target
 	inst.w = sz.x
 	inst.h = sz.y
@@ -1939,7 +1979,7 @@ func _tick_wave() -> void:
 	inst.stale = false
 	inst.flash = 40
 	inst.flow = Grid.empty_flow()
-	world.touch()
+	world.instance_changed(inst, old_size)
 	log_event("upgrade", {"module": inst.module_id, "version": target, "id": inst.id})
 
 # ---------- nätspel: kommandon och kontrollsumma ----------
@@ -2199,22 +2239,39 @@ func power_demand_of(e: Dictionary) -> float:
 func power_required() -> bool:
 	return has_unlock("floor")
 
+## Registrera varje elnod i områdena den kan nå. Listorna följer
+## byggordningen även när två skilda nät når samma maskin.
+const POWER_BIN := 8
+const POWER_SPAN := 6
+
+static func _power_near(zones: Dictionary, nodes: Array, e: Dictionary) -> Array:
+	if e.w > POWER_SPAN or e.h > POWER_SPAN:
+		return nodes
+	return zones.get(Vector2i(floori(float(e.x) / POWER_BIN), floori(float(e.y) / POWER_BIN)), [])
+
 ## Bygger näten på nytt när något i världen har byggts eller rivits.
 func _rebuild_power() -> void:
 	power_nets = []
 	power_links = []
 	power_rev += 1
-	var nodes := []
-	var cons := []
+	var nodes: Array = _catalog().power
+	var cons: Array = _groups.users
 	var pw0 := 0.0 if power_required() else 1.0
-	for e in world.entities:
-		if e.kind == "power":
-			e.net = -1
-			nodes.append(e)
-		elif Grid.power_user(e):
-			e.pw = pw0
-			e.net = -1
-			cons.append(e)
+	var zones := {}
+	var reach := maxi(B.POWER_WIRE, B.POWER_REACH)
+	for e in nodes:
+		e.net = -1
+		var lo := Vector2(e.x, e.y) - Vector2.ONE * (reach + POWER_SPAN)
+		var hi := Vector2(e.x + e.w, e.y + e.h) + Vector2.ONE * reach
+		for y in range(floori(lo.y / POWER_BIN), floori(hi.y / POWER_BIN) + 1):
+			for x in range(floori(lo.x / POWER_BIN), floori(hi.x / POWER_BIN) + 1):
+				var bin_key := Vector2i(x, y)
+				if not zones.has(bin_key):
+					zones[bin_key] = []
+				zones[bin_key].append(e)
+	for c in cons:
+		c.pw = pw0
+		c.net = -1
 	for start in nodes:
 		if start.net >= 0:
 			continue
@@ -2232,14 +2289,14 @@ func _rebuild_power() -> void:
 					net.banks.append(n)
 				else:
 					net.gens.append(n)
-			for o in nodes:
+			for o in _power_near(zones, nodes, n):
 				if o.net < 0 and Grid.gap(n, o) <= B.POWER_WIRE:
 					o.net = idx
 					queue.append(o)
 					power_links.append([n, o, false])
 		power_nets.append(net)
 	for c in cons:
-		for n in nodes:
+		for n in _power_near(zones, nodes, c):
 			if Grid.gap(c, n) < B.POWER_REACH:
 				c.net = n.net
 				power_links.append([n, c, true])
@@ -2325,12 +2382,12 @@ func power_summary() -> Dictionary:
 	var out := {"supply": 0.0, "demand": 0.0, "nodes": 0, "cons": 0, "dark": 0, "dark_kw": 0.0}
 	if power_required():
 		# vilka som står utan nät ändras bara när elnätet byggs om: räkna inte om hela världen varje gång
-		var dkey := [_power_key, world.rev]
+		var dkey := [_power_key, world.power_rev]
 		if dkey != _dark_key:
 			_dark_key = dkey
 			_dark = [0, 0.0]
-			for e in world.entities:
-				if Grid.power_user(e) and e.get("net", -1) < 0:
+			for e in _catalog().users:
+				if e.get("net", -1) < 0:
 					_dark[0] += 1
 					_dark[1] += power_demand_of(e)
 		out.dark = _dark[0]
@@ -2398,17 +2455,9 @@ func load_feeder(x: int, y: int):
 # Lagret och ryggsäcken är skilda. Band och lärlingar lämnar i lagret. Du bygger och forskar ur ryggsäcken,
 # så det du vill använda hämtar du själv i lagret.
 
-var _depot_world = null
-var _depot_rev := -1
-var _depot_list: Array = []
-
-## Alla lager i världen, i byggordning. Listan byggs om när något har byggts eller rivits.
+## Alla lager i världen, i byggordning.
 func depots() -> Array:
-	if not is_same(_depot_world, world) or _depot_rev != world.rev:
-		_depot_world = world
-		_depot_rev = world.rev
-		_depot_list = world.entities.filter(func(e): return e.kind == "sink" and e.role == "depot")
-	return _depot_list
+	return _catalog().depots
 
 func _depot_at(x: int, y: int):
 	var e = world.at(x, y)
@@ -2622,7 +2671,7 @@ func _rebuild_fluids() -> void:
 	fluid_nets = []
 	_fluid_active = []
 	var members := []
-	for e in world.entities:
+	for e in _catalog().fluids:
 		if e.kind == "vatska":
 			if fluid_member(e):
 				e.fnet = -1
@@ -2729,7 +2778,7 @@ func fluid_flush(x: int, y: int):
 	return null
 
 func _fluid_sync() -> void:
-	var key := "%d:%d" % [world.get_instance_id(), world.rev]
+	var key := "%d:%d" % [world.get_instance_id(), world.fluid_rev]
 	if key != _fluid_key:
 		_fluid_key = key
 		_rebuild_fluids()
@@ -2926,16 +2975,8 @@ func _tick_fluids() -> void:
 # jorden: under halv bördighet växer träden hälften så fort. Jorden återhämtar sig långsamt av sig själv,
 # och fortare om skott myllas ner. Barken blir harts i pressen, och skott igen i plantskolan.
 
-var _bed_world = null
-var _bed_rev := -1
-var _bed_list: Array = []
-
 func odlingar() -> Array:
-	if not is_same(_bed_world, world) or _bed_rev != world.rev:
-		_bed_world = world
-		_bed_rev = world.rev
-		_bed_list = world.entities.filter(func(e): return e.kind == "odling")
-	return _bed_list
+	return _catalog().beds
 
 func _bed_at(x: int, y: int):
 	var e = world.at(x, y)

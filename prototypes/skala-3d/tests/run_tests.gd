@@ -90,6 +90,7 @@ func _init() -> void:
 	_carrier_tests()
 	_freight_tests()
 	_speed_tests()
+	_movement_tests()
 	_look_tests()
 	_tree_tests()
 	_bag_tests()
@@ -2304,6 +2305,84 @@ func _truck_tests() -> void:
 		and Game.valid_cmd(cmd("truck_take", ["plat", 20], p2)) and not Game.valid_cmd(cmd("truck_put", ["guld", 1], p2)))
 
 ## Det som räknas ut i förväg för fartens skull måste följa med när världen ändras.
+func _movement_tests() -> void:
+	print("förflyttning i stora fabriker")
+	check("alla terrängrutor stämmer med världens regler", Game.terrain == Game.make_terrain())
+	var s = Demo.floor_phase()
+	var start := Vector2i(B.WORLD_X0 + 1, B.WORLD_Y0 + 1)
+	var work := Vector2i(12, 46)
+	var to := Vector2(work) + RobotPath.HALF
+	var path := RobotPath._search(s, start, to, work)
+	var valid := path.size() > 500 and path[-1] == to
+	var previous := start
+	for p in path:
+		var cell := Vector2i(p.floor())
+		var span := (cell - previous).length_squared()
+		valid = valid and span in [1, 2] and RobotPath._can_step(s, previous, cell)
+		previous = cell
+	check("lång gångväg passerar fri mark med fria hörn hela vägen", valid, path.size())
+	var guest = Game.from_bytes(s.to_bytes())
+	check("en annan dator väljer samma väg från kartans kant", RobotPath._search(guest, start, to, work) == path)
+	var stop := Vector2i(path[-4].floor()) if valid else Vector2i(11, 45)
+	var wall = s.world.add(Grid.make_sink(stop.x, stop.y, 0, "depot"))
+	var detour := RobotPath._search(s, start, to, work)
+	check("nytillkommet lager spärrar även en lång väg", not detour.is_empty() and not detour.has(Vector2(stop) + RobotPath.HALF))
+	s.world.remove(wall.id)
+	check("rivet lager lämnar tillbaka gångvägen", RobotPath._search(s, start, to, work) == path)
+	var doors := []
+	for d in RobotPath.SIDES:
+		doors.append(s.world.add(Grid.make_sink(work.x + d.x, work.y + d.y, 0, "depot")))
+	check("ingen väg till instängd ruta", RobotPath._search(s, start, to, work).is_empty() and RobotPath._search(s, start, to, work).is_empty())
+	s.world.remove(doors.front().id)
+	check("öppnad sida låser upp en sparad misslyckad sökning", not RobotPath._search(s, start, to, work).is_empty())
+	# Nytt band mellan gamla delar. Jämför varje steg med ett helt nybyggt register.
+	var g := Grid.new()
+	g.add(Grid.make_source(-1, 0, 1, "metall", "test", 0, 0, 0))
+	g.add(Grid.make_belt(0, 0, 1))
+	g.add(Grid.make_belt(2, 0, 1))
+	g.add(Grid.make_sink(3, 0, 1, "test"))
+	g.add(Grid.make_splitter(1, 2, 0))
+	g.at(1, 2).item = "koppar"
+	gticks(g, 50)
+	g.add(Grid.make_belt(1, 0, 1))
+	g.add(Grid.make_belt(1, 1, 0))
+	var other := Grid.from_data(g.to_data().duplicate(true))
+	var same := true
+	for i in 120:
+		g.tick(null)
+		other.tick(null)
+		same = same and g.to_data() == other.to_data()
+	check("nya band väcker grannar i rätt ordning och behåller varor på väg", same and g.at(1, 2).item == null and g.at(3, 0).counts.get("metall", 0) > 0)
+	var Main = load("res://scripts/main.gd")
+	var bytes: PackedByteArray = Main.wear_bytes(g.entities)
+	var old := g.rev
+	var plant = g.add(Grid.make_power("sol", 4, 0))
+	g.remove(g.at(1, 0).id)
+	Main.patch_wear(bytes, g, g.changes_since(old))
+	check("lokalt slitage efter bygge och rivning stämmer med hela bilden", bytes == Main.wear_bytes(g.entities))
+	old = g.rev
+	g.remove(plant.id)
+	Main.patch_wear(bytes, g, g.changes_since(old))
+	check("grannens kant syns när kraftverket rivs", bytes == Main.wear_bytes(g.entities))
+	var inst = g.add(Grid.make_instance("test", 1, -24, -23, 0, Vector2i(4,4)))
+	var before := Vector2i(inst.w, inst.h)
+	g.index()
+	inst.w += 1
+	inst.h -= 1
+	g.instance_changed(inst, before)
+	check("ändrad containerstorlek uppdaterar exakt de berörda rutorna", g.at(inst.x, inst.y + before.y - 1) == null and g.at(inst.x + before.x, inst.y) == inst)
+	var power = Demo.floor_phase()
+	power.world = Grid.new()
+	var a = power.world.add(Grid.make_power("pole", -18, -8))
+	var b = power.world.add(Grid.make_power("pole", -9, -8))
+	var c = power.world.add(Grid.make_power("pole", 1, -8))
+	var d = power.world.add(Grid.make_drill(-7, -6, 0, "metall"))
+	power._tick_power()
+	check("elområden över negativa koordinater behåller gränser och byggordning", a.net == b.net and c.net != a.net and d.net == b.net)
+	power.world.remove(b.id)
+	power._tick_power()
+	check("rivning uppdaterar elområden", d.net == -1)
+
 func _speed_tests() -> void:
 	print("fart: förhandsuträkningarna följer världen")
 	var g := Grid.new()

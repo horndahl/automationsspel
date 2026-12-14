@@ -37,7 +37,7 @@ Spelets regel: **en färdig fabrik blir en maskin.** Det du bygger i arbetsbänk
 | `Prova-produktion.cmd` | öppnar produktionsöversikten med två motorlinjer, vätskor och en bruten kopparförbindelse. Autosparning är avstängd. |
 | `Prova-ror.cmd` | öppnar fabriken vid sjön på svenska med vätskorna upplåsta och autosparning avstängd |
 | `redigera.cmd` | öppnar projektet i Godot-editorn (F5 kör spelet) |
-| `testa.cmd` | kör 1 177 tester utan fönster |
+| `testa.cmd` | kör 1 304 tester utan fönster |
 | `modeller.cmd` | genererar om modellerna i `models/` från `blender/make_models.py` |
 
 Vanliga spel sparas automatiskt var tionde sekund och när fönstret stängs. Filen heter `skala3d.sav` och ligger i Godots användarmapp. **Huvudmenyn** (Esc eller *Meny* i menyraden) visas när spelet startar. Den pausar enspelarläget. *Spara spel* skapar en namngiven kopia i mappen `sparade` bredvid `skala3d.sav`. När autosparning är på och speltiden har nått en minut lägger *Nytt spel* och *Ladda spel* först undan omgången under `Auto <datum>`.
@@ -496,7 +496,7 @@ Förseglingen gör en container av det som står på ritbordet. **Ritningsstämp
 
 Tryck **L** för en översikt. Välj **Problem** för att visa lärlingar som behöver hjälp. Välj **Visa** där eller klicka på en lärling i världen för att se aktuell uppgift, last och råd vid stopp. **Följ** flyttar kameran med lärlingen. **Esc** tar dig tillbaka.
 
-Lärlingarna går runt byggnader, berg och vatten. Ett nytt hinder får dem att söka en annan väg. En röd markering visar vart en lärling försöker komma om vägen är spärrad. Öppna en passage så fortsätter den själv med lasten kvar. Vid flytt mellan lager kontrollerar lärlingen både överskott och behov en gång till när den kommer fram.
+Lärlingarna går runt byggnader, berg och vatten. De delar en karta för längre resor mellan utposter. Ett nytt hinder får dem att söka en annan väg. En röd markering visar vart en lärling försöker komma om vägen är spärrad. Öppna en passage så fortsätter den själv med lasten kvar. Vid flytt mellan lager kontrollerar lärlingen både överskott och behov en gång till när den kommer fram.
 
 En lärling är en robot som upprepar en syssla du har visat den. Den forskas fram under Bilen i trädet (40 plåt, 10 motorer) och kostar sedan 10 plåt, 2 motorer och 10 tråd styck. Du kan ha upp till 24 lärlingar i fabriken.
 
@@ -728,7 +728,7 @@ scripts/routing_overlay.gd  förhandsvisning, markeringar och flödespilar
 scripts/sim/moon.gd      provkörning, avfärd, självbygge och slutresultat
 scripts/moon_view.gd     kamera och byggyta för provet och månen
 scripts/finale_panel.gd  val av last och uppföljning av båda linjerna
-tests/run_tests.gd       1 177 tester
+tests/run_tests.gd       1 304 tester
 tests/campaign.gd        från ett nytt spel till tio plåtar på månen och fritt spel
 tests/varor.gd           jämförelsebild av fyndigheter, varor och utpostens maskiner
 tests/frame_times.gd     bildtidsmätning i en separat demovärld
@@ -816,6 +816,20 @@ Mätning 13 december 2026 i Godot 4.7.2 med GeForce RTX 2070 SUPER i 1600 × 900
 | Lastfönstret med ett stopp | 234,4 | 5,12 | 14,40 | 0 |
 | Landaren vid kajen | 265,5 | 4,59 | 8,21 | 0 |
 | Pågående lastning med 5 382 byggdelar och 576 driftstopp | 105,9 | 13,10 | 17,11 | 0 |
+
+### Förflyttning i en stor fabrik
+
+Den 14 december 2026 mättes 420 bilder per sträcka på en RTX 2070 SUPER i 1600 × 900. Provvärlden hade 5 557 delar, 24 lärlingar och sex linjefordon. Fjorton lärlingar väntade på långa gångvägar. Samtliga hittade framkomliga vägar med den nya sökningen. Varje körning utgick från samma sparläge. För jämförbarhet fick simuleringen 1/60 s per bild med VSync och autosparning avstängda. Tabellen visar verklig tid mellan bilderna.
+
+| Färdsätt | p95 före | p95 efter | Över 33,3 ms före | Över 33,3 ms efter |
+| --- | ---: | ---: | ---: | ---: |
+| Till fots | 57,20 ms | 15,75 ms | 63 | 0 |
+| Bil med flak | 43,00 ms | 15,72 ms | 67 | 0 |
+| Skåplastbil | 42,30 ms | 16,24 ms | 64 | 0 |
+
+I en separat körning av Windows-paketet i vanlig speltakt med tak på 120 bilder per sekund tog 95 procent av bilderna högst 14,82 ms i respektive prov. Efter varje sträcka jämfördes minikartans byggnader och markslitaget med fullständigt omräknade bilder. Provet omfattade 600 bilder per färdsätt.
+
+Markens 337 920 rutor finns i `scripts/sim/terrain.bin`. Kör `godot --headless --path . -s res://tools/bake_terrain.gd` efter ändringar i terrängreglerna eller malmfälten. Testsviten kontrollerar varje ruta mot terrängfunktionen.
 
 ### Bildtider med 24 lärlingar
 

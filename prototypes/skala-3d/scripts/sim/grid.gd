@@ -28,6 +28,8 @@ var production: Production # endast aktiva rutnät, aldrig ritbord eller provmä
 var entities: Array = []
 var next_id := 1
 var rev := 0
+var parts_rev := 0 # påverkar vilka delar som ingår i varje grupp
+var fluid_rev := 0 # rör, vätskemaskiner och biokraftverk
 var power_rev := 0 # ändras bara när stolpar, kraftverk, borrar eller containrar byggs, rivs eller ändras
 var _idx := {}
 var _idx_rev := -1
@@ -145,9 +147,35 @@ func change_filter(part: Dictionary, item: String) -> void:
 	rev += 1
 	_log_change([rev, int(part.x), int(part.y), 1, 1, -1])
 
-func touch() -> void:
+## Ny version på samma plats. Väntande inlopp måste få försöka igen
+## även om portarna flyttat. Vid annan storlek byggs bandens länkar om.
+func instance_changed(e: Dictionary, old_size: Vector2i) -> void:
+	var size := Vector2i(e.w, e.h)
+	if size == old_size:
+		if _idx_rev == rev:
+			_idx_rev += 1
+		if _t_rev == rev:
+			_wake(_t_at[e.id])
+			_t_ports.erase(e.id)
+			_t_rev += 1
+	elif _idx_rev == rev:
+		var pos := Vector2i(e.x, e.y)
+		for y in old_size.y:
+			for x in old_size.x:
+				_idx.erase(pos + Vector2i(x, y))
+		for y in size.y:
+			for x in size.x:
+				_idx[pos + Vector2i(x, y)] = e
+		_idx_rev += 1
 	rev += 1
 	power_rev += 1
+	_log_change([rev, int(e.x), int(e.y), maxi(size.x, old_size.x), maxi(size.y, old_size.y), -1])
+
+func touch() -> void:
+	parts_rev += 1
+	rev += 1
+	power_rev += 1
+	fluid_rev += 1
 	_log_change([rev])
 
 ## Byggena och rivningarna sedan version `since`, eller null om allt måste gås igenom
@@ -167,6 +195,9 @@ func _log_change(c: Array) -> void:
 	changes.append(c)
 	if changes.size() > CHANGES_MAX:
 		changes = changes.slice(CHANGES_MAX / 2)
+
+static func _uses_fluid(e: Dictionary) -> bool:
+	return e.kind == "vatska" or (e.kind == "power" and e.ptype == "biokraft")
 
 static func _power_kind(e: Dictionary) -> bool:
 	return e.kind == "power" or power_user(e)
@@ -272,6 +303,7 @@ func add(e: Dictionary) -> Dictionary:
 	e.id = next_id
 	next_id += 1
 	entities.append(e)
+	parts_rev += 1
 	var fresh := _idx_rev == rev
 	rev += 1
 	if fresh:
@@ -283,6 +315,10 @@ func add(e: Dictionary) -> Dictionary:
 	_log_change([rev, int(e.x), int(e.y), int(e.w), int(e.h), -1])
 	if _power_kind(e):
 		power_rev += 1
+	if _uses_fluid(e):
+		fluid_rev += 1
+	if _t_rev >= 0 and _t_rev == rev - 1 and _t_bs == belt_step and not _t_in:
+		_append_tick_part(e)
 	return e
 
 func remove(id: int) -> void:
@@ -291,7 +327,10 @@ func remove(id: int) -> void:
 			var e: Dictionary = entities[i]
 			if _power_kind(e):
 				power_rev += 1
+			if _uses_fluid(e):
+				fluid_rev += 1
 			entities.remove_at(i)
+			parts_rev += 1
 			var fresh := _idx_rev == rev
 			rev += 1
 			if fresh:
@@ -743,6 +782,54 @@ func offer(ctx, x: int, y: int, item: String, dir: int) -> bool:
 	return false
 
 # ---------- tick ----------
+
+## Nytillkomna delar hamnar sist i tickordningen. Alla tidigare index
+## är giltiga. Uppdatera bara anslutningarna längs den nya delens kant.
+func _append_tick_part(e: Dictionary) -> void:
+	var j := _t_ents.size()
+	_t_ents.append(e)
+	_t_at[e.id] = j
+	_t_fwd.append(null)
+	_t_fwdi.append(-1)
+	_t_wait.append(null)
+	_t_sleep.append(0)
+	_t_due.append(-1)
+	_t_blk.append(0)
+	_t_back.append(null)
+	if e.kind == "belt":
+		_link_belt(j, e)
+		if e.item != null:
+			var due: int = _t_now + _t_bs - int(e.prog) - 1
+			if due > _t_now:
+				_t_due[j] = due
+				_t_sleep[j] = 2
+	for dir in 4:
+		var step := Vector2i(DX[dir], DY[dir])
+		var across := Vector2i(absi(step.y), absi(step.x))
+		var p := Vector2i(e.x, e.y) + (step if dir == 0 or dir == 3 else step * Vector2i(e.w, e.h))
+		for k in across.x * e.w + across.y * e.h:
+			var cell: Vector2i = p + across * k
+			var other = at(cell.x, cell.y)
+			if other == null:
+				continue
+			var i: int = _t_at[other.id]
+			if other.kind == "belt" and other.rot == opposite(dir):
+				_link_belt(i, other)
+			# Även en tom ruta kan ha satt en borr, bro eller delare i vänteläge.
+			if _t_sleep[i] == 3:
+				_t_sleep[i] = 0
+			_t_blk[i] = 0
+	_t_rev = rev
+
+func _link_belt(i: int, e: Dictionary) -> void:
+	var front = at(e.x + DX[e.rot], e.y + DY[e.rot])
+	_t_fwd[i] = front
+	if front != null and front.kind == "belt":
+		var j: int = _t_at[front.id]
+		_t_fwdi[i] = j
+		if _t_back[j] == null:
+			_t_back[j] = PackedInt32Array()
+		_t_back[j].append(i)
 
 func _tick_cache() -> void:
 	sync_prog() # de gamla väntetiderna skrivs tillbaka innan de räknas om
