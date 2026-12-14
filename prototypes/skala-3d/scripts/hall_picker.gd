@@ -85,6 +85,8 @@ func _build(hud, entries: Array, query: String) -> void:
 		_scroll = hud._scroll(0, 130)
 		add_child(_scroll)
 		_scroll.add_child(grid)
+		_scroll.resized.connect(func():
+			grid.columns = clampi(int((_scroll.size.x - 12) / 218), 2, 5))
 	else:
 		add_child(grid)
 	var group := ButtonGroup.new()

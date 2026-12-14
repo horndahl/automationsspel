@@ -619,6 +619,12 @@ func adopt(g, keep := false) -> void:
 	_active_vehicle = 0
 	_fleet_size = 0
 	s = g
+	s.remember_stock()
+	hud.map_panel.highlight_ore("")
+	if not s.item_catalog().has(inport_item):
+		inport_item = "metall"
+	if not s.item_catalog().has(sorter_filter):
+		sorter_filter = "metall"
 	if not s.robots.is_empty():
 		s.walk_map.prepare(s)
 	hud.map_vehicle = 0
@@ -2457,7 +2463,7 @@ func _update_port_clash() -> void:
 
 ## Markeringar för bänkens luckor på arbetsbänken i världen (bänkfasen).
 func _rebuild_wb_markers() -> void:
-	var key := "%s:%s:%s" % [s.phase, str(s.bench.ports), str(s.bench.frame)]
+	var key := "%s:%s:%s:%d" % [s.phase, str(s.bench.ports), str(s.bench.frame), s.item_stamp()]
 	if key == wb_key:
 		return
 	wb_key = key
@@ -2466,7 +2472,7 @@ func _rebuild_wb_markers() -> void:
 	if s.phase != "bench":
 		return
 	for p in s.workbench_ports():
-		if p.dir != "in":
+		if p.dir != "in" or not s.item_catalog().has(p.item):
 			continue
 		var out := Vector3(DX[p.outward], 0, DY[p.outward])
 		var c := Vector3(p.ax + 0.5, 0, p.ay + 0.5)
@@ -4700,6 +4706,14 @@ func _pipe_start(c: Vector2i, planned: bool):
 	return null
 
 ## Vänsterklick på en ruta i aktiv vy (används också av självtestet).
+func _fill_hatch(hatch: Dictionary) -> void:
+	if not s.item_catalog().has(hatch.item):
+		err(B.t("Explore or research to identify this hatch."))
+		return
+	if s.store.get(hatch.item, 0) < 1:
+		err(B.t("The backpack has no %s. Mine ore in the world first.") % B.item_name(hatch.item).to_lower())
+	act("load_hatch", [hatch.x, hatch.y])
+
 func left_press(c: Vector2i) -> void:
 	undo_gesture += 1
 	var t := tool
@@ -4740,9 +4754,7 @@ func left_press(c: Vector2i) -> void:
 	if view == "bench" and t.kind != "select" and t.kind != "inport" and t.kind != "outport":
 		var he = s.grid_of(view).at(c.x, c.y)
 		if he != null and he.kind == "source" and he.role == "hatch":
-			if s.store.get(he.item, 0) < 1:
-				err(B.t("The backpack has no %s. Mine ore in the world first.") % B.item_name(he.item).to_lower())
-			act("load_hatch", [c.x, c.y])
+			_fill_hatch(he)
 			selected_id = he.id
 			hud.refresh_context()
 			return
@@ -4808,9 +4820,7 @@ func left_press(c: Vector2i) -> void:
 					selected_id = -1
 			else:
 				if e != null and e.kind == "source" and e.role == "hatch":
-					if s.store.get(e.item, 0) < 1:
-						err(B.t("The backpack has no %s. Mine ore in the world first.") % B.item_name(e.item).to_lower())
-					act("load_hatch", [c.x, c.y])
+					_fill_hatch(e)
 				elif e != null and e.kind == "machine" and s.phase == "bench" and int(e.out) > 0:
 					act("take_output", [c.x, c.y]) # ett klick plockar det färdiga ur maskinen
 				selected_id = e.id if e != null else -1
@@ -5323,8 +5333,22 @@ func _test_advisor() -> void:
 	_st("rådgivaren är på från start", advisor_on and guide.visible and guide.tip.target == "metall")
 	guide.action.pressed.emit()
 	_st("rådet öppnar kartan med metall markerad", hud.map_visible() and hud.map_panel.ore == "metall" and hud.map_panel.resources.metall.button_pressed)
+	hud._update_map()
+	_st("kartan i garaget visar bara kända fyndigheter", hud.map_panel.resources.metall.visible and hud.map_panel.resources.koppar.visible and not hud.map_panel.resources.litium.visible)
 	hud.show_map(false)
 	hud.map_panel.highlight_ore("")
+	hud.show_research(true)
+	_st("en framtida forskningsgren visar varken produkt eller recept", not hud.research_cards.sond.text.contains(B.item_name("sondmodul")) and not hud.research_cards.sond.tooltip_text.contains(B.t(B.research_def("sond").text)))
+	hud.show_book(true, "metall")
+	_st("receptlistan och varuväljaren visar bara fyra kända varor", hud.book_rows.size() == 4 and hud._item_options().size() == 4 and not hud.book_rows.has("manlandare"))
+	hud.book_search.text = B.item_name("litium")
+	hud._update_book()
+	_st("sökning kan inte avslöja litium före fyndet", hud.book_empty.visible and hud.book_right.get_child_count() == 0)
+	s._take_ore(s.ore.find_key("litium"))
+	hud._update_book()
+	_st("samma sökning får träff direkt när litium hittas", hud.book_item == "litium" and not hud.book_empty.visible and not hud.book_rows.has("batteri"))
+	hud.book_search.text = ""
+	hud.show_book(false)
 	guide.dismiss.pressed.emit()
 	_st("stäng rådgivaren direkt på kortet", not advisor_on and not guide.visible)
 	hud.show_menu(true, "installningar")
@@ -5837,7 +5861,9 @@ func _selftest(f: int) -> void:
 			_st("Esc stänger hjälpen och återgår till fabriken", not hud.window_visible() and not hud.menu_visible())
 		393:
 			hud.show_book(true, "manlandare")
-			_st("ett direktval visar månlandaren även efter en annan sökning", hud.book_item == "manlandare" and hud.book_search.text.is_empty())
+			_st("ett direktval avslöjar inte ett låst recept", hud.book_item != "manlandare" and not hud.book_rows.has("manlandare"))
+			hud.show_book(true, "plat")
+			_st("ett känt direktval visar plåt även efter en annan sökning", hud.book_item == "plat" and hud.book_search.text.is_empty())
 			hud.book_search.text = "zzzzzz"
 			hud._update_book()
 		394:
@@ -6109,13 +6135,14 @@ func _selftest(f: int) -> void:
 		400:
 			if not saving:
 				var garage_demo = Demo.fleet()
+				garage_demo._take_ore(garage_demo.ore.find_key("litium"))
 				garage_demo.events.clear()
 				adopt(garage_demo)
 				_update_car(0.016)
 				hud.top_bar.get_node("VehiclesButton").pressed.emit()
 				hud._update_map()
 				var mp = hud.map_panel
-				_st("kartan har en ikon per råvara och en knapp per bil", mp.vehicles.size() == 4 and mp.resources.size() == B.RAW.size() and mp.resources.litium.icon != null)
+				_st("kartan har en ikon för funnet litium och en knapp per bil", mp.vehicles.size() == 4 and mp.resources.litium.visible and mp.resources.litium.icon != null)
 				mp.resources.litium.pressed.emit()
 				_st("klick på litium isolerar fyndigheterna", mp.ore == "litium")
 				mp.resources.litium.pressed.emit()
@@ -6320,6 +6347,7 @@ func _selftest(f: int) -> void:
 		411:
 			if not saving:
 				adopt(Demo.build("lastrutt"))
+				s._take_ore(s.ore.find_key("bauxit"))
 				hud._update_mini_content(0.016)
 				var start_view: Rect2 = hud._mini_view
 				var terrain_key: Array = hud._mini_key

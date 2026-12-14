@@ -156,6 +156,80 @@ func get_version(id: String, version: int):
 func has_unlock(u: String) -> bool:
 	return u in unlocks
 
+## Fynd och forskning är skilda saker. En borr får hitta kol, men själva
+## forskningsgrenen öppnas fortfarande först när spelaren tar kol i ryggsäcken.
+var discoveries := {}
+const STATIONS := {"laddat": "laddare", "aluminium": "raffinaderi", "drivcell": "tappverk"}
+var _item_catalog := {}
+var _item_stamp := -1
+
+func remember_stock() -> void:
+	for inv in [store, stock_totals()]:
+		for it in inv:
+			if int(inv[it]) > 0 and it in B.ITEMS:
+				discoveries[it] = true
+
+func recipe_known(rid: String) -> bool:
+	if rid in B.HAND_RECIPES:
+		return hand_unlocked(rid)
+	if rid == "manlandare":
+		return has_unlock("slutmontering")
+	return has_unlock("recipe:" + rid)
+
+## Följ bara kedjan bakåt. Ett känt recept visar sina insatsvaror även om
+## delsteget ännu är låst. Att hitta en råvara avslöjar aldrig alla slutprodukter.
+func _catalog_chain(item: String) -> void:
+	if _item_catalog.get(item, false):
+		return
+	_item_catalog[item] = true
+	if STATIONS.has(item):
+		for it in B.FLUID_PARTS[STATIONS[item]].solid:
+			_catalog_chain(it)
+	elif B.RECIPES.has(item):
+		for it in B.RECIPES[item].inputs:
+			_catalog_chain(it)
+
+func item_stamp() -> int:
+	# Både upptäckter och upplåsningar växer bara inom en spelomgång.
+	var revision := unlocks.size() + discoveries.size() + research_done.size()
+	return (revision * (B.ORDERS.size() + 1) + order_idx) * 2 + int(research_open())
+
+## Nyckel = synlig vara. Sant värde = visa även tillverkningskedjan.
+func item_catalog() -> Dictionary:
+	var stamp := item_stamp()
+	if _item_stamp == stamp:
+		return _item_catalog
+	_item_stamp = stamp
+	_item_catalog = {}
+	for it in discoveries:
+		_item_catalog[it] = false
+	for it in ["kol", "kristall", "savskott"]:
+		if has_unlock(it):
+			_item_catalog[it] = false
+	if has_unlock("frostviken"):
+		_item_catalog["is"] = false
+	# Ett projekt som går att påbörja måste gå att försörja, till exempel
+	# det första litiumet till batteriforskningen. Visa bara själva råvaran.
+	if research_open():
+		for project in B.RESEARCH:
+			for it in project.cost:
+				if it in B.RAW and research_state(project.id) != "locked":
+					_item_catalog[it] = false
+	var order = current_order()
+	if order != null and order.item in B.ITEMS:
+		_item_catalog[order.item] = false
+	for rid in B.RECIPES:
+		if recipe_known(rid):
+			var recipe: Dictionary = B.RECIPES[rid]
+			_catalog_chain(recipe.output)
+			if recipe.has("name"):
+				for it in recipe.inputs:
+					_catalog_chain(it)
+	for item in STATIONS:
+		if tool_unlocked({"kind": "vatska", "vt": STATIONS[item]}):
+			_catalog_chain(item)
+	return _item_catalog
+
 # ---------- ryggsäckens tak ----------
 
 ## Så mycket mer av varan som får plats i ryggsäcken.
@@ -426,6 +500,7 @@ func ore_at(x: int, y: int):
 	return ore.get(Vector2i(x, y), null)
 
 func _take_ore(c: Vector2i) -> void:
+	discoveries[ore[c]] = true
 	ore_used[c] = int(ore_used.get(c, 0)) + 1
 	if ore_left(c.x, c.y) <= 0:
 		events.append({"kind": "ore_out", "cell": c})
@@ -1290,12 +1365,14 @@ func chop(c: Vector2i):
 	chop_hits.erase(c)
 	felled[c] = tick_n
 	var w: int = B.WOOD_YIELD[size]
+	discoveries["ved"] = true
 	store["ved"] = store.get("ved", 0) + w
 	production.made("ved", w)
 	# bland rötterna sitter ett skott
 	var shoot := 1 if bag_room("savskott") > 0 else 0
 	if shoot > 0:
 		store["savskott"] = int(store.get("savskott", 0)) + shoot
+		discoveries["savskott"] = true
 		production.made("savskott", shoot)
 	events.append({"kind": "tree_fell", "cell": c, "big": size == "big", "n": w, "skott": shoot, "from": player})
 	return null
@@ -3172,6 +3249,8 @@ func _robot_chop(r: Dictionary, ch: Dictionary, st: Dictionary, spd: float, quic
 	var w: int = B.WOOD_YIELD[size]
 	r.carry["ved"] = int(r.carry.get("ved", 0)) + w
 	r.carry["savskott"] = int(r.carry.get("savskott", 0)) + 1
+	discoveries["ved"] = true
+	discoveries["savskott"] = true
 	production.made("ved", w)
 	production.made("savskott")
 	events.append({"kind": "tree_fell", "cell": c, "big": size == "big", "n": w, "skott": 1, "from": Vector2(r.x, r.y), "robot": true})
@@ -5588,7 +5667,7 @@ func bench_has_content() -> bool:
 # ---------- sparning ----------
 
 const FIELDS := ["first_landing", "tick_n", "play_ms", "phase", "store", "unlocks", "order_idx", "order_count", "flow_hold", "payload", "flow_buckets",
-	"flow_cur", "side_idx", "side_count", "side_hold", "ice_idx", "ice_count", "ice_hold", "ore_used", "research_done", "research_active", "research_paid", "research_queue", "library", "next_module_id", "player", "cars", "car_no", "in_car", "mined_total", "free_copies", "records", "log", "last_action_ms", "messages", "craft", "craft_prog", "crew", "tree", "robots", "chores", "next_robot_id", "next_chore_id",
+	"flow_cur", "side_idx", "side_count", "side_hold", "ice_idx", "ice_count", "ice_hold", "ore_used", "discoveries", "research_done", "research_active", "research_paid", "research_queue", "library", "next_module_id", "player", "cars", "car_no", "in_car", "mined_total", "free_copies", "records", "log", "last_action_ms", "messages", "craft", "craft_prog", "crew", "tree", "robots", "chores", "next_robot_id", "next_chore_id",
 	"templates", "next_template_id", "sites", "next_site_id", "beds", "carriers", "next_carrier_id", "lines", "couriers", "next_courier", "felled", "chop_hits"]
 
 func to_text() -> String:
@@ -5677,5 +5756,12 @@ static func from_dict(d):
 				s.unlocks.append(u)
 	s.ore = gen_ore()
 	s.ore_cap = gen_ore_cap()
+	if not d.has("discoveries"):
+		for cell in s.ore_used:
+			if s.ore.has(cell) and int(s.ore_used[cell]) > 0:
+				s.discoveries[s.ore[cell]] = true
+		if s.has_unlock("savskott"):
+			s.discoveries["ved"] = true
+		s.remember_stock()
 	s.mining = null
 	return s

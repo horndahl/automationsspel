@@ -44,11 +44,11 @@ Vanliga spel sparas automatiskt var tionde sekund och när fönstret stängs. Fi
 
 ## Hitta rätt i fönstren
 
-Öppna ryggsäcken med **Q** och byt vy i sidomenyn. På smala skärmar visar den ikoner med hjälptext. Orange markerar den valda vyn. **Esc**, *Stäng* eller ett klick utanför tar dig tillbaka till samma verktyg. Fabriken fortsätter arbeta tills du pausar den med **mellanslag** eller pausknappen.
+Öppna ryggsäcken med **Q** och byt vy i sidomenyn. Fönstret följer spelytan. På breda skärmar får recept och handtillverkning två kolumner, och biblioteket visar fler kort per rad. På smala skärmar visar sidomenyn ikoner med hjälptext. Orange markerar den valda vyn. **Esc**, *Stäng* eller ett klick utanför tar dig tillbaka till samma verktyg. Fabriken fortsätter arbeta tills du pausar den med **mellanslag** eller pausknappen.
 
 - I [ryggsäcken](screenshots/fonster-ryggsack.png) rullar innehåll och tillverkning var för sig. Högerklicka på valfri vara för att slå upp den.
 - **Ctrl+F** öppnar [receptboken](screenshots/fonster-recept.png) och ställer markören i sökrutan. Sök på varans namn. **Enter** lämnar sökrutan och låter dig använda kortkommandona igen.
-- **F** öppnar [forskningsträdet](screenshots/fonster-forskning.png). Använd pilarna eller håll **Shift** och rulla för att se fler projekt i sidled. Du kan läsa kostnaderna även på låsta projekt.
+- **F** öppnar [forskningsträdet](screenshots/fonster-forskning.png). Vid 2560 × 1440 ryms hela trädet. I smalare fönster kan du använda pilarna eller hålla **Shift** och rulla i sidled. Välj ett projekt för att se vad som krävs. Framtida recept visas som *Ny upptäckt* tills du når dem.
 - **J** visar meddelanden med ett filter för varningar. **H** eller **F1** visar kortkommandon efter aktivitet.
 
 ## Från garaget till månen
@@ -373,7 +373,9 @@ Beställningarna 1–6 leder fram till sondmodulen. Den sjunde kräver månlanda
 
 ### Recept och skyltar
 
-- **K** öppnar receptboken. Välj en vara för att se maskiner, tider och hela kedjan ner till råvarorna. Under trädet står råvarorna per styck, ritningar och vad varan används till. Ett hänglås visar vilka recept som återstår att låsa upp.
+- **K** öppnar receptboken. I garaget ser du plåt, tråd, metall och koppar. Nya fynd och upplåsta recept fyller på listan. Ett recept visar alla insatsvaror som behövs, även de du ännu inte har hittat. Ett lås i kedjan betyder att du fortfarande behöver låsa upp själva tillverkningen.
+- **M** visar kända fyndigheter. Bryt själv eller låt en borr eller lärling hitta en ny råvara. Du kan också få upp en råvara på kartan när du behöver den för ett recept, en aktuell beställning eller nästa forskningsprojekt. Fynden finns kvar efter att du har tömt ryggsäcken och laddat om spelet.
+- **Sökning och varuval** följer samma upptäckter. Befintliga filter i sparade fabriker finns kvar. Du kan fortfarande leta efter nya fyndigheter ute i världen.
 - **Skylten ovanför en montering** visar receptet med bilder: vad som går in och vad som kommer ut. Smältverket har samma skylt, och pressar, dragverk och ugnar får en när de gör något annat än det vanliga.
 - **När en montering är vald** visar panelen till höger receptet med bilder, takten per minut och en knapp till receptboken. Receptlistan visar insatsvarorna i klartext.
 - **Verktygsraden** längst ner har en bild på varje verktyg.

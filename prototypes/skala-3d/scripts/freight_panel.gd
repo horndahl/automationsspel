@@ -94,9 +94,11 @@ static func terminal_editor(ui, e: Dictionary) -> VBoxContainer:
 	title.add_child(badge)
 	row.add_child(title)
 	var items := [["", B.t("All items")]]
+	var available: Dictionary = ui.main.s.item_catalog()
 	for group in B.ITEM_GROUPS:
 		for it in group[1]:
-			items.append([it, B.item_name(it)])
+			if available.has(it):
+				items.append([it, B.item_name(it)])
 	var select: OptionButton = ui.product_options(items, rule.item, 1, func(v):
 		ui.main.act("set_terminal", [e.x, e.y, v, 0, 0]))
 	select.custom_minimum_size.x = 179

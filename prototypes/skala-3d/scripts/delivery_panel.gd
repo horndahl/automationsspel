@@ -296,7 +296,7 @@ func _exit_tree() -> void:
 
 func _key() -> int:
 	var e = D.depot(s, home)
-	return hash([s.depots().map(func(d): return [d.id,d.get("title","")]),
+	return hash([s.item_stamp(), s.depots().map(func(d): return [d.id,d.get("title","")]),
 		s.couriers.map(func(v): return [v.id,v.legs.size()]),
 		[e.get("want",{}), e.get("urgent",[]), e.get("disabled_supply",[])] if e != null else null])
 
@@ -357,7 +357,7 @@ func _needs(e: Dictionary) -> void:
 	var toolbar := HBoxContainer.new()
 	var parts := [["", B.t("Add a need")]]
 	for item in B.ITEMS:
-		if not e.get("want",{}).has(item):
+		if s.item_catalog().has(item) and not e.get("want",{}).has(item):
 			parts.append([item, B.item_name(item)])
 	var add: OptionButton = hud.product_options(parts,"",1,func(it):
 		if it != "":

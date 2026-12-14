@@ -1291,6 +1291,14 @@ func animate(dt: float, frac: float) -> void:
 					cnt.visible = not far_view
 					chip.visible = far_view
 				if e.role == "hatch" or e.role == "feeder":
+					if e.role == "hatch" and ctx != null:
+						var known: bool = ctx.item_catalog().has(e.item)
+						if fill:
+							fill.visible = known
+						if not known:
+							if cnt:
+								cnt.text = "?"
+							continue
 					var f: float = clampf(float(e.stock) / max(1, e.cap), 0.0, 1.0)
 					if fill:
 						fill.scale = Vector3(1, max(0.05, f), 1)

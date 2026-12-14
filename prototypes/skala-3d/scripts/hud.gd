@@ -777,6 +777,10 @@ func _options(items: Array, current, cb: Callable) -> OptionButton:
 
 ## Terminal och lagerport. De första valen (Alla varor, Stängd) saknar varuikon.
 func product_options(items: Array, current, first_item: int, cb: Callable) -> OptionButton:
+	# Behåll befintliga val i äldre fabriker även om varan är okänd.
+	if current in B.ITEMS and not items.any(func(row): return row[0] == current):
+		items = items.duplicate()
+		items.append([current, B.item_name(current)])
 	var o := _options(items, current, cb)
 	o.fit_to_longest_item = false
 	var menu := o.get_popup()
@@ -1032,7 +1036,7 @@ func _focus_research(project: String) -> void:
 	research_sel = project
 	show_research(true)
 	if research_cards.has(project):
-		_restore_tree.call_deferred(research_scroll, Vector2i(-1, -1), research_cards[project].position)
+		_restore_tree.call_deferred(research_scroll, Vector2i(-1, -1), research_cards[project])
 
 func _order_step(s, o, tight: bool) -> void:
 	step_target = ""
@@ -1572,13 +1576,18 @@ func _fit_windows() -> void:
 		else:
 			c.visible = not compact
 	nav_scroll.custom_minimum_size.x = 52 if compact else 192
-	var columns := 4 if vp.x < 1090 else 5
+	# Behåll plats för spelvärlden i kanten och använd resten till sidans innehåll.
+	var margin := (vp * 0.045).max(Vector2(48, 48))
+	frame.size = (vp - margin).floor().min(Vector2(3000, 1720))
+	frame.position = ((vp - frame.size) / 2.0).floor()
+	var body := frame.size.x - (124 if compact else 264)
+	bag_recipes.columns = 2 if body >= 1410 else 1
+	var craft_width := clampf(body * 0.5, 870, 1100) if bag_recipes.columns == 2 else 418.0
+	bag_recipes.get_parent().custom_minimum_size.x = craft_width
+	var columns := clampi(int((body - craft_width - 26) / 94), 4, 12)
 	bag_items.custom_minimum_size.x = columns * 94 + 6
 	for group in bag_groups:
 		group.grid.columns = columns
-	frame.size = (vp - Vector2(48, 48)).min(Vector2(1330, 808))
-	frame.position = ((vp - frame.size) / 2.0).floor()
-
 func window_visible() -> bool:
 	return active_page != null
 
@@ -2026,12 +2035,12 @@ var bag_foot: Label
 func item_icon(it: String) -> Texture2D:
 	return Models.icons.item_icon(it)
 
-static func uses_of(it: String) -> Array:
+func uses_of(it: String) -> Array:
 	var out := []
 	for rid in B.RECIPES:
 		var r: Dictionary = B.RECIPES[rid]
 		var nm: String = B.item_name(r.output).to_lower()
-		if r.inputs.has(it) and not out.has(nm):
+		if r.inputs.has(it) and recipe_known(rid) and not out.has(nm):
 			out.append(nm)
 	if it == "plat" or it == "trad":
 		out.append(B.t("building machines, belts and containers"))
@@ -2039,6 +2048,7 @@ static func uses_of(it: String) -> Array:
 
 var bag_empty: RichTextLabel
 var bag_summary: Label
+var bag_recipes: GridContainer
 
 func _build_bag() -> void:
 	bag_panel = PanelContainer.new()
@@ -2071,9 +2081,6 @@ func _build_bag() -> void:
 			var item: String = it
 			var slot := _surface(Color("20364a"), 4, 5, Color("344e63"))
 			slot.custom_minimum_size = Vector2(88, 98)
-			var u := uses_of(it)
-			slot.tooltip_text = B.item_name(it) + ((B.t("\nUsed for: ") + ", ".join(u)) if u.size() > 0 else B.t("\nDelivered to Norrsken Rymdteknik"))
-			slot.tooltip_text += B.t("\nRight click to look up this item.")
 			slot.gui_input.connect(func(ev):
 				if not (ev is InputEventMouseButton and ev.pressed):
 					return
@@ -2100,15 +2107,18 @@ func _build_bag() -> void:
 			sv.add_child(cl)
 			slot.add_child(sv)
 			grid.add_child(slot)
-			bag_slots[it] = {"panel": slot, "count": cl, "tip": slot.tooltip_text}
+			bag_slots[it] = {"panel": slot, "count": cl}
 	var right := _column(10)
 	right.size_flags_horizontal = Control.SIZE_FILL
 	cols.add_child(right)
 	right.add_child(_h(B.t("Craft by hand")))
 	var craft := _scroll(418, 300)
 	right.add_child(craft)
-	var list := _column(6)
-	craft.add_child(list)
+	bag_recipes = GridContainer.new()
+	bag_recipes.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	bag_recipes.add_theme_constant_override("h_separation", 10)
+	bag_recipes.add_theme_constant_override("v_separation", 6)
+	craft.add_child(bag_recipes)
 	for r0 in B.HAND_RECIPES:
 		var rd: Dictionary = B.RECIPES[r0]
 		var card := _surface(Color("0e1e2e"), 10, 7)
@@ -2139,7 +2149,8 @@ func _build_bag() -> void:
 		bar.show_percentage = false
 		bar.max_value = 1.0
 		lines.add_child(bar)
-		list.add_child(card)
+		card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		bag_recipes.add_child(card)
 		bag_craft[r0] = {"bar": bar, "label": ql, "row": card, "stop": stop, "five": five, "all": all, "tip": tip}
 	bag_foot = _small("")
 	bag_foot.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -2193,6 +2204,14 @@ func _update_bag() -> void:
 		count += 1
 		var can: bool = B.HAND_RECIPES.has(it) and s.hand_unlocked(it)
 		sl.panel.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND if can else Control.CURSOR_ARROW
+		if sl.get("world") != s.get_instance_id() or sl.get("stamp") != s.item_stamp():
+			sl.world = s.get_instance_id()
+			sl.stamp = s.item_stamp()
+			var uses := uses_of(it)
+			sl.tip = B.item_name(it)
+			if not uses.is_empty():
+				sl.tip += B.t("\nUsed for: ") + ", ".join(uses)
+			sl.tip += B.t("\nRight click to look up this item.")
 		sl.panel.tooltip_text = sl.tip + (B.t("\nClick: put 5 in the by-hand queue.") if can else "")
 		sl.panel.modulate = Color(1, 1, 1, 1) if n > 0 else Color(1, 1, 1, 0.38)
 	for grp in bag_groups:
@@ -2230,7 +2249,7 @@ func _update_bag() -> void:
 		ui.stop.mouse_default_cursor_shape = Control.CURSOR_ARROW if q <= 0 else Control.CURSOR_POINTING_HAND
 		ui.bar.visible = q > 0
 	bag_empty.visible = count == 0
-	bag_summary.text = B.t("Inventory  ·  %d of %d types") % [count, bag_slots.size()]
+	bag_summary.text = B.t("Inventory  ·  %d of %d types") % [count, s.item_catalog().size()]
 	bag_foot.text = B.t("Right click an item for recipes. Up to %d of each item. Orange means full. Buildings also use nearby storage.") % B.BAG_CAP
 	bag_foot.tooltip_text = B.t("Mined by hand: %d ore · plate and wire pay for builds · new hand recipes come when the machine or recipe is unlocked · Q opens and closes") % s.mined_total
 
@@ -2607,7 +2626,7 @@ func _update_research_btn(dt: float) -> void:
 
 func _update_research() -> void:
 	var s = main.s
-	var key := "%d|%s|%s|%s|%d|%s" % [s.get_instance_id(), str(s.research_done), s.research_active, s.phase, s.unlocks.size(), str(s.research_queue)]
+	var key := "%d|%s|%s|%s|%d|%s" % [s.get_instance_id(), str(s.research_done), s.research_active, s.phase, s.item_stamp(), str(s.research_queue)]
 	if key != research_key:
 		research_key = key
 		_rebuild_research()
@@ -2654,7 +2673,7 @@ func _research_place(id: String, depth: int, kids: Dictionary, pos: Dictionary, 
 				first = cx
 			last = cx
 		x = (first + last) / 2.0
-	pos[id] = Vector2(x * (RES_W + RES_GX), depth * (RES_H + RES_GY))
+	pos[id] = Vector2(x, depth)
 	return x
 
 func _locked_marker(b: Button, top: bool) -> void:
@@ -2718,13 +2737,76 @@ func _research_cost(card: Button, cost: Dictionary) -> void:
 		label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		row.add_child(label)
 
-func _restore_tree(sc: ScrollContainer, old: Vector2i, start: Vector2) -> void:
+## Behåll trädets grenar och markering vid storleksbyte. Komprimera bara när
+## alla kolumner då ryms. I ett litet fönster får korten behålla full bredd.
+func _fit_tree(sc: ScrollContainer, tree: Control, cards: Dictionary, pos: Dictionary, cols: int, rows: int, controls: HBoxContainer) -> void:
+	var available := sc.size.x - 12 # plats för eventuell lodrät rullist
+	var w := floorf((available + RES_GX) / cols) - RES_GX
+	if w < 112 or w > RES_W:
+		w = RES_W
+	var total := cols * (w + RES_GX) - RES_GX
+	for i in [1, 2]:
+		controls.get_child(i).visible = total > available
+	if is_instance_valid(research_detail) and research_displayed.is_empty():
+		research_detail.visible = total > available
+	# Reservera höjd för kö och aktivt projekt även när ett kort med mindre
+	# text är valt. Då ligger nästa kort kvar under musen när man bläddrar.
+	var tree_height := frame.size.y - 350
+	var step := clampf(floorf((tree_height - 12 + RES_GY) / rows), RES_H + RES_GY, 170.0)
+	var h := RES_H + floorf((step - RES_H - RES_GY) * 0.6)
+	var extent := Vector2(total, (rows - 1) * step + h)
+	if tree.custom_minimum_size == extent:
+		return
+	var was_full := tree.custom_minimum_size.x > 0 and not sc.get_h_scroll_bar().visible
+	tree.custom_minimum_size = extent
+	for id in cards:
+		var b: Button = cards[id]
+		b.position = Vector2(roundf(pos[id].x * (w + RES_GX)), pos[id].y * step)
+		b.size = Vector2(w, h)
+		b.add_theme_constant_override("icon_max_width", 44 + int(h - RES_H))
+		var font_size := 14 if h >= 110 else 13
+		var font := b.get_theme_font("font")
+		while font_size > 12 and font.get_multiline_string_size(b.text, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x > w - 6:
+			font_size -= 1
+		b.add_theme_font_size_override("font_size", font_size)
+	if was_full and total > available:
+		sc.ensure_control_visible.call_deferred(cards.get(research_sel, cards[""]))
+	tree.queue_redraw()
+
+func _restore_tree(sc: ScrollContainer, old: Vector2i, start: Button) -> void:
 	# Sätt läget efter att fönstret har fått sin slutliga bredd.
 	await get_tree().process_frame
 	if not is_instance_valid(sc) or sc != research_scroll:
 		return
-	sc.scroll_horizontal = old.x if old.x >= 0 else int(start.x + (RES_W - sc.size.x) / 2)
-	sc.scroll_vertical = old.y if old.y >= 0 else int(start.y + (RES_H - sc.size.y) / 2)
+	sc.scroll_horizontal = old.x if old.x >= 0 else int(start.position.x + (start.size.x - sc.size.x) / 2)
+	sc.scroll_vertical = old.y if old.y >= 0 else int(start.position.y + (start.size.y - sc.size.y) / 2)
+
+## Nästa möjliga projekt behöver visa priset. Längre ned i grenen ska
+## varken bilden, kostnaden eller hjälptexten råka visa framtida recept.
+func _project_info(r: Dictionary, state: String) -> Dictionary:
+	var s = main.s
+	var parent: String = r.get("needs", "")
+	var can_queue: bool = parent != "" and (s.research_active == parent or parent in s.research_queue) and (not r.has("when") or s.has_unlock(r.when))
+	var ready: bool = state == "done" or (s.research_open() and (state != "locked" or can_queue))
+	var name := B.t(r.name)
+	var icon := _research_icon(r.icon)
+	var desc := B.t(r.text)
+	if state != "done" and ready and r.get("unlocks", []).any(func(u): return u.begins_with("recipe:")):
+		desc = B.t("The recipe and its ingredients will appear in Recipes (K) when research is complete.")
+	if not ready:
+		if (r.icon.begins_with("item:") and r.has("unlocks")) or (r.id == "kolkraft" and not s.has_unlock("kol")):
+			name = B.t("New discovery")
+			icon = ui_icon("forskning")
+		if not s.research_open():
+			desc = B.t("Research opens when you have sealed your first container.")
+		elif parent != "":
+			var previous = B.research_def(parent)
+			desc = B.t("Research %s first.") % B.t(previous.name)
+			if previous.icon.begins_with("item:") and s.research_state(parent) == "locked":
+				desc = B.t("Follow this branch to reveal the next project.")
+		else:
+			desc = s.research_block(r.id)
+	return {"name": name, "icon": icon, "text": desc, "ready": ready}
 
 func _rebuild_research() -> void:
 	var s = main.s
@@ -2750,7 +2832,7 @@ func _rebuild_research() -> void:
 	info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	info.add_theme_font_size_override("font_size", 14)
 	if s.research_open():
-		info.text = B.t("Select a project to see its cost. Research uses items from your backpack, one project at a time.")
+		info.text = B.t("Select a project to see its cost. Research uses items from your backpack and storage.")
 	else:
 		info.text = B.t("Research opens when you have sealed your first container.")
 	var controls := HBoxContainer.new()
@@ -2770,7 +2852,7 @@ func _rebuild_research() -> void:
 			var n_q: int = qi if s.research_active != "" else qi + 1
 			var qb := _cta((B.t("Researching now: %s") % B.t(qr.name)) if now else "%d. %s" % [n_q, B.t(qr.name)], func():
 				research_sel = qid
-				_update_research(), qr.text, now)
+				_update_research(), _project_info(qr, s.research_state(qr.id)).text, now)
 			qb.icon = _research_icon(qr.icon)
 			qb.expand_icon = true
 			qb.add_theme_constant_override("icon_max_width", 22)
@@ -2791,13 +2873,16 @@ func _rebuild_research() -> void:
 	for id in pos:
 		depth = maxf(depth, pos[id].y)
 	var tree := Control.new()
-	tree.custom_minimum_size = Vector2(next[0] * (RES_W + RES_GX) - RES_GX, depth + RES_H)
+	tree.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	tree.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	var cards := {}
 	var open_now: bool = s.research_open()
 	tree.draw.connect(func():
 		for r in B.RESEARCH:
 			var par: String = r.get("needs", "")
-			var a: Vector2 = pos[par] + Vector2(RES_W / 2.0, RES_H)
-			var b: Vector2 = pos[r.id] + Vector2(RES_W / 2.0, 0)
+			var mid_x: float = cards[par].size.x / 2.0
+			var a: Vector2 = cards[par].position + Vector2(mid_x, cards[par].size.y)
+			var b: Vector2 = cards[r.id].position + Vector2(mid_x, 0)
 			var mid := (a.y + b.y) / 2.0
 			var lit: bool = open_now and (par == "" or s.research_is_done(par))
 			var col := Color(0.45, 0.9, 0.6, 0.9) if lit else Color(1, 1, 1, 0.22)
@@ -2806,7 +2891,7 @@ func _rebuild_research() -> void:
 			tree.draw_line(Vector2(b.x, mid), b, col, 2.0))
 	var root_card := _research_card(B.t("Sealing"), B.t("Done") if open_now else B.t("Order 3"), Models.icons.tool_icon({"kind": "copy"}),
 		Color(0.12, 0.26, 0.17) if open_now else Color(0.14, 0.17, 0.21), false, not open_now)
-	root_card.position = pos[""]
+	cards[""] = root_card
 	root_card.mouse_default_cursor_shape = Control.CURSOR_ARROW
 	root_card.tooltip_text = B.t("Research opens when you have sealed your first container.")
 	tree.add_child(root_card)
@@ -2826,11 +2911,12 @@ func _rebuild_research() -> void:
 				bg = Color(0.26, 0.21, 0.36)
 			"locked":
 				bg = Color(0.11, 0.13, 0.16)
-		var card := _research_card(B.t(r.name), " " if sub.is_empty() else sub, _research_icon(r.icon), bg, r.id == research_sel, st == "locked" or not open_now)
-		if sub.is_empty():
+		var project := _project_info(r, st)
+		var card := _research_card(project.name, " " if sub.is_empty() else sub, project.icon, bg, r.id == research_sel, st == "locked" or not open_now)
+		if sub.is_empty() and project.ready:
 			_research_cost(card, r.cost)
-		card.position = pos[r.id]
-		card.tooltip_text = B.t(r.name) + "  ·  " + B.cost_label(r.cost) + "\n" + B.t(r.text)
+		cards[r.id] = card
+		card.tooltip_text = project.name + ("  ·  " + B.cost_label(r.cost) if project.ready else "") + "\n" + project.text
 		var rid: String = r.id
 		card.pressed.connect(func():
 			research_sel = rid
@@ -2844,41 +2930,55 @@ func _rebuild_research() -> void:
 	sc.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	research_scroll = sc
 	# Behåll platsen i trädet när ett kort eller en köplats väljs.
-	research_start = pos.get(research_sel, pos[""])
+	research_start = cards.get(research_sel, root_card)
 	if research_visible():
 		_restore_tree.call_deferred(sc, old_scroll, research_start)
 		research_start = null
 	sc.add_child(tree)
 	research_box.add_child(sc)
 	_research_details()
+	var fit := _fit_tree.bind(sc, tree, cards, pos, int(next[0]), int(depth) + 1, controls)
+	sc.resized.connect(fit)
+	fit.call()
 
 func _research_details() -> void:
 	var s = main.s
-	var open_now: bool = s.research_open()
 	research_displayed = research_sel
 	research_bar = null
 	research_paid_label = null
 	var det := _surface(Color("0e1e2e"), 12, 10, EDGE)
 	research_detail = det
-	var dv := VBoxContainer.new()
-	dv.add_theme_constant_override("separation", 6)
+	# Beskrivning och kostnad bredvid varandra när de får plats.
+	var flow := HFlowContainer.new()
+	flow.add_theme_constant_override("h_separation", 20)
+	det.add_child(flow)
 	var r = B.research_def(research_sel)
 	if r == null:
-		dv.add_child(_small(B.t("Use the arrows above the tree to see more projects. Hold Shift and scroll to move sideways.")))
+		det.visible = research_scroll.get_child(0).custom_minimum_size.x > research_scroll.size.x - 12
+		flow.add_child(_small(B.t("Use the arrows above the tree to see more projects. Hold Shift and scroll to move sideways.")))
 	else:
 		var st: String = s.research_state(r.id)
+		var project := _project_info(r, st)
 		var dh := HBoxContainer.new()
 		dh.add_theme_constant_override("separation", 10)
 		var ic := TextureRect.new()
-		ic.texture = _research_icon(r.icon)
+		ic.texture = project.icon
 		ic.custom_minimum_size = Vector2(56, 56)
 		ic.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 		ic.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 		dh.add_child(ic)
-		var txt := _rich(620)
-		txt.text = "[b]%s[/b]\n[color=#cccccc]%s[/color]" % [B.t(r.name), B.t(r.text)]
+		var txt := _rich(390)
+		txt.text = "[b]%s[/b]\n[color=#cccccc]%s[/color]" % [project.name, project.text]
+		txt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		dh.add_child(txt)
-		dv.add_child(dh)
+		dh.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		flow.add_child(dh)
+		if not project.ready:
+			research_box.add_child(det)
+			return
+		var dv := _column(6)
+		dv.custom_minimum_size.x = 370
+		flow.add_child(dv)
 		var crow := HBoxContainer.new()
 		crow.add_theme_constant_override("separation", 4)
 		crow.add_child(_small(B.t("Costs")))
@@ -2897,7 +2997,7 @@ func _research_details() -> void:
 			research_bar.show_percentage = false
 			research_bar.custom_minimum_size = Vector2(0, 14)
 			dv.add_child(research_bar)
-			research_paid_label = _rich(620)
+			research_paid_label = _rich(370)
 			dv.add_child(research_paid_label)
 			var brow := HBoxContainer.new()
 			brow.add_child(_button(B.t("Cancel (the items come back)"), func(): main.act("stop_research"),
@@ -2912,18 +3012,15 @@ func _research_details() -> void:
 			brow.add_child(_button(B.t("Remove from queue"), func(): main.act("unqueue_research", [rid2]), B.t("What is queued and builds on this is removed too")))
 			brow.add_child(_button(B.t("Research now instead"), func(): main.act("start_research", [rid2]), B.t("What is running is put first in the queue, and what was paid on it comes back")))
 			dv.add_child(brow)
-		elif not open_now:
-			dv.add_child(_small(B.t("Research opens when you have sealed your first container.")))
 		elif st == "locked":
 			var ll := _small(s.research_block(r.id))
 			ll.add_theme_color_override("font_color", Color(1.0, 0.7, 0.45))
 			dv.add_child(ll)
-			# det går att köa om det ovanför redan pågår eller står i kön
-			var par: String = r.get("needs", "")
-			if par != "" and (s.research_active == par or par in s.research_queue) and (not r.has("when") or s.has_unlock(r.when)):
-				var brow := HBoxContainer.new()
-				brow.add_child(_cta(B.t("Add to queue"), func(): main.act("queue_research", [rid2]), B.t("Starts when %s is done") % B.t(B.research_def(par).name), true))
-				dv.add_child(brow)
+			# _project_info visar bara knapparna om projektet får köas.
+			var par: String = r.needs
+			var brow := HBoxContainer.new()
+			brow.add_child(_cta(B.t("Add to queue"), func(): main.act("queue_research", [rid2]), B.t("Starts when %s is done") % B.t(B.research_def(par).name), true))
+			dv.add_child(brow)
 		elif s.research_active == "":
 			var brow := HBoxContainer.new()
 			brow.add_child(_cta(B.t("Research it"), func(): main.act("start_research", [rid2]), "", true))
@@ -2934,7 +3031,6 @@ func _research_details() -> void:
 			brow.add_child(_cta(B.t("Add to queue"), func(): main.act("queue_research", [rid2]), B.t("Starts when what is running and what is ahead in the queue is done"), true))
 			brow.add_child(_button(B.t("Research now instead"), func(): main.act("start_research", [rid2]), B.t("What is running is put first in the queue, and what was paid on it comes back")))
 			dv.add_child(brow)
-	det.add_child(dv)
 	research_box.add_child(det)
 
 # ---------- karta (M) ----------
@@ -3392,6 +3488,7 @@ const MINI_W := 230.0 # bredd på skärmen
 var _map_base: Image = null
 var _map_ore: Image
 var _map_game_id := 0
+var _mapped_ores := []
 var _building_layer: Image
 var _building_key := []
 var _world_map_key := []
@@ -3425,6 +3522,8 @@ func _ore_layer(s) -> Image:
 	var y0: int = B.WORLD_Y0
 	var img := Image.create(B.WORLD_W, B.WORLD_H, false, Image.FORMAT_RGBA8)
 	for c in s.ore:
+		if s.ore[c] not in _mapped_ores:
+			continue
 		var px: int = c.x - x0
 		var py: int = c.y - y0
 		if px < 0 or py < 0 or px >= B.WORLD_W or py >= B.WORLD_H:
@@ -3447,8 +3546,11 @@ func map_region(s) -> Rect2i:
 
 ## Markbilden som kartan och minikartan ritar på. Landskapet byggs i en tråd första gången.
 func _map_base_ready(s) -> bool:
-	if _map_game_id != s.get_instance_id():
+	var available: Dictionary = s.item_catalog()
+	var ores := B.RAW.filter(func(it): return available.has(it))
+	if _map_game_id != s.get_instance_id() or _mapped_ores != ores:
 		_map_game_id = s.get_instance_id()
+		_mapped_ores = ores
 		_map_ore = _ore_layer(s)
 		_map_base = null
 	if _map_land == null:
@@ -3605,6 +3707,9 @@ func _update_map() -> void:
 		map_focus = Vector2(c.x, c.y)
 	map_panel.update_vehicles(s)
 	_map_base_ready(s)
+	for it in map_panel.resources:
+		# Ett uttryckligt tips från rådgivaren får peka ut just sitt sökmål.
+		map_panel.resources[it].visible = it in _mapped_ores or map_panel.ore == it
 	# snabbknappar för reläerna i kartfönstret
 	var rlist: Array = s.relays()
 	var rparts := []
@@ -3756,6 +3861,8 @@ func _draw_map_icons() -> void:
 			map_rect.draw_circle(at.call(v.pos),5,INK)
 			map_rect.draw_circle(at.call(v.pos),3,col)
 	for f in map_fields(s):
+		if f.item not in _mapped_ores and f.item != map_panel.ore:
+			continue
 		if not inside.has_point(f.at) or (map_panel.ore != "" and f.item != map_panel.ore):
 			continue
 		var sz := 26.0 if map_zoom else 20.0
@@ -3852,24 +3959,10 @@ static func machine_of(rid: String) -> String:
 
 ## Går receptet att använda just nu?
 func recipe_known(rid: String) -> bool:
-	var s = main.s
-	var mt := machine_of(rid)
-	if mt == "montering":
-		return s.has_unlock("montering") and s.has_unlock("recipe:" + rid)
-	if B.GATED_VERBS.has(rid):
-		return s.has_unlock("recipe:" + rid)
-	if mt == "ugn" and not s.has_unlock("ugn"):
-		return false
-	if mt == "smaltverk" and not s.has_unlock("smaltverk"):
-		return false
-	if mt == "slutmontering" and not s.has_unlock("slutmontering"):
-		return false
-	if B.RECIPES[rid].inputs.has("kol") and not s.has_unlock("kol"):
-		return false
-	return true
+	return main.s.recipe_known(rid)
 
 ## Produktionssteg som sker i världen och därför inte finns i B.RECIPES.
-const BOOK_STATIONS := {"laddat": "laddare", "aluminium": "raffinaderi", "drivcell": "tappverk"}
+const BOOK_STATIONS := Game.STATIONS
 
 ## Råvaror som går åt för `qty` av varan, hela vägen ner.
 static func raw_need(item: String, qty: float, totals: Dictionary) -> void:
@@ -3902,6 +3995,8 @@ func _build_book() -> void:
 	left.size_flags_horizontal = Control.SIZE_FILL
 	left.custom_minimum_size.x = 244
 	hb.add_child(left)
+	book_panel.resized.connect(func():
+		left.custom_minimum_size.x = 500 if book_panel.size.x >= 1320 else 244)
 	var search_row := HBoxContainer.new()
 	search_row.add_theme_constant_override("separation", 6)
 	var glass := TextureRect.new()
@@ -3926,6 +4021,9 @@ func _build_book() -> void:
 	book_scroll = _scroll(244, 250)
 	book_list = _column(2)
 	book_scroll.add_child(book_list)
+	book_scroll.resized.connect(func():
+		for group in book_groups:
+			group[2].columns = 2 if book_scroll.size.x >= 490 else 1)
 	left.add_child(book_scroll)
 	book_details = _scroll(580, 280)
 	book_right = _column(9)
@@ -3958,9 +4056,11 @@ func focus_search() -> void:
 	book_search.grab_focus()
 	book_search.select_all()
 
-static func _book_matches(item: String, query: String) -> bool:
+func _book_matches(item: String, query: String) -> bool:
 	if query.is_empty() or B.item_name(item).to_lower().contains(query):
 		return true
+	if not main.s.item_catalog().get(item, false):
+		return false
 	if BOOK_STATIONS.has(item):
 		return B.t(B.FLUID_PARTS[BOOK_STATIONS[item]].name).to_lower().contains(query)
 	var rid := main_recipe(item)
@@ -3970,11 +4070,11 @@ func show_book(v: bool, item := "") -> void:
 	_set_window(book_panel, v)
 	if not v:
 		return
-	if item != "" and B.ITEM_INFO.has(item):
+	if item != "" and main.s.item_catalog().has(item):
 		if not _book_matches(item, book_search.text.strip_edges().to_lower()):
 			book_search.text = ""
 		book_item = item
-	elif book_item == "":
+	elif not main.s.item_catalog().has(book_item):
 		var o = main.s.current_order()
 		book_item = o.item if o != null else "sondmodul"
 	_update_book()
@@ -3988,7 +4088,7 @@ func book_visible() -> bool:
 	return book_panel.visible
 
 func _update_book() -> void:
-	var key := "%d|%d|%s" % [main.s.get_instance_id(), main.s.unlocks.size(), book_search.text]
+	var key := "%d|%d|%s" % [main.s.get_instance_id(), main.s.item_stamp(), book_search.text]
 	if book_item + "|" + key == book_key:
 		return
 	_rebuild_book()
@@ -4059,11 +4159,12 @@ func _book_station(vt: String) -> void:
 		var tip := _grey(B.t("Charged batteries go to the bank. Empty ones return to the charger."))
 		tip.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		info.add_child(tip)
-	else:
+	elif main.s.item_catalog().get(part.items.keys()[0], false):
 		info.add_child(_p(fluid_recipe_text(part)))
 		info.add_child(_grey(B.t("At full power  ·  %d/min") % (60 / part.seconds)))
 	if vt == "raffinaderi":
-		info.add_child(_station_cost(part))
+		if main.s.tool_unlocked(tool):
+			info.add_child(_station_cost(part))
 		if main.s.research_open():
 			var btn: Button
 			if main.s.tool_unlocked(tool):
@@ -4114,7 +4215,7 @@ func _reveal_item(btn: Button) -> void:
 
 ## Behåll varuknapparna under sökning och när man byter recept.
 func _book_buttons() -> void:
-	var key := "%d|%d" % [main.s.get_instance_id(), main.s.unlocks.size()]
+	var key := "%d|%d" % [main.s.get_instance_id(), main.s.item_stamp()]
 	if key == book_list_key:
 		return
 	book_list_key = key
@@ -4123,16 +4224,27 @@ func _book_buttons() -> void:
 		c.queue_free()
 	book_rows.clear()
 	book_groups.clear()
+	var available: Dictionary = main.s.item_catalog()
 	var groups := B.ITEM_GROUPS.duplicate()
 	groups.reverse()
 	for g in groups:
 		var heading := _group_label(B.t(g[0]))
 		book_list.add_child(heading)
-		book_groups.append([heading, g[1]])
-		for it in g[1]:
+		var items: Array = g[1].filter(func(it): return available.has(it))
+		var grid := GridContainer.new()
+		grid.columns = 2 if book_scroll.size.x >= 490 else 1
+		grid.add_theme_constant_override("v_separation", 2)
+		book_list.add_child(grid)
+		book_groups.append([heading, items, grid])
+		for it in items:
 			var btn := _item_button(it, false, true)
-			book_list.add_child(btn)
+			btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			grid.add_child(btn)
 			book_rows[it] = btn
+	if available.size() < B.ITEMS.size():
+		var hint := _grey(B.t("Explore and research to discover more recipes."))
+		hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		book_list.add_child(hint)
 	book_empty = _column(6)
 	var empty := _small(B.t("No matching items."))
 	empty.modulate = MUTED
@@ -4158,6 +4270,7 @@ func _rebuild_book() -> void:
 			if matches:
 				hits.append(it)
 		g[0].visible = hits.size() > before
+		g[2].visible = g[0].visible
 	book_empty.visible = hits.is_empty()
 	if hits.is_empty():
 		return
@@ -4170,6 +4283,8 @@ func _rebuild_book() -> void:
 	_reveal_item.call_deferred(book_rows[book_item])
 	book_details.scroll_vertical = 0
 	var item := book_item
+	var catalog: Dictionary = main.s.item_catalog()
+	var chain: bool = catalog[item]
 	var rid := main_recipe(item)
 	# rubrik
 	var head := HBoxContainer.new()
@@ -4187,12 +4302,14 @@ func _rebuild_book() -> void:
 	hv.add_child(nm)
 	var sub := Label.new()
 	sub.add_theme_color_override("font_color", Color(0.72, 0.75, 0.8))
-	if rid == "":
+	if not chain and (rid != "" or BOOK_STATIONS.has(item)):
+		sub.text = B.t("Not unlocked yet")
+	elif rid == "":
 		match item:
 			"ved": sub.text = B.t("Hold the left mouse button on a tree to chop wood.")
 			"savbark": sub.text = B.t("Harvested from sap trees in a planter bed. A tree gives %d.") % B.BARK_YIELD
 			"drivcell": sub.text = B.t("Made in a bottling plant from one pressure vessel and six litres of biofuel.")
-			"bauxit": sub.text = B.t("Look for the red field in the northwest (M). Four bauxite and 2 L of water yield one aluminium.")
+			"bauxit": sub.text = B.t("Look for the red field in the northwest (M). Four bauxite and 2 L of water yield one aluminium.") if catalog.get("aluminium", false) else B.t("Research Aluminium to process bauxite.")
 			"litium": sub.text = B.t("A small deposit lies south of home. The large mint green field is in the southwest (M).")
 			"aluminium":
 				sub.text = B.t("Choose Refinery on the bottom toolbar in the world. Feed it bauxite by belt and water by pipe.") if main.s.has_unlock("aluminium") else B.t("The refinery makes one ingot every 4 s from 4 bauxite and 2 L of water. Research Aluminium after Liquids.")
@@ -4208,6 +4325,21 @@ func _rebuild_book() -> void:
 	hv.add_child(sub)
 	head.add_child(hv)
 	book_right.add_child(head)
+	if not chain and (rid != "" or BOOK_STATIONS.has(item)):
+		var target := "recipe:" + rid
+		if item == "savskott":
+			target = "odling"
+		elif item == "manlandare":
+			target = "slutmontering"
+		elif BOOK_STATIONS.has(item):
+			target = B.FLUID_PARTS[BOOK_STATIONS[item]].get("unlock", "vatska")
+		for project in B.RESEARCH:
+			if target in project.get("unlocks", []):
+				var shortcut := _cta(B.t("Research") + " · " + B.t(project.name), _focus_research.bind(project.id))
+				shortcut.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+				book_right.add_child(shortcut)
+				break
+		return
 	match item:
 		"bauxit", "aluminium": _book_station("raffinaderi")
 		"laddat":
@@ -4225,10 +4357,19 @@ func _rebuild_book() -> void:
 		tree.custom_minimum_size = Vector2(540, 160)
 		tree.add_theme_stylebox_override("panel", _flat(Color("0e1e2e"), EDGE, 10, 8))
 		tree.add_theme_constant_override("v_separation", 5)
-		tree.size_flags_vertical = Control.SIZE_EXPAND_FILL
 		tree.focus_mode = Control.FOCUS_NONE
 		tree.add_theme_font_size_override("font_size", 15)
 		_book_tree_add(tree, null, item, 1)
+		# Håll summeringen nära receptet. Långa kedjor får rulla i den lediga höjden.
+		var rows := 0
+		var node := tree.get_root()
+		while node:
+			rows += 1
+			node = node.get_next_in_tree()
+		if rows <= 6:
+			tree.custom_minimum_size.y = rows * 38 + 22
+		else:
+			tree.size_flags_vertical = Control.SIZE_EXPAND_FILL
 		book_right.add_child(tree)
 		var totals := {}
 		raw_need(item, 1.0, totals)
@@ -4243,9 +4384,11 @@ func _rebuild_book() -> void:
 		book_right.add_child(_p(B.t("[b]Raw materials each:[/b]  ") + "   ".join(parts)))
 	# ritningar
 	for alt in alt_recipes(item):
-		book_right.add_child(_group_label(B.t("Blueprint: %s%s") % [B.recipe_name(alt), "" if recipe_known(alt) else B.t(" (not unlocked yet)")]))
+		if not recipe_known(alt):
+			continue
+		book_right.add_child(_group_label(B.t("Blueprint: %s%s") % [B.recipe_name(alt), ""]))
 		book_right.add_child(Models.icons.recipe_row(alt, 32, 17))
-	if item == "batteri":
+	if item == "batteri" and catalog.get("laddat", false):
 		_book_station("laddare")
 	if item == "kraftmodul":
 		book_right.add_child(_p(B.t("Complete the moon lander order to unlock this assembler recipe. Each power module keeps its battery. Two chargers can supply one assembly line.")))
@@ -4254,20 +4397,24 @@ func _rebuild_book() -> void:
 	for vt in ["raffinaderi", "laddare", "tappverk"]:
 		var process: Dictionary = B.FLUID_PARTS[vt]
 		if process.solid.has(item):
-			uses.append_array(process.items.keys())
+			for product in process.items:
+				if catalog.get(product, false):
+					uses.append(product)
 	if item == "laddat":
 		uses.append("batteri")
 	for r2 in B.RECIPES:
 		var rr: Dictionary = B.RECIPES[r2]
-		if rr.inputs.has(item) and not uses.has(rr.output):
+		if rr.inputs.has(item) and not uses.has(rr.output) and (recipe_known(r2) or (not rr.has("name") and catalog.get(rr.output, false))):
 			uses.append(rr.output)
 	book_right.add_child(_group_label(B.t("Used for")))
+	var extra := {"plat": B.t("builds: machines, belts, drills and containers"), "trad": B.t("builds: machines and drills"),
+		"motor": B.t("Research").to_lower(), "stal": B.t("Research").to_lower(), "kretskort": B.t("Sorter").to_lower()}
 	if uses.is_empty():
-		var use := B.t("Nothing yet.")
+		var use: String = extra.get(item, B.t("Nothing yet."))
 		match item:
 			"manlandare", "sondmodul", "kraftmodul": use = B.t("Delivered to Norrsken Rymdteknik.")
 			"tryckkarl": use = B.t("Delivered to Bergslaget.")
-			"aluminium": use = B.t("Battery research, chargers, battery banks and orders from Bergslaget.")
+			"aluminium": use = B.t("Research") if not catalog.has("batteri") else B.t("Battery research, chargers, battery banks and orders from Bergslaget.")
 			"drivcell": use = B.t("Delivered to Frostviken Drivmedel.")
 			"ved": use = B.t("Fuel for boilers and material for planter beds and nurseries.")
 		book_right.add_child(_p(use))
@@ -4276,11 +4423,9 @@ func _rebuild_book() -> void:
 		for u in uses:
 			flow.add_child(_item_button(u))
 		book_right.add_child(flow)
-	if B.EXPEDITION.has(item):
+	if main.s.expedition_open() and B.EXPEDITION.has(item):
 		book_right.add_child(_p(B.t("Expedition cargo  ·  %d in total at %d per minute.") % [main.s.payload_goal(item), B.EXPEDITION[item]]))
-	if item == "plat" or item == "trad" or item == "motor" or item == "stal" or item == "kretskort":
-		var extra := {"plat": B.t("builds: machines, belts, drills and containers"), "trad": B.t("builds: machines and drills"),
-			"motor": B.t("Research").to_lower(), "stal": B.t("Research").to_lower(), "kretskort": B.t("Sorter").to_lower()}
+	if not uses.is_empty() and extra.has(item):
 		book_right.add_child(_p(B.t("[color=#bbbbbb]Also: %s.[/color]") % extra[item]))
 
 # ---------- publikt ----------
@@ -4598,7 +4743,7 @@ var _tool_rows := [] # verktygen som kostar något: {"button", "cost", "labels",
 var _tool_have_t := 0.0
 
 ## Vad verktyget gör, i en mening. Samma ord som i rutan för det man pekar på.
-static func tool_about(t: Dictionary) -> String:
+static func tool_about(t: Dictionary, s = null) -> String:
 	match t.kind:
 		"select": return B.t("Select what stands in the world. Hold on ore or a tree to mine and chop.")
 		"belt": return B.t("Moves items in the direction of the arrow, 120 items/min.")
@@ -4619,7 +4764,7 @@ static func tool_about(t: Dictionary) -> String:
 		"copy": return B.t("A copy of the container in the library. Draws %d kW per machine in it.") % B.POWER_MACHINE_KW
 		"inport": return B.t("An item enters the box here.")
 		"outport": return B.t("An item leaves the box here.")
-		"machine": return machine_about(str(t.get("mtype", "")))
+		"machine": return machine_about(str(t.get("mtype", "")), s)
 		"power":
 			var d: Dictionary = B.POWER[t.ptype]
 			match t.ptype:
@@ -4866,7 +5011,7 @@ static func _and(parts: Array) -> String:
 	return ", ".join(parts.slice(0, parts.size() - 1)) + B.t(" and ") + parts[-1]
 
 ## Vad en maskin på bänken gör, uträknat ur dess recept: "Gör plåt av metall och folie av koppar."
-static func machine_about(mtype: String) -> String:
+static func machine_about(mtype: String, s = null) -> String:
 	var m = B.MACHINES.get(mtype)
 	if m == null:
 		return B.t("A machine on the bench.")
@@ -4874,17 +5019,23 @@ static func machine_about(mtype: String) -> String:
 	if m.has("by_input"):
 		var ps := []
 		for src in m.by_input:
+			if s != null and not s.recipe_known(m.by_input[src]):
+				continue
 			var r = B.RECIPES.get(m.by_input[src])
 			ps.append(B.t("%s from %s") % [B.item_name(r.output if r != null else m.by_input[src]).to_lower(), B.item_name(src).to_lower()])
-		out.append(B.t("Makes %s. It retools itself for what comes in.") % _and(ps))
+		if not ps.is_empty():
+			out.append(B.t("Makes %s. It retools itself for what comes in.") % _and(ps))
 	elif m.has("recipes"):
 		var names := []
 		for rid in m.recipes:
+			if s != null and not s.recipe_known(rid):
+				continue
 			var nm: String = B.item_name(B.RECIPES[rid].output).to_lower()
 			if not names.has(nm):
 				names.append(nm)
-		out.append(B.t("Assembles the recipe you choose: %s.") % _and(names))
-	elif B.RECIPES.has(m.get("fixed", "")):
+		if not names.is_empty():
+			out.append(B.t("Assembles the recipe you choose: %s.") % _and(names))
+	elif B.RECIPES.has(m.get("fixed", "")) and (s == null or s.recipe_known(m.fixed)):
 		var r2: Dictionary = B.RECIPES[m.fixed]
 		var ins := []
 		for it in r2.inputs:
@@ -4943,7 +5094,7 @@ func _update_tool_costs(dt: float) -> void:
 			var l: Label = r.labels[it]
 			if l.get_theme_color("font_color") != col:
 				l.add_theme_color_override("font_color", col)
-		var tip := tool_tip(r.label, tool_about(r.tool), B.cost_label(r.cost), miss)
+		var tip := tool_tip(r.label, tool_about(r.tool, main.s), B.cost_label(r.cost), miss)
 		if r.button.tooltip_text != tip:
 			r.button.tooltip_text = tip
 
@@ -5065,7 +5216,7 @@ func refresh_tools() -> void:
 		if not unlocked:
 			b.modulate = Color(0.84, 0.92, 1.0, 0.78)
 			b.add_theme_color_override("font_disabled_color", MUTED)
-		b.tooltip_text = tool_tip(p.label, tool_about(p.tool), full_cost if unlocked else "", {}, unlocked)
+		b.tooltip_text = tool_tip(p.label, tool_about(p.tool, main.s), full_cost if unlocked else "", {}, unlocked)
 		var t: Dictionary = p.tool
 		b.pressed.connect(func():
 			main.play("click", -14.0)
@@ -5121,7 +5272,7 @@ func refresh_context() -> void:
 	# Band, portar och containrar delar panel så att namn, sökning och rulläge ligger kvar.
 	var kind: String = "hall" if hall and main.tool.kind not in ["machine", "sorter"] else main.tool.kind
 	var key := "%s|%s|%s|%s|%d|%s|%s|%s|%d|%s" % [main.view, s.phase, str(s.bench.editing), s.bench.name, s.library.size(),
-		str(sel.id if sel else -1), str(sel.get("recipe", "") if sel else ""), kind, s.unlocks.size(), str(s.bench.frame)]
+		str(sel.id if sel else -1), str(sel.get("recipe", "") if sel else ""), kind, s.item_stamp(), str(s.bench.frame)]
 	if main.view == "bench":
 		key += "|servo%d" % ProbePlan.bench_servo(s)
 	var driving: bool = s.in_car and s.has_truck() and main.view == "floor" and main.teach == null
@@ -5262,9 +5413,7 @@ func _verbs_text(mtype: String) -> String:
 	var parts := []
 	for it in by:
 		var rid: String = by[it]
-		if B.GATED_VERBS.has(rid) and not main.s.has_unlock("recipe:" + rid):
-			continue
-		if it == "kol" and not main.s.has_unlock("kol"):
+		if not recipe_known(rid):
 			continue
 		var r: Dictionary = B.RECIPES[rid]
 		parts.append("%s → %s" % [B.item_name(it).to_lower(), B.item_name(r.output).to_lower()])
@@ -5300,8 +5449,10 @@ func _recipe_block(rid) -> void:
 
 func _item_options(only_raw := false) -> Array:
 	var items := []
+	var available: Dictionary = main.s.item_catalog()
 	for it in (B.RAW if only_raw else B.ITEMS):
-		items.append([it, B.item_name(it)])
+		if available.has(it):
+			items.append([it, B.item_name(it)])
 	return items
 
 func _context_bench(sel, query: String) -> void:
@@ -5517,6 +5668,8 @@ func _selected_block(sel: Dictionary) -> void:
 				var g := GridContainer.new()
 				g.columns = 8
 				for it in B.ITEMS:
+					if not s.item_catalog().has(it):
+						continue
 					var b := Button.new()
 					b.icon = item_icon(it)
 					b.expand_icon = true
@@ -7222,6 +7375,8 @@ func _inspect() -> String:
 			return B.t("[b]%s[/b] · %s%s\n%d%% working%s%s") % [B.t(B.MACHINES[e.mtype].name), st, rtxt, int(e.util * 100), _verbs_text(e.mtype), out_txt]
 		"source":
 			if e.role == "hatch":
+				if not s.item_catalog().has(e.item):
+					return B.t("Explore or research to identify this hatch.")
 				return B.t("[b]Hatch[/b] %s %s\n%d of %d · click to refill from the backpack") % [dot(e.item), B.item_name(e.item), int(e.stock), e.cap]
 			if e.role == "feeder":
 				return B.t("[b]Feeder[/b] %s %s · %d of %d\nPuts crystal on the belt in front of it. Click to refill from the backpack, or let an apprentice carry here what it mines.") % [dot(e.item), B.item_name(e.item), int(e.stock), e.cap]
