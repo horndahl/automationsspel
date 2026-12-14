@@ -5281,6 +5281,41 @@ func _test_full_route() -> void:
 	_st("en bärare kan flyttas utan köp när alla platser används", s.line_members(id).size() == 1 and s.carriers.size() == B.CARRIER_MAX and s.store == before)
 	hud.close_window()
 
+func _test_tool_unlocks() -> void:
+	var factory = Demo.floor_phase()
+	factory.unlocks.erase("bridge")
+	factory.unlocks.erase("lager")
+	adopt(factory)
+	var slots: Array = hud.palette().map(func(p): return p.tool.kind)
+	var depot := slots.find("lager")
+	var bridge := slots.find("bridge")
+	_st("lager är låst före forskningen", hud.tools_box.get_child(depot).disabled)
+	hud.show_research(true)
+	s.start_research("bro")
+	s.queue_research("lager")
+	for i in 200:
+		s.tick()
+	hud.update(0.01)
+	_st("bandbro öppnas direkt medan lager forskas fram", not hud.tools_box.get_child(bridge).disabled and hud.tools_box.get_child(depot).disabled and s.research_active == "lager")
+	for i in 150:
+		s.tick()
+	hud.update(0.01)
+	hud.show_research(false)
+	var button: Button = hud.tools_box.get_child(depot)
+	_st("köad lagerforskning ersätter låst med byggkostnaden", not button.disabled and not button.text.contains(B.t("locked")) and button.tooltip_text.contains(B.cost_label(s.tool_cost({"kind": "lager"}))))
+	hud.update(0.31)
+	_st("verktygsraden återanvänds när ingen ny rättighet tillkommit", hud.tools_box.get_child(depot) == button)
+	button.pressed.emit()
+	_st("lager kan väljas direkt efter forskningen", tool.kind == "lager")
+	s.unlocks.append("lastbil")
+	hud.update(0.01)
+	_st("centrallager läggs till utan att valt verktyg ändras", hud.tools_box.get_child_count() == slots.size() + 1 and hud.tools_box.get_child(depot + 1).text.contains(B.t("Warehouse")) and tool.kind == "lager")
+	adopt(Game.new_game())
+	s.order_count = s.current_order().amount
+	s._tick_orders()
+	hud.update(0.01)
+	_st("första ordern låser upp borren direkt", not hud.tools_box.get_child(slots.find("drill")).disabled)
+
 func _test_advisor() -> void:
 	hud.compact = false
 	adopt(Game.new_game())
@@ -6433,6 +6468,7 @@ func _selftest(f: int) -> void:
 				hud.close_window()
 		416:
 			_test_advisor()
+			_test_tool_unlocks()
 			_test_dock_receipts()
 			_test_distribution()
 			for l in selftest_log:

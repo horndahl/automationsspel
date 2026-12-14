@@ -4947,6 +4947,11 @@ func _update_tool_costs(dt: float) -> void:
 		if r.button.tooltip_text != tip:
 			r.button.tooltip_text = tip
 
+# Upplåsningar läggs bara till under spel. Vid byte av värld kör adopt()
+# alltid refresh_all(), även om de två världarna har lika många upplåsningar.
+var _tool_unlock_count := -1
+var _tool_free_copy := false
+
 func refresh_tools() -> void:
 	if tools_box == null:
 		return
@@ -4965,6 +4970,8 @@ func refresh_tools() -> void:
 	_fit_tools()
 	_tool_have_t = 0.0
 	var s = main.s
+	_tool_unlock_count = s.unlocks.size()
+	_tool_free_copy = s.free_copies > 0
 	var pal := palette()
 	var mini := streamlined()
 	var slot := clampf(floorf((get_viewport().get_visible_rect().size.x - 80.0) / maxi(1, pal.size())) - 5, 68, 106)
@@ -6809,6 +6816,9 @@ func update(dt: float) -> void:
 		end_flow()
 	if streamlined() != _short_layout:
 		_refresh_layout()
+	elif _tool_unlock_count != main.s.unlocks.size() or _tool_free_copy != (main.s.free_copies > 0):
+		# Forskning och order kan bli klara utan att spelaren byter verktyg.
+		refresh_tools()
 	routing.refresh(flow_id)
 	_make_bb_icons()
 	_update_hint()
