@@ -137,7 +137,7 @@ func setup(owner_hud) -> void:
 	var margin := Control.new()
 	margin.custom_minimum_size.x = 16
 	table_head.add_child(margin)
-	_scroll = hud._scroll(496, 150)
+	_scroll = hud._scroll(516, 150) # plats för bland annat Biodrivmedel
 	_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_RESERVE
 	left.add_child(_scroll)
 	_list.add_theme_constant_override("separation", 4)
@@ -149,6 +149,8 @@ func setup(owner_hud) -> void:
 	_empty.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_list.add_child(_empty)
 	_detail = hud._surface(BASE, 16, 14)
+	# Dela bredden lika med tabellen tills någon sida når sin minsta bredd.
+	_detail.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_detail.custom_minimum_size.x = 320
 	columns.add_child(_detail)
 	_setup_detail()
@@ -333,6 +335,9 @@ func _create_row(row: Report.Row) -> Dictionary:
 	_set_icon(pic, row)
 	name_box.add_child(pic)
 	var name_label := _label(row.title, 15)
+	name_label.autowrap_mode = TextServer.AUTOWRAP_WORD
+	name_label.max_lines_visible = 2
+	name_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	name_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	name_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	name_box.add_child(name_label)
