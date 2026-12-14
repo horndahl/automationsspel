@@ -115,6 +115,7 @@ func _init() -> void:
 	_tend_full_tests()
 	_haul_status_tests()
 	_haul_range_tests()
+	_distribution_tests()
 	_probe_tests()
 	_truck_route_tests()
 	_buy_line_truck_tests()
@@ -3588,6 +3589,8 @@ func _lang_tests() -> void:
 		wanted[w] = "DANGER_WORDS"
 	for tb in HudS.LIB_TABS:
 		wanted[tb[1]] = "LIB_TABS"
+	for spec in Game.Distribution.VEHICLES.values():
+		wanted[spec.label] = "Distribution"
 	wanted[Game.NO_CAR_SPOT] = "NO_CAR_SPOT"
 	var missing := []
 	var bad_spec := []
@@ -3623,6 +3626,112 @@ func _lang_state(l: String) -> String:
 	return str(g.checksum()) + "|" + str(g.templates.map(func(q): return q.name))
 
 ## Ihopkopplade lager: önskemål per lager, och lediga lärlingar som flyttar överskott dit det fattas.
+func _distribution_tests() -> void:
+	print("distribution mellan lager")
+	var plan := preload("res://scripts/delivery_path.gd").new()
+	var s = Demo.freight_yard()
+	var a = s.world.at(38,30)
+	var b = s.world.at(38,43)
+	a.inv = {"stal":500,"motor":200}
+	b.inv = {"plat":240}
+	s.lager_want(a.x,a.y,"plat",140)
+	s.lager_want(b.x,b.y,"stal",190)
+	s.lager_want(b.x,b.y,"motor",60)
+	s.supply_rule(b.id,"urgent","motor",true)
+	s.supply_rule(b.id,"disabled_supply","van",true)
+	var path := plan.plan(plan.snapshot(s,a,b,"van"))
+	var op := cmd("distribution_link",[a.id,b.id,"van",0,path],s.player)
+	var guest = Game.from_bytes(s.to_bytes())
+	check("planeringen hittar en väg och samma köp i nätspel", path.size() >= 2 and Game.valid_cmd(op) and s.exec_cmd(op) == guest.exec_cmd(op) and s.checksum() == guest.checksum())
+	check("ogiltiga vägval avvisas", not Game.valid_cmd(cmd("distribution_link",[a.id,a.id,"van",0,path],s.player)) and not Game.valid_cmd(cmd("distribution_link",[a.id,b.id,"van",0,PackedVector2Array([Vector2.INF,path[0]])],s.player)))
+	check("ett okänt val kan inte skriva ett godtyckligt fält i ett lager", not Game.valid_cmd(cmd("supply_rule",[a.id,"inv","plat",true],s.player)))
+	var v: Dictionary = s.couriers[0]
+	ticks(s,11)
+	check("avstängda fordonslag hämtar inget åt mottagaren", v.carry.is_empty() and v.booking == {"plat":140})
+	ticks(s,180)
+	check("föraren hämtar en ren returfrakt", a.inv.plat == 140 and b.inv.plat == 100)
+	s.supply_rule(b.id,"disabled_supply","van",false)
+	ticks(s,11)
+	check("föraren prioriterar stjärnan och fyller resten av flaket", v.carry.get("motor",0) == 60 and v.carry.get("stal",0) == 100 and s.haul_short(b,"motor") == 0, v)
+	var restored = Game.from_bytes(s.to_bytes())
+	var disk = Game.from_text(s.to_text())
+	ticks(s,400)
+	ticks(restored,400)
+	ticks(disk,400)
+	check("pågående leverans fortsätter efter laddning och nätanslutning", s.checksum() == restored.checksum() and disk.world.at(38,43).inv == b.inv)
+	check("en färdig förbindelse håller rätt lager utan tomma rundturer", b.inv.stal == 190 and b.inv.motor == 60 and v.trips == 3 and v.state == "idle",v)
+	var legacy: Dictionary = s.to_dict()
+	legacy.erase("couriers")
+	legacy.erase("next_courier")
+	check("äldre sparningar kan lägga till sin första förbindelse", Game.from_dict(legacy).next_courier == 1 and Game.from_dict(legacy).couriers.is_empty())
+	s = Demo.freight_yard()
+	a = s.world.at(38,30)
+	b = s.world.at(38,43)
+	a.inv = {"stal":200}
+	b.inv = {"motor":80}
+	s.lager_want(b.x,b.y,"stal",170)
+	s.lager_want(a.x,a.y,"motor",40)
+	s.distribution_link(a.id,b.id,"moped",0,plan.plan(plan.snapshot(s,a,b,"moped")))
+	s.distribution_link(a.id,b.id,"van",0,path)
+	ticks(s,11)
+	check("två fordon dubbelbokar varken ut- eller hemleverans", s.haul_status(b,"stal").amount == 170 and s.haul_status(a,"motor").amount == 40 and s.haul_spare(b,"motor") == 40 and s.haul_short(b,"stal") == 0)
+	v = s.couriers[1]
+	var stock: int = s.store.stal
+	var load: int = v.carry.get("stal",0)
+	s.distribution_remove(v.id,0)
+	check("skrotning frigör bokning och återlämnar last och material en gång", s.store.stal == stock + load + 12 and s.haul_short(b,"stal") == load and s.distribution_remove(v.id,0) != null)
+	var route := [{"k":"load","p":Vector2(42,31),"c":Vector2i(38,30),"items":["stal"]},{"k":"unload","p":Vector2(42,44),"c":Vector2i(38,43),"items":["stal"]}]
+	var c := {"route":route,"step":0,"carry":{}}
+	s.carriers.append(c)
+	s.robots.append({"haul":{"from":Vector2i(38,30),"to":Vector2i(38,43),"got":false,"it":"stal","n":10}})
+	a.inv.stal = 200
+	s.lager_want(b.x,b.y,"stal",int(s.couriers[0].carry.stal) + 30)
+	Game.Freight.pickup(s,c,route[0],a)
+	check("inspelad linje räknar både lärling och flakmoped", c.carry.get("stal",0) == 20 and s.haul_short(b,"stal") == 0,c)
+	s = Demo.freight_yard()
+	a = s.world.at(38,30)
+	b = s.world.at(38,43)
+	a.inv = {"stal":320}
+	b.inv = {}
+	s.lager_want(b.x,b.y,"stal",160)
+	s.distribution_link(a.id,b.id,"van",0,path)
+	var wall = s.world.add(Grid.make_sink(39,38,0,"depot"))
+	ticks(s,150)
+	v = s.couriers[0]
+	check("ett nytt hinder stoppar fordonet med lasten kvar", v.state == "blocked" and v.carry.get("stal",0) == 160 and b.inv.is_empty(), v)
+	s.world.remove(wall.id)
+	b.inv = {"trad":B.HUB_CAP}
+	ticks(s,180)
+	check("ändrat utrymme under leverans ger lasten tillbaka utan förlust", a.inv.stal == 320 and not b.inv.has("stal") and v.carry.is_empty(),v)
+	b.inv.clear()
+	var detour := plan.plan(plan.snapshot(s,a,b,"van",null,PackedVector2Array([Vector2(46.5,36.5)])))
+	check("egen vägpunkt bevaras i förslaget", detour.has(Vector2(46.5,36.5)),detour)
+	var guide := {"route":[route[0],{"k":"go","p":Vector2(45.5,36.5)},route[1]]}
+	check("en inspelad linje ger vägpunkter åt båda håll",plan.recorded(guide,a,b) == PackedVector2Array([Vector2(45.5,36.5)]) and plan.recorded(guide,b,a) == plan.recorded(guide,a,b))
+	var gone = Game.from_bytes(s.to_bytes())
+	ticks(gone,11)
+	gone.world.remove(b.id)
+	ticks(gone,240)
+	check("rivet kundlager skickar hem lasten och visar saknat stopp",gone.world.at(38,30).inv.stal == 320 and gone.couriers[0].state == "lost" and gone.couriers[0].carry.is_empty())
+	var flight := plan.plan(plan.snapshot(s,a,b,"air"))
+	check("drönaren kräver egen forskning", s.distribution_link(a.id,b.id,"air",0,flight) is String)
+	s.unlocks.append("lastdronare")
+	s.store = {"aluminium":32,"motor":20,"batteri":4,"kretskort":20}
+	s.distribution_remove(v.id,0)
+	s.distribution_link(a.id,b.id,"air",0,flight)
+	v = s.couriers[0]
+	ticks(s,60)
+	check("drönaren lämnar lasten i lagret tills batteriet räcker", v.state == "battery" and v.carry.is_empty() and a.inv.stal == 320)
+	a.inv["laddat"] = 1
+	ticks(s,460)
+	check("drönaren levererar 40 i taget och återlämnar tomt batteri", b.inv.stal == 160 and v.trips == 4 and a.inv.batteri == 1 and not a.inv.has("laddat") and is_equal_approx(v.power,496.0),v)
+	s = Demo.distribution()
+	check("sex lager och fyra fordon i provfabriken", s.depots().size() >= 6 and s.couriers.size() == 4 and s.couriers[0].legs.size() == 2)
+	ticks(s,1600)
+	check("samma bil försörjer två mottagare och levererar returlasten", s.world.at(26,64).inv.plat == 280 and s.world.at(44,63).inv.motor == 140 and s.world.at(24,44).inv.ram == 120)
+	check("alla fordon återvänder när behovet är täckt", s.couriers.all(func(unit): return unit.to == 0 and unit.state == "idle" and unit.carry.is_empty()) and s.world.at(24,44).inv.stal == 480 and s.world.at(24,44).inv.litium == 120)
+	check("ett stopp kan tas bort när fordonet är hemma", s.distribution_remove(1,s.world.at(44,63).id) == null and s.couriers[0].legs.size() == 1)
+
 func _haul_lager(s, x: int, y: int):
 	s.player = Vector2(x + 0.5, y + 2.5)
 	return s.world.at(x, y) if s.build("floor", {"kind": "lager"}, x, y, 0) == null else null

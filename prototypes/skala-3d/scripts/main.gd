@@ -77,6 +77,7 @@ var teach = null # {"robot": id, "steps": []} medan jag visar en syssla
 var robot_nodes := {} # id -> Node3D
 var selected_carrier := -1 # bäraren som är vald i världen
 var route_rec = null # {"carrier": id eller -1 för en ny, "steps": [], "last": Vector2} medan jag kör en rutt
+var deliveries := preload("res://scripts/delivery_view.gd").new()
 var carrier_nodes := {} # id -> {"n": Node3D, "key": int}
 var route_root: Node3D = null # rutten utritad på marken
 var route_key := ""
@@ -295,6 +296,8 @@ func _ready() -> void:
 			_route_stop("load", dep.x, dep.y, "motor")
 	if args.get("demo", "") == "lastrutt":
 		start_route()
+	if args.get("demo", "") == "distribution":
+		follow_courier(1)
 	if args.get("demo", "") == "barare" and not s.carriers.is_empty():
 		selected_carrier = int(s.carriers[0].id) # för skärmbilder: bäraren är vald och rutten syns
 	if args.get("demo", "") in ["bank", "stal"] or args.has("ritbord"):
@@ -702,6 +705,8 @@ func act(op: String, a := []) -> void:
 		if failure != null and op in ["buy_car", "buy_truck", "buy_box_truck", "buy_box_for_line", "dispatch_truck", "save_line", "buy_carrier", "teach_carrier", "teach_line"]:
 			car_pending = false
 			dispatch_exit = Vector2.INF
+		if failure != null and op == "distribution_link" and is_instance_valid(hud.delivery_page):
+			hud.delivery_page.result(false)
 		err(failure)
 	else:
 		c.pos = s.player
@@ -802,6 +807,21 @@ func record_line(id: int) -> void:
 	start_route(-1)
 	route_rec.line = id
 	hud.refresh_context()
+
+func follow_courier(id: int) -> void:
+	var v = Game.Distribution.vehicle(s,id)
+	if v == null:
+		return
+	hud.close_window()
+	hud.end_flow()
+	if view == "bench":
+		_leave_bench()
+	set_tool({"kind":"select"})
+	selected_id = -1
+	selected_carrier = -1
+	selected_robot = -1
+	focus_issue({"kind":"distribution","id":"d%d" % id,"x":v.pos.x,"y":v.pos.y})
+	issue_focus.courier = id
 
 func follow_carrier(id: int) -> void:
 	var c = s.carrier_by_id(id)
@@ -1395,6 +1415,12 @@ func _done(c: Dictionary, r) -> void:
 					hud.push_message(B.t("Demolished. Ctrl+Z puts back what you last demolished."))
 			undo_pending.erase(uk)
 	match c.op:
+		"distribution_link", "distribution_remove", "supply_rule":
+			if own:
+				err(msg)
+				if c.op == "distribution_link" and is_instance_valid(hud.delivery_page):
+					hud.delivery_page.result(msg == null)
+			hud.context_key = ""
 		"build", "remove_at", "restore_belt", "undo_free_copy", "set_rot", "mine", "chop", "load_hatch", "take_output", "queue_craft", "set_sorter_filter":
 			if own:
 				err(msg)
@@ -4073,6 +4099,12 @@ func _update_camera(dt: float) -> void:
 					stop_watch()
 				else:
 					issue_focus.pos = Vector3(c.x, 0, c.y)
+			if issue_focus.has("courier"):
+				var v = Game.Distribution.vehicle(s,issue_focus.courier)
+				if v == null:
+					stop_watch()
+				else:
+					issue_focus.pos = Vector3(v.pos.x, deliveries.flight_height(v), v.pos.y)
 			target = issue_focus.get("pos", _player_pos())
 			if is_same(issue_focus.get("id"), "pad"):
 				target.y = 0.78
@@ -4651,6 +4683,14 @@ func left_press(c: Vector2i) -> void:
 				if e != null and e.kind == "sink" and e.role == "store" and s.expedition_open():
 					hud.show_expedition(true)
 					return
+				if e == null or e.kind != "sink":
+					for v in s.couriers:
+						var p: Vector2 = v.pos
+						var hit := Vector2(c) + Vector2(0.5,0.5)
+						var d := (hit - p).rotated(v.dir)
+						if absf(d.x) < 1.05 and absf(d.y) < (2.8 if v.kind == "box" else 1.35):
+							hud.show_distribution(v.home)
+							return
 				for cb in s.carriers:
 					var at := Vector2(c.x + 0.5, c.y + 0.5)
 					if (Game._box_distance(cb, at) < 1.35 if cb.has("truck") else Vector2(cb.x, cb.y).distance_to(at) < 1.0):
@@ -4980,6 +5020,7 @@ func _process(dt: float) -> void:
 	_update_robots(dt)
 	_pf("robots")
 	_update_carriers(dt)
+	deliveries.update(self,dt)
 	_pf("carriers")
 	_update_mall()
 	_update_ghost()
@@ -5160,6 +5201,25 @@ func _test_full_route() -> void:
 	hud.confirm.confirmed.emit()
 	_st("en bärare kan flyttas utan köp när alla platser används", s.line_members(id).size() == 1 and s.carriers.size() == B.CARRIER_MAX and s.store == before)
 	hud.close_window()
+
+func _test_distribution() -> void:
+	adopt(Demo.distribution())
+	var a = s.world.at(24,44)
+	hud.show_freight_stop(Vector2i(24,44))
+	hud.refresh_context()
+	var open: Button = hud.context_box.find_child("CreateLink",true,false)
+	_st("en förbindelse kan öppnas direkt från ett centrallager",open != null)
+	if open != null:
+		open.pressed.emit()
+		var p = hud.delivery_page
+		_st("kartvalet börjar vid rätt lager och visar fyra fordon", p != null and p.editing and p.home == a.id and p.find_child("Type_air",true,false) != null)
+		p._exit_editor()
+		_st("lagrets tabell visar samtliga behov och fordonskort",p.amounts.size() == 3 and p.statuses.size() == 4)
+		p.find_child("Supply_van",true,false).pressed.emit()
+		_st("leveransvalet ändrar bara detta lager",not Game.Distribution.enabled(a,"van") and Game.Distribution.enabled(s.world.at(26,64),"van"))
+	follow_courier(2)
+	_st("följknappen visar flakmopeden och lämnar spelaren på plats",issue_focus.get("courier",0) == 2 and not hud.window_visible() and s.player == Vector2(28.5,46.5))
+	stop_watch()
 
 func _selftest(f: int) -> void:
 	match f:
@@ -6217,6 +6277,7 @@ func _selftest(f: int) -> void:
 				_st("knappen föreslår inte samma uppgradering två gånger", not plan.edit.visible)
 				hud.close_window()
 		416:
+			_test_distribution()
 			for l in selftest_log:
 				print("SJÄLVTEST ", l)
 			print("SJÄLVTEST klart: %d fel" % selftest_log.filter(func(x): return x.begins_with("FEL")).size())

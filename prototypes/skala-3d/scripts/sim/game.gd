@@ -7,6 +7,7 @@ const Game = preload("res://scripts/sim/game.gd")
 const RobotPath = preload("res://scripts/sim/robot_path.gd")
 const Production = preload("res://scripts/sim/production.gd")
 const Freight = preload("res://scripts/sim/freight.gd")
+const Distribution = preload("res://scripts/sim/distribution.gd")
 const Moon = preload("res://scripts/sim/moon.gd")
 var flight: Moon
 var first_landing := {}
@@ -64,6 +65,8 @@ var ore_used := {} # ruta -> hur mycket som är taget
 var robots := [] # lärlingar: {id, x, y, chore, step, prog, n, tc, state}
 var chores := [] # sysslor: {id, name, steps: [{k, c, p, n, it}]}. Flera lärlingar kan dela en syssla.
 var next_robot_id := 1
+var couriers := []
+var next_courier := 1
 var carriers := [] # bärare: {id, x, y, route: [{k, p, c, items}], step, prog, state, carry}
 var next_carrier_id := 1
 var lines := [] # {id, route, rev, drops}. Bevaras även om sista bäraren skrotas.
@@ -882,7 +885,7 @@ static func plant_position(x: int, y: int) -> Vector2:
 static func plant_offset(x: int, y: int, h1: float, h2: float) -> Vector2:
 	return Vector2(x + 0.3 + h1 * 0.4, y + 0.3 + h2 * 0.4)
 
-func _hit_trees(p: Vector2, axis: Vector2, half_len: float, width: float, direction: Vector2) -> void:
+func _hit_trees(p: Vector2, axis: Vector2, half_len: float, width: float, direction: Vector2, automatic := false) -> void:
 	var side := Vector2(axis.y, -axis.x)
 	var extent := axis.abs() * half_len + side.abs() * width
 	for y in range(floori(p.y - extent.y), ceili(p.y + extent.y)):
@@ -894,7 +897,10 @@ func _hit_trees(p: Vector2, axis: Vector2, half_len: float, width: float, direct
 			if absf(delta.dot(axis)) > half_len or absf(delta.dot(side)) > width:
 				continue
 			var cell := Vector2i(x,y)
-			if not net_mode:
+			if automatic:
+				if world.at(x,y) == null:
+					_fell_trunk(cell, direction, plant_position(x,y))
+			elif not net_mode:
 				run_over(cell, direction)
 			elif not felled.has(cell) and world.at(x, y) == null and tree_at(x, y) != "":
 				# Själva fällningen sker på samma steg för alla förare.
@@ -907,6 +913,9 @@ func run_over(cell: Vector2i, direction: Vector2) -> void:
 	var trunk := plant_position(cell.x, cell.y)
 	if (net_mode and player.distance_to(trunk) > 5.5) or world.at(cell.x, cell.y) != null:
 		return
+	_fell_trunk(cell, direction, trunk)
+
+func _fell_trunk(cell: Vector2i, direction: Vector2, trunk: Vector2) -> void:
 	var size := tree_at(cell.x, cell.y)
 	if size.is_empty():
 		return
@@ -1980,6 +1989,9 @@ const CMD_ARGS := {
 	"buy_truck": [],
 	"buy_carrier": [TYPE_ARRAY],
 	"save_line": [TYPE_ARRAY],
+	"distribution_link": [TYPE_INT, TYPE_INT, TYPE_STRING, TYPE_INT, TYPE_PACKED_VECTOR2_ARRAY],
+	"distribution_remove": [TYPE_INT, TYPE_INT],
+	"supply_rule": [TYPE_INT, TYPE_STRING, TYPE_STRING, TYPE_BOOL],
 	"dispatch_truck": [TYPE_ARRAY, TYPE_INT, TYPE_FLOAT],
 	"park_truck": [TYPE_INT],
 	"teach_carrier": [TYPE_INT, TYPE_ARRAY],
@@ -2075,6 +2087,9 @@ static func valid_cmd(c) -> bool:
 		"buy_box_truck": return a[0] > 0
 		"buy_box_for_line": return a[0] > 0 and a[1] > 0
 		"buy_carrier", "save_line": return _valid_route(a[0])
+		"distribution_link": return a[0] > 0 and a[1] > 0 and a[0] != a[1] and a[3] >= 0 and Distribution.valid_path(a[2], a[4])
+		"distribution_remove": return a[0] > 0 and a[1] >= 0
+		"supply_rule": return (a[1] == "urgent" and a[2] in B.ITEMS) or (a[1] == "disabled_supply" and a[2] in Distribution.MODES)
 		"dispatch_truck":
 			if not c.car or not c.pos.is_finite() or not is_finite(a[2]):
 				return false
@@ -2156,7 +2171,7 @@ func _net_state() -> Dictionary:
 		"ore_used": ore_used, "research": [research_done, research_active, research_paid],
 		"library": library.map(func(m): return [m.id, m.name, m.versions.size()]), "next_module": next_module_id,
 		"free_copies": free_copies, "craft": [craft, craft_prog], "robots": [robots, chores, next_robot_id, next_chore_id],
-		"flak": beds, "barare": [carriers, next_carrier_id, lines],
+		"flak": beds, "barare": [carriers, next_carrier_id, lines], "distribution": [couriers, next_courier],
 		"mallar": [templates, next_template_id, sites, next_site_id],
 		"bench_meta": [bench.frame, bench.ports, bench.editing, bench.name, bench_level()],
 		"world": world.to_data(), "bench": bench.grid.to_data()}
@@ -3209,6 +3224,23 @@ func lager_rate(x: int, y: int, per_min: int):
 	return null
 
 ## Sätter hur mycket av en vara lagret vill ha. `n` under noll tar bort önskemålet. null om det gick.
+func distribution_link(home: int, dest: int, kind: String, vehicle_id: int, path: PackedVector2Array):
+	return Distribution.connect_stores(self, home, dest, kind, vehicle_id, path)
+
+func distribution_remove(id: int, stop: int):
+	return Distribution.remove(self, id, stop)
+
+func supply_rule(id: int, rule: String, key: String, active: bool):
+	var e = Distribution.depot(self, id)
+	if e == null or rule not in ["urgent", "disabled_supply"]:
+		return B.t("That is not a storage.")
+	if not e.has(rule):
+		e[rule] = []
+	e[rule].erase(key)
+	if active:
+		e[rule].append(key)
+	return null
+
 func lager_want(x: int, y: int, item: String, n: int):
 	var e = _depot_at(x, y)
 	if e == null:
@@ -3217,6 +3249,7 @@ func lager_want(x: int, y: int, item: String, n: int):
 		e["want"] = {}
 	if n < 0:
 		e.want.erase(item)
+		e.get("urgent", []).erase(item)
 	else:
 		e.want[item] = mini(n, Grid.storage_slots(e) * B.STACK)
 	log_event("lager_want", {"item": item, "n": n})
@@ -3237,7 +3270,9 @@ func depots_with(item: String) -> Array:
 
 ## Så mycket av varan lagret kan lämna ifrån sig, utöver det som lärlingar redan är på väg att hämta.
 func haul_spare(e: Dictionary, item: String, except = null) -> int:
-	var out: int = int(e.get("inv", {}).get(item, 0)) - maxi(int(e.get("want", {}).get(item, 0)), 0)
+	var reserve: int = e.terminal.reserve if e.has("terminal") and e.terminal.item == item else 0
+	var out: int = int(e.get("inv", {}).get(item, 0)) - maxi(int(e.get("want", {}).get(item, 0)), reserve)
+	out -= Distribution.reserved(self, e, item)
 	var at := Vector2i(e.x, e.y)
 	for r in robots:
 		var h = r.get("haul")
@@ -3259,18 +3294,23 @@ func nearby_surplus(target: Dictionary) -> Dictionary:
 				out[it] = int(out.get(it, 0)) + spare
 	return out
 
-## Så mycket av varan lagret saknar, utöver det som redan är på väg dit. Aldrig mer än det får plats.
+## Både bokningar hos avsändaren och verklig last räknas, en gång vardera.
+func haul_incoming(e: Dictionary, item: String, except = null) -> int:
+	var n := Distribution.incoming(self,e,item)
+	var at := Vector2i(e.x,e.y)
+	for r in robots:
+		var h = r.get("haul")
+		if h != null and not is_same(h,except) and h.to == at and h.it == item:
+			n += int(h.n)
+	return n
+
+## Återstående behov begränsas av de buntar som får plats efter alla bokningar.
 func haul_short(e: Dictionary, item: String, except = null) -> int:
 	var w: int = int(e.get("want", {}).get(item, 0))
 	if w <= 0:
 		return 0
-	var out: int = w - int(e.get("inv", {}).get(item, 0))
-	var at := Vector2i(e.x, e.y)
-	for r in robots:
-		var h = r.get("haul")
-		if h != null and not is_same(h, except) and h.to == at and h.it == item:
-			out -= int(h.n)
-	return mini(out, Grid.inv_room(e, item))
+	var out: int = w - int(e.get("inv", {}).get(item, 0)) - haul_incoming(e, item, except)
+	return mini(out, Distribution.room(self, e, item, except)) if out > 0 else 0
 
 ## Vad som händer med ett önskemål: hur många lärlingar som är på väg med varan och hur mycket de bär,
 ## och annars varför ingen kommer ("ok" fullt upp, "full" ingen plats, "nosource" inget överskott,
@@ -3278,19 +3318,24 @@ func haul_short(e: Dictionary, item: String, except = null) -> int:
 func haul_status(e: Dictionary, item: String) -> Dictionary:
 	var at := Vector2i(e.x, e.y)
 	var coming := 0
-	var amount := 0
+	var amount := Distribution.incoming(self, e, item)
+	var by_vehicle := amount
 	for r in robots:
 		var h = r.get("haul")
 		if h != null and h.to == at and h.it == item:
 			coming += 1
 			amount += int(h.n)
 	var why := ""
+	if by_vehicle > 0:
+		return {"coming":coming, "amount":amount, "why":"vehicle", "vehicles":by_vehicle}
 	if coming == 0:
 		var dp := Grid.storage_center(e)
 		if int(e.get("inv", {}).get(item, 0)) >= int(e.get("want", {}).get(item, 0)):
 			why = "ok"
 		elif Grid.inv_room(e, item) <= 0:
 			why = "full"
+		elif not Distribution.enabled(e, "walk"):
+			why = "vehicles_only"
 		else:
 			var nearest := INF
 			for source in depots():
@@ -3319,10 +3364,11 @@ func _find_haul(r: Dictionary):
 	var cap := robot_carry_max()
 	for d in depots():
 		var want: Dictionary = d.get("want", {})
-		if want.is_empty():
+		if want.is_empty() or not Distribution.enabled(d, "walk"):
 			continue
 		var dp := Grid.storage_center(d)
 		for it in want:
+			var bias := -1000.0 if Distribution.priority(d, it) else 0.0
 			var short := haul_short(d, it)
 			if short <= 0:
 				continue
@@ -3332,12 +3378,12 @@ func _find_haul(r: Dictionary):
 				var sp := Grid.storage_center(src)
 				var leg := sp.distance_to(dp)
 				var walk := here.distance_to(sp)
-				if leg > B.HAUL_RANGE or walk > B.HAUL_RANGE or walk + leg >= bd:
+				if leg > B.HAUL_RANGE or walk > B.HAUL_RANGE or walk + leg + bias >= bd:
 					continue
 				var spare := haul_spare(src, it)
 				if spare <= 0:
 					continue
-				bd = walk + leg
+				bd = walk + leg + bias
 				best = {"from": Vector2i(src.x, src.y), "to": Vector2i(d.x, d.y), "it": it, "n": mini(mini(short, spare), cap), "got": false}
 	return best
 
@@ -4778,6 +4824,8 @@ func tick() -> void:
 	if tick_n % 100 == 0 and not felled.is_empty():
 		_tick_regrow()
 	_tick_craft()
+	if not couriers.is_empty():
+		Distribution.tick(self)
 	_tick_robots()
 	_tick_carriers()
 	if tick_n % 10 == 0:
@@ -5500,7 +5548,7 @@ func bench_has_content() -> bool:
 
 const FIELDS := ["first_landing", "tick_n", "play_ms", "phase", "store", "unlocks", "order_idx", "order_count", "flow_hold", "payload", "flow_buckets",
 	"flow_cur", "side_idx", "side_count", "side_hold", "ice_idx", "ice_count", "ice_hold", "ore_used", "research_done", "research_active", "research_paid", "research_queue", "library", "next_module_id", "player", "cars", "car_no", "in_car", "mined_total", "free_copies", "records", "log", "last_action_ms", "messages", "craft", "craft_prog", "crew", "tree", "robots", "chores", "next_robot_id", "next_chore_id",
-	"templates", "next_template_id", "sites", "next_site_id", "beds", "carriers", "next_carrier_id", "lines", "felled", "chop_hits"]
+	"templates", "next_template_id", "sites", "next_site_id", "beds", "carriers", "next_carrier_id", "lines", "couriers", "next_courier", "felled", "chop_hits"]
 
 func to_text() -> String:
 	return var_to_str(to_dict())

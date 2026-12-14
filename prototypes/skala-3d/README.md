@@ -26,6 +26,7 @@ Spelets regel: **en färdig fabrik blir en maskin.** Det du bygger i arbetsbänk
 | `Prova-skaplastbil.cmd` | startar vid Verkstaden med en skåplastbil och en flakbil. Autosparning är avstängd. |
 | `Prova-lastrutt.cmd` | börjar spela in en [rutt för skåplastbilen](#automatisk-rutt-med-skåplastbilen) vid Verkstaden. Autosparning är avstängd. |
 | `Prova-sondlinjen.cmd` | öppnar [sondlinjen](#från-kretskort-till-sondmoduler) med en servolinje att förbättra. Autosparning är avstängd. |
+| `Prova-distribution.cmd` | följ Solviks flakmoped, distributionsbil, skåplastbil och lastdrönare mellan sex lager. Autosparning är avstängd. |
 | `Prova-lagerbehov.cmd` | visar lärlingarnas räckvidd med två lager på var sin sida om gränsen. Autosparning är avstängd. |
 | `Prova-centrallager.cmd` | visar en blå ingång för tråd, två utgångar för motorer och plåt samt en bärare som levererar stål. Autosparning är avstängd. |
 | `Prova-bilar.cmd` | visar fyra bilar på kartan och 24 lärlingar. Autosparning är avstängd. |
@@ -102,11 +103,34 @@ Kör du på en stam med bilen, släpet eller skåplastbilen faller trädet i fä
 3. Välj **Starta lastbil**. Du kliver ur och [samma bil kör tillbaka för nästa lass](screenshots/lastrutt.png), upp till 480 varor per tur. **Bygg bärare** ger i stället rutten till en ny liten bärare.
 4. Klicka på bilen eller öppna **M → Transport** för att följa lasten. **Parkera lastbil** stannar bilen där den är, med godset kvar. Använd **G** intill den för att köra själv.
 
-Linjen finns kvar under **B → Linjer**. Välj en linje och tryck [**Bygg skåplastbil**](screenshots/linjekop.png) för att köpa en ny bil direkt på rutten. Den kostar 80 plåt, 30 stål och 12 motorer och börjar vid det första laststoppet. Bärare och skåplastbilar delar på sex platser för automatisk körning. Med **Parkera lastbil** kan du ta över den nya bilen själv.
+Linjen finns kvar under **B → Linjer**. Välj en linje och tryck [**Bygg skåplastbil**](screenshots/linjekop.png) för att köpa en ny bil direkt på rutten. Den kostar 80 plåt, 30 stål och 12 motorer och börjar vid det första laststoppet. Bärare och skåplastbilar på inspelade linjer delar på sex platser. Med **Parkera lastbil** kan du ta över den nya bilen själv.
 
 På en öppen rutt gör skåplastbilen en [trepunktsvändning](screenshots/lastbil-vander.png) vid ändstoppen. Lämna gärna plats framför och på ena sidan om lastbilen. Om det är trångt backar den längs den inspelade vägen tills det finns plats att vända. Du kan också köra in hela vägen tillbaka till första stoppet för att skapa en slinga.
 
 Har du redan en skåplastbil kan du starta den på linjen när du står på den inspelade vägen. Parkera skåplastbilarna före en ny inspelning av samma linje. Bilen behöver fri väg för hela skåpet. Om du bygger i vägen väntar den tills hindret är borta.
+
+## Distribution mellan lager
+
+Kör [Prova-distribution.cmd](Prova-distribution.cmd) för att följa en [distributionsbil](screenshots/distributionsbil.png) med plåt på väg från Solvik. På hemvägen hämtar den ramar. Tryck **B → Distribution**, välj **Solvik** och följ [trafiken på kartan](screenshots/distribution.png). Bilen betjänar två lager. Skåplastbilen kör tråd till Stålhamn och tar med sig stål tillbaka.
+
+1. Forska fram **Bäraren** efter **Godsfordon**. Öppna lagret där du vill ha varorna och välj **Distribution → Lägg till behov**. Ange målsaldot. Stjärnan ger varan förtur. Välj vilka transportsätt som får fylla på lagret.
+2. Välj hemmalagret på kartan eller i listan. Klicka på **Skapa förbindelse**. Välj det andra lagret och [fordon](screenshots/distribution-vag.png). De två lagrens behov styr både utresan och returen.
+3. Klicka på ledig mark för att lägga till vägpunkter. Om du redan har en inspelad linje mellan lagren kan du återanvända dess mellanliggande vägpunkter. Vägen behöver rymma hela fordonet. Zooma med mushjulet och dra med höger musknapp för att flytta kartan.
+4. Välj **Bygg och starta**. Transporten köper ett eget fordon. **+ Stopp** ansluter fler lager till samma fordon utan en ny byggkostnad. Föraren väljer ett stopp med ledig last, återvänder hem och väljer sedan nästa. Ett fordon har plats för tolv stopp.
+5. Under **På väg** räknas både bokade leveranser och redan lastade varor. Håll pekaren över mängden för att se vilket fordon som bokat dem. Klicka på **Följ** för att se fordonet i världen och tryck på **Esc** för att återvända. När du skrotar fordonet går material och last tillbaka till ryggsäcken.
+
+| Fordon | Buntar | Högst antal varor per tur |
+| --- | ---: | ---: |
+| [Flakmoped](screenshots/flakmoped.png) | 4 | 80 |
+| Distributionsbil | 8 | 160 |
+| Skåplastbil | 24 | 480 |
+| [Lastdrönare](screenshots/lastdronare.png) | 2 | 40 |
+
+**Lastdrönare** är ett eget forskningsprojekt efter **Batterilogistik**. Laddningsdockan följer med på hemmalagrets tak. Lägg laddade batterier där. Ett batteri räcker 600 rutor och återlämnas tomt. Använd en laddare för att fylla på det igen. Drönaren kontrollerar att energin räcker för hela turen innan den flyger.
+
+**Lagerregler.** Lärlingar, distributionsfordon och inspelade linjer räknar av varandras bokningar. Ett behov skyddar lagrets eget saldo vid hämtning. **Terminal** styr varufiltret för inspelade linjer. En reserv där skyddar också varan vid annan automatisk hämtning. Distributionsfordonen använder egna platser, högst tolv utöver de sex platserna på inspelade linjer.
+
+**Om fordonet står still.** Kontrollera mottagarens behov, lediga platser, vilka transportsätt som är aktiverade och om det finns överskott. Ett hinder som byggs över vägen stoppar fordonet tills vägen blir fri. Får lasten inte plats vid ankomst åker den med tillbaka. Vill du byta väg kan du skrota fordonet och välja en ny förbindelse.
 
 ## Lagerbehov och räckvidd
 
@@ -141,7 +165,7 @@ Forska fram **Lager** och **Godsfordon**. Ett centrallager kostar 30 plåt, 12 s
 
 Varje centrallager har 100 platser, fem gånger så många som ett vanligt lager. En plats rymmer 20 av samma vara. En halvfull bunt tar också en plats. Panelen visar summan per vara och ett klick flyttar upp till en bunt.
 
-Lagren har egna saldon. Ställ till exempel ett lager vid gruvan och ett vid fabriken och låt en bärare köra mellan dem. Under **Terminal** styr du bärarnas målsaldo och reserv. Under **Ha i det här lagret** väljer du hur mycket lediga lärlingar ska hämta från lager inom 60 rutor. Använd snabbvalet för stora mängder och justera med en bunt i taget med **−** och **+**.
+Lagren har egna saldon. Ställ till exempel ett lager vid gruvan och ett vid fabriken och låt en bärare köra mellan dem. Under **Terminal** styr du bärarnas målsaldo och reserv. Under **Ha i det här lagret** väljer du vad som ska finnas kvar. Lediga lärlingar hämtar inom 60 rutor och du kan koppla in fordon med **Distribution**. Använd snabbvalet för stora mängder och justera med en bunt i taget med **−** och **+**.
 
 ## Bilparken, kartan och 24 lärlingar
 
@@ -441,7 +465,7 @@ Om alla sex platser är upptagna kan du [spara linjen utan att köpa ett fordon]
 - Finns det inget att hämta väntar den vid lagret i stället för att köra tom. Är lagret fullt där den ska lossa väntar den där med lasten.
 - Rivs ett lager på rutten står den kvar vid stoppet och säger det. Ställ ett lager på samma ruta eller spela in rutten på nytt.
 - Klicka på en bärare med Välj för att se vad den gör och rutten utritad på marken. Välj en annan linje i listan, byt väg med **Kör om linjen** eller **skrota** bäraren. Skrotning ger tillbaka materialet, och lasten hamnar i ryggsäcken.
-- Du kan ha högst 6 fordon i automatisk trafik samtidigt. Små bärare kör rakt mellan vägpunkterna och krockar inte med något.
+- Du kan ha högst 6 fordon på inspelade linjer samtidigt. Små bärare kör rakt mellan vägpunkterna och krockar inte med något.
 
 Den inspelade vägen sparas i **B → Linjer**. Med **Bygg bärare** får du ytterligare ett fordon på samma linje till samma kostnad. Vill du ändra vägen för alla, kliv i en flakbil eller skåplastbil med **G** och välj **Kör om linjen**. När du har spelat in den nya vägen byter varje bärare vid sitt nästa stopp och behåller sin last. Om linjerna saknar gemensamma stopp kör den därifrån till närmaste nya stopp.
 

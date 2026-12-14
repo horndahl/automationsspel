@@ -2312,6 +2312,10 @@ func _update_watch() -> void:
 	if not main.issue_focus.is_empty():
 		watch_btn.visible = true
 		watch_btn.text = B.t("Following carrier %d · back to me (Esc)") % main.issue_focus.carrier if main.issue_focus.has("carrier") else B.t("Back to me (Esc)")
+		if main.issue_focus.has("courier"):
+			var v = Game.Distribution.vehicle(main.s,main.issue_focus.courier)
+			if v != null:
+				watch_btn.text = "%s %d · %s" % [Game.Distribution.label(v.kind),v.id,B.t("Back to me (Esc)")]
 		return
 	var on: bool = main.watch_robot >= 0
 	watch_btn.visible = on
@@ -2332,7 +2336,18 @@ var _lib_details: VBoxContainer
 var _lib_current := ""
 var _lib_world := 0
 const FreightPanel = preload("res://scripts/freight_panel.gd")
-const LIB_TABS := [["alla", "All"], ["container", "Containers"], ["hall", "Halls"], ["mall", "Templates"], ["linje", "Lines"]]
+const DeliveryPanel = preload("res://scripts/delivery_panel.gd")
+var delivery_page: DeliveryPanel
+var delivery_depot := 0
+var delivery_edit := false
+
+func show_distribution(id: int, link := false) -> void:
+	delivery_depot = id
+	delivery_edit = link
+	lib_tab = "distribution"
+	show_library(true)
+
+const LIB_TABS := [["alla", "All"], ["container", "Containers"], ["hall", "Halls"], ["mall", "Templates"], ["linje", "Lines"], ["distribution", "Distribution"]]
 var line_id := 0
 var line_page: FreightPanel
 var map_lines: Button
@@ -2392,7 +2407,7 @@ static func library_entries(s, tab: String) -> Array:
 func _update_library() -> void:
 	var s = main.s
 	var vp: Vector2 = root.get_viewport_rect().size if root.is_inside_tree() else Vector2(1600, 900)
-	if lib_tab == "linje" and not s.has_unlock("barare"):
+	if lib_tab in ["linje","distribution"] and not s.has_unlock("barare"):
 		lib_tab = "alla"
 	var key := "%s|%s|%d|%d|%d|%s|%s|%d|%d" % [lib_tab, str(s.library.map(func(m): return [m.id, m.name, m.versions.size()])), s.templates.size(), s.free_copies,
 		s.containers().size(), main.view, str(main.tool.get("tid", "")) + str(main.tool.get("module_id", "")), s.unlocks.size(), int(vp.x)]
@@ -2412,6 +2427,7 @@ func _update_library() -> void:
 	lib_picker = null
 	_lib_details = null
 	line_page = null
+	delivery_page = null
 	for c in lib_box.get_children():
 		lib_box.remove_child(c)
 		c.queue_free()
@@ -2423,12 +2439,12 @@ func _update_library() -> void:
 		var id: String = tb[0]
 		if id == "alla" and s.has_unlock("barare"):
 			tb[1] = B.t("Designs")
-		if id == "linje" and not s.has_unlock("barare"):
+		if id in ["linje","distribution"] and not s.has_unlock("barare"):
 			continue
 		var n: int = s.lines.size() if id == "linje" else library_entries(s, id).size()
 		if id == "mall" and not s.has_unlock("mall"):
 			continue
-		var b := _button("%s (%d)" % [tb[1], n], func():
+		var b := _button(tb[1] if id == "distribution" else "%s (%d)" % [tb[1], n], func():
 			lib_tab = id
 			_update_library())
 		b.name = "LibraryTab_" + id
@@ -2439,11 +2455,17 @@ func _update_library() -> void:
 	var gap := Control.new()
 	gap.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	head.add_child(gap)
-	if s.has_unlock("mall") and main.view == "floor" and lib_tab != "linje":
-		head.add_child(_cta(B.t("New template: mark area"), func():
+	if s.has_unlock("mall") and main.view == "floor" and lib_tab not in ["linje", "distribution"]:
+		head.add_child(_cta(B.t("New template") if vp.x < 1320 else B.t("New template: mark area"), func():
 			show_library(false)
 			main.set_tool({"kind": "mall"}), B.t("Drag over what you want to save as a template")))
 	lib_box.add_child(head)
+	if lib_tab == "distribution":
+		delivery_page = DeliveryPanel.new()
+		lib_box.add_child(delivery_page)
+		delivery_page.setup(self,delivery_depot,delivery_edit)
+		delivery_edit = false
+		return
 	if lib_tab == "linje":
 		if s.lines.is_empty():
 			lib_box.add_child(_h(B.t("Record your first line")))
@@ -3133,6 +3155,11 @@ func _draw_minimap() -> void:
 		c.draw_line(pts[0], pts[1], ACCENT, 2, true)
 	if _mini_haul:
 		_draw_haul_area(c, bounds, _mini_view, true)
+	for v in main.s.couriers:
+		if _mini_view.has_point(v.pos):
+			var p: Vector2 = (v.pos - origin) * step
+			c.draw_circle(p, 3.5, INK)
+			c.draw_circle(p, 2.3, Color(Game.Distribution.VEHICLES[v.kind].color))
 	var s = main.s
 	for i in s.cars.size():
 		if s.in_car and i + 1 == s.car_no:
@@ -3585,6 +3612,10 @@ func _update_map() -> void:
 
 ## Om någon lärling är på väg till lagret med varan, och annars varför ingen kommer.
 static func haul_status_text(hs: Dictionary) -> String:
+	if hs.why == "vehicle":
+		return "[color=#8fe08f]" + B.t("%d booked or on the way · %d by vehicle") % [hs.amount,hs.vehicles] + "[/color]"
+	if hs.why == "vehicles_only":
+		return "[color=#ffb347]" + B.t("Apprentices off. Check the distribution links.") + "[/color]"
 	if int(hs.coming) > 0:
 		return "[color=#8fe08f]" + (B.t("1 apprentice is on its way with %d") % int(hs.amount) if int(hs.coming) == 1 else B.t("%d apprentices are on their way with %d") % [int(hs.coming), int(hs.amount)]) + "[/color]"
 	match hs.why:
@@ -3672,6 +3703,16 @@ func _draw_map_icons() -> void:
 		return dr.position + (w - Vector2(reg.position)) / Vector2(reg.size) * dr.size
 	var inside := Rect2(Vector2(reg.position), Vector2(reg.size))
 	_draw_freight(at, inside)
+	for v in s.couriers:
+		var col := Color(Game.Distribution.VEHICLES[v.kind].color)
+		for leg in v.legs:
+			var points := PackedVector2Array()
+			for p in leg.path:
+				points.append(at.call(p))
+			map_rect.draw_polyline(points, Color(col, 0.8), 2.4, true)
+		if inside.has_point(v.pos):
+			map_rect.draw_circle(at.call(v.pos),5,INK)
+			map_rect.draw_circle(at.call(v.pos),3,col)
 	for f in map_fields(s):
 		if not inside.has_point(f.at) or (map_panel.ore != "" and f.item != map_panel.ore):
 			continue
@@ -5829,6 +5870,15 @@ func _lager_block(sel: Dictionary) -> void:
 	var y: int = sel.y
 	# tre tydligt skilda block: lagret, önskemålen och ryggsäcken
 	var lb := _block()
+	if s.has_unlock("barare"):
+		var links := HBoxContainer.new()
+		var supply := _top(B.t("Distribution"), "bil", func(): show_distribution(sel.id), B.t("Manage needs and deliveries"))
+		supply.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		links.add_child(supply)
+		var connect_btn := _button(B.t("Create transport link"),func(): show_distribution(sel.id,true))
+		connect_btn.name = "CreateLink"
+		links.add_child(connect_btn)
+		lb.add_child(links)
 	if sel.has("hub"):
 		_hub_stock(lb, sel, false)
 	else:

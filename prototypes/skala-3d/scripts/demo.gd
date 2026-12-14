@@ -647,12 +647,56 @@ static func finale():
 	s.messages.clear()
 	return s
 
+## En knutpunkt med returlass, två kunder på samma bil och en batteridocka.
+static func distribution():
+	var s = floor_phase()
+	for u in ["lager","lastbil","barare","bil","robot","batteri","lastdronare"]:
+		if not s.has_unlock(u):
+			s.unlocks.append(u)
+	s.store = {"plat":700,"motor":200,"stal":300,"kretskort":160,"aluminium":90,"batteri":30}
+	var cells := [Vector2i(24,44),Vector2i(26,64),Vector2i(44,63),Vector2i(48,44),Vector2i(0,43),Vector2i(4,27)]
+	var stores := []
+	for i in cells.size():
+		var p: Vector2i = cells[i]
+		var hub := i in [0,4,5]
+		for y in range(p.y,p.y+2):
+			for x in range(p.x,p.x+2):
+				var tile := Vector2i(x,y)
+				if s.ore_cap.has(tile):
+					s.ore_used[tile] = s.ore_cap[tile]
+		s.build("floor", {"kind":"central" if hub else "lager"}, p.x,p.y,2,false)
+		stores.append(s.world.at(p.x,p.y))
+	var a: Dictionary = stores[0]
+	s.hub_name(a.x,a.y,"Solvik")
+	s.hub_name(0,43,"Stålhamn")
+	s.hub_name(4,27,"Norrberget")
+	a.inv = {"plat":480,"motor":180,"trad":360,"kretskort":300,"laddat":16}
+	a.want = {"stal":480,"litium":120,"ram":120}
+	stores[1].inv = {"ram":120}
+	stores[1].want = {"plat":280}
+	stores[2].want = {"motor":140,"plat":120}
+	stores[3].want = {"kretskort":240}
+	stores[4].inv = {"stal":1080}
+	stores[4].want = {"trad":360}
+	stores[5].inv = {"litium":200}
+	var planner := preload("res://scripts/delivery_path.gd").new()
+	for link in [[1,"van",0],[2,"van",1],[3,"moped",0],[4,"box",0],[5,"air",0]]:
+		var e: Dictionary = stores[link[0]]
+		var path := planner.plan(planner.snapshot(s,a,e,link[1],Game.Distribution.vehicle(s,link[2])))
+		s.distribution_link(a.id,e.id,link[1],link[2],path)
+	s.player = Vector2(28.5,46.5)
+	s.events.clear()
+	s.messages.clear()
+	return s
+
 static func build(name: String):
 	match name:
 		"sond":
 			return probe_line()
 		"skapbil":
 			return freight_yard()
+		"distribution":
+			return distribution()
 		"lastrutt":
 			var yard = freight_yard()
 			yard.truck_unload(38, 30, "", 0)

@@ -146,7 +146,7 @@ static func pickup(s, c: Dictionary, st: Dictionary, e: Dictionary) -> String:
 		if not fits(e, it):
 			continue
 		var stock := int(e.inv.get(it, 0))
-		var amount := stock - int(e.get("terminal", {}).get("reserve", 0))
+		var amount: int = s.haul_spare(e, it)
 		if amount <= 0:
 			if stock > 0:
 				reason = "wait_reserve"
@@ -155,13 +155,18 @@ static func pickup(s, c: Dictionary, st: Dictionary, e: Dictionary) -> String:
 		if c.has("truck") and target == null:
 			reason = "wait_filter"
 			continue
+		if target != null and int(target.get("want", {}).get(it, 0)) > 0:
+			amount = mini(amount, s.haul_short(target, it))
+			if amount <= 0:
+				reason = "wait_goal"
+				continue
 		if target != null and target.has("terminal"):
 			if not fits(target, it):
 				reason = "wait_filter"
 				continue
 			var goal: int = target.terminal.goal
 			if goal > 0:
-				amount = mini(amount, goal - int(target.get("inv", {}).get(it, 0)) - incoming(s, target, it))
+				amount = mini(amount, goal - int(target.get("inv", {}).get(it, 0)) - s.haul_incoming(target, it))
 				if amount <= 0:
 					reason = "wait_goal"
 					continue
