@@ -5,6 +5,7 @@ const B = preload("res://scripts/sim/balance.gd")
 const Grid = preload("res://scripts/sim/grid.gd")
 
 const ProbePlan = preload("res://scripts/probe_plan.gd")
+const Advisor = preload("res://scripts/advisor.gd")
 const Graph = preload("res://scripts/supply_graph.gd")
 const RoutingOverlay = preload("res://scripts/routing_overlay.gd")
 var routing: RoutingOverlay
@@ -1009,9 +1010,11 @@ var order_open := false # uppdragstexterna utfällda
 var order_btn: Button
 var _order_init := false
 var step_button: Button
+var step_target := ""
 var step_text: RichTextLabel
 var side_orders: RichTextLabel
 var probe_plan := ProbePlan.new()
+var advisor: Advisor
 
 func _open_order_step() -> void:
 	var s = main.s
@@ -1032,15 +1035,18 @@ func _focus_research(project: String) -> void:
 		_restore_tree.call_deferred(research_scroll, Vector2i(-1, -1), research_cards[project].position)
 
 func _order_step(s, o, tight: bool) -> void:
+	step_target = ""
 	step_button.visible = not tight and o != null and o.item in ["kretskort", "sondmodul"] and s.research_open()
 	if not step_button.visible:
 		return
 	var project := ProbePlan.next_project(s)
 	var parts := []
 	if o.item == "kretskort" and project != "ugn":
+		step_target = o.item
 		parts.append(dot("kretskort") + "  " + B.t("Circuit board") + "  ·  " + B.t("Recipes"))
 		step_button.tooltip_text = B.t("K: what leads to what")
 	elif project != "":
+		step_target = project
 		var r = B.research_def(project)
 		var status := B.t("Research")
 		if s.research_active == project:
@@ -1054,6 +1060,7 @@ func _order_step(s, o, tight: bool) -> void:
 			parts.append("%s [color=#%s]%d/%d[/color]" % [dot(it), color.to_html(false), n, r.cost[it]])
 		step_button.tooltip_text = B.t("Open this research project. Includes paid items, backpack and all storage.")
 	else:
+		step_target = o.item
 		probe_plan.sample(s)
 		parts.append("[b]%s[/b]" % B.t("Probe line"))
 		for it in ProbePlan.PARTS:
@@ -1126,6 +1133,9 @@ func _build_order() -> void:
 	ovb.add_theme_constant_override("separation", 6)
 	order_label = _rich(356)
 	ovb.add_child(order_label)
+	advisor = Advisor.new()
+	advisor.setup(self)
+	ovb.add_child(advisor)
 	step_button = _button("", _open_order_step)
 	step_button.icon = ui_icon("hoger")
 	step_button.icon_alignment = HORIZONTAL_ALIGNMENT_RIGHT
@@ -1775,7 +1785,7 @@ func _menu_page(page: String) -> void:
 		["ny", B.t("New game"), _menu_new, ""],
 		["ladda", B.t("Load game"), func(): _menu_page("ladda"), ""],
 		["spara", B.t("Save game"), func(): _menu_page("spara"), ""],
-		["reglage", B.t("Settings"), func(): _menu_page("installningar"), B.t("Sound, picture and language")],
+		["reglage", B.t("Settings"), func(): _menu_page("installningar"), B.t("Sound, picture, advisor and language")],
 		["nat", B.t("Play together"), func(): show_net(true), "P"],
 		["hjalp", B.t("Help"), func(): show_help(true), "H"],
 		["avsluta", B.t("Quit"), func(): main.quit_game(), B.t("The game is saved first") if main.saving else ""],
@@ -1958,6 +1968,14 @@ func _settings_box() -> VBoxContainer:
 	dygn.focus_mode = Control.FOCUS_NONE
 	dygn.toggled.connect(func(on): main.daylight.set_enabled(on))
 	vb.add_child(dygn)
+	vb.add_child(_h(B.t("Advisor")))
+	var advice := CheckBox.new()
+	advice.name = "AdvisorToggle"
+	advice.text = B.t("Show tips in the order panel")
+	advice.button_pressed = main.advisor_on
+	advice.focus_mode = Control.FOCUS_NONE
+	advice.toggled.connect(main.set_advisor)
+	vb.add_child(advice)
 	vb.add_child(_h(B.t("Language")))
 	var lrow := HBoxContainer.new()
 	lrow.add_theme_constant_override("separation", 8)
@@ -4391,11 +4409,11 @@ func _log_add(t: String, error: bool) -> void:
 func push_message(t: String) -> void:
 	if t == "":
 		return
-	if order_open:
+	if order_open or (main.advisor_on and main.s.order_idx == 0):
 		for o in B.ORDERS:
 			if B.t(o.flavor) == t:
 				_log_add(t, false)
-				return # beställningens text står redan utfälld i panelen
+				return # orderpanelen ger redan vägledning
 	for m in messages:
 		if m.text == t:
 			return
@@ -6983,7 +7001,7 @@ func _update_texts() -> void:
 	var o = s.current_order()
 	if not _order_init:
 		_order_init = true
-		order_open = o != null and int(o.id) == 1 # en ny spelare ser uppdraget utan att leta
+		order_open = not main.advisor_on and o != null and int(o.id) == 1
 	var full: bool = order_open and not tight
 	if order_btn != null:
 		order_btn.visible = not tight
@@ -7066,6 +7084,7 @@ func _update_texts() -> void:
 	elif s.has_unlock("frostviken"):
 		details += B.t("\n\n[color=#aaaaaa]FROSTVIKEN DRIVMEDEL · all orders done[/color]")
 	_order_step(s, o, tight)
+	advisor.refresh()
 	order_label.text = order_label.text.replace("#aaaaaa", "#95b8ce").replace("#bbbbbb", "#b8cbd9")
 	side_orders.visible = not details.is_empty()
 	side_orders.text = details.strip_edges().replace("\n\n[color=#aaaaaa]", "\n[color=#aaaaaa]").replace("#aaaaaa", "#95b8ce").replace("#bbbbbb", "#b8cbd9")

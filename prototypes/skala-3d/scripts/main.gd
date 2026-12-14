@@ -32,6 +32,8 @@ const DY := [-1, 0, 1, 0]
 var s # Game
 var args := {}
 const MINI_CFG := "user://skala3d_karta.cfg"
+const ADVISOR_CFG := "user://skala3d_radgivare.cfg"
+var advisor_on := true
 var mini_zoom := Hud.MINI_DEFAULT
 var saving := true
 var acc := 0.0
@@ -215,6 +217,7 @@ func _ready() -> void:
 		B.set_lang(args.lang) # för skärmbilder och prov: --lang=sv eller --lang=en, sparas inte
 	saving = not (args.has("demo") or args.has("selftest") or args.has("shot") or args.has("load") or args.has("host") or args.has("join"))
 	if saving and not args.has("save"):
+		advisor_on = read_advisor(ADVISOR_CFG)
 		var map_cfg := ConfigFile.new()
 		if map_cfg.load(MINI_CFG) == OK:
 			var level = map_cfg.get_value("minimap", "zoom", Hud.MINI_DEFAULT)
@@ -471,6 +474,27 @@ func _exit_tree() -> void:
 		_trailer_template.free()
 	_save_join()
 	preload("res://scripts/shapes.gd").free_templates()
+
+## Rådgivaren är personlig. Äldre världar behöver ingen konvertering.
+static func read_advisor(path: String) -> bool:
+	var cfg := ConfigFile.new()
+	if cfg.load(path) == OK:
+		var enabled = cfg.get_value("advisor", "enabled", true)
+		if enabled is bool:
+			return enabled
+	return true
+
+static func write_advisor(path: String, enabled: bool) -> Error:
+	var cfg := ConfigFile.new()
+	cfg.set_value("advisor", "enabled", enabled)
+	return cfg.save(path)
+
+func set_advisor(enabled: bool) -> void:
+	advisor_on = enabled
+	hud.advisor.refresh()
+	if (saving or own_saving) and not args.has("save"):
+		if write_advisor(ADVISOR_CFG, enabled) != OK:
+			hud.push_message(B.t("The advisor setting could not be saved."))
 
 ## Lokal inställning. Varken sparvärlden eller andra spelares kartor påverkas.
 func set_mini_zoom(level: int) -> void:
@@ -5257,6 +5281,38 @@ func _test_full_route() -> void:
 	_st("en bärare kan flyttas utan köp när alla platser används", s.line_members(id).size() == 1 and s.carriers.size() == B.CARRIER_MAX and s.store == before)
 	hud.close_window()
 
+func _test_advisor() -> void:
+	hud.compact = false
+	adopt(Game.new_game())
+	var guide = hud.advisor
+	_st("rådgivaren är på från start", advisor_on and guide.visible and guide.tip.target == "metall")
+	guide.action.pressed.emit()
+	_st("rådet öppnar kartan med metall markerad", hud.map_visible() and hud.map_panel.ore == "metall" and hud.map_panel.resources.metall.button_pressed)
+	hud.show_map(false)
+	hud.map_panel.highlight_ore("")
+	guide.dismiss.pressed.emit()
+	_st("stäng rådgivaren direkt på kortet", not advisor_on and not guide.visible)
+	hud.show_menu(true, "installningar")
+	var toggle: CheckBox = hud.menu_page.find_child("AdvisorToggle", true, false)
+	_st("inställningarna visar att rådgivaren är av", toggle != null and not toggle.button_pressed)
+	if toggle != null:
+		toggle.button_pressed = true
+	hud.show_menu(false)
+	_st("slå på rådgivaren igen utan att starta om", advisor_on and guide.visible)
+	var factory = Demo.floor_phase()
+	factory.order_idx = 3
+	factory.unlocks.erase("bridge")
+	factory.unlocks.erase("lager")
+	factory.tick()
+	adopt(factory)
+	var original: Dictionary = s.store.duplicate()
+	guide.action.pressed.emit()
+	_st("råd öppnar rätt projekt utan att starta forskning eller ta material", hud.research_visible() and hud.research_sel == "bro" and s.research_active == "" and s.store == original)
+	hud.show_research(false)
+	s.order_idx = 4
+	hud._update_texts()
+	_st("en enda genväg när projektraden redan är synlig", hud.step_button.visible and guide.tip.target == "ugn" and not guide.action.visible)
+
 func _test_dock_receipts() -> void:
 	var factory = Demo.floor_phase()
 	factory.order_idx = B.ORDERS.size() - 1
@@ -6376,6 +6432,7 @@ func _selftest(f: int) -> void:
 				_st("knappen föreslår inte samma uppgradering två gånger", not plan.edit.visible)
 				hud.close_window()
 		416:
+			_test_advisor()
 			_test_dock_receipts()
 			_test_distribution()
 			for l in selftest_log:

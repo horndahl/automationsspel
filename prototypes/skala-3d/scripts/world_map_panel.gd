@@ -156,6 +156,12 @@ func setup(owner_hud) -> void:
 	player_icon = Models.icons.tool_icon({"kind": "select"})
 	_legend(v)
 
+func highlight_ore(item: String) -> void:
+	ore = item
+	for key in resources:
+		resources[key].set_pressed_no_signal(key == ore)
+	hud.map_rect.queue_redraw()
+
 func _legend(parent: Control) -> void:
 	var tray: PanelContainer = hud._surface(Color("0e2031"), 8, 6, Color("2a4155"))
 	parent.add_child(tray)
@@ -168,10 +174,7 @@ func _legend(parent: Control) -> void:
 	for it in B.RAW:
 		var item: String = it
 		var b: Button = hud._button(B.item_name(it), func():
-			ore = "" if ore == item else item
-			for key in resources:
-				resources[key].set_pressed_no_signal(key == ore)
-			hud.map_rect.queue_redraw(), B.t("Highlight %s deposits. Click again to show all.") % B.item_name(it).to_lower())
+			highlight_ore("" if ore == item else item), B.t("Highlight %s deposits. Click again to show all.") % B.item_name(it).to_lower())
 		b.icon = hud.item_icon(it)
 		b.toggle_mode = true
 		b.custom_minimum_size.x = 94

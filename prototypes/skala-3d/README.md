@@ -37,7 +37,7 @@ Spelets regel: **en färdig fabrik blir en maskin.** Det du bygger i arbetsbänk
 | `Prova-produktion.cmd` | öppnar produktionsöversikten med två motorlinjer, vätskor och en bruten kopparförbindelse. Autosparning är avstängd. |
 | `Prova-ror.cmd` | öppnar fabriken vid sjön på svenska med vätskorna upplåsta och autosparning avstängd |
 | `redigera.cmd` | öppnar projektet i Godot-editorn (F5 kör spelet) |
-| `testa.cmd` | kör 1 304 tester utan fönster |
+| `testa.cmd` | kör 1 319 tester utan fönster |
 | `modeller.cmd` | genererar om modellerna i `models/` från `blender/make_models.py` |
 
 Vanliga spel sparas automatiskt var tionde sekund och när fönstret stängs. Filen heter `skala3d.sav` och ligger i Godots användarmapp. **Huvudmenyn** (Esc eller *Meny* i menyraden) visas när spelet startar. Den pausar enspelarläget. *Spara spel* skapar en namngiven kopia i mappen `sparade` bredvid `skala3d.sav`. När autosparning är på och speltiden har nått en minut lägger *Nytt spel* och *Ladda spel* först undan omgången under `Auto <datum>`.
@@ -390,6 +390,12 @@ Beställningarna 1–6 leder fram till sondmodulen. Den sjunde kräver månlanda
 - **Berg och sjöar** finns i de nya markerna. Där går det inte att bygga, gå eller köra, så du får bygga och köra runt dem. Den gamla världen och marken runt varje malmfält är alltid fri, och alla fält går att nå med bil.
 - **Kartan** öppnas med **M**. Den visar hela världen: fälten, skogen, bergen, sjöarna, det du har byggt och var du står. **Zooma in** visar trakten runt dig, **Hela världen** går tillbaka.
 
+### Rådgivaren
+
+[Rådgivaren i orderpanelen](screenshots/radgivare.png) är på från start. Du får ett råd i taget. Öppna kartan från rådet för att markera rätt malm. När motorordern är klar visar rådgivaren hur du gör den första containern. Senare kan du gå direkt till rätt forskningsprojekt och se vad som saknas. Varor i ryggsäcken och lagren räknas ihop med det som projektet redan har fått. Du väljer själv när forskningen ska starta.
+
+Krysset på kortet stänger av råden. Du kan alltid slå på eller av dem under **Esc → Inställningar → Rådgivaren**. Valet sparas lokalt i vanliga spel. I kompaktläge döljs hela orderpanelen tills du trycker **F2** igen.
+
 ### Forskning
 
 Forskningen öppnas med **F** när du har förseglat din första container. Den är ett träd som växer nedåt från förseglingen. Där låser du upp nya byggnader, farkoster, recept och uppgraderingar. Det som ligger längre ner kräver det ovanför. Ett projekt forskas i taget. Pågår något kan du ställa fler i **kö** (*Lägg i kö*), även sådant som bygger på något som redan står i kön, och de tar vid i tur och ordning. *Forska nu i stället* ställer det som pågår först i kön. Knappen i menyraden visar vad som forskas, hur långt det har kommit, om det väntar på varor och hur många som står i kö.
@@ -712,6 +718,7 @@ scripts/main.gd          kamera, gubbe, inmatning, bänkens bord, insyn, ljud, s
 scripts/sim/freight.gd   linjebyten, ankomsttid, reservering och lossning
 scripts/freight_panel.gd linjekarta, bärare och terminalernas inställningar
 scripts/probe_plan.gd    nästa forskningssteg, servoritning och uppmätt takt för sondordern
+scripts/advisor.gd       råd utifrån aktuell order, forskning och tillgång till material
 scripts/hud.gd           verktygsrad, ryggsäck, beställning, bänk/ritbord, bibliotek, granskare, förhandsvisning
 scripts/models.gd        modellregister
 scripts/icons.gd         ikoner av modellerna (varor, verktyg) och receptskyltar
@@ -732,7 +739,7 @@ scripts/routing_overlay.gd  förhandsvisning, markeringar och flödespilar
 scripts/sim/moon.gd      provkörning, avfärd, självbygge och slutresultat
 scripts/moon_view.gd     kamera och byggyta för provet och månen
 scripts/finale_panel.gd  val av last och uppföljning av båda linjerna
-tests/run_tests.gd       1 304 tester
+tests/run_tests.gd       1 319 tester
 tests/campaign.gd        från ett nytt spel till tio plåtar på månen och fritt spel
 tests/varor.gd           jämförelsebild av fyndigheter, varor och utpostens maskiner
 tests/frame_times.gd     bildtidsmätning i en separat demovärld

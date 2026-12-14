@@ -8,6 +8,7 @@ const Game = preload("res://scripts/sim/game.gd")
 const Demo = preload("res://scripts/demo.gd")
 const Production = preload("res://scripts/sim/production.gd")
 const Report = preload("res://scripts/production_report.gd")
+const Advisor = preload("res://scripts/advisor.gd")
 const GridView = preload("res://scripts/grid_view.gd")
 const RobotPath = preload("res://scripts/sim/robot_path.gd")
 const InstanceView = preload("res://scripts/instance_view.gd")
@@ -95,6 +96,7 @@ func _init() -> void:
 	_tree_tests()
 	_bag_tests()
 	_lander_tests()
+	_advisor_tests()
 	_expedition_tests()
 	_finale_tests()
 	_ice_tests()
@@ -2573,6 +2575,58 @@ func _finale_tests() -> void:
 		for i in 640:
 			trial._tick_flight()
 		check("sex yttre band tar längre tid än två i omprov %d" % (row + 1), trial.flight.finished() and trial.flight.sim.tick_n > duration)
+
+func _advisor_tests() -> void:
+	print("Rådgivaren")
+	var s = Game.new_game()
+	s.store.metall = 1
+	check("fortsätt bryta när den första metallen inte räcker", Advisor.suggest(s, "floor").target == "metall")
+	s.store.metall = 10
+	s.player = Vector2(12.5, 17.5)
+	check("tillräcklig malm vid garaget leder till arbetsbänken", Advisor.suggest(s, "floor").action == "Workbench")
+	s.order_idx = 1
+	check("andra beställningen pekar ut koppar", Advisor.suggest(s, "floor").target == "koppar")
+	s.order_idx = 2
+	check("motorer före försegling", Advisor.suggest(s, "bench").target == "motor")
+	s = Demo.bench_phase()
+	s.order_idx = 3
+	check("arbetsbänken kan nu bli en container", Advisor.suggest(s, "bench").text.contains(B.t("Seal the bench")))
+	s.seal()
+	check("första kopian finns i biblioteket", Advisor.suggest(s, "floor").action == "Library" and s.free_copies == 1)
+	s = Demo.floor_phase()
+	s.tick()
+	s.unlocks.erase("bridge")
+	s.unlocks.erase("lager")
+	check("bandbro före lager", Advisor.suggest(s, "floor").target == "bro")
+	s.unlocks.append("bridge")
+	check("forskning föreslår nästa upplåsta projekt", Advisor.suggest(s, "floor").target == "lager")
+	s.order_idx = 4
+	s.store.motor = 3
+	var storage := Grid.make_sink(48, 23, 0, "depot")
+	storage.inv = {"motor": 5}
+	s.world.add(storage)
+	s.research_active = "ugn"
+	s.research_paid = {"motor": 7}
+	var advice := Advisor.suggest(s, "floor")
+	check("kostnaden räknar ryggsäck, lager och redan betalt", advice.target == "ugn" and advice.text.contains("15/20"), advice)
+	s.research_active = ""
+	s.research_paid.clear()
+	s.research_done = ["ugn"]
+	s.order_idx = 5
+	s.research_queue = ["sensor"]
+	check("köad forskning får inget nytt startråd", Advisor.suggest(s, "floor").text == B.t("%s is already queued. Check its materials before it starts.") % B.t("Sensor"))
+	s.research_queue.clear()
+	s.order_idx = 6
+	check("rådet följer kraven från tryckkärl till kolfyndigheten", Advisor.suggest(s, "floor").target == "kol")
+	s.unlocks.append("kol")
+	check("efter kolfyndet leder rådet till smältverket", Advisor.suggest(s, "floor").target == "smaltverk")
+	s.order_idx = 7
+	check("sista ordern kan peka ut is på kartan", Advisor.suggest(s, "floor").target == "is")
+	s.on_deliver(s.world.at(52, 16), "is")
+	var before: String = s.to_text()
+	advice = Advisor.suggest(s, "floor")
+	check("saknad drivcell leder via vätskor och odling till ett skott", advice.text == s.research_block("odling"))
+	check("råd ändrar inget i fabriken", before == s.to_text())
 
 func _expedition_tests() -> void:
 	print("Jordens sista order")

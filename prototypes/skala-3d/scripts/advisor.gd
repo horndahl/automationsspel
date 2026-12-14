@@ -1,0 +1,238 @@
+extends PanelContainer
+## Lokala råd i orderpanelen. Läser samma uppgifter som forskningen och
+## lastkajen. Knapparna öppnar en vy, de betalar eller bygger aldrig något.
+const B = preload("res://scripts/sim/balance.gd")
+const ProbePlan = preload("res://scripts/probe_plan.gd")
+
+var hud
+var action: Button
+var dismiss: Button
+var message: Label
+var tip := {}
+var _stamp := []
+
+func setup(view) -> void:
+	hud = view
+	add_theme_stylebox_override("panel", hud._flat(Color("143442"), Color("31646e"), 9, 6))
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 9)
+	add_child(row)
+	var face := Control.new()
+	face.custom_minimum_size = Vector2(40, 42)
+	face.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	face.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	face.draw.connect(_portrait.bind(face))
+	row.add_child(face)
+	var body: VBoxContainer = hud._column(3)
+	body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.add_child(body)
+	var head := HBoxContainer.new()
+	head.add_theme_constant_override("separation", 6)
+	body.add_child(head)
+	var title: Label = hud._group_label(B.t("Advisor"))
+	title.add_theme_color_override("font_color", Color("70ebcd"))
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	head.add_child(title)
+	action = hud._button("", _open)
+	action.icon = hud.ui_icon("hoger")
+	action.icon_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	action.add_theme_font_size_override("font_size", 13)
+	action.add_theme_constant_override("icon_max_width", 14)
+	action.add_theme_stylebox_override("normal", hud._flat(Color("224655"), Color("396274"), 7, 3))
+	head.add_child(action)
+	dismiss = hud._button("", _disable, B.t("Turn off the advisor. Turn it back on in Settings."))
+	dismiss.flat = true
+	dismiss.icon = hud.ui_icon("stang")
+	dismiss.add_theme_constant_override("icon_max_width", 12)
+	dismiss.add_theme_color_override("icon_normal_color", Color("a8c6ce"))
+	head.add_child(dismiss)
+	message = hud._small("")
+	message.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	body.add_child(message)
+	hide()
+
+# En liten verkstadsrobot. Ritas bara när kortet behöver ritas om.
+static func _portrait(c: Control) -> void:
+	var orange := Color("ff9c36")
+	var visor := Color("0a1a2c")
+	c.draw_circle(Vector2(20, 23), 19, Color("0c2434"), true, -1, true)
+	c.draw_line(Vector2(21, 12), Vector2(25, 4), Color("a7c7cf"), 2, true)
+	c.draw_circle(Vector2(25, 4), 3.2, orange, true, -1, true)
+	c.draw_circle(Vector2(24, 3), 1.2, Color("fff5bf"), true, -1, true)
+	for x in [5, 35]:
+		c.draw_circle(Vector2(x, 24), 4.5, orange, true, -1, true)
+	var shell := StyleBoxFlat.new()
+	shell.set_corner_radius_all(10)
+	shell.bg_color = Color("bed5e2")
+	c.draw_style_box(shell, Rect2(4, 10, 32, 27))
+	shell.bg_color = Color("f1f8fb")
+	c.draw_style_box(shell, Rect2(4, 10, 32, 24))
+	shell.set_corner_radius_all(8)
+	shell.bg_color = visor
+	c.draw_style_box(shell, Rect2(7, 14, 26, 18))
+	for x in [14, 26]:
+		c.draw_line(Vector2(x, 19), Vector2(x, 24), Color("70ffdd"), 3, true)
+	c.draw_arc(Vector2(20, 23), 4, 0.7, 2.44, 10, Color("70ffdd"), 1.6, true)
+
+func _disable() -> void:
+	hud.main.set_advisor(false)
+	hud.push_message(B.t("Advisor off. You can turn it back on in Esc → Settings."))
+
+func _open() -> void:
+	var main = hud.main
+	match tip.get("action", ""):
+		"Map":
+			hud.show_map(true)
+			hud.map_zoom = false
+			hud.map_focus = null
+			hud.map_panel.highlight_ore(tip.target)
+		"Workbench":
+			if main.view != "bench" and main.s.near_workbench():
+				main.toggle_bench()
+		"Library":
+			hud.lib_tab = "container"
+			hud.show_library(true)
+		"Research": hud._focus_research(tip.target)
+		"Recipes": hud.show_book(true, tip.target)
+		"Expedition": hud.show_expedition(true)
+		"Production": hud.show_production(true)
+
+func refresh() -> void:
+	var main = hud.main
+	if not main.advisor_on or hud.streamlined() or main.selected_robot >= 0 or main.selected_carrier >= 0:
+		hide()
+		return
+	var s = main.s
+	# Högst två avläsningar i sekunden vid normal fart, även med många lager.
+	var key := [s.get_instance_id(), s.tick_n / (B.TPS / 2), main.view, s.phase, s.order_idx,
+		s.research_active, s.free_copies, s.bench.editing, s.bench.level]
+	if key != _stamp:
+		_stamp = key
+		var next := suggest(s, main.view)
+		if next != tip:
+			tip = next
+			message.text = tip.get("text", "")
+			action.text = B.t(tip.action) if tip.get("action", "") != "" else ""
+	# Kretskort och sondmoduler har redan en klickbar rad med material och takt.
+	action.visible = action.text != "" and (hud.step_target == "" or hud.step_target != tip.target)
+	visible = not tip.is_empty()
+
+static func _tip(text: String, link := "", target := "") -> Dictionary:
+	return {"text": text, "action": link, "target": target}
+
+static func suggest(s, view: String) -> Dictionary:
+	if s.phase == "bench":
+		return _garage(s, view)
+	if view == "bench":
+		if s.bench_level() >= 2:
+			return _tip(B.t("Place containers inside the hall. Connect the ports at the edge, then seal the hall."))
+		if s.bench.editing != null:
+			return _tip(B.t("Seal again to preview your changes. You can update the copies or keep a separate design."))
+		return _tip(B.t("Build a line from input to output. Seal it to add a reusable container to your library."))
+	var order = s.current_order()
+	if order == null:
+		if not s.first_landing.is_empty() or s.flight != null:
+			return {}
+		return _tip(B.t("Your lander is ready. Choose a plate line and an apprentice for a trial run."), "Expedition")
+	if order.kind == "expedition":
+		return _expedition(s)
+	if order.item == "motor" and s.containers().is_empty() and not s.library.is_empty():
+		if s.free_copies > 0:
+			return _tip(B.t("Place your free container near the drills. Feed the inputs by belt and connect wind power."), "Library")
+		return _tip(B.t("Choose a container from your library. Connect the green output to the dock by belt."), "Library")
+	if s.research_active != "" and s.research_waiting():
+		return _project(s, s.research_active)
+	if s.flow_hold > 0:
+		return _tip(B.t("The dock is on pace. Keep this line running until the timer finishes."), "Production")
+	match order.item:
+		"motor":
+			if s.power_nets.is_empty() and not s.containers().is_empty():
+				return _tip(B.t("Place a wind turbine near the container. Use power poles to reach distant drills."))
+			for id in ["bro", "lager"]:
+				if not s.research_is_done(id):
+					return _project(s, id)
+			return _tip(B.t("Store motors and set the output to %d/min. Run a belt to the dock.") % order.amount, "Production")
+		"kretskort":
+			if not s.research_is_done("ugn"):
+				return _project(s, "ugn")
+			return _tip(B.t("Try a new container on the drawing board (Tab). Connect a furnace and wire to a circuit board assembler."), "Recipes", order.item)
+		"sondmodul":
+			var id := ProbePlan.next_project(s)
+			if id != "":
+				return _project(s, id)
+			return _tip(B.t("Each probe needs two servos. Use the servo pair recipe or add a second line."), "Recipes", order.item)
+		"manlandare":
+			for id in ["tryck", "navigator", "slutmontering"]:
+				if not s.research_is_done(id):
+					return _project(s, id)
+			return _tip(B.t("Choose New hall on the drawing board (Tab). Supply Final assembly with modules, navigators and frames."), "Recipes", order.item)
+	return {}
+
+static func _garage(s, view: String) -> Dictionary:
+	var at_bench := view == "bench"
+	if s.has_unlock("floor"):
+		if at_bench:
+			return _tip(B.t("Select Seal the bench to turn the whole line into a container. Your first copy is free."))
+		return _tip(B.t("Open the workbench in the garage (E). Choose Seal the bench to make your first container."), "Workbench" if s.near_workbench() else "Map")
+	var o = s.current_order()
+	if o.item == "motor":
+		if not at_bench and s.near_workbench():
+			return _tip(B.t("Open the workbench and add an assembler. Send its motors to Stores."), "Workbench")
+		return _tip(B.t("Feed plate and wire into an assembler. Belt the motors to Stores to unlock sealing."), "Recipes", o.item)
+	var metal: bool = o.item == "plat"
+	var ore := "metall" if metal else "koppar"
+	var stock := 0
+	for e in s.bench.grid.entities:
+		if e.kind == "source" and e.item == ore:
+			stock += int(e.stock)
+	var batch: int = B.RECIPES[o.item].count
+	var needed := ceili((o.amount - s.order_count) / float(batch))
+	if not at_bench and stock == 0 and s.store.get(ore, 0) < needed and s.order_count == 0:
+		if metal:
+			return _tip(B.t("Hold the left mouse button on metal ore to mine 10 metal. The map highlights the deposits."), "Map", ore)
+		return _tip(B.t("Mine 15 copper for 30 wire. Take it back to the workbench in the garage."), "Map", ore)
+	if not at_bench:
+		return _tip(B.t("Take your ore to the garage. Press E beside the workbench to open it."), "Workbench" if s.near_workbench() else "Map")
+	if metal:
+		if stock == 0 and s.order_count == 0:
+			return _tip(B.t("Click the metal hatch. The press is already connected to Stores."), "Recipes", o.item)
+		return _tip(B.t("Keep the metal hatch supplied. Each plate that reaches Stores counts towards your order."), "Recipes", o.item)
+	return _tip(B.t("Run a belt from the copper hatch through the wire drawer to Stores. Click the hatch to load copper."), "Recipes", o.item)
+
+# Följ trädets egna krav i stället för att föreslå ett låst slutprojekt.
+static func _project(s, id: String) -> Dictionary:
+	var r = B.research_def(id)
+	while r.has("needs") and not s.research_is_done(r.needs):
+		r = B.research_def(r.needs)
+	var state: String = s.research_state(r.id)
+	var project := B.t(r.name)
+	if state == "locked":
+		if r.get("when", "") in B.RAW:
+			return _tip(s.research_block(r.id), "Map", r.when)
+		return _tip(s.research_block(r.id))
+	if state == "queued":
+		return _tip(B.t("%s is already queued. Check its materials before it starts.") % project, "Research", r.id)
+	for it in r.cost:
+		var n: int = s.research_stock(it, r.id)
+		if n < r.cost[it]:
+			return _tip(B.t("%s %d/%d for %s. Put the rest in storage or your backpack.") % [B.item_name(it), n, r.cost[it], project], "Research", r.id)
+	if state == "active":
+		return _tip(B.t("%s is underway. You have all the materials it needs.") % project, "Research", r.id)
+	if s.research_active != "":
+		return _tip(B.t("You can queue %s while your current project runs.") % project, "Research", r.id)
+	match r.id:
+		"bro": return _tip(B.t("Research Belt bridge to cross two belts and open the way to Storage."), "Research", r.id)
+		"lager": return _tip(B.t("Research Storage to save materials for new projects before they reach the dock."), "Research", r.id)
+		"ugn": return _tip(B.t("Research Furnace to make wafers and unlock circuit boards."), "Research", r.id)
+	return _tip(B.t("You have everything for %s. Open Research to start the project.") % project, "Research", r.id)
+
+static func _expedition(s) -> Dictionary:
+	var it: String = s.waiting_for()
+	if it == "":
+		return _tip(B.t("All three supplies are available. Check the queues to see how long they will last."), "Expedition")
+	var project: String = {"drivcell": "vatskor", "kraftmodul": "batteri"}.get(it, "")
+	if project != "" and not s.research_is_done(project) and s.depots_with(it).is_empty():
+		return _project(s, project)
+	if it == "is" and s.received(it) == 0 and s.depots_with(it).is_empty():
+		return _tip(B.t("Find ice north of the garage. Connect the ice field to the dock to start loading."), "Map", it)
+	return _tip(B.t("%s %d/%d at the dock. Open Expedition to find the missing delivery.") % [B.item_name(it), s.received(it), s.payload_goal(it)], "Expedition")
