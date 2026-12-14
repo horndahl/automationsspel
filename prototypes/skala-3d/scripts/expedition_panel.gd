@@ -2,6 +2,7 @@ extends PanelContainer
 ## Kajens tre mottagningsköer och den verkliga lasten. Gemensam fönsterram
 ## med produktion och bibliotek. Förhandsvisningen ritas bara när lasten ändras.
 const B = preload("res://scripts/sim/balance.gd")
+const Grid = preload("res://scripts/sim/grid.gd")
 const Lander = preload("res://scripts/lander.gd")
 const Freight = preload("res://scripts/sim/freight.gd")
 const Report = preload("res://scripts/production_report.gd")
@@ -19,6 +20,9 @@ var clock: Label
 var title: Label
 var hint: Label
 var action: Button
+var stop: Button
+var stock_id := -1
+var stock_item := ""
 var location: Button
 const FinalePanel = preload("res://scripts/finale_panel.gd")
 var body: HBoxContainer
@@ -94,8 +98,10 @@ func setup(view) -> void:
 	status.add_child(hint)
 	var buttons := _row(8)
 	status.add_child(buttons)
-	action = hud._cta("", _investigate, "", true)
+	action = hud._cta("", _act, "", true)
 	buttons.add_child(action)
+	stop = hud._cta(B.t("Show stop"), _investigate)
+	buttons.add_child(stop)
 	location = hud._cta(B.t("View lander"), show_pad)
 	buttons.add_child(location)
 	var right: VBoxContainer = hud._column(10)
@@ -103,9 +109,9 @@ func setup(view) -> void:
 	right.custom_minimum_size.x = 416
 	body.add_child(right)
 	var heading := _row()
-	heading.add_child(hud._group_label(B.t("Cargo on board")))
+	heading.add_child(hud._group_label(B.t("Received at the dock")))
 	heading.add_child(_text("", 14, MUTED, true))
-	heading.add_child(_text(B.t("Dock  ·  last 60 s"), 14, MUTED))
+	heading.add_child(_text(B.t("Last 60 s"), 14, MUTED))
 	right.add_child(heading)
 	for it in B.EXPEDITION:
 		_bay(right, it, Lander.BAYS[rows.size()])
@@ -183,7 +189,6 @@ func _bay(parent: Control, it: String, color: Color) -> void:
 	var buffer := _text("", 14, MUTED, true)
 	mid.add_child(buffer)
 	var rate := _text("", 14)
-	rate.tooltip_text = B.t("Received for the expedition in the last minute, compared with the loading rate.")
 	rate.mouse_filter = Control.MOUSE_FILTER_PASS
 	mid.add_child(rate)
 	box.add_child(mid)
@@ -241,26 +246,33 @@ func refresh() -> void:
 		var sty: StyleBoxFlat = r.alert if blocked else r.normal
 		if not is_same(r.box.get_theme_stylebox("panel"), sty):
 			r.box.add_theme_stylebox_override("panel", sty)
-		r.count.text = "%d / %d" % [aboard, need]
-		r.bar.value = aboard
+		r.count.text = "%d / %d" % [total, need]
+		r.bar.value = total
 		var carrier = Freight.carrier_for(s, it)
 		r.follow.visible = carrier != null
-		r.detail.text = _supply_text(s, it, carrier)
+		var buffer := B.t("%d on board · %d queued") % [aboard, total - aboard]
+		if total == need:
+			var sold: float = s.flow_rate(it)
+			r.rate.text = B.t("Sold  %.0f/min") % sold if sold > 0 else B.t("Target met")
+			r.detail.text = B.t("All received. Extra items are sold.")
+			r.rate.tooltip_text = r.detail.text
+		else:
+			r.rate.text = "%d / %d %s" % [s.arrival_rate(it), B.EXPEDITION[it], B.t("per min")]
+			r.rate.tooltip_text = B.t("Received for the expedition in the last minute, compared with the loading rate.")
+			var status := B.t("%d needed") % (need - total) if blocked else B.t("%s reserve") % duration(s.reserve_ticks(it))
+			buffer += " · " + status
+			r.detail.text = _supply_text(s, it, carrier)
+		r.buffer.text = buffer
+		r.buffer.add_theme_color_override("font_color", AMBER if blocked else MUTED)
 		r.detail.tooltip_text = r.detail.text
 		r.detail.mouse_filter = Control.MOUSE_FILTER_PASS
-		r.buffer.add_theme_color_override("font_color", AMBER if blocked else MUTED)
-		if blocked:
-			r.buffer.text = B.t("Waiting for delivery")
-		elif total == need:
-			r.buffer.text = B.t("All on board") if aboard == need else B.t("%d queued  ·  enough to finish") % (total - aboard)
-		else:
-			r.buffer.text = B.t("%d queued  ·  %s reserve") % [total - aboard, duration(s.reserve_ticks(it))]
-		r.rate.text = "%d / %d %s" % [s.arrival_rate(it), B.EXPEDITION[it], B.t("per min")] if total < need else B.t("Target met")
 		r.rate.add_theme_color_override("font_color", AMBER if blocked else MINT)
 	clock.text = "%s  /  %s" % [duration(s.loading_ticks()), duration(B.LOAD_TICKS)]
 	timeline.value = s.loading_ticks()
 	location.show()
 	title.add_theme_color_override("font_color", AMBER if waiting != "" else MINT)
+	stock_id = -1
+	stock_item = ""
 	action.visible = waiting != "" or s.loaded()
 	if s.loaded():
 		title.text = B.t("Fully loaded")
@@ -275,6 +287,16 @@ func refresh() -> void:
 	elif waiting != "":
 		title.text = B.t("Loading paused")
 		var source := Report.stalled_source(s, waiting)
+		var shortage: int = s.payload_goal(waiting) - s.received(waiting)
+		var stock := _available_stock(s, waiting, shortage)
+		if not stock.is_empty():
+			stock_id = stock.depot.id
+			stock_item = waiting
+			stop.visible = not source.is_empty()
+			action.text = B.t("Show storage")
+			hint.text = B.t("%s  ·  %d still needed\n%d available at storage (%d, %d).") % [
+				B.item_name(waiting), shortage, stock.spare, stock.depot.x, stock.depot.y]
+			return
 		hint.text = B.t("The lander needs %s at the dock. Check the last belt and the delivery route.") % B.item_name(waiting).to_lower()
 		action.text = B.t("Production")
 		if not source.is_empty():
@@ -289,6 +311,38 @@ func refresh() -> void:
 	else:
 		title.text = B.t("Loading lander")
 		hint.text = B.t("All three supplies are available. If one runs out, loading pauses and the cargo stays on board.")
+	stop.hide()
+
+# Sök bara när fönstret är öppet och lastningen står still. Välj närmaste
+# lager som täcker hela bristen, annars det som kan avvara mest.
+static func _available_stock(s, it: String, shortage: int) -> Dictionary:
+	var dock := Vector2(B.DELIVERY.get_center())
+	var best := {}
+	var amount := 0
+	var distance := INF
+	for depot in s.depots_with(it):
+		var spare: int = s.haul_spare(depot, it)
+		if spare <= 0:
+			continue
+		var useful := mini(shortage, spare)
+		var d := dock.distance_squared_to(Grid.storage_center(depot))
+		if useful > amount or (useful == amount and d < distance):
+			best = {"depot": depot, "spare": spare}
+			amount = useful
+			distance = d
+	return best
+
+func _act() -> void:
+	if stock_id < 0:
+		_investigate()
+		return
+	var s = hud.main.s
+	var depot = s.world.find_id(stock_id)
+	if depot != null and s.waiting_for() == stock_item and s.haul_spare(depot, stock_item) > 0:
+		hud.show_freight_stop(Vector2i(depot.x, depot.y))
+	else:
+		_stamp.clear()
+		refresh()
 
 func _supply_text(s, it: String, carrier) -> String:
 	if carrier != null:
@@ -300,7 +354,7 @@ func _supply_text(s, it: String, carrier) -> String:
 		return Freight.vehicle_name(carrier) + "  ·  " + state
 	if it == "kraftmodul":
 		return hud.recipe_text(it)
-	return B.t("Supply by belt from the ice field.") if it == "is" else B.t("Supply by belt from a bottling plant.")
+	return B.t("Supply by belt from the ice field.") if it == "is" else B.t("Run a belt from a bottling plant.")
 
 func _investigate() -> void:
 	var s = hud.main.s

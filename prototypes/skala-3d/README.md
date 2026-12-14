@@ -192,6 +192,10 @@ Starta **Prova-expedition.cmd**. Lastningen har stannat vid **2:00**. Is från n
 
 När Norrsken har fått en månlandare per minut i tre minuter öppnas expeditionen. Har du redan klarat den beställningen i en äldre sparning börjar du med tomma lastfack och receptet upplåst. Klicka på lastkajen eller tryck **O** för att se hur länge varorna räcker.
 
+**Mottaget** räknar varje vara direkt när den når kajen. Håll pekaren över kajen för att se vad som saknas. Om det står **50/50** vid is och **4 ombord** ligger de övriga 46 i kö. Då har du levererat all is som behövs. Mer is säljs även om lastningen väntar på en annan vara.
+
+Om lastningen pausas och ett lager har varan över kan du välja **Visa lager** i **O**. Kameran visar närmaste lager som kan täcka bristen. Om inget enskilt lager har tillräckligt visas det som kan avvara mest. Du kan sedan hämta varan själv eller ordna en transport till ett band som går till kajen.
+
 | Vara | Lastning per minut | Totalt | Tillverkning |
 | --- | ---: | ---: | --- |
 | Is | 10 | 50 | Bryt på isfältet i norr. |

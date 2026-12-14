@@ -7001,15 +7001,16 @@ func _update_texts() -> void:
 			headline, s.flow_rate("sondmodul"), r.best_rate, str(r.min_area if r.min_area != null else "–"), str(r.min_cost if r.min_cost != null else "–")]
 	else:
 		var prog := ""
+		var order_name := B.t(o.text)
 		if o.kind == "expedition":
+			order_name += "    [color=#95b8ce]" + B.t("Cargo (O)") + "[/color]"
 			var missing: String = s.waiting_for()
-			prog = (B.t("Loading lander") if missing == "" else B.t("Waiting for %s") % B.item_name(missing).to_lower())
-			prog += "   ·   %s / %s\n" % [ExpeditionPanel.duration(s.loading_ticks()), ExpeditionPanel.duration(B.LOAD_TICKS)]
-			prog += _bar(float(s.loading_ticks()) / B.LOAD_TICKS)
-			var manifest := []
-			for it in B.EXPEDITION:
-				manifest.append("%s %d/%d" % [dot(it), s.aboard(it), s.payload_goal(it)])
-			prog += "\n" + "    ".join(manifest) + "   " + B.t("O  ·  Cargo")
+			prog = B.t("Loading lander")
+			if missing != "":
+				prog = "[color=#ffb64f]" + B.t("Waiting for %s") % B.item_name(missing).to_lower() + "[/color]"
+			prog += "   ·   %s / %s" % [ExpeditionPanel.duration(s.loading_ticks()), ExpeditionPanel.duration(B.LOAD_TICKS)]
+			prog += "\n" + _bar(float(s.loading_ticks()) / B.LOAD_TICKS)
+			prog += "\n" + _dock_receipts(s, false)
 		elif o.kind == "count":
 			prog = "%d / %d" % [s.order_count, o.amount]
 			prog += "\n" + _bar(float(s.order_count) / o.amount)
@@ -7022,7 +7023,7 @@ func _update_texts() -> void:
 		for u in o.unlocks:
 			un.append(B.t("recipe ") + B.recipe_name(u.substr(7)).to_lower() if u.begins_with("recipe:") else B.t(B.UNLOCK_NAMES.get(u, u)))
 		order_label.text = B.t("[color=#aaaaaa]ORDER %d OF %d · NORRSKEN RYMDTEKNIK[/color]\n%s [b]%s[/b]\n%s%s%s") % [
-			o.id, B.ORDERS.size(), dot(o.item), B.t(o.text), prog, "\n[color=#bbbbbb]%s[/color]" % order_guide(s, o, probe_plan) if full else "",
+			o.id, B.ORDERS.size(), dot(o.item), order_name, prog, "\n[color=#bbbbbb]%s[/color]" % order_guide(s, o, probe_plan) if full else "",
 			(B.t("\n[color=#aaaaaa]Unlocks: %s[/color]") % ", ".join(un)) if un.size() > 0 and full else ""]
 	# Bergslagets beställning (kolgrenen)
 	var details := ""
@@ -7111,6 +7112,26 @@ func _inspect_site(q: Dictionary) -> String:
 	lines.append(B.t("[color=#aaaaaa]Click: build it yourself from the backpack · right-click: remove[/color]"))
 	return "\n".join(lines)
 
+# Kajen tar emot alla tre varorna oberoende av lastningsklockan.
+func _dock_receipts(s, detailed: bool) -> String:
+	var lines := [B.t("Received at the dock") + "  ·  O" if detailed else B.t("Received")]
+	for it in B.EXPEDITION:
+		var total: int = s.received(it)
+		var goal: int = s.payload_goal(it)
+		var count := "%d/%d" % [total, goal]
+		if total == goal:
+			count = "[color=#57e3c2]" + count + "[/color]"
+		elif s.reserve_ticks(it) <= 0:
+			count = "[color=#ffb64f]" + count + "[/color]"
+		if detailed:
+			var status := B.t("%d needed") % (goal - total) if total < goal else B.t("%d queued") % (total - s.aboard(it))
+			lines.append("%s [font_size=14]%s %s · %s[/font_size]" % [dot(it), B.item_name(it), count, status])
+		else:
+			lines.append(dot(it) + " " + count)
+	if detailed:
+		lines.append(B.t("Extra items are sold."))
+	return ("\n" if detailed else "   ").join(lines)
+
 func _inspect() -> String:
 	var s = main.s
 	var h = main.hover
@@ -7185,6 +7206,8 @@ func _inspect() -> String:
 			if main.view == "floor":
 				var o = s.current_order()
 				if s.expedition_open():
+					if not s.loaded():
+						return _dock_receipts(s, true)
 					return B.t("[b]Expedition dock[/b]  ·  O\nClick to inspect the lander. Extra items are sold.")
 				return B.t("[b]The loading dock[/b] to Norrsken Rymdteknik\nWhat is delivered is sold. Lead some of it to a storage if you want to keep anything.%s") % (B.t("\n%s: %.0f/min") % [B.item_name(o.item), s.flow_rate(o.item)] if o != null else "")
 			return B.t("[b]Stores[/b] → the backpack") if e.role == "store" else B.t("[b]Out port[/b] (test run)")

@@ -5257,6 +5257,50 @@ func _test_full_route() -> void:
 	_st("en bärare kan flyttas utan köp när alla platser används", s.line_members(id).size() == 1 and s.carriers.size() == B.CARRIER_MAX and s.store == before)
 	hud.close_window()
 
+func _test_dock_receipts() -> void:
+	var factory = Demo.floor_phase()
+	factory.order_idx = B.ORDERS.size() - 1
+	var dock := B.DELIVERY.position
+	for it in B.EXPEDITION:
+		for i in (2 if it == "drivcell" else factory.payload_goal(it)):
+			factory.world.offer(factory, dock.x, dock.y, it, 1)
+	for i in 21 * B.TPS:
+		factory.tick()
+	factory.world.offer(factory, dock.x, dock.y, "is", 1)
+	for i in B.TPS:
+		factory.tick()
+	# Närmaste lagret har lovat bort allt. Bara nästa kan hjälpa kajen.
+	var reserved := Grid.make_sink(48, 23, 0, "depot")
+	reserved.inv = {"drivcell": 40}
+	reserved.want = {"drivcell": 40}
+	factory.world.add(reserved)
+	var spare := Grid.make_sink(48, 27, 0, "depot")
+	spare.inv = {"drivcell": 35}
+	factory.world.add(spare)
+	adopt(factory)
+	hover = dock
+	hud._update_texts()
+	var order: String = hud.order_label.get_parsed_text()
+	var info: String = hud.inspector.get_parsed_text()
+	_st("orderraden visar mottaget även vid paus", order.contains("50/50") and order.contains("2/30") and order.contains("20/20"))
+	_st("kajen skiljer is i kö från brist på drivceller", info.contains(B.t("%d queued") % 46) and info.contains(B.t("%d needed") % 28))
+	hud.show_expedition(true)
+	var page = hud.expedition_panel
+	var ice = page.rows["is"]
+	_st("lastkortet visar alla 50 is, fyra ombord och 46 i kö", ice.count.text == "50 / 50" and ice.bar.value == 50 and ice.buffer.text == B.t("%d on board · %d queued") % [4, 46])
+	_st("nästa is säljs och klockan väntar på drivceller", ice.rate.text == B.t("Sold  %.0f/min") % 1 and page.clock.text == "0:20  /  5:00" and page.rows.drivcell.bar.value == 2)
+	_st("bara ledigt lager föreslås vid en brist", page.action.text == B.t("Show storage") and page.stock_id == spare.id)
+	var previous: Vector2 = s.player
+	page.action.pressed.emit()
+	_st("Visa lager pekar ut förrådet utan att flytta spelaren", not hud.window_visible() and selected_id == spare.id and s.player == previous)
+	stop_watch()
+	hud.show_expedition(true)
+	spare.inv.clear()
+	page.action.pressed.emit()
+	_st("ett tömt lager försvinner från förslaget även mellan uppdateringar", hud.window_visible() and page.stock_id < 0 and page.action.text != B.t("Show storage"))
+	hud.close_window()
+	hover = null
+
 func _test_distribution() -> void:
 	adopt(Demo.distribution())
 	var a = s.world.at(24,44)
@@ -6332,6 +6376,7 @@ func _selftest(f: int) -> void:
 				_st("knappen föreslår inte samma uppgradering två gånger", not plan.edit.visible)
 				hud.close_window()
 		416:
+			_test_dock_receipts()
 			_test_distribution()
 			for l in selftest_log:
 				print("SJÄLVTEST ", l)
