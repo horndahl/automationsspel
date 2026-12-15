@@ -583,7 +583,7 @@ const RESEARCH := [
 	{"id": "aluminium", "name": "Aluminium", "icon": "item:aluminium", "cost": {"motor": 8, "stal": 10}, "needs": "vatskor",
 		"text": "Find red bauxite in the northwest. A refinery turns 4 bauxite and 2 litres of water into 1 aluminium. Ship the metal to save space.", "fx": {}, "unlocks": ["aluminium"]},
 	{"id": "lastdronare", "name": "Cargo drones", "icon": "item:laddat", "cost": {"aluminium": 12, "kretskort": 8, "laddat": 2}, "needs": "batteri",
-		"text": "Fly 40 items over lakes and hills. Supply the home dock with charged batteries. Use Distribution in the library after researching the Carrier.", "fx": {}, "unlocks": ["lastdronare"]},
+		"text": "Fly 40 items over lakes and hills. Supply the home dock with charged batteries. Open Distribution (U) after researching the Carrier.", "fx": {}, "unlocks": ["lastdronare"]},
 	{"id": "batteri", "name": "Battery logistics", "icon": "item:laddat", "cost": {"aluminium": 12, "grafit": 8, "litium": 1}, "needs": "aluminium",
 		"text": "Find lithium in the south and southwest. Make batteries from lithium, graphite and copper. Charge them at home, supply an outpost and bring the empties back.", "fx": {}, "unlocks": ["batteri", "recipe:batteri", "batteribank"]},
 	{"id": "fraktion", "name": "Fractionation", "icon": "vatska:fraktionator", "cost": {"harts": 40, "kretskort": 20}, "needs": "vatskor",

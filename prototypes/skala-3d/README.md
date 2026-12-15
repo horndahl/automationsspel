@@ -37,7 +37,7 @@ Spelets regel: **en färdig fabrik blir en maskin.** Det du bygger i arbetsbänk
 | `Prova-produktion.cmd` | öppnar produktionsöversikten med två motorlinjer, vätskor och en bruten kopparförbindelse. Autosparning är avstängd. |
 | `Prova-ror.cmd` | öppnar fabriken vid sjön på svenska med vätskorna upplåsta och autosparning avstängd |
 | `redigera.cmd` | öppnar projektet i Godot-editorn (F5 kör spelet) |
-| `testa.cmd` | kör 1 404 tester utan fönster |
+| `testa.cmd` | kör 1 409 tester utan fönster |
 | `modeller.cmd` | genererar om modellerna i `models/` från `blender/make_models.py` |
 
 Vanliga spel sparas automatiskt var tionde sekund och när fönstret stängs. Filen heter `skala3d.sav` och ligger i Godots användarmapp. **Huvudmenyn** (Esc eller *Meny* i menyraden) visas när spelet startar. Den pausar enspelarläget. *Spara spel* skapar en namngiven kopia i mappen `sparade` bredvid `skala3d.sav`. När autosparning är på och speltiden har nått en minut lägger *Nytt spel* och *Ladda spel* först undan omgången under `Auto <datum>`.
@@ -51,7 +51,7 @@ Vanliga spel sparas automatiskt var tionde sekund och när fönstret stängs. Fi
 - **F** öppnar [forskningsträdet](screenshots/fonster-forskning.png). Vid 2560 × 1440 ryms hela trädet. I smalare fönster kan du använda pilarna eller hålla **Shift** och rulla i sidled. Välj ett projekt för att se vad som krävs. Framtida recept visas som *Ny upptäckt* tills du når dem.
 - **L** visar [lärlingarna](screenshots/larlingar-filter.png) i nummerordning. I breda fönster läser du två kort per rad, från vänster till höger. Vid 1920 × 1080 ryms alla 24 i demot.
 - **M** visar [kartan](screenshots/bilar-karta.png). När det finns plats bredvid kartbilden får lagersaldona två kolumner och fordonslistan blir bredare.
-- I **B → Distribution** anpassar *Visa alla* [kartan](screenshots/distribution.png) till alla lager. Zoomar eller panorerar du själv behåller du vyn när du byter fönsterstorlek. Under *Linjer* ligger valt stopp kvar.
+- I **Distribution (U)** anpassar *Visa alla* [kartan](screenshots/distribution.png) till alla lager. Zoomar eller panorerar du själv behåller du vyn när du byter fönsterstorlek. Under *Linjer* ligger valt stopp kvar.
 - **J** visar tid och meddelande bredvid varandra. Välj *Varningar* för att filtrera. **H** eller **F1** visar kortkommandon efter aktivitet.
 - Under **Esc → Ladda spel** och **Spara spel** växer listan så länge det finns plats. Håll pekaren över ett förkortat namn för att läsa hela namnet.
 
@@ -115,9 +115,11 @@ Har du redan en skåplastbil kan du starta den på linjen när du står på den 
 
 ## Distribution mellan lager
 
-Kör [Prova-distribution.cmd](Prova-distribution.cmd) för att följa en [distributionsbil](screenshots/distributionsbil.png) med plåt på väg från Solvik. På hemvägen hämtar den ramar. Tryck **B → Distribution**, välj **Solvik** och följ [trafiken på kartan](screenshots/distribution.png). Bilen betjänar två lager. Skåplastbilen kör tråd till Stålhamn och tar med sig stål tillbaka.
+När du har forskat fram **Bäraren** hittar du **Distribution** bredvid **Produktion** i toppraden och under **Översikt** i sidomenyn. På smala skärmar visas en ikon med tre hopkopplade paket. Tryck **U** för att öppna eller stänga sidan. Du kan växla till en annan sida och komma tillbaka till samma lager, kartläge och påbörjade förbindelse. Klickar du på ett distributionsfordon i världen öppnas dess hemmalager.
 
-1. Forska fram **Bäraren** efter **Godsfordon**. Öppna lagret där du vill ha varorna och välj **Distribution → Lägg till behov**. Ange målsaldot. Stjärnan ger varan förtur. Välj vilka transportsätt som får fylla på lagret.
+Kör [Prova-distribution.cmd](Prova-distribution.cmd) för att följa en [distributionsbil](screenshots/distributionsbil.png) med plåt på väg från Solvik. På hemvägen hämtar den ramar. Tryck **U**, välj **Solvik** och följ [trafiken på kartan](screenshots/distribution.png). Bilen betjänar två lager. Skåplastbilen kör tråd till Stålhamn och tar med sig stål tillbaka.
+
+1. Öppna lagret där du vill ha varorna och välj **Distribution → Lägg till behov**. Ange målsaldot. Stjärnan ger varan förtur. Välj vilka transportsätt som får fylla på lagret.
 2. Välj hemmalagret på kartan eller i listan. Klicka på **Skapa förbindelse**. Välj det andra lagret och [fordon](screenshots/distribution-vag.png). De två lagrens behov styr både utresan och returen.
 3. Klicka på ledig mark för att lägga till vägpunkter. Om du redan har en inspelad linje mellan lagren kan du återanvända dess mellanliggande vägpunkter. Vägen behöver rymma hela fordonet. Zooma med mushjulet och dra med höger musknapp för att flytta kartan.
 4. Välj **Bygg och starta**. Transporten köper ett eget fordon. **+ Stopp** ansluter fler lager till samma fordon utan en ny byggkostnad. Föraren väljer ett stopp med ledig last, återvänder hem och väljer sedan nästa. Ett fordon har plats för tolv stopp.
@@ -329,8 +331,9 @@ Starta `Prova-insyn.cmd`. Klicka på den nedre motorlinjen. Den väntar på kopp
 Tryck **I** över en container eller hall för att lyfta av taket. Du kan också markera en kopia och trycka **I**. Öppna flera samtidigt och klicka på den du vill läsa av. **V** växlar till flödesvyn. **Esc** återgår till insynen. Ett tryck till stänger taket på den valda kopian.
 
 - **Buffert** visar hur mycket av varje vara som finns i kopian och hur mycket som ryms. En del av en vara kan vara förbrukad eller på väg att bli klar.
+- **I kö** betyder att rätt vara står på bandet vid inporten och väntar på att en hel enhet ska rymmas. Har hallen 3,69 kol i en buffert som rymmer 3,75 tar den in nästa kol när 2,75 återstår. Takten under varunamnet gäller vid full effekt.
 - **Antal** räknar verkliga varor genom varje port sedan taket öppnades. En vara som väntar på ett fullt band räknas först när den kan lämnas över. Mätningen upphör när du stänger taket.
-- Inuti syns en modell av arbetsbänkens maskiner. Den startar med hela råvaror i bufferten och tar sedan emot den kopians leveranser. Den går framåt bara vid verkliga arbetssteg. En förseglad fabrik simuleras som ett produktionskort, så en varas exakta position inuti finns inte sparad. Räknarna och driftläget kommer direkt från världen.
+- Inuti syns en modell av arbetsbänkens maskiner. Den startar med hela råvaror i bufferten och tar sedan emot den kopians leveranser. Den går framåt bara vid verkliga arbetssteg. En förseglad fabrik simuleras som ett produktionskort, så en varas exakta position inuti finns inte sparad. Räknarna och driftläget kommer direkt från världen. Om en vara saknas visas varningen vid den inport som stoppar driften. På ritbordet ser du fortfarande varje enskild containers provkörning.
 
 ## Följ en vara genom sorteringen
 
@@ -640,6 +643,7 @@ Designen bakom står i `coordination/projects/automationsspel/design/foradlingss
 | Ctrl+Z / Ctrl+Y | ångra / göra om en lokal byggåtgärd i enspelarläge |
 | V | följa en vald containers produktion eller ett rörnät |
 | T | öppna eller stänga produktionsöversikten |
+| U | öppna eller stänga Distribution efter forskningen Bäraren |
 | F2 | växla mellan kompakt och fullständig spelvy |
 | 1–9, 0 | välja verktyg |
 | R / Shift+R | vrid vald byggnad eller markerad mall 90° medurs eller moturs före placering |
@@ -791,7 +795,7 @@ scripts/routing_overlay.gd  förhandsvisning, markeringar och flödespilar
 scripts/sim/moon.gd      provkörning, avfärd, självbygge och slutresultat
 scripts/moon_view.gd     kamera och byggyta för provet och månen
 scripts/finale_panel.gd  val av last och uppföljning av båda linjerna
-tests/run_tests.gd       1 404 tester
+tests/run_tests.gd       1 409 tester
 tests/campaign.gd        från ett nytt spel till tio plåtar på månen och fritt spel
 tests/varor.gd           jämförelsebild av fyndigheter, varor och utpostens maskiner
 tests/frame_times.gd     bildtidsmätning i en separat demovärld

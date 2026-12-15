@@ -17,6 +17,7 @@ var grid # Grid
 var ctx # Game (för containrarnas versioner)
 var is_world := false
 var hide_ports := false # insyn: luckor och förråd ritas inte
+var playback := false # insynens varurörelser är en modell, inte driftdata
 var show_arrows := false
 var hide_port_names := false
 var small_stage := false # fast, avgränsad spelplan i expeditionsfönstret
@@ -1366,6 +1367,10 @@ func animate(dt: float, frac: float) -> void:
 			"instance":
 				var m: StandardMaterial3D = lamp_mats.get(e.id)
 				var st: String = e.flow.status
+				# En delad matning kan stå still mellan två leveranser trots att
+				# hallen går för fullt. Visa bara aktivitet i den återskapade vyn.
+				if playback and (not moving or st != "work"):
+					st = "idle"
 				var col := Color("ff7965") if far_view and st == "noel" else lamp_color(st, e.flash > 0 and not far_view, now)
 				var opened: bool = grid.meters.has(e.id)
 				if p.inner.visible == opened:
@@ -1392,7 +1397,7 @@ func animate(dt: float, frac: float) -> void:
 				# skyltens text sätts ihop några gånger i sekunden, inte i varje bild
 				if lbl and lbl.visible != (not small_stage and not lod and not opened):
 					lbl.visible = not small_stage and not lod and not opened
-				if lbl and not lod and (_lod_k + int(e.id)) % 6 == 0:
+				if lbl and not playback and not lod and (_lod_k + int(e.id)) % 6 == 0:
 					var mdef = ctx.get_module(e.module_id)
 					var txt := "%s v%d" % [B.tname(mdef.name) if mdef else "?", e.version]
 					if is_world and (e.pending != null or e.stale):

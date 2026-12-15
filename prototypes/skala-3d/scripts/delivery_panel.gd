@@ -1,5 +1,5 @@
 extends HBoxContainer
-## Samma fönster från ett lager och från biblioteket. Knappval och kartläge
+## Samma översikt från toppraden, ett lager eller ett fordon. Knappval och kartläge
 ## ligger kvar medan saldon och fordonspositioner förändras.
 const B = preload("res://scripts/sim/balance.gd")
 const D = preload("res://scripts/sim/distribution.gd")
@@ -246,7 +246,6 @@ func _draw_map() -> void:
 
 func _home(id: int) -> void:
 	home = id
-	hud.delivery_depot = id
 	_exit_editor()
 
 func _exit_editor() -> void:

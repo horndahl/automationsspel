@@ -2136,6 +2136,8 @@ func _inside_tests() -> void:
 	var v: Dictionary = s.get_version(a.module_id, a.version)
 	var run := InstanceView.new(s.world, a, v, s)
 	var idle := InstanceView.new(s.world, b, v, s)
+	check("nästa kol kräver plats för en hel enhet i en buffert på 3,75", not Grid.input_fits(3.69, 22.5) and Grid.input_fits(2.75, 22.5))
+	check("insyn visar verklig kopparbrist men inte en tom startbild", run.missing_input() == null and idle.missing_input().item == "koppar")
 	var gap: Dictionary = s.world.input_gap(b, "koppar", s)
 	check("insynsdemot har en motorlinje i drift och en med avbrott vid 37, 22",
 		a.flow.status == "work" and b.flow.status == "starve" and gap.get("cell") == Vector2i(37, 22), gap)
@@ -2263,6 +2265,26 @@ func _hall_merge_tests() -> void:
 	if result.has("module_id"):
 		var v = s.get_version(result.module_id, 1)
 		check("alla fem metallinportar har flöde trots det gemensamma utbandet", v.ports.size() == 6 and v.card.inputs.size() == 5 and v.card.inputs.all(func(p): return p.item == "metall" and p.rate > 0), v.card.inputs)
+		# En nyöppnad insyn startar med tomma band inuti, även om den
+		# förseglade hallen redan producerar från sin riktiga buffert.
+		var outer := Grid.new()
+		var unit := outer.add(Grid.make_instance(result.module_id, 1, 0, 0, 3, v.frame))
+		for row in v.card.inputs:
+			unit.flow.inbuf[row.port] = 2.0
+		var inside := InstanceView.new(outer, unit, v, s)
+		outer.tick(s)
+		inside.advance(s)
+		check("en fungerande hall får ingen bristvarning från den återskapade matningen", unit.flow.status == "work" and inside.missing_input() == null
+			and inside.view.playback and inside.grid.entities.any(func(e): return e.kind == "instance" and e.flow.status == "starve"))
+		unit.flow.inbuf["3:18"] = 0.0
+		outer.tick(s)
+		var missing = inside.missing_input()
+		check("insyn hittar rätt inport även när alla fem tar samma vara", missing != null and missing.port == "3:18")
+		unit.flow.inbuf["3:18"] = 1.0
+		outer.tick(s)
+		check("bristvarningen upphör när rätt port får en vara", unit.flow.status == "work" and inside.missing_input() == null)
+		inside.detach()
+		inside.free()
 		s = Game.from_text(s.to_text())
 		s.open_module(result.module_id)
 		check("den inaktiva porten finns kvar på ritningen efter sparning", s.bench.ports.size() == 7 and s.bench.ports.any(func(p): return p.item == "koppar") and s.missing_hall_inputs().is_empty(), s.bench.ports)

@@ -594,6 +594,10 @@ func _trace_gap(port: Vector2i, direction: int, item: String, ctx) -> Dictionary
 const FLOW_EPS := 1e-9
 
 static func in_cap(rate: float) -> float: return max(3.0, rate * B.FLOW_BUFFER_SECONDS / 60.0)
+## Bandet lämnar alltid över en hel vara, även när kortet drar bråkdelar.
+static func input_fits(amount: float, rate: float) -> bool:
+	return amount + 1.0 <= in_cap(rate) + FLOW_EPS
+
 static func out_cap(rate: float) -> float: return max(2.0, rate * B.FLOW_BUFFER_SECONDS / 60.0)
 static func out_cap_of(count: int) -> int: return max(count * 2, 5)
 
@@ -780,7 +784,7 @@ func offer(ctx, x: int, y: int, item: String, dir: int) -> bool:
 				if inp == null:
 					return false # porten används inte
 				var buf: float = e.flow.inbuf.get(p.id, 0.0)
-				if buf + 1.0 > in_cap(inp.rate) + FLOW_EPS:
+				if not input_fits(buf, inp.rate):
 					return false
 				e.flow.inbuf[p.id] = buf + 1.0
 				if meters.has(e.id):

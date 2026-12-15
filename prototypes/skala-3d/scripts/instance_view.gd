@@ -19,6 +19,8 @@ var _feeds := []
 var _rim := StandardMaterial3D.new()
 var _shown_step := -1.0
 var _last_state := ""
+var _shortage: Label3D
+var _inputs: Array
 
 func _init(world: Grid, unit: Dictionary, design: Dictionary, ctx) -> void:
 	_world = world
@@ -36,6 +38,8 @@ func _init(world: Grid, unit: Dictionary, design: Dictionary, ctx) -> void:
 	rotation.y = GridView.rot_y(unit.rot)
 	view.setup(grid, ctx, false)
 	view.hide_ports = true
+	view.playback = true
+	_inputs = design.card.inputs
 	view.scale = Vector3.ONE * 0.5
 	view.position = Vector3(-design.frame.x * 0.25, 0.22, -design.frame.y * 0.25)
 	add_child(view)
@@ -66,6 +70,31 @@ func _ready() -> void:
 	add_child(deck)
 	Shapes._part(self, GridView._ring_mesh(box.x - 0.12, box.y - 0.12, 0.055), _rim, Vector3.UP * 0.16)
 	view.sync()
+	_shortage = view._label("", Vector3.ZERO, 36, 0.006)
+	_shortage.modulate = Color("ffbf58")
+	_shortage.hide()
+	add_child(_shortage)
+
+## Visa bara verklig brist vid den inport som stoppar kopian.
+## En hall kan ha flera inportar med samma vara.
+func missing_input():
+	if part.flow.status == "starve":
+		for row in _inputs:
+			if row.item == part.flow.reason and part.flow.inbuf.get(row.port, 0.0) < row.rate / B.TICKS_PER_MIN - Grid.FLOW_EPS:
+				return row
+	return null
+
+func _show_shortage() -> void:
+	var row = missing_input()
+	_shortage.visible = row != null
+	if row == null:
+		return
+	for feed in _feeds:
+		var hatch: Dictionary = feed[0]
+		if hatch.port_id == row.port:
+			_shortage.position = view.position + Vector3(hatch.x + 0.5, 1.65, hatch.y + 0.5) * 0.5
+			_shortage.text = B.t("Waiting for %s") % B.item_name(row.item).to_lower()
+			return
 
 func elapsed_ticks() -> int:
 	return _world.transport_tick() - _opened_at
@@ -100,6 +129,8 @@ func render(frac: float, paused: bool) -> void:
 	if working:
 		pos = minf(1.0, (float(part.get("pacc", 0.0)) if power < 1.0 else 0.0) + frac * power)
 	var t := maxf(_shown_step, meter.steps + pos)
+	if state == "starve" or _last_state == "starve":
+		_show_shortage()
 	if _last_state == state and _shown_step == t and view.moving == working:
 		return
 	_rim.albedo_color = Color("ffe14a") if state == "noel" else GridView._status_color(state)

@@ -4911,7 +4911,7 @@ func left_press(c: Vector2i) -> void:
 						var hit := Vector2(c) + Vector2(0.5,0.5)
 						var d := (hit - p).rotated(v.dir)
 						if absf(d.x) < 1.05 and absf(d.y) < (2.8 if v.kind == "box" else 1.35):
-							hud.show_distribution(v.home)
+							hud.show_distribution(true, v.home)
 							return
 				for cb in s.carriers:
 					var at := Vector2(c.x + 0.5, c.y + 0.5)
@@ -5637,6 +5637,24 @@ func _test_dock_receipts() -> void:
 
 func _test_distribution() -> void:
 	adopt(Demo.distribution())
+	s.unlocks.erase("barare")
+	hud.refresh_all()
+	hud.show_library(true)
+	_st("distribution väntar på forskningen Bäraren", not hud.distribution_btn.visible and not hud.page_tabs[hud.distribution_panel].visible
+		and not hud.page_shortcut(KEY_U) and hud.library_visible())
+	s.unlocks.append("barare")
+	hud.refresh_all()
+	hud.show_library(true)
+	_st("distribution finns i toppraden och i översikten, biblioteket har kvar Linjer", hud.distribution_btn.visible and hud.page_tabs[hud.distribution_panel].visible
+		and hud.lib_box.find_child("LibraryTab_distribution", true, false) == null and hud.lib_box.find_child("LibraryTab_linje", true, false) != null)
+	hud.close_window()
+	hud.distribution_btn.pressed.emit()
+	_st("toppraden öppnar distribution direkt med rätt rubrik", hud.open_window() == "distribution" and hud.page_title.text == B.t("Distribution")
+		and hud.page_tabs[hud.distribution_panel].button_pressed and not hud.library_visible())
+	hud.page_shortcut(KEY_B)
+	_st("B går tillbaka till biblioteket", hud.library_visible() and not hud.distribution_panel.visible)
+	hud.page_tabs[hud.distribution_panel].pressed.emit()
+	_st("sidomenyn och U öppnar och stänger samma sida", hud.distribution_panel.visible and hud.page_shortcut(KEY_U) and not hud.window_visible())
 	var a = s.world.at(24,44)
 	hud.show_freight_stop(Vector2i(24,44))
 	hud.refresh_context()
@@ -5646,6 +5664,9 @@ func _test_distribution() -> void:
 		open.pressed.emit()
 		var p = hud.delivery_page
 		_st("kartvalet börjar vid rätt lager och visar fyra fordon", p != null and p.editing and p.home == a.id and p.find_child("Type_air",true,false) != null)
+		hud.page_shortcut(KEY_T)
+		hud.page_shortcut(KEY_U)
+		_st("sidbyte bevarar en påbörjad förbindelse", hud.open_window() == "distribution" and hud.delivery_page == p and p.home == a.id and p.editing)
 		p._exit_editor()
 		p.map.size = Vector2(1400, 360)
 		var bounds := Rect2(Vector2.ZERO, p.map.size)
@@ -5654,12 +5675,19 @@ func _test_distribution() -> void:
 		var zoomed: float = p.span
 		p.map.size = Vector2(550, 420)
 		_st("egen kartzoom behålls när fönstret ändras", is_equal_approx(p.span, zoomed))
+		hud.page_shortcut(KEY_B)
+		hud.page_shortcut(KEY_U)
+		_st("vald depå och egen zoom följer med tillbaka från biblioteket", hud.delivery_page == p and p.home == a.id and is_equal_approx(p.span, zoomed))
 		_st("lagrets tabell visar samtliga behov och fordonskort",p.amounts.size() == 3 and p.statuses.size() == 4)
 		p.find_child("Supply_van",true,false).pressed.emit()
 		_st("leveransvalet ändrar bara detta lager",not Game.Distribution.enabled(a,"van") and Game.Distribution.enabled(s.world.at(26,64),"van"))
 	follow_courier(2)
 	_st("följknappen visar flakmopeden och lämnar spelaren på plats",issue_focus.get("courier",0) == 2 and not hud.window_visible() and s.player == Vector2(28.5,46.5))
 	stop_watch()
+	hud.show_distribution(true, s.world.at(26,64).id)
+	_st("en direktlänk väljer det andra lagret", hud.delivery_page.home == s.world.at(26,64).id and not hud.delivery_page.editing)
+	adopt(Game.new_game())
+	_st("byte av spel släpper den gamla distributionskartan", hud.delivery_page == null and not hud.window_visible() and not hud.distribution_btn.visible)
 
 func _selftest(f: int) -> void:
 	match f:

@@ -94,6 +94,7 @@ func _flow_button() -> Button:
 
 # Insyn. Varje rad motsvarar en fysisk port och, vid blandad utmatning,
 # en vara. Bygg reglagen en gång och ändra enbart värdena under drift.
+const Report = preload("res://scripts/production_report.gd")
 var _inside_rows := []
 var _inside_status: RichTextLabel
 var _inside_time: Label
@@ -145,7 +146,18 @@ func _inside_panel(e: Dictionary) -> void:
 			tag.tooltip_text = B.t("Port at %d, %d") % [p.ax, p.ay]
 			tag.mouse_filter = Control.MOUSE_FILTER_PASS
 			tag.custom_minimum_size.x = 45
-			table.add_child(tag)
+			var port_info := _column(0)
+			port_info.size_flags_horizontal = Control.SIZE_FILL
+			port_info.add_child(tag)
+			var queue: Label
+			if incoming:
+				queue = _small("")
+				queue.add_theme_font_size_override("font_size", 12)
+				queue.add_theme_color_override("font_color", Color("9bd8f1"))
+				queue.mouse_filter = Control.MOUSE_FILTER_PASS
+				queue.tooltip_text = B.t("The belt waits until one whole item fits in the buffer.")
+				port_info.add_child(queue)
+			table.add_child(port_info)
 			var product := HBoxContainer.new()
 			product.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			var icon := TextureRect.new()
@@ -159,7 +171,15 @@ func _inside_panel(e: Dictionary) -> void:
 			it.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			it.tooltip_text = it.text
 			it.mouse_filter = Control.MOUSE_FILTER_PASS
-			product.add_child(it)
+			var details := _column(0)
+			details.add_child(it)
+			var speed := Report.number(row.rate) + "/min"
+			var pace := _grey(speed)
+			pace.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+			pace.mouse_filter = Control.MOUSE_FILTER_PASS
+			pace.tooltip_text = B.t("At full power  ·  %s") % speed
+			details.add_child(pace)
+			product.add_child(details)
 			table.add_child(product)
 			var col := _column(2)
 			col.custom_minimum_size.x = 90
@@ -179,12 +199,13 @@ func _inside_panel(e: Dictionary) -> void:
 			count.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 			table.add_child(count)
 			_inside_rows.append({"input": incoming, "key": row.port if incoming else row.port + "|" + row.item,
-				"rate": row.rate, "tag": tag, "amount": amount, "bar": bar, "fill": fill, "count": count})
+				"rate": row.rate, "item": row.item, "port": p, "queue": queue,
+				"tag": tag, "amount": amount, "bar": bar, "fill": fill, "count": count})
 	context_box.add_child(HSeparator.new())
 	_inside_time = _small("")
 	_inside_time.add_theme_color_override("font_color", Color("b5cede"))
 	context_box.add_child(_inside_time)
-	context_box.add_child(_p("[color=#a0b7c9]" + B.t("Counts are measured at the ports. The animation shows how the line works.") + "[/color]"))
+	context_box.add_child(_p("[color=#a0b7c9]" + B.t("Counts come from the ports. Queued items wait for space in the buffer.") + "[/color]"))
 	var actions := HBoxContainer.new()
 	actions.add_child(_flow_button())
 	actions.add_child(_top(B.t("Drawing board"), "bibliotek", func(): open_module(e.module_id), B.t("Open on the drawing board")))
@@ -239,7 +260,14 @@ func _update_inside(e: Dictionary) -> void:
 			r.fill.bg_color = shade
 		if r.tag.get_theme_color("font_color") != shade:
 			r.tag.add_theme_color_override("font_color", shade)
-		r.amount.text = "%.1f / %.1f" % [n, r.bar.max_value]
+		if r.input:
+			var queued := false
+			if not Grid.input_fits(n, r.rate):
+				var p: Dictionary = r.port
+				var belt = main.s.world.at(p.ax + Grid.DX[p.outward], p.ay + Grid.DY[p.outward])
+				queued = belt != null and belt.kind == "belt" and belt.rot == Grid.opposite(p.outward) and belt.item == r.item and main.s.world.belt_prog(belt) >= Grid.belt_step
+			r.queue.text = B.t("Queued") if queued else ""
+		r.amount.text = "%s / %s" % [Report.number(n), Report.number(r.bar.max_value)]
 		r.bar.value = n
 		r.count.text = str((inside.meter.received if r.input else inside.meter.shipped).get(r.key, 0))
 
@@ -383,6 +411,8 @@ var msg_box: VBoxContainer
 var help_panel: PanelContainer
 const ProductionPanel = preload("res://scripts/production_panel.gd")
 var production_panel: ProductionPanel
+var distribution_panel: PanelContainer
+var distribution_btn: Button
 const ExpeditionPanel = preload("res://scripts/expedition_panel.gd")
 var expedition_panel: ExpeditionPanel
 var expedition_btn: Button
@@ -432,6 +462,7 @@ func _ready() -> void:
 	_build_log()
 	production_panel = ProductionPanel.new()
 	production_panel.setup(self)
+	distribution_panel = PanelContainer.new()
 	expedition_panel = ExpeditionPanel.new()
 	expedition_panel.hud = self
 	_build_map()
@@ -642,6 +673,13 @@ static func ui_icon(name: String) -> ImageTexture:
 			dot.call(Vector2(12, 9.5), 1.8)
 			box.call(1, 20, 6, 22)
 			box.call(18, 20, 23, 22)
+		"distribution":
+			# Ett lager som förser två andra. Samma symbol i alla ingångar.
+			line.call([Vector2(12, 8), Vector2(12, 12)], 2.2)
+			line.call([Vector2(5, 17), Vector2(5, 12), Vector2(19, 12), Vector2(19, 17)], 2.2)
+			for offset in [Vector2(12, 5), Vector2(5, 19), Vector2(19, 19)]:
+				box.call(offset.x - 4, offset.y - 3.5, offset.x + 4, offset.y + 3.5)
+				box.call(offset.x - 1, offset.y - 3.5, offset.x + 1, offset.y - 0.6, clear)
 		"produktion":
 			line.call([Vector2(3, 3), Vector2(3, 21), Vector2(22, 21)], 2.0)
 			box.call(6, 12, 9.5, 18)
@@ -852,6 +890,8 @@ func _fit_top() -> void:
 	for b in top_bar.get_children():
 		if b == _compact_stop:
 			b.visible = not main.s.troubles().is_empty()
+		elif b == distribution_btn:
+			b.visible = main.s.has_unlock("barare")
 		elif b == expedition_btn:
 			b.visible = main.s.expedition_open()
 		else:
@@ -864,7 +904,7 @@ func _fit_top() -> void:
 			if b.text != "" and not b.tooltip_text.begins_with(b.text):
 				b.tooltip_text = b.text + "\n" + b.tooltip_text
 		width += b.get_combined_minimum_size().x + 4
-	for action in ["hjalp", "logg", "karta", "larlingar", "bibliotek", "produktion", "expedition", "recept", "meny", "bil", "forskning"]:
+	for action in ["hjalp", "logg", "karta", "larlingar", "bibliotek", "produktion", "distribution", "expedition", "recept", "meny", "bil", "forskning"]:
 		if width <= space or not actions.has(action):
 			continue
 		var b: Button = actions[action]
@@ -900,6 +940,10 @@ func refresh_top() -> void:
 	research_btn = _top(_research_short(), "forskning", func(): show_research(not research_visible()), B.t("F: the research tree and the queue"))
 	top_bar.add_child(research_btn)
 	top_bar.add_child(_top(B.t("Production"), "produktion", func(): show_production(not production_panel.visible), B.t("T  ·  Production, consumption and shortages")))
+	distribution_btn = _top(B.t("Distribution"), "distribution", func(): show_distribution(not distribution_panel.visible),
+		B.t("U  ·  Storage needs, transport links and deliveries"))
+	distribution_btn.name = "DistributionButton"
+	top_bar.add_child(distribution_btn)
 	expedition_btn = _top(B.t("Expedition"), "expedition", func(): show_expedition(true), B.t("O  ·  Cargo and supplies for the lander"))
 	expedition_btn.add_theme_color_override("icon_normal_color", ACCENT)
 	top_bar.add_child(expedition_btn)
@@ -1555,6 +1599,7 @@ func _build_windows() -> void:
 		[lib_panel, "bibliotek", B.t("Library"), "B", show_library],
 		[rob_panel, "larlingar", B.t("Apprentices"), "L", show_robots],
 		[production_panel, "produktion", B.t("Production"), "T", show_production, B.t("Overview")],
+		[distribution_panel, "distribution", B.t("Distribution"), "U", show_distribution],
 		[expedition_panel, "expedition", B.t("Expedition"), "O", show_expedition],
 		[map_panel, "karta", B.t("Map"), "M", show_map],
 		[log_panel, "logg", B.t("Messages"), "J", show_log],
@@ -1603,6 +1648,7 @@ func _fit_windows() -> void:
 	var compact := vp.x < 1240
 	for c in nav.get_children():
 		if c is Button:
+			c.custom_minimum_size.y = 38 if vp.y < 780 else 42
 			c.text = "" if compact else c.get_meta("caption")
 			c.alignment = HORIZONTAL_ALIGNMENT_CENTER if compact else HORIZONTAL_ALIGNMENT_LEFT
 			c.get_child(0).visible = not compact
@@ -1627,6 +1673,8 @@ func window_visible() -> bool:
 func page_shortcut(k: Key) -> bool:
 	var entry = page_keys.get(KEY_H if k == KEY_F1 else k)
 	if entry == null:
+		return false
+	if entry.panel == distribution_panel and not main.s.has_unlock("barare"):
 		return false
 	if entry.panel == expedition_panel and not main.s.expedition_open():
 		return false
@@ -1662,6 +1710,7 @@ func _set_window(panel: Control, v: bool) -> void:
 		_page_fade.tween_property(panel, "modulate:a", 1.0, 0.11).from(0.78).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
 	for p in page_tabs:
 		page_tabs[p].set_pressed_no_signal(p == panel)
+	page_tabs[distribution_panel].visible = main.s.has_unlock("barare")
 	page_tabs[rob_panel].visible = main.s.has_unlock("robot") or panel == rob_panel
 	page_tabs[expedition_panel].visible = main.s.expedition_open()
 	page_title.text = B.t("Production overview") if panel == production_panel else page_tabs[panel].get_meta("caption")
@@ -1759,6 +1808,7 @@ func _build_help() -> void:
 		["I", B.t("Look inside a container")],
 		["V", B.t("Trace a container or pipe network")],
 		["T", B.t("Production, use and deliveries per minute")],
+		["U", B.t("Distribution between storages")],
 		["O", B.t("Earth's final order")],
 		["F2", B.t("Toggle compact interface")],
 		["Q / K", B.t("Make items by hand or look up a recipe")],
@@ -2241,7 +2291,7 @@ func _build_bag() -> void:
 
 ## Fönstret som är öppet, eller "".
 func open_window() -> String:
-	var names := {"ryggsäck": bag_panel, "forskning": research_panel, "bibliotek": lib_panel, "lärlingar": rob_panel, "logg": log_panel, "karta": map_panel, "recept": book_panel, "nät": net_panel, "hjälp": help_panel, "produktion": production_panel, "expedition": expedition_panel}
+	var names := {"ryggsäck": bag_panel, "forskning": research_panel, "bibliotek": lib_panel, "lärlingar": rob_panel, "logg": log_panel, "karta": map_panel, "recept": book_panel, "nät": net_panel, "hjälp": help_panel, "produktion": production_panel, "distribution": distribution_panel, "expedition": expedition_panel}
 	var out := []
 	for k in names:
 		if names[k] != null and names[k].visible:
@@ -2449,16 +2499,26 @@ var _lib_world := 0
 const FreightPanel = preload("res://scripts/freight_panel.gd")
 const DeliveryPanel = preload("res://scripts/delivery_panel.gd")
 var delivery_page: DeliveryPanel
-var delivery_depot := 0
-var delivery_edit := false
 
-func show_distribution(id: int, link := false) -> void:
-	delivery_depot = id
-	delivery_edit = link
-	lib_tab = "distribution"
-	show_library(true)
+## Behåll vald depå, kartläge och en påbörjad förbindelse vid sidbyte.
+## En direktlänk från ett lager eller fordon ska däremot visa just det lagret.
+func show_distribution(v: bool, depot := 0, link := false) -> void:
+	if v and not main.s.has_unlock("barare"):
+		return
+	if v and (delivery_page == null or depot > 0):
+		_clear_distribution()
+		delivery_page = DeliveryPanel.new()
+		distribution_panel.add_child(delivery_page)
+		delivery_page.setup(self, depot, link)
+	_set_window(distribution_panel, v)
 
-const LIB_TABS := [["alla", "All"], ["container", "Containers"], ["hall", "Halls"], ["mall", "Templates"], ["linje", "Lines"], ["distribution", "Distribution"], ["updates", "Updates"]]
+func _clear_distribution() -> void:
+	if delivery_page != null:
+		distribution_panel.remove_child(delivery_page)
+		delivery_page.queue_free()
+		delivery_page = null
+
+const LIB_TABS := [["alla", "All"], ["container", "Containers"], ["hall", "Halls"], ["mall", "Templates"], ["linje", "Lines"], ["updates", "Updates"]]
 var line_id := 0
 var line_page: FreightPanel
 var map_lines: Button
@@ -2524,14 +2584,14 @@ static func library_entries(s, tab: String) -> Array:
 func _update_library() -> void:
 	var s = main.s
 	var vp: Vector2 = root.get_viewport_rect().size if root.is_inside_tree() else Vector2(1600, 900)
-	if lib_tab in ["linje","distribution"] and not s.has_unlock("barare"):
+	if lib_tab == "linje" and not s.has_unlock("barare"):
 		lib_tab = "alla"
 	var key := "%s|%s|%d|%d|%d|%s|%s|%d" % [lib_tab, str(s.library.map(func(m): return [m.id, m.name, m.versions.size()])), s.templates.size(), s.free_copies,
 		s.containers().size(), main.view, str(main.tool.get("tid", "")) + str(main.tool.get("module_id", "")), s.unlocks.size()]
 	key += "|%d|%d" % [s.lines.size(), s.get_instance_id()]
 	if lib_tab == "updates":
 		key = "%s|%s|%d|%d|%d|%d" % [lib_tab, _update_scope, s.get_instance_id(), s.library.size(), s.lines.size(), s.unlocks.size()]
-	elif lib_tab not in ["linje", "distribution"]:
+	elif lib_tab != "linje":
 		key += "|%s|%s" % [vp.x < 1320, vp.y >= 800]
 	if lib_tab == "linje":
 		key += "|%s|%d|%s" % [s.in_car, s.car_no, main.route_rec != null]
@@ -2548,7 +2608,6 @@ func _update_library() -> void:
 	lib_picker = null
 	_lib_details = null
 	line_page = null
-	delivery_page = null
 	for c in lib_box.get_children():
 		lib_box.remove_child(c)
 		c.queue_free()
@@ -2561,12 +2620,12 @@ func _update_library() -> void:
 		var id: String = tb[0]
 		if id == "alla" and s.has_unlock("barare"):
 			tb[1] = B.t("Designs")
-		if id in ["linje","distribution"] and not s.has_unlock("barare"):
+		if id == "linje" and not s.has_unlock("barare"):
 			continue
 		var n: int = s.lines.size() if id == "linje" else library_entries(s, id).size()
 		if id == "mall" and not s.has_unlock("mall"):
 			continue
-		var b := _button(tb[1] if id in ["distribution","updates"] else "%s (%d)" % [tb[1], n], func():
+		var b := _button(tb[1] if id == "updates" else "%s (%d)" % [tb[1], n], func():
 			lib_tab = id
 			_update_scope = ""
 			_update_library())
@@ -2578,7 +2637,7 @@ func _update_library() -> void:
 	var gap := Control.new()
 	gap.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	head.add_child(gap)
-	if s.has_unlock("mall") and main.view == "floor" and lib_tab not in ["linje", "distribution", "updates"]:
+	if s.has_unlock("mall") and main.view == "floor" and lib_tab not in ["linje", "updates"]:
 		head.add_child(_cta(B.t("New template") if vp.x < 1320 else B.t("New template: mark area"), func():
 			show_library(false)
 			main.set_tool({"kind": "mall"}), B.t("Drag over what you want to save as a template")))
@@ -2589,12 +2648,6 @@ func _update_library() -> void:
 		lib_box.add_child(tracker)
 		tracker.dashboard(_update_scope if s.get_module(_update_scope) != null else "", _update_chosen)
 		_update_chosen = -1
-		return
-	if lib_tab == "distribution":
-		delivery_page = DeliveryPanel.new()
-		lib_box.add_child(delivery_page)
-		delivery_page.setup(self,delivery_depot,delivery_edit)
-		delivery_edit = false
 		return
 	if lib_tab == "linje":
 		if s.lines.is_empty():
@@ -2713,7 +2766,7 @@ func _update_research_btn(dt: float) -> void:
 		return
 	_research_btn_t = 0.3
 	var t := _research_short()
-	if research_btn.get_meta("caption") != t or robots_btn.visible != main.s.has_unlock("robot") or expedition_btn.visible != main.s.expedition_open():
+	if research_btn.get_meta("caption") != t or robots_btn.visible != main.s.has_unlock("robot") or distribution_btn.visible != main.s.has_unlock("barare") or expedition_btn.visible != main.s.expedition_open():
 		research_btn.set_meta("caption", t)
 		research_btn.tooltip_text = t + "\n" + B.t("F: the research tree and the queue")
 		_fit_top()
@@ -4762,6 +4815,10 @@ func hide_preview() -> void:
 		node.queue_free()
 
 func refresh_all() -> void:
+	if delivery_page != null and delivery_page.s != main.s:
+		_clear_distribution()
+		if distribution_panel.visible:
+			show_distribution(main.s.has_unlock("barare"))
 	refresh_top()
 	refresh_tools()
 	context_key = ""
@@ -6244,10 +6301,10 @@ func _lager_block(sel: Dictionary) -> void:
 	var lb := _block()
 	if s.has_unlock("barare"):
 		var links := HBoxContainer.new()
-		var supply := _top(B.t("Distribution"), "bil", func(): show_distribution(sel.id), B.t("Manage needs and deliveries"))
+		var supply := _top(B.t("Distribution"), "distribution", func(): show_distribution(true, sel.id), B.t("Manage needs and deliveries"))
 		supply.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		links.add_child(supply)
-		var connect_btn := _button(B.t("Create transport link"),func(): show_distribution(sel.id,true))
+		var connect_btn := _button(B.t("Create transport link"),func(): show_distribution(true, sel.id, true))
 		connect_btn.name = "CreateLink"
 		links.add_child(connect_btn)
 		lb.add_child(links)
@@ -7202,6 +7259,7 @@ func update(dt: float) -> void:
 		if production_panel.visible:
 			production_panel.refresh()
 		_refresh_probe_plan()
+		page_tabs[distribution_panel].visible = main.s.has_unlock("barare")
 		page_tabs[rob_panel].visible = main.s.has_unlock("robot") or robots_visible()
 	t_acc = 0.0
 	_update_texts()
