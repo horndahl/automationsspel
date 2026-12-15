@@ -2184,7 +2184,8 @@ const CMD_ARGS := {
 	"truck_put": [TYPE_STRING, TYPE_INT],
 	"save_template": [TYPE_INT, TYPE_INT, TYPE_INT, TYPE_INT, TYPE_STRING],
 	"delete_template": [TYPE_STRING],
-	"stamp": [TYPE_STRING, TYPE_INT, TYPE_INT],
+	"stamp": [TYPE_STRING, TYPE_INT, TYPE_INT, TYPE_INT],
+	"add_hall_inputs": [TYPE_INT],
 	"place_site": [TYPE_DICTIONARY, TYPE_INT, TYPE_INT, TYPE_INT],
 	"set_site_rot": [TYPE_INT, TYPE_INT, TYPE_INT],
 	"build_site": [TYPE_INT, TYPE_INT],
@@ -2234,6 +2235,8 @@ static func valid_cmd(c) -> bool:
 		return false
 	var sig: Array = CMD_ARGS[c.op]
 	var a: Array = c.a
+	if c.op == "stamp" and a.size() == 3:
+		a = a + [0] # ursprunglig stämpel utan vridning
 	if a.size() != sig.size():
 		return false
 	for i in sig.size():
@@ -2251,6 +2254,7 @@ static func valid_cmd(c) -> bool:
 		"build": return a[0] in VIEWS and a[4] >= 0 and a[4] <= 3 and _valid_tool(a[1])
 		"remove_at": return a[0] in VIEWS
 		"place_site": return a[3] >= 0 and a[3] <= 3 and _valid_tool(a[0]) and site_kind(a[0].kind)
+		"stamp": return a[3] >= 0 and a[3] <= 3
 		"set_site_rot": return a[2] >= 0 and a[2] <= 3
 		"set_rot": return a[0] in VIEWS and a[3] >= 0 and a[3] <= 3
 		"queue_craft": return a[1] > 0
@@ -2312,6 +2316,8 @@ static func _valid_route(steps: Array) -> bool:
 	return true
 
 static func _valid_tool(t: Dictionary) -> bool:
+	if typeof(t.get("far_outlet", false)) != TYPE_BOOL:
+		return false
 	match t.get("kind", ""):
 		"belt", "bridge", "splitter", "drill", "lager", "central", "matare", "rela", "odling":
 			return true
@@ -4564,7 +4570,8 @@ func _tick_carriers() -> void:
 static func tool_of(e: Dictionary):
 	match e.kind:
 		"source": return {"kind": "matare"} if e.role == "feeder" else null
-		"belt", "bridge", "splitter", "drill", "rela", "odling": return {"kind": e.kind}
+		"belt", "bridge", "splitter", "rela", "odling": return {"kind": e.kind}
+		"drill": return {"kind": "drill", "far_outlet": true} if e.get("far_outlet", false) else {"kind": "drill"}
 		"sorter": return {"kind": "sorter", "filter": e.filter}
 		"power": return {"kind": "power", "ptype": e.ptype}
 		"vatska": return {"kind": "vatska", "vt": e.vt}
@@ -4689,8 +4696,40 @@ func _site_block(tl: Dictionary, x: int, y: int, rot: int, taken: Dictionary) ->
 		return prepare_fluid(part, world.fluid_links(part))
 	return ""
 
+## Håller utloppet på samma del av maskinen när långsidan byter håll.
+static func turned_tool(t: Dictionary, before: int, after: int) -> Dictionary:
+	if t.kind not in ["drill", "machine"] or (before < 2) == (after < 2):
+		return t
+	var turned := t.duplicate()
+	if turned.get("far_outlet", false):
+		turned.erase("far_outlet")
+	else:
+		turned.far_outlet = true
+	return turned
+
+## Vrid hela fotytan kring mallens hörn. Original och sparade verktyg lämnas orörda.
+func turned_template(m: Dictionary, turns: int) -> Dictionary:
+	if turns == 0:
+		return m
+	var size := Grid.rotated_size(m.w, m.h, turns)
+	var parts := []
+	for q in m.parts:
+		var footprint := tool_size(q.t, q.rot, self)
+		var x: int = q.x
+		var y: int = q.y
+		var right: int = m.w - x - footprint.x
+		var bottom: int = m.h - y - footprint.y
+		var at: Vector2i
+		match turns:
+			1: at = Vector2i(bottom, x)
+			2: at = Vector2i(right, bottom)
+			_: at = Vector2i(y, right)
+		var dir: int = (q.rot + turns) % 4
+		parts.append({"t": turned_tool(q.t, q.rot, dir), "x": at.x, "y": at.y, "rot": dir})
+	return {"w": size.x, "h": size.y, "parts": parts}
+
 ## Samma resultat i förhandsvisningen och vid klick, även vid reläets kant.
-func _stamp_layout(m: Dictionary, x: int, y: int) -> Dictionary:
+func stamp_layout(m: Dictionary, x: int, y: int) -> Dictionary:
 	var taken := site_cells()
 	var parts := []
 	var error := ""
@@ -4716,18 +4755,18 @@ func _stamp_layout(m: Dictionary, x: int, y: int) -> Dictionary:
 				taken[Vector2i(px + dx, py + dy)] = true
 	return {"parts": parts, "error": error}
 
-func stamp_fit(id: String, x: int, y: int) -> int:
+func stamp_fit(id: String, x: int, y: int, turns := 0) -> int:
 	var m = template_by_id(id)
-	return 0 if m == null else _stamp_layout(m, x, y).parts.size()
+	return 0 if m == null else stamp_layout(turned_template(m, turns), x, y).parts.size()
 
 ## Stämplar mallen med hörnet på (x, y): varje del som får plats blir en byggplats.
-func stamp(id: String, x: int, y: int):
+func stamp(id: String, x: int, y: int, turns := 0):
 	if not has_unlock("mall"):
 		return B.t("Research the Blueprint stamp first (F).")
 	var m = template_by_id(id)
 	if m == null:
 		return B.t("The template doesn't exist.")
-	var layout := _stamp_layout(m, x, y)
+	var layout := stamp_layout(turned_template(m, turns), x, y)
 	var placed: int = layout.parts.size()
 	if placed == 0:
 		return layout.error if layout.error != "" else B.t("Nothing in the template fits here.")
@@ -5090,12 +5129,17 @@ func in_bounds(view: String, x: int, y: int, w: int, h: int) -> bool:
 		return ground_error(x, y, w, h) == ""
 	return x >= 0 and y >= 0 and x + w <= bench.frame.x and y + h <= bench.frame.y
 
+static func turns_with_tool(t: Dictionary) -> bool:
+	if t.kind == "vatska":
+		return t.vt not in ["ror", "rorbro"]
+	return t.kind in ["stamp", "copy", "belt", "splitter", "sorter", "drill", "machine", "lager", "central", "matare", "power", "odling", "rela"]
+
 static func tool_size(t: Dictionary, rot: int, s = null) -> Vector2i:
 	match t.kind:
 		"drill", "central": return Vector2i(2, 2)
 		"rela": return Vector2i(2, 2)
 		"odling": return Vector2i(3, 3)
-		"vatska": return Vector2i(B.FLUID_PARTS[t.vt].w, B.FLUID_PARTS[t.vt].h)
+		"vatska": return Grid.rotated_size(B.FLUID_PARTS[t.vt].w, B.FLUID_PARTS[t.vt].h, rot)
 		"power": return Vector2i(B.POWER[t.ptype].w, B.POWER[t.ptype].h)
 		"machine":
 			var d: Dictionary = B.MACHINES[t.mtype]
@@ -5165,15 +5209,15 @@ func build(view: String, t: Dictionary, x: int, y: int, rot: int, check_reach :=
 		"power":
 			if view != "floor":
 				return B.t("Power poles and power plants are placed in the world.")
-			e = Grid.make_power(t.ptype, x, y)
+			e = Grid.make_power(t.ptype, x, y, rot)
 		"rela":
 			if view != "floor":
 				return B.t("The field relay is placed in the world.")
-			e = Grid.make_rela(x, y)
+			e = Grid.make_rela(x, y, rot)
 		"odling":
 			if view != "floor":
 				return B.t("The planter bed is placed in the world.")
-			e = Grid.make_bed(x, y)
+			e = Grid.make_bed(x, y, rot)
 		"vatska":
 			if view != "floor":
 				return B.t("Pipes and liquid machines are placed in the world.")
@@ -5210,6 +5254,8 @@ func build(view: String, t: Dictionary, x: int, y: int, rot: int, check_reach :=
 			e = Grid.make_machine(t.mtype, x, y, rot, recipe)
 		_:
 			return B.t("Unknown tool.")
+	if t.kind in ["drill", "machine"] and t.get("far_outlet", false):
+		e.far_outlet = true
 	if not in_bounds(view, e.x, e.y, e.w, e.h):
 		return B.t("Outside the frame.") if view == "bench" else ground_error(e.x, e.y, e.w, e.h)
 	# bandbron läggs ovanpå ett befintligt band: bandet ersätts och varan följer med
@@ -5376,6 +5422,58 @@ func port_at_cell(x: int, y: int):
 	if x == w and y >= 0 and y < h: return {"edge": 1, "offset": y}
 	if y == -1 and x >= 0 and x < w: return {"edge": 0, "offset": x}
 	if y == h and x >= 0 and x < w: return {"edge": 2, "offset": x}
+	return null
+
+## Följ ett inkommande band till en entydig containerport. Stanna vid
+## luckor, korsningar, mötande band och slingor i stället för att gissa.
+func _hall_input_item(cell: Vector2i, dir: int) -> String:
+	var g: Grid = bench.grid
+	for step in g.entities.size():
+		cell += Vector2i(Grid.DX[dir], Grid.DY[dir])
+		var e = g.at(cell.x, cell.y)
+		if e == null:
+			break
+		if e.kind == "instance":
+			for p in Grid.instance_ports(e, self):
+				if p.ax == cell.x and p.ay == cell.y and p.dir == "in" and p.outward == Grid.opposite(dir):
+					var v = get_version(e.module_id, e.version)
+					for input in v.card.inputs:
+						if input.port == p.id and input.item == p.item:
+							return input.item
+			break
+		if e.kind != "belt" or e.rot == Grid.opposite(dir) or (step == 0 and e.rot != dir):
+			break
+		dir = e.rot
+	return ""
+
+## Gamla hallar kan ha förlorat fungerande portar när ett samlingsband
+## var fullt. Erbjud bara lediga lägen, även på den hopvikta lådan.
+func missing_hall_inputs() -> Array:
+	var result := []
+	if phase != "floor" or bench_level() != 2:
+		return result
+	var taken := {}
+	for p in bench.ports:
+		taken[Vector2i(p.edge, int(p.offset) / 2)] = true
+	for edge in 4:
+		for offset in Grid.edge_length(edge, bench.frame):
+			var slot := Vector2i(edge, offset / 2)
+			if taken.has(slot):
+				continue
+			var p := {"edge": edge, "offset": offset, "dir": "in"}
+			var item := _hall_input_item(Grid.bench_port_cell(p, bench.frame), Grid.opposite(edge))
+			if item != "":
+				p.item = item
+				result.append(p)
+				taken[slot] = true
+	return result
+
+func add_hall_inputs(signature: int):
+	var ports := missing_hall_inputs()
+	if ports.is_empty() or hash(ports) != signature:
+		return B.t("The hall has changed. Check the suggested inputs again.")
+	bench.ports.append_array(ports)
+	sync_bench_ports()
 	return null
 
 func place_port(x: int, y: int, dir: String, item):
@@ -5722,7 +5820,7 @@ func open_module(module_id: String) -> void:
 	var v: Dictionary = d.versions[-1]
 	_clear_bench()
 	bench.frame = v.frame
-	bench.ports = v.ports.duplicate(true)
+	bench.ports = v.get("draft_ports", v.ports).duplicate(true)
 	for e in Grid.clean_copy(v.entities):
 		e.erase("id")
 		bench.grid.add(e)
@@ -5771,7 +5869,7 @@ static func from_bytes(b: PackedByteArray):
 	return from_dict(bytes_to_var(b))
 
 func to_dict() -> Dictionary:
-	var d := {"save_version": SAVE_VERSION}
+	var d := {"save_version": SAVE_VERSION, "building_rotation": true}
 	for f in FIELDS:
 		d[f] = get(f)
 	d.bench = {"frame": bench.frame, "grid": bench.grid.to_data(), "ports": bench.ports, "editing": bench.editing, "name": bench.name, "level": bench_level()}
@@ -5794,6 +5892,16 @@ static func from_dict(d):
 			s.set(f, d[f])
 	s.bench = {"frame": d.bench.frame, "grid": Grid.from_data(d.bench.grid), "ports": d.bench.ports, "editing": d.bench.editing, "name": d.bench.name, "level": int(d.bench.get("level", 1))}
 	s.world = Grid.from_data(d.world)
+	if not d.get("building_rotation", false):
+		# Äldre ritningar sparade verktygets riktning även för fasta modeller.
+		# Behåll deras läge och särskilt fraktionatorns gamla 3 × 2 rutor.
+		for e in s.world.entities:
+			if e.kind == "vatska" and e.vt != "ventil":
+				e.rot = 0
+		for layout in s.templates + [{"parts": s.sites}]:
+			for q in layout.parts:
+				if q.t.kind in ["power", "rela", "odling"] or (q.t.kind == "vatska" and q.t.vt != "ventil"):
+					q.rot = 0
 	if d.has("flight") and s.loaded():
 		var p: Dictionary = d.flight.plan
 		if s.get_version(p.mid, p.version) != null:

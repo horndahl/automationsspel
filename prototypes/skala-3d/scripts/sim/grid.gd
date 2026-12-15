@@ -209,7 +209,8 @@ static func power_user(e: Dictionary) -> bool:
 ## En del i vätskesystemet: rör, tank, pump, post eller maskin. `fl` är litrarna den håller, `fk` vilken vätska.
 static func make_fluid(vt: String, x: int, y: int, rot: int) -> Dictionary:
 	var d: Dictionary = B.FLUID_PARTS[vt]
-	var e := {"kind": "vatska", "vt": vt, "x": x, "y": y, "w": d.w, "h": d.h, "rot": rot, "fl": 0, "fk": "", "fnet": -1, "st": "idle"}
+	var size := rotated_size(d.w, d.h, rot)
+	var e := {"kind": "vatska", "vt": vt, "x": x, "y": y, "w": size.x, "h": size.y, "rot": rot, "fl": 0, "fk": "", "fnet": -1, "st": "idle"}
 	if d.has("kw"):
 		e["net"] = -1
 		e["pw"] = 1.0
@@ -401,16 +402,16 @@ static func make_drill(x: int, y: int, rot: int, item) -> Dictionary:
 	return {"kind": "drill", "x": x, "y": y, "w": 2, "h": 2, "rot": rot, "item": item, "prog": 0, "out": 0, "util": 0.0}
 
 ## Elstolpe eller kraftverk. `ptype` är en nyckel i B.POWER.
-static func make_power(ptype: String, x: int, y: int) -> Dictionary:
+static func make_power(ptype: String, x: int, y: int, rot := 0) -> Dictionary:
 	var d: Dictionary = B.POWER[ptype]
-	return {"kind": "power", "ptype": ptype, "x": x, "y": y, "w": d.w, "h": d.h, "rot": 0, "fuel": 0, "burn": 0.0, "lit": false}
+	return {"kind": "power", "ptype": ptype, "x": x, "y": y, "w": d.w, "h": d.h, "rot": rot, "fuel": 0, "burn": 0.0, "lit": false}
 
 ## En odlingsbädd: fyra platser där skott växer till savträd. -1 är en tom plats, annars hur långt trädet har vuxit.
-static func make_bed(x: int, y: int) -> Dictionary:
-	return {"kind": "odling", "x": x, "y": y, "w": 3, "h": 3, "rot": 0, "plots": [-1, -1, -1, -1], "fert": B.FERT_MAX}
+static func make_bed(x: int, y: int, rot := 0) -> Dictionary:
+	return {"kind": "odling", "x": x, "y": y, "w": 3, "h": 3, "rot": rot, "plots": [-1, -1, -1, -1], "fert": B.FERT_MAX}
 
-static func make_rela(x: int, y: int) -> Dictionary:
-	return {"kind": "rela", "x": x, "y": y, "w": 2, "h": 2, "rot": 0, "net": -1, "pw": 0.0}
+static func make_rela(x: int, y: int, rot := 0) -> Dictionary:
+	return {"kind": "rela", "x": x, "y": y, "w": 2, "h": 2, "rot": rot, "net": -1, "pw": 0.0}
 
 ## Antal tomma rutor mellan två fotytor (0 om de ligger kant i kant eller överlappar).
 static func gap(a: Dictionary, b: Dictionary) -> int:
@@ -514,11 +515,14 @@ static func wood_cap(e: Dictionary) -> int:
 	return int(B.POWER[e.ptype].get("wood_cap", B.WOOD_CAP))
 
 static func machine_output_cell(m: Dictionary) -> Vector2i:
+	# Gamla byggen har utloppet på första rutan längs kanten. En vriden
+	# markering kan behöva sista rutan för att behålla sitt anslutna band.
+	var far: bool = m.get("far_outlet", false)
 	match int(m.rot):
-		0: return Vector2i(m.x, m.y - 1)
-		1: return Vector2i(m.x + m.w, m.y)
-		2: return Vector2i(m.x, m.y + m.h)
-	return Vector2i(m.x - 1, m.y)
+		0: return Vector2i(m.x + (m.w - 1 if far else 0), m.y - 1)
+		1: return Vector2i(m.x + m.w, m.y + (m.h - 1 if far else 0))
+		2: return Vector2i(m.x + (m.w - 1 if far else 0), m.y + m.h)
+	return Vector2i(m.x - 1, m.y + (m.h - 1 if far else 0))
 
 static func instance_ports(inst: Dictionary, ctx) -> Array:
 	var v = ctx.get_version(inst.module_id, inst.version) if ctx != null else null
@@ -836,6 +840,25 @@ func _link_belt(i: int, e: Dictionary) -> void:
 			_t_back[j] = PackedInt32Array()
 		_t_back[j].append(i)
 
+## I en sammanfogning får nästa färdiga band i turordningen lämna en vara.
+## Ett band som ännu inte hunnit ticka kan vara framme redan detta steg.
+## Minnet sitter på mottagaren så att turen följer med vid sparning.
+func _merge_turn(target: Dictionary, incoming: PackedInt32Array, i: int, dir: int) -> bool:
+	var last: int = target.get("merge_from", target.rot)
+	var rank := (dir - last + 3) % 4
+	for k in incoming:
+		if k == i or _t_due[k] > _t_now:
+			continue
+		var other: Dictionary = _t_ents[k]
+		if other.item == null or other.rot == opposite(target.rot):
+			continue
+		if _t_due[k] < 0 and other.prog + int(k > i) < _t_bs:
+			continue
+		if (int(other.rot) - last + 3) % 4 < rank:
+			return false
+	target.merge_from = dir
+	return true
+
 func _tick_cache(step: int) -> void:
 	sync_prog() # de gamla väntetiderna skrivs tillbaka innan de räknas om
 	var idx := index()
@@ -968,6 +991,8 @@ func tick(ctx) -> void:
 					# band till band är det vanligaste: samma regel som offer(), utan omvägen.
 					# Ett fullt band framför är det allra vanligaste i en fabrik som står och väntar: det avgörs först.
 					if t.item == null and int(e.rot) != (int(t.rot) + 2) % 4:
+						if back[tj] != null and back[tj].size() > 1 and not _merge_turn(t, back[tj], i, e.rot):
+							continue
 						t.item = bi; t.prog = 0
 						_belt_wait(tj, tj < i)
 						e.item = null; e.prog = 0
@@ -1263,7 +1288,10 @@ static func clean_copy(ents: Array) -> Array:
 			"instance":
 				c.flow = empty_flow(); c.pending = null; c.stale = false; c.flash = 0
 				c.erase("pw"); c.erase("pacc")
-			"belt": c.item = null; c.prog = 0
+			"belt":
+				c.item = null
+				c.prog = 0
+				c.erase("merge_from")
 			"splitter": c.item = null; c.ptr = 0
 			"sorter": c.item = null
 			"bridge": c.lanes = [null, null]

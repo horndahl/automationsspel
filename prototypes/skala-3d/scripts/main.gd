@@ -129,6 +129,9 @@ var mark = null # ritningsstämpeln: området som dras ut, {"a": Vector2i, "b": 
 var mark_box: MeshInstance3D
 var stamp_ghost: Node3D # spökbilden av mallen man håller i handen
 var stamp_ghost_key := ""
+var stamp_shape := {}
+var stamp_fit_key := []
+var stamp_fit_count := 0
 var site_root: Node3D # byggplatserna i världen
 var site_key := ""
 var site_mat: StandardMaterial3D
@@ -373,7 +376,7 @@ func _ready() -> void:
 		if args.ghost == "copy" and not s.library.is_empty():
 			tool = {"kind": "copy", "module_id": s.library[0].id}
 		elif args.ghost == "stamp" and not s.templates.is_empty():
-			tool = {"kind": "stamp", "tid": s.templates[0].id}
+			tool = {"kind": "stamp", "tid": s.templates[0].id, "turns": posmod(int(args.get("rot", 0)), 4)}
 		elif args.ghost == "central":
 			tool = {"kind": "central"}
 		elif args.ghost == "drill":
@@ -1332,6 +1335,8 @@ func _restore_cmd(v: String, e):
 	var t = Game.tool_of(e)
 	if e.kind == "machine" and v == "bench":
 		t = {"kind": "machine", "mtype": e.mtype, "recipe": e.recipe}
+		if e.get("far_outlet", false):
+			t.far_outlet = true
 	if t == null:
 		return null
 	if v == "floor" and (is_remote() or not s.in_reach(int(e.x), int(e.y), int(e.w), int(e.h))):
@@ -1539,6 +1544,13 @@ func _done(c: Dictionary, r) -> void:
 					if hud.map_visible():
 						hud.focus_vehicle(s.car_no)
 					play("enter", -8.0)
+			hud.refresh_all()
+		"add_hall_inputs":
+			if own:
+				err(msg)
+				if msg == null:
+					selected_id = -1
+					hud.push_message(B.t("Inputs added to the drawing. Seal the hall to update your copies."))
 			hud.refresh_all()
 		"place_port":
 			if own:
@@ -3482,6 +3494,8 @@ func _footprint(frame: MeshInstance3D, at: Vector3, sz: Vector2i) -> void:
 ## och en skylt med varan och IN eller UT. Byggs om när verktyget eller rotationen ändras.
 func _rebuild_ghost_ports(sz: Vector2i) -> void:
 	var key := "%s:%s:%d:%s" % [tool.kind, str(tool.get("module_id", tool.get("mtype", ""))), rot, view]
+	if tool.get("far_outlet", false):
+		key += "|far"
 	if tool.kind in ["central", "lager"]:
 		key += ghost_key
 	if key == ghost_ports_key:
@@ -3516,7 +3530,7 @@ func _rebuild_ghost_ports(sz: Vector2i) -> void:
 				var point: Vector2 = gate.at - Vector2(hover) - Vector2(Planner.STEP[gate.dir]) * 0.5
 				marks.append({"cx": floori(point.x), "cy": floori(point.y), "outward": gate.dir, "dir": "in", "item": ""})
 	elif tool.kind in ["machine", "drill"]:
-		var c := Grid.machine_output_cell({"x": 0, "y": 0, "w": sz.x, "h": sz.y, "rot": rot})
+		var c := Grid.machine_output_cell({"x": 0, "y": 0, "w": sz.x, "h": sz.y, "rot": rot, "far_outlet": tool.get("far_outlet", false)})
 		marks.append({"cx": c.x - DX[rot], "cy": c.y - DY[rot], "outward": rot, "dir": "out", "item": ""})
 	var side_n := {}
 	for mk in marks:
@@ -3594,11 +3608,39 @@ func _ghost_model(t: Dictionary) -> String:
 		"matare": return "matare"
 	return ""
 
+## Samma rörböjar i den vridna mallen som på de väntande byggplatserna.
+func _pipe_cells(parts: Array) -> Dictionary:
+	var cells := {}
+	for q in parts:
+		if Grid.has_pipe_port(q.t):
+			var sz := Vector2i(q.w, q.h) if q.has("w") else Game.tool_size(q.t, q.rot, s)
+			for y in sz.y:
+				for x in sz.x:
+					cells[Vector2i(q.x + x, q.y + y)] = q
+	return cells
+
 ## En del av en mall som genomskinlig modell, med mitten i origo.
-func _part_ghost(pt: Dictionary, prot: int) -> Node3D:
+func _part_ghost(q: Dictionary, ports: Dictionary, placed := false) -> Node3D:
+	var pt: Dictionary = q.t
+	var prot: int = q.rot
+	if pt.get("vt") == "ror":
+		var mask := 0
+		for d in 4:
+			var cell := Vector2i(q.x + DX[d], q.y + DY[d])
+			var other = ports.get(cell)
+			if other == null and placed:
+				other = s.world.at(cell.x, cell.y)
+			if other == null:
+				continue
+			var part: Dictionary = other.get("t", other)
+			if Grid.has_pipe_port(part) and (part.get("vt") != "ventil" or other.rot % 2 == d % 2):
+				mask |= 1 << d
+		return Models.Shapes.pipe(mask)
 	var model := _ghost_model(pt)
 	var n: Node3D = Models.inst(model) if model != "" else Node3D.new()
-	n.rotation.y = 0.0 if pt.kind == "bridge" or (pt.kind == "vatska" and pt.vt != "ventil") else GridView.rot_y(prot)
+	n.rotation.y = GridView.rot_y(prot) if Game.turns_with_tool(pt) else 0.0
+	if pt.kind == "drill":
+		n.add_child(GridView.drill_spout(prot, pt.get("far_outlet", false)))
 	if pt.kind == "copy":
 		var m = s.get_module(pt.module_id)
 		if m != null:
@@ -3640,54 +3682,62 @@ func _update_mall() -> void:
 		mark_box.position = Vector3(ax + w / 2.0, 0.27, ay + h / 2.0)
 	# mallen i handen
 	var tm = s.template_by_id(tool.get("tid", "")) if tool.kind == "stamp" else null
-	var gkey: String = "%s:%d" % [tm.id, tm.parts.size()] if tm != null else ""
+	var turns: int = tool.get("turns", 0)
+	var gkey: String = "%d:%s:%d:%d" % [s.get_instance_id(), tm.id, tm.parts.size(), turns] if tm != null else ""
 	if gkey != stamp_ghost_key:
 		stamp_ghost_key = gkey
+		stamp_fit_key.clear()
+		stamp_shape = {}
 		if stamp_ghost:
 			stamp_ghost.queue_free()
 			stamp_ghost = null
 		if tm != null:
 			stamp_ghost = Node3D.new()
-			for q in tm.parts:
+			stamp_shape = s.turned_template(tm, turns)
+			var arrows := Node3D.new()
+			var ports := _pipe_cells(stamp_shape.parts)
+			for q in stamp_shape.parts:
 				var sz := Game.tool_size(q.t, int(q.rot), s)
-				var n := _part_ghost(q.t, int(q.rot))
+				var n := _part_ghost(q, ports)
 				n.position = Vector3(int(q.x) + sz.x / 2.0, 0.02, int(q.y) + sz.y / 2.0)
 				stamp_ghost.add_child(n)
+				if q.t.kind in ["belt", "splitter", "sorter"]:
+					var arrow := ghost_arrow.duplicate() as Node3D
+					arrow.visible = true
+					arrow.position = n.position + Vector3.UP * 0.48
+					arrow.rotation.y = n.rotation.y
+					arrow.scale = Vector3(1.35, 1, 1.35)
+					arrows.add_child(arrow)
+			stamp_ghost.add_child(arrows)
 			add_child(stamp_ghost)
 	if stamp_ghost:
 		stamp_ghost.visible = hover != null and view == "floor"
 		if stamp_ghost.visible:
 			stamp_ghost.position = Vector3(hover.x, 0, hover.y)
-			var fit: int = s.stamp_fit(tm.id, hover.x, hover.y)
-			Models.set_override(stamp_ghost, ghost_ok if fit == tm.parts.size() else (ghost_bad if fit == 0 else site_mat))
+			var key := [hover, s.world.rev, s.tick_n / 5, s.player, s.next_site_id, s.sites.size(), s.site_rev]
+			if key != stamp_fit_key:
+				stamp_fit_key = key
+				var fit: Array = s.stamp_layout(stamp_shape, hover.x, hover.y).parts
+				stamp_fit_count = fit.size()
+				var placed := {}
+				for part in fit:
+					placed[Vector2i(part.x, part.y) - hover] = true
+				for i in stamp_shape.parts.size():
+					var part: Dictionary = stamp_shape.parts[i]
+					var n := stamp_ghost.get_child(i)
+					var mat := ghost_ok if fit.size() == tm.parts.size() else (site_mat if placed.has(Vector2i(part.x, part.y)) else ghost_bad)
+					if n.get_meta("tint", 0) != mat.get_instance_id():
+						Models.set_override(n, mat)
+						n.set_meta("tint", mat.get_instance_id())
 	# byggplatserna
 	var skey := "%d:%d:%d:%d" % [s.get_instance_id(), s.next_site_id, s.sites.size(), s.site_rev]
 	if skey != site_key:
 		site_key = skey
 		for c in site_root.get_children():
 			c.queue_free()
-		# Anslut väntande rör till både maskinritningar och redan byggda delar.
-		var ports := {}
+		var ports := _pipe_cells(s.sites)
 		for q in s.sites:
-			if Grid.has_pipe_port(q.t):
-				for y in q.h:
-					for x in q.w:
-						ports[Vector2i(q.x + x, q.y + y)] = q
-		for q in s.sites:
-			var n: Node3D
-			if q.t.get("vt") == "ror":
-				var mask := 0
-				for d in 4:
-					var cell := Vector2i(q.x + DX[d], q.y + DY[d])
-					var other = ports.get(cell)
-					var part = other.t if other != null else s.world.at(cell.x, cell.y)
-					if part == null or not Grid.has_pipe_port(part):
-						continue
-					if part.get("vt") != "ventil" or (other if other != null else part).rot % 2 == d % 2:
-						mask |= 1 << d
-				n = Models.Shapes.pipe(mask)
-			else:
-				n = _part_ghost(q.t, int(q.rot))
+			var n := _part_ghost(q, ports, true)
 			n.position = Vector3(q.x + q.w / 2.0, 0.02, q.y + q.h / 2.0)
 			Models.set_override(n, site_mat)
 			site_root.add_child(n)
@@ -3787,6 +3837,15 @@ func _update_ghost() -> void:
 			var target = g.at(cell.x + DX[d], cell.y + DY[d])
 			if target != null and target.kind == "sink" and target.role == "depot":
 				_preview_inlet(cell, d, target)
+	if tool.kind == "stamp" and hover != null and view == "floor" and not stamp_shape.is_empty():
+		var extent := Vector2i(stamp_shape.w, stamp_shape.h)
+		var mid := Vector3(hover.x + extent.x * 0.5, 0, hover.y + extent.y * 0.5)
+		_footprint(build_frame, mid, extent)
+		var full: bool = stamp_fit_count == stamp_shape.parts.size()
+		build_error = stamp_fit_count == 0
+		build_frame.material_override.albedo_color = Color("49efac") if full else (Color("ff6356") if build_error else Color("50c3ff"))
+		if not full:
+			build_hint = B.t("%d of %d parts fit") % [stamp_fit_count, stamp_shape.parts.size()]
 	var model := _ghost_model(tool)
 	if model == "" or hover == null or drag != null:
 		if ghost:
@@ -3820,7 +3879,7 @@ func _update_ghost() -> void:
 	var part: Dictionary
 	var links := []
 	if plumbing:
-		part = Grid.make_fluid(tool.vt, hover.x, hover.y, rot) if tool.kind == "vatska" else Grid.make_power(tool.ptype, hover.x, hover.y)
+		part = Grid.make_fluid(tool.vt, hover.x, hover.y, rot) if tool.kind == "vatska" else Grid.make_power(tool.ptype, hover.x, hover.y, rot)
 		links = s.world.fluid_links(part)
 		key += "|%d:%s:%d:%d" % [s.get_instance_id(), hover, s.world.rev, rot]
 	if ghost_key != key:
@@ -3850,7 +3909,12 @@ func _update_ghost() -> void:
 	ghost.visible = true
 	ghost.position = o + Vector3(hover.x + sz.x / 2.0, 0.02, hover.y + sz.y / 2.0)
 	var direction := belt_heading(hover) if tool.kind == "belt" else rot
-	ghost.rotation.y = 0.0 if tool.kind in ["bridge", "power", "odling", "rela"] or (tool.kind == "vatska" and tool.vt != "ventil") else GridView.rot_y(direction)
+	if tool.kind in ["inport", "outport"]:
+		var edge = s.port_at_cell(hover.x, hover.y)
+		direction = (Grid.opposite(edge.edge) if tool.kind == "inport" else edge.edge) if edge != null else 0
+		ghost.rotation.y = GridView.rot_y(direction) if tool.kind == "inport" else 0.0
+	else:
+		ghost.rotation.y = GridView.rot_y(direction) if Game.turns_with_tool(tool) else 0.0
 	if tool.kind == "copy":
 		var m = s.get_module(tool.module_id)
 		if m != null:
@@ -4057,22 +4121,25 @@ func _update_relay_rings() -> void:
 ## Var ledningen fäster på en stolpe, ett kraftverk, en borr eller en container.
 func _wire_point(e: Dictionary) -> Vector3:
 	var c := Vector3(e.x + e.w / 2.0, 0, e.y + e.h / 2.0)
+	return c + _wire_offset(e).rotated(Vector3.UP, GridView.rot_y(e.rot))
+
+func _wire_offset(e: Dictionary) -> Vector3:
 	if e.kind == "power":
 		match e.ptype:
-			"pole": return c + Vector3(0, 2.95, 0)
-			"vind": return c + Vector3(0.45, 0.85, 0.45)
-			"kolkraft": return c + Vector3(0.72, 1.68, -0.75)
-			"vedpanna": return c + Vector3(0.55, 0.62, -0.55)
-			"sol": return c + Vector3(0.5, 0.45, 0.5)
-			"batteribank": return c + GridView.TERMINALS.laddare + Vector3.UP * 0.33
-			"biokraft": return c + GridView.TERMINALS.power_biokraft + Vector3.UP * 0.33
+			"pole": return Vector3(0, 2.95, 0)
+			"vind": return Vector3(0.45, 0.85, 0.45)
+			"kolkraft": return Vector3(0.72, 1.68, -0.75)
+			"vedpanna": return Vector3(0.55, 0.62, -0.55)
+			"sol": return Vector3(0.5, 0.45, 0.5)
+			"batteribank": return GridView.TERMINALS.laddare + Vector3.UP * 0.33
+			"biokraft": return GridView.TERMINALS.power_biokraft + Vector3.UP * 0.33
 	if e.kind == "vatska":
-		return c + GridView.TERMINALS[e.vt] + Vector3.UP * 0.33
+		return GridView.TERMINALS[e.vt] + Vector3.UP * 0.33
 	if e.kind == "drill":
-		return c + Vector3(0, 1.5, 0)
+		return Vector3(0, 1.5, 0)
 	if e.kind == "rela":
-		return c + Vector3(0.56, 1.05, -0.42)
-	return c + Vector3(0, 2.3, 0)
+		return Vector3(0.56, 1.05, -0.42)
+	return Vector3(0, 2.3, 0)
 
 ## Ledningarna ritas om när näten har ändrats: svarta mellan stolpar och kraftverk, kopparfärgade ner till
 ## borrar och containrar. Varje ledning hänger lite.
@@ -4514,6 +4581,23 @@ func belt_heading(c: Vector2i) -> int:
 		_snap_dir = Planner.snap(s, view, c, rot)
 	return _snap_dir
 
+## En mall har en egen vinkel. Verktyget man byggde med före
+## markeringen får inte vrida den sparade originalritningen.
+func turn_tool(step: int) -> void:
+	if not Game.turns_with_tool(tool) or (drag != null and drag.kind == "plan"):
+		return
+	if tool.kind == "stamp":
+		tool.turns = posmod(int(tool.get("turns", 0)) + step, 4)
+		hud.refresh_context()
+	else:
+		if tool.kind == "belt" and hover != null:
+			rot = belt_heading(hover)
+			_manual_cell = hover
+		var next := posmod(rot + step, 4)
+		tool = Game.turned_tool(tool, rot, next)
+		rot = next
+	hud.refresh_tool_hint()
+
 func pick_tool(c) -> void:
 	if c == null:
 		return
@@ -4621,11 +4705,7 @@ func _key(ev: InputEventKey) -> void:
 		return
 	match k:
 		KEY_R:
-			if tool.kind == "belt" and hover != null:
-				rot = belt_heading(hover)
-				_manual_cell = hover
-			rot = (rot + (3 if ev.shift_pressed else 1)) % 4
-			hud.refresh_tool_hint()
+			turn_tool(-1 if ev.shift_pressed else 1)
 		KEY_Z:
 			rotate_camera(-1)
 		KEY_X:
@@ -4772,7 +4852,7 @@ func left_press(c: Vector2i) -> void:
 		mark = {"a": c, "b": c}
 		return
 	if view == "floor" and t.kind == "stamp":
-		act("stamp", [t.tid, c.x, c.y])
+		act("stamp", [t.tid, c.x, c.y, int(t.get("turns", 0))])
 		return
 	var remote := _remote_site_tool(t, c)
 	var planned := remote or as_site(t, Input.is_key_pressed(KEY_SHIFT))
@@ -5044,7 +5124,7 @@ func _sealed(r: Dictionary) -> void:
 		return
 	var rem: Array = r.get("removed", [])
 	if rem.size() > 0:
-		hud.push_message(B.t("%d port(s) without flow were removed from the box.") % rem.size())
+		hud.push_message(B.t("Ports without flow stay on the drawing (%d inactive).") % rem.size())
 	if view == "bench" and s.free_copies > 0:
 		_leave_bench() # första förseglingen: ut i världen med containern
 	tool = {"kind": "copy", "module_id": r.module_id}
@@ -5857,6 +5937,22 @@ func _selftest(f: int) -> void:
 			mark.b = Vector2i(34, 10)
 			finish_mark()
 			_st("ett utdraget område blir en mall, och stämpeln hamnar i handen", s.templates.size() == 1 and tool.kind == "stamp")
+			var turn_key := InputEventKey.new()
+			turn_key.keycode = KEY_R
+			turn_key.pressed = true
+			var first_rot := rot
+			var original_template: Dictionary = s.templates[0].duplicate(true)
+			_key(turn_key)
+			_update_mall()
+			_st("R vrider den markerade mallen och visar de nya måtten", tool.get("turns") == 1 and stamp_shape.get("w") == original_template.h and stamp_shape.get("h") == original_template.w and hud.turn_buttons.visible)
+			turn_key.shift_pressed = true
+			_key(turn_key)
+			_st("Skift+R vrider tillbaka utan att ändra det enskilda verktyget", tool.get("turns") == 0 and rot == first_rot)
+			hud.turn_buttons.get_child(1).pressed.emit()
+			_st("pilen moturs ger ett kvarts varv åt vänster", tool.get("turns") == 3)
+			hud.turn_buttons.get_child(0).pressed.emit()
+			_update_mall()
+			_st("pilen medurs återställer förhandsvisningen och originalet är orört", stamp_shape == original_template and s.templates[0] == original_template)
 			var sp = Demo.stamp_spot(s, "t1", Vector2i(36, 16))
 			if sp != null:
 				s.player = Vector2(sp.x + 3.0, sp.y + 3.5)
@@ -6151,7 +6247,7 @@ func _selftest(f: int) -> void:
 				_st("Esc stänger insyn och mätning", insyn.is_empty() and s.world.meters.is_empty() and not hud.menu_visible())
 				key.keycode = KEY_F2
 				_key(key)
-				_st("kompakt vy behåller verktygen men döljer beställning och minikarta", hud.compact and not hud.mini_panel.visible and hud.tools_box.visible and not hud.tools_info.visible)
+				_st("kompakt vy behåller verktygen men döljer beställning och minikarta", hud.compact and not hud.mini_panel.visible and hud.tools_box.is_visible_in_tree() and not hud.tools_info.is_visible_in_tree())
 				_key(key)
 				hover = Vector2i(35, 18)
 				key.keycode = KEY_C

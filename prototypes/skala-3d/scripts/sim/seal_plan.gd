@@ -83,7 +83,7 @@ func run() -> void:
 				h.issue = "space"
 				index += 1
 				continue
-			test = Grid.begin_measure(h.prev.frame, g.entities, h.prev.ports.duplicate(true))
+			test = Grid.begin_measure(h.prev.frame, g.entities, h.prev.get("draft_ports", h.prev.ports).duplicate(true))
 		test.grid.test_belt_step = _step
 		test.grid.test_locks = _locks
 		Grid.advance_measure(test, self, 64)
@@ -91,11 +91,14 @@ func run() -> void:
 			var result := Grid.measured_card(test, self)
 			var v := {"frame": test.frame, "entities": test.entities, "ports": test.ports,
 				"card": result.card, "level": _level if index == 0 else 2}
+			# En stillastående port ingår inte i receptet, men hör till spelarens ritning.
+			if not result.unused.is_empty():
+				v.draft_ports = test.ports
+				v.ports = test.ports.filter(func(p): return not Grid.port_id(p) in result.unused)
 			if index == 0:
 				if v.card.outputs.is_empty():
 					error = "The module produces nothing in the test run. It needs an out port that gets items."
 				removed = result.unused
-				v.ports = v.ports.filter(func(p): return not Grid.port_id(p) in removed)
 				next = v
 			elif v.card.outputs.is_empty():
 				halls[index - 1].issue = "ports"

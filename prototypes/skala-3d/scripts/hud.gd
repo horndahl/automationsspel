@@ -37,7 +37,7 @@ func _refresh_layout() -> void:
 	pack_label.get_parent().get_parent().visible = not short
 	order_scroll.get_parent().visible = not short
 	_short_layout = short
-	tools_info.visible = not short
+	tools_info.get_parent().visible = not short
 	tools_panel.offset_top = -88 if short else -150
 	tools_panel.offset_bottom = -12
 	context_key = ""
@@ -369,6 +369,8 @@ var pack_label: RichTextLabel
 var order_label: RichTextLabel
 const HallPicker = preload("res://scripts/hall_picker.gd")
 var hall_picker: HallPicker
+var _input_check := []
+var _suggested_inputs := []
 var context_box: VBoxContainer
 var context_panel: PanelContainer
 var inspector: RichTextLabel
@@ -376,6 +378,7 @@ var inspector_panel: PanelContainer
 var tools_box: HBoxContainer
 var tools_panel: Control
 var tools_info: Label
+var turn_buttons: HBoxContainer
 var msg_box: VBoxContainer
 var help_panel: PanelContainer
 const ProductionPanel = preload("res://scripts/production_panel.gd")
@@ -689,6 +692,14 @@ static func ui_icon(name: String) -> ImageTexture:
 			box.call(14, 4, 19, 20)
 		"spela":
 			line.call([Vector2(6, 4), Vector2(19, 12), Vector2(6, 20), Vector2(6, 4)], 2.5)
+		"medurs", "moturs":
+			var sign_x := 1 if name == "medurs" else -1
+			var path := []
+			for i in 25:
+				var ang := (0.25 + float(i) / 16.0) * PI
+				path.append(Vector2(12 + sign_x * 8 * cos(ang), 12 + 8 * sin(ang)))
+			line.call(path, 2.4)
+			line.call([Vector2(12 + sign_x * 5, 11), Vector2(12 + sign_x * 9, 8), Vector2(12 + sign_x * 9, 3)], 2.3)
 		"vanster", "hoger":
 			var dx := 6 if name == "hoger" else -6
 			line.call([Vector2(12 - dx, 12), Vector2(12 + dx, 12)], 2.0)
@@ -1324,7 +1335,15 @@ func _build_tools() -> void:
 	tools_info.add_theme_font_size_override("font_size", 13)
 	tools_info.add_theme_color_override("font_color", Color(1, 1, 1, 0.65))
 	tools_info.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	vb.add_child(tools_info)
+	var footer := HBoxContainer.new()
+	footer.alignment = BoxContainer.ALIGNMENT_CENTER
+	footer.add_theme_constant_override("separation", 12)
+	vb.add_child(footer)
+	turn_buttons = HBoxContainer.new()
+	turn_buttons.add_child(_top("R", "medurs", func(): main.turn_tool(1), B.t("Rotate clockwise by 90°")))
+	turn_buttons.add_child(_top("Shift+R", "moturs", func(): main.turn_tool(-1), B.t("Rotate counterclockwise by 90°")))
+	footer.add_child(turn_buttons)
+	footer.add_child(tools_info)
 	p.add_child(vb)
 	root.add_child(p)
 	p.minimum_size_changed.connect(_place_tools, CONNECT_DEFERRED)
@@ -5336,8 +5355,20 @@ func refresh_tool_hint() -> void:
 	var where := B.t("Workbench") if main.view == "bench" and s.phase == "bench" else (B.t("Drawing board") if main.view == "bench" else B.t("World"))
 	var kind: String = main.tool.kind
 	var hint := tool_hint(kind, main.view == "floor", s.has_unlock("robot") and kind in main.SITE_KINDS)
-	var turns: bool = kind in ["belt", "splitter", "sorter", "drill", "machine", "copy", "lager", "central", "matare", "inport", "outport"] or main.tool.get("vt") == "ventil"
-	if main.view == "floor" and main.is_remote() and main.can_plan_remote(main.tool):
+	var turns := Game.turns_with_tool(main.tool)
+	turn_buttons.visible = turns
+	if kind == "stamp":
+		var m = s.template_by_id(main.tool.tid)
+		if m != null:
+			var step: int = main.tool.get("turns", 0)
+			var box := Grid.rotated_size(m.w, m.h, step)
+			tools_info.text = B.t("Template  ·  %d°  ·  %d × %d  ·  Click to stamp  ·  Esc to finish") % [step * 90, box.x, box.y]
+			return
+	if kind == "mall":
+		hint = B.t("Drag to mark an area, then rotate the template with R or Shift+R")
+	elif kind in ["inport", "outport"]:
+		hint = B.t("Click on the frame. The port follows the edge.")
+	elif main.view == "floor" and main.is_remote() and main.can_plan_remote(main.tool):
 		if kind == "belt" or main.tool.get("vt") == "ror":
 			hint = B.t("Drag to place build sites · Ctrl+drag to route around obstacles · Esc to finish")
 		else:
@@ -5382,6 +5413,13 @@ func refresh_context() -> void:
 		key += "|servo%d" % ProbePlan.bench_servo(s)
 		if hall:
 			key += str(s.old_parts({"entities":s.bench.grid.entities}))
+			var check := [s.bench.grid.get_instance_id(), s.bench.grid.rev, s.bench.frame]
+			if check != _input_check:
+				_input_check = check
+				_suggested_inputs = s.missing_hall_inputs()
+			key += "|imports%d" % hash(_suggested_inputs)
+	if kind == "stamp":
+		key += "|turn%d" % main.tool.get("turns", 0)
 	var driving: bool = s.in_car and s.has_truck() and main.view == "floor" and main.teach == null
 	if driving:
 		var td = s.truck_depot()
@@ -5633,6 +5671,18 @@ func _context_bench(sel, query: String) -> void:
 			main.set_tool({"kind": "inport"})))
 		context_box.add_child(prow)
 		if is_hall:
+			if not _suggested_inputs.is_empty():
+				var signature := hash(_suggested_inputs)
+				var items := PackedStringArray()
+				for p in _suggested_inputs:
+					var name := B.item_name(p.item)
+					if not items.has(name):
+						items.append(name)
+				var label := B.t("Add missing input") if _suggested_inputs.size() == 1 else B.t("Add %d missing inputs") % _suggested_inputs.size()
+				var repair := _cta(label, func(): main.act("add_hall_inputs", [signature]),
+					B.t("Connect the free ends on the frame to the containers that need %s. Existing ports stay in place.") % ", ".join(items), true)
+				repair.name = "AddHallInputs"
+				context_box.add_child(repair)
 			hall_picker = HallPicker.new()
 			hall_picker.setup(self, query)
 			context_box.add_child(hall_picker)
@@ -6772,7 +6822,9 @@ func _template_card(m: Dictionary, in_window := false) -> Control:
 	nl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	nl.clip_text = true
 	top.add_child(nl)
-	top.add_child(_grey(B.t("Template · %d parts · %d × %d") % [m.parts.size(), m.w, m.h]))
+	var angle: int = main.tool.get("turns", 0) if held and not in_window else 0
+	var extent := Grid.rotated_size(m.w, m.h, angle)
+	top.add_child(_grey(B.t("Template · %d parts · %d × %d") % [m.parts.size(), extent.x, extent.y]))
 	box.add_child(top)
 	# vad mallen består av, så att man känner igen den
 	var kinds := {}
@@ -6795,10 +6847,12 @@ func _template_card(m: Dictionary, in_window := false) -> Control:
 	box.add_child(_library_line(B.t("Costs"), cost, B.t("nothing")))
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 8)
-	row.add_child(_cta(B.t("Stamp"), func():
-		if in_window:
+	if held and not in_window:
+		row.add_child(_top(B.t("Rotate") + "  R", "medurs", func(): main.turn_tool(1), B.t("Rotate clockwise by 90°")))
+	else:
+		row.add_child(_cta(B.t("Stamp"), func():
 			show_library(false)
-		main.set_tool({"kind": "stamp", "tid": tid}), B.t("Hold the template in your hand and click where it should stand. The parts become build sites that apprentices build."), true))
+			main.set_tool({"kind": "stamp", "tid": tid}), B.t("Hold the template in your hand and click where it should stand. The parts become build sites that apprentices build."), true))
 	row.add_child(_cta(B.t("Remove"), func(): main.act("delete_template", [tid]), B.t("The template disappears. What is already built stays.")))
 	box.add_child(row)
 	return wrap

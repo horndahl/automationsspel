@@ -37,7 +37,7 @@ Spelets regel: **en färdig fabrik blir en maskin.** Det du bygger i arbetsbänk
 | `Prova-produktion.cmd` | öppnar produktionsöversikten med två motorlinjer, vätskor och en bruten kopparförbindelse. Autosparning är avstängd. |
 | `Prova-ror.cmd` | öppnar fabriken vid sjön på svenska med vätskorna upplåsta och autosparning avstängd |
 | `redigera.cmd` | öppnar projektet i Godot-editorn (F5 kör spelet) |
-| `testa.cmd` | kör 1 382 tester utan fönster |
+| `testa.cmd` | kör 1 404 tester utan fönster |
 | `modeller.cmd` | genererar om modellerna i `models/` från `blender/make_models.py` |
 
 Vanliga spel sparas automatiskt var tionde sekund och när fönstret stängs. Filen heter `skala3d.sav` och ligger i Godots användarmapp. **Huvudmenyn** (Esc eller *Meny* i menyraden) visas när spelet startar. Den pausar enspelarläget. *Spara spel* skapar en namngiven kopia i mappen `sparade` bredvid `skala3d.sav`. När autosparning är på och speltiden har nått en minut lägger *Nytt spel* och *Ladda spel* först undan omgången under `Auto <datum>`.
@@ -471,6 +471,10 @@ En container är en fabrik av maskiner. **Hallen** är nästa nivå: en fabrik a
 4. Försegla. Hallen hamnar i biblioteket med ett eget kort: vad den ger, vad den behöver och vad den kostar (summan av containrarna och banden).
 5. Ställ ut den i världen som en container. Lådan är som alltid halva ramen, så en hall på 20 × 16 blir en byggnad på 10 × 8 rutor. Den drar el för alla maskiner i alla sina containrar.
 
+**Saknas inportar i en äldre hall?** Öppna hallen på ritbordet. Om det går att följa ett band från en ledig plats på ramen till en känd inport på en container, föreslår ritbordet rätt vara. Klicka på den orange knappen **Lägg till …** under *Inport*, granska banden och välj **Försegla igen**. Med **Uppdatera alla** får befintliga kopior den nya ritningen. Kontrollera också att det går band till de nya inportarna i världen.
+
+När flera band går ihop får de som har en vara redo turas om. Ett gemensamt utband begränsar fortfarande hur mycket hallen kan leverera. En port utan flöde under provet blir kvar på ritningen men räknas inte med i den förseglade lådans recept.
+
 - **Vågen går genom nivåerna.** Ändrar du en container och förseglar om den får varje hall som innehåller den en ny version, mäts om, och hallarna i världen uppgraderas mot mellanskillnaden. Fungerar hallen inte med den nya containern (den får inte plats, eller portarna har flyttat så att inget kommer ut) står hallen kvar på sin gamla version, och du får ett besked.
 - **Insyn (I)** i en hall visar containrarna och banden mellan dem.
 - **Slutmonteringen** är hallens egen maskin (forskning under Hallen: 40 sondmoduler, 20 navigatorer). Den står bara i en hall, tar 4 × 4 rutor och sätter ihop en **månlandare** av 2 sondmoduler, 1 navigator och 4 ramar på 30 s. Sjunde beställningen, Månlandare 1/min i 3 min, går därför bara att klara med en hall. `spela.cmd -- --demo=landare --insyn` visar en.
@@ -523,13 +527,14 @@ I äldre sparningar får varje bärare en egen linje. En linje finns kvar även 
 Förseglingen gör en container av det som står på ritbordet. **Ritningsstämpeln** gör samma sak med världen utanför: borrar, band, delare, sorterare, bandbroar, stolpar, kraftverk, lager och containrar. Den låses upp med forskningsprojektet Ritningsstämpeln (40 motorer, 20 kretskort, efter Två fria kopior).
 
 1. Tryck **Markera område** under Mallar i panelen till höger, håll vänster musknapp och dra över det du vill spara. Släpp. Det som står helt inom området blir en mall, och stämpeln hamnar i handen.
-2. Klicka där mallen ska stå. Spökbilden är grön när allt får plats, blå när en del får plats och röd när inget gör det. Varje del som får plats blir en **byggplats**. Borrar behöver malm under sig. Stämplingen kostar ingenting.
-3. **Lediga lärlingar** (de utan syssla) bygger byggplatserna. Lärlingen hämtar det delen kostar i lagren, går till platsen och bygger. Materialet får ligga i olika lager: plåten i ett och tråden i ett annat går bra, och då går lärlingen till båda. Ryggsäcken rörs inte.
-4. Om material saknas visar lärlingen [varan och antalet för närmaste lediga byggplats](screenshots/larling-material.png). Panelen visar också byggets namn och koordinater. Det som lärlingen redan bär är avräknat. Fyll på i ett lager för att få igång bygget. Är alla byggen upptagna väntar lärlingen utan att ge materialvarning.
+2. Vrid mallen ett kvarts varv med **R** medurs eller **Skift+R** moturs. Du kan också klicka på pilarna under verktygen. Måtten och flödespilarna följer med. Originalet ligger kvar i biblioteket i samma riktning som du ritade det.
+3. Klicka där mallen ska stå. Grönt betyder att allt får plats. Om bara en del passar visas byggbara delar i blått och hinder i rött. Varje del som får plats blir en **byggplats**. Borrar behöver malm under sig. Stämplingen kostar ingenting.
+4. **Lediga lärlingar** (de utan syssla) bygger byggplatserna. Lärlingen hämtar det delen kostar i lagren, går till platsen och bygger. Materialet får ligga i olika lager: plåten i ett och tråden i ett annat går bra, och då går lärlingen till båda. Ryggsäcken rörs inte.
+5. Om material saknas visar lärlingen [varan och antalet för närmaste lediga byggplats](screenshots/larling-material.png). Panelen visar också byggets namn och koordinater. Det som lärlingen redan bär är avräknat. Fyll på i ett lager för att få igång bygget. Är alla byggen upptagna väntar lärlingen utan att ge materialvarning.
 
 - Ett klick på en byggplats med verktyget *Välj* bygger den själv ur ryggsäcken. Högerklick tar bort den. *Ta bort alla* i panelen tömmer listan.
 - En mall kan vara högst 24 rutor på en sida, och du kan ha 12 mallar.
-- Mallen står åt samma håll som originalet. Den går inte att vrida än.
+- När du stämplar flera gånger i rad behåller du den valda riktningen. Välj mallen på nytt för att börja om från originalet.
 
 `spela.cmd -- --demo=mall` visar två lärlingar som bygger en stämplad borr med band ur två lager.
 
@@ -637,7 +642,7 @@ Designen bakom står i `coordination/projects/automationsspel/design/foradlingss
 | T | öppna eller stänga produktionsöversikten |
 | F2 | växla mellan kompakt och fullständig spelvy |
 | 1–9, 0 | välja verktyg |
-| R / Shift+R | vrida det du bygger |
+| R / Shift+R | vrid vald byggnad eller markerad mall 90° medurs eller moturs före placering |
 | **Z / X**, mittenknappen | vrida kameran; **N** ställer norr uppåt |
 | Q | öppna eller stänga ryggsäcken |
 | K / Ctrl+F | öppna receptboken / söka efter en vara |
@@ -786,7 +791,7 @@ scripts/routing_overlay.gd  förhandsvisning, markeringar och flödespilar
 scripts/sim/moon.gd      provkörning, avfärd, självbygge och slutresultat
 scripts/moon_view.gd     kamera och byggyta för provet och månen
 scripts/finale_panel.gd  val av last och uppföljning av båda linjerna
-tests/run_tests.gd       1 382 tester
+tests/run_tests.gd       1 404 tester
 tests/campaign.gd        från ett nytt spel till tio plåtar på månen och fritt spel
 tests/varor.gd           jämförelsebild av fyndigheter, varor och utpostens maskiner
 tests/frame_times.gd     bildtidsmätning i en separat demovärld

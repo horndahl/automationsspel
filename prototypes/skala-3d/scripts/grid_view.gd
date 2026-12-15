@@ -147,8 +147,8 @@ func _ready() -> void:
 
 ## Borrens utkast: en ränna med en grön pil mot rutan där malmen kommer ut. Syns alltid, inte bara i byggläget.
 ## Läggs som barn till borrens modell, som redan är vriden efter rot.
-static func drill_spout(rot: int) -> Node3D:
-	var oc := Grid.machine_output_cell({"x": 0, "y": 0, "w": 2, "h": 2, "rot": rot})
+static func drill_spout(rot: int, far := false) -> Node3D:
+	var oc := Grid.machine_output_cell({"x": 0, "y": 0, "w": 2, "h": 2, "rot": rot, "far_outlet": far})
 	var off := Vector3(oc.x + 0.5 - 1.0, 0, oc.y + 0.5 - 1.0) # från borrens mitt till utrutans mitt
 	var local := Basis(Vector3.UP, -rot_y(rot)) * off # framåt är -Z i modellen
 	var n := Node3D.new()
@@ -277,12 +277,13 @@ func _key(e: Dictionary, shape: int) -> String:
 	match e.kind:
 		"belt": return "belt:%d:%d" % [e.rot, shape]
 		"instance": return "inst:%s:%d:%d:%d:%d" % [e.module_id, e.version, e.rot, e.w, e.h]
-		"machine": return "mach:%s:%d:%s" % [e.mtype, e.rot, str(e.recipe)]
+		"machine": return "mach:%s:%d:%s:%d" % [e.mtype, e.rot, str(e.recipe), int(e.get("far_outlet", false))]
+		"drill": return "drill:%d:%d" % [e.rot, int(e.get("far_outlet", false))]
 		"sorter": return "sort:%d:%s" % [e.rot, e.filter]
 		"source": return "src:%s:%d:%s" % [e.role, e.rot, e.item]
 		"sink": return "sink:%s:%d:%d" % [e.role, e.rot, e.get("hub", 0)]
 		"vatska": return "fluid:%s:%d" % [e.vt, e.rot]
-		"power": return "power:%s" % e.ptype
+		"power": return "power:%s:%d" % [e.ptype, e.rot]
 	return "%s:%d" % [e.kind, e.rot]
 
 func _label(text: String, pos: Vector3, size := 40, px := 0.006) -> Label3D:
@@ -414,12 +415,17 @@ static func pipe_model(e: Dictionary, links: Array, preview := false) -> Node3D:
 	var n := Models.inst(vt)
 	if TERMINALS.has(vt):
 		_mount(n, "terminal", TERMINALS[vt], 0)
+	# Maskinens elanslutning följer modellen. Rörnät och sugslang
+	# sitter kvar på sina platser i världen.
+	if vt != "rorbro":
+		n.rotation.y = rot_y(e.rot)
 	if vt == "pump":
 		var intake := Game.pump_intake(e)
 		if intake != Vector2.ZERO:
-			n.add_child(Shapes.intake(intake))
+			var hose := Shapes.intake(intake)
+			hose.rotation.y = -n.rotation.y
+			n.add_child(hose)
 	if vt == "ventil":
-		n.rotation.y = rot_y(e.rot)
 		return n
 	for link in links:
 		var d: int = link.dir
@@ -570,7 +576,7 @@ func _make(e: Dictionary, shape: int, links: Array, track := -1) -> Node3D:
 		"drill":
 			n = Models.inst("drill")
 			n.rotation.y = rot_y(e.rot)
-			n.add_child(drill_spout(e.rot))
+			n.add_child(drill_spout(e.rot, e.get("far_outlet", false)))
 			if is_world:
 				# på håll syns inte om borren går: då lyser en list runt foten, som runt containerns tak
 				var dring := MeshInstance3D.new()
@@ -589,8 +595,10 @@ func _make(e: Dictionary, shape: int, links: Array, track := -1) -> Node3D:
 			n = pipe_model(e, links) if e.ptype == "biokraft" else Models.inst("power_" + e.ptype)
 			if e.ptype == "batteribank":
 				_mount(n, "terminal", TERMINALS.laddare, 0)
+			n.rotation.y = rot_y(e.rot)
 		"odling":
 			n = Models.inst("odling")
+			n.rotation.y = rot_y(e.rot)
 			for i in B.BED_PLOTS:
 				var tr: Node3D = Models.inst("savtrad")
 				tr.name = "Tree%d" % i
@@ -612,6 +620,7 @@ func _make(e: Dictionary, shape: int, links: Array, track := -1) -> Node3D:
 				fln.material_override = fm
 		"rela":
 			n = Models.inst("rela")
+			n.rotation.y = rot_y(e.rot)
 			var rlamp: MeshInstance3D = n.find_child("Lamp", true, false)
 			if rlamp:
 				var rm := StandardMaterial3D.new()

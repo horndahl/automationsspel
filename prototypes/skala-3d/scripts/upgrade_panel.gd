@@ -219,7 +219,7 @@ func _impact(parent: Control, part: Dictionary) -> void:
 	if not part.new_ports and part.port_changes.is_empty():
 		_text(box, B.t("Ports unchanged"), AQUA, 14)
 	if not part.get("removed", []).is_empty():
-		_text(box, B.t("One unused port removed in the test.") if part.removed.size() == 1 else B.t("%d unused ports removed in the test.") % part.removed.size(), GOLD, 14)
+		_text(box, B.t("One port had no flow and stays on the drawing.") if part.removed.size() == 1 else B.t("%d ports had no flow and stay on the drawing.") % part.removed.size(), GOLD, 14)
 	for obstacle in part.obstacles:
 		_text(box, "(%d, %d)  ·  %s" % [obstacle.x, obstacle.y, obstacle.reason], RED, 14)
 

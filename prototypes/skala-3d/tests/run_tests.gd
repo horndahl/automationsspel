@@ -2213,8 +2213,63 @@ func _inside_tests() -> void:
 	inside.free()
 	check("inga träd söks utanför världskanten", s.plant_kind(B.WORLD_X1 + 80, 46) == "")
 
+func _hall_merge_tests() -> void:
+	# Tre lika snabba band som möts får turas om även när utbandet är fullt.
+	var g := Grid.new()
+	var items := ["metall", "koppar", "kol"]
+	for d in 3:
+		g.add(Grid.make_source(-2 * Grid.DX[d], -2 * Grid.DY[d], d, items[d], "test", 0, 0, 0))
+		g.add(Grid.make_belt(-Grid.DX[d], -Grid.DY[d], d))
+	var merge := g.add(Grid.make_belt(0, 0, 1))
+	var sink := g.add(Grid.make_sink(1, 0, 1, "test"))
+	gticks(g, B.TICKS_PER_MIN)
+	var counts: Array = items.map(func(item): return sink.counts.get(item, 0))
+	check("tre band som går ihop delar på hela kapaciteten", counts.min() >= 39 and counts.max() - counts.min() <= 1, counts)
+	check("en ny ritning ärver inte förra körningens turordning", merge.has("merge_from") and not Grid.clean_copy([merge])[0].has("merge_from"))
+
+	# Fem plåtlinjer mynnar på samma band. I ett gammalt utkast överlevde
+	# bara de två inportarna i mitten när de andra linjerna blev utan tur.
+	var s = Demo.floor_phase()
+	var frame := Vector2i(10, 8)
+	var ports := [{"edge": 3, "offset": 1, "dir": "in", "item": "metall"}, {"edge": 1, "offset": 3, "dir": "out", "item": null}]
+	var card := {"inputs": [{"port": "3:1", "item": "metall", "rate": 120.0}], "outputs": [{"port": "1:3", "item": "plat", "rate": 120.0}],
+		"machines": 5, "cost": {"plat": 53}, "box": Grid.box_size(frame)}
+	s.library.append({"id": "test_plat", "name": "Plåt", "versions": [{"frame": frame, "ports": ports, "level": 1, "entities": [], "card": card}]})
+	s.unlocks.append("hall")
+	s.new_hall()
+	s.bench.frame = Vector2i(27, 24)
+	s.bench.ports = [{"edge": 1, "offset": 7, "dir": "out", "item": null}]
+	g = s.bench.grid
+	s.sync_bench_ports()
+	for y in [0, 5, 10, 14, 18]:
+		g.add(Grid.make_instance("test_plat", 1, 7, y, 0, frame))
+		for x in 7:
+			g.add(Grid.make_belt(x, y, 1))
+		for x in range(12, 15):
+			g.add(Grid.make_belt(x, y + 1, 1))
+	for y in range(1, 20):
+		g.add(Grid.make_belt(15, y, 2 if y < 7 else (0 if y > 7 else 1)))
+	for x in range(16, 27):
+		g.add(Grid.make_belt(x, 7, 1))
+	for off in [10, 14]:
+		s.place_port(-1, off, "in", "metall")
+	var add: Array = s.missing_hall_inputs()
+	check("bara tre lediga band till en känd inport föreslås", add.map(func(p): return p.offset) == [0, 5, 18] and add.all(func(p): return p.edge == 3 and p.item == "metall"), add)
+	check("ett inaktuellt förslag lämnar hallen orörd", s.add_hall_inputs(hash(add) + 1) != null and s.bench.ports.size() == 3)
+	check("komplettera en gång utan att ersätta spelarnas portar", s.add_hall_inputs(hash(add)) == null and s.missing_hall_inputs().is_empty() and s.bench.ports.size() == 6)
+	s.place_port(20, -1, "in", "koppar")
+	var result: Dictionary = s.seal("Fem linjer")
+	check("hallen förseglas med bara den fristående kopparporten inaktiv", result.has("module_id") and result.removed.size() == 1, result)
+	if result.has("module_id"):
+		var v = s.get_version(result.module_id, 1)
+		check("alla fem metallinportar har flöde trots det gemensamma utbandet", v.ports.size() == 6 and v.card.inputs.size() == 5 and v.card.inputs.all(func(p): return p.item == "metall" and p.rate > 0), v.card.inputs)
+		s = Game.from_text(s.to_text())
+		s.open_module(result.module_id)
+		check("den inaktiva porten finns kvar på ritningen efter sparning", s.bench.ports.size() == 7 and s.bench.ports.any(func(p): return p.item == "koppar") and s.missing_hall_inputs().is_empty(), s.bench.ports)
+
 func _hall_tests() -> void:
 	print("hallen")
+	_hall_merge_tests()
 	var s = Demo.floor_phase()
 	var m1 = s.get_module("m1")
 	var c1: Dictionary = m1.versions[-1].card
@@ -2314,8 +2369,53 @@ func _hall_tests() -> void:
 		and s.old_parts(hall.versions[-1]) == ["m1"] and hi.version == 2)
 	check("fel utkast kan inte publiceras från en gammal förhandsvisning", s.confirm_reseal("update", warning.stamp) != null and hall.versions.size() == 2)
 
+func _rotation_tests() -> void:
+	var s = Demo.floor_phase()
+	var m := {"w": 6, "h": 3, "parts": [
+		{"t": {"kind": "drill"}, "x": 0, "y": 0, "rot": 1},
+		{"t": {"kind": "belt"}, "x": 2, "y": 0, "rot": 1},
+		{"t": {"kind": "vatska", "vt": "fraktionator"}, "x": 3, "y": 1, "rot": 0}]}
+	var original := m.duplicate(true)
+	var turned := m
+	for turns in 4:
+		var q: Dictionary = turned.parts[0]
+		var b: Dictionary = turned.parts[1]
+		var fluid: Dictionary = turned.parts[2]
+		var e := Grid.make_drill(q.x, q.y, q.rot, "metall")
+		e.far_outlet = q.t.get("far_outlet", false)
+		var f := Grid.make_fluid(fluid.t.vt, fluid.x, fluid.y, fluid.rot)
+		check("borrutloppet följer sitt band vid %d°" % (90 * turns), Grid.machine_output_cell(e) == Vector2i(b.x, b.y) and e.rot == b.rot, turned)
+		check("fraktionatorns mått stämmer med förhandsvisningen vid %d°" % (90 * turns), Vector2i(f.w, f.h) == Game.tool_size(fluid.t, fluid.rot, s)
+			and f.x + f.w <= turned.w and f.y + f.h <= turned.h and turned == s.turned_template(m, turns))
+		turned = s.turned_template(turned, 1)
+	check("fyra kvartsvarv återställer hela mallen och originalet är orört", turned == original and m == original)
+
+	s.unlocks.append_array(["mall", "lager"])
+	s.world = Grid.new()
+	s.player = Vector2(37.5, 26.5)
+	s.templates.append({"id": "turn", "name": "Lager", "w": 2, "h": 1, "parts": [
+		{"t": {"kind": "lager"}, "x": 0, "y": 0, "rot": 1}, {"t": {"kind": "belt"}, "x": 1, "y": 0, "rot": 1}]})
+	var cmd := {"op": "stamp", "a": ["turn", 35, 25], "pos": s.player, "car": false}
+	check("ursprungligt stämpelkommando fungerar fortfarande", Game.valid_cmd(cmd))
+	cmd.a.append(4)
+	check("ogiltiga vridningar avvisas", not Game.valid_cmd(cmd))
+	cmd.a[3] = 1
+	check("en vriden stämpel ger de byggplatser som visas", s.stamp_fit("turn", 35, 25, 1) == 2 and Game.valid_cmd(cmd)
+		and s.exec_cmd(cmd) == null and s.sites.size() == 2 and s.site_at(35, 26).rot == 2 and s.site_at(36, 25) == null, s.sites)
+	s.store = {"plat": 10}
+	s = Game.from_text(s.to_text())
+	check("ett vridet lager byggs i vald riktning efter laddning", s.build_site(35, 25) == null and s.world.at(35, 25).rot == 2 and s.templates[0].parts[0].rot == 1)
+	s.world.add(Grid.make_fluid("fraktionator", 40, 30, 0))
+	s.world.at(40, 30).rot = 1
+	var old: Dictionary = s.to_dict()
+	old.erase("building_rotation")
+	var loaded = Game.from_dict(old)
+	var part = loaded.world.at(40, 30)
+	check("äldre fraktionatorer ligger kvar på 3 × 2 rutor", part.rot == 0 and part.w == 3 and part.h == 2)
+
 func _mall_tests() -> void:
 	print("ritningsstämpeln")
+	_rotation_tests()
 	var s = Demo.floor_phase()
 	check("stämpeln kräver forskning", s.save_template(29, 9, 34, 10, "") == "Forska fram Ritningsstämpeln först (F).")
 	for u in ["mall", "robot", "lager"]:
