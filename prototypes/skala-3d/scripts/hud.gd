@@ -815,6 +815,8 @@ func _build_top() -> void:
 
 func _resize_hud() -> void:
 	_fit_windows()
+	if menu_visible():
+		_fit_menu()
 	_fit_top()
 	refresh_tools()
 	_render_messages()
@@ -1514,6 +1516,7 @@ func _build_windows() -> void:
 	pages = _scroll()
 	# Den yttre rullningen behövs bara på mycket små skärmar. Rubriken ligger alltid kvar.
 	pages.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+	pages.resized.connect(_fit_page_content)
 	body.add_child(pages)
 	var entries := [
 		[bag_panel, "vaska", B.t("Backpack"), "Q", show_bag, B.t("Factory")],
@@ -1650,10 +1653,29 @@ func close_window() -> void:
 	active_page = null
 	shade.hide()
 
+var _help_sections := []
+
+func _fit_page_content() -> void:
+	var width := pages.size.x
+	var height := pages.size.y
+	book_scroll.get_parent().custom_minimum_size.x = clampf(width * 0.41, 500, 1010) if width >= 1320 else 244.0
+	net_box.custom_minimum_size.x = clampf(width, 800, 1160)
+	var roomy := width >= 1320 and height >= 780
+	var gap := clampi(floori((height - 540) / 19), 2, 24)
+	for section in _help_sections:
+		section.add_theme_constant_override("separation", gap)
+		for row in section.get_children():
+			if row is HBoxContainer:
+				var cap: Label = row.get_child(0)
+				cap.custom_minimum_size.x = 120 if roomy else 94
+				cap.add_theme_font_size_override("font_size", 16 if roomy else 13)
+				row.get_child(1).add_theme_font_size_override("font_size", 17 if roomy else 14)
+
 func _help_section(col: VBoxContainer, title: String, entries: Array) -> void:
-	var card := _surface(Color("0e1e2e"), 16, 12)
+	var card := _surface(Color("0e1e2e"), 16, 8)
 	col.add_child(card)
 	var vb := _column(7)
+	_help_sections.append(vb)
 	card.add_child(vb)
 	vb.add_child(_group_label(title))
 	for entry in entries:
@@ -1670,7 +1692,7 @@ func _help_section(col: VBoxContainer, title: String, entries: Array) -> void:
 
 func _build_help() -> void:
 	help_panel = PanelContainer.new()
-	var vb := _column(12)
+	var vb := _column(8)
 	vb.custom_minimum_size.x = 770
 	help_panel.add_child(vb)
 	var banner := _surface(Color("1d3848"))
@@ -1728,6 +1750,7 @@ var menu_page: VBoxContainer
 var menu_now := ""
 var menu_status: Label
 var menu_buttons: VBoxContainer
+var menu_saves: ScrollContainer
 var _confirm_cb := Callable()
 
 func ask(text: String, ok_text: String, cb: Callable) -> void:
@@ -1751,7 +1774,9 @@ func _build_menu() -> void:
 	var p := _panel(Color("0c1928"))
 	p.mouse_filter = Control.MOUSE_FILTER_STOP
 	p.mouse_force_pass_scroll_events = false
-	_center(p, 0.5)
+	var center := CenterContainer.new()
+	center.set_anchors_preset(Control.PRESET_FULL_RECT)
+	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var hb := HBoxContainer.new()
 	hb.add_theme_constant_override("separation", 14)
 	menu_buttons = _column(6)
@@ -1763,7 +1788,8 @@ func _build_menu() -> void:
 	area.add_child(menu_page)
 	hb.add_child(area)
 	p.add_child(hb)
-	menu_layer.add_child(p)
+	center.add_child(p)
+	menu_layer.add_child(center)
 	menu_layer.hide()
 	root.add_child(menu_layer)
 
@@ -1778,8 +1804,16 @@ func show_menu(v: bool, page := "") -> void:
 		main.cancel_pointer()
 		_menu_page(page)
 
+func _fit_menu() -> void:
+	var vp := get_viewport().get_visible_rect().size
+	menu_page.custom_minimum_size.x = clampf(vp.x * 0.45, 488, 804)
+	if menu_saves != null:
+		var list_height: float = menu_saves.get_child(0).get_combined_minimum_size().y
+		menu_saves.custom_minimum_size.y = clampf(list_height, 300, maxf(300, vp.y - 288))
+
 func _menu_page(page: String) -> void:
 	menu_now = page
+	menu_saves = null
 	for parent in [menu_buttons, menu_page]:
 		for child in parent.get_children():
 			parent.remove_child(child)
@@ -1828,6 +1862,7 @@ func _menu_page(page: String) -> void:
 		"spara": _menu_save()
 		"installningar": menu_page.add_child(_settings_box())
 		_: _menu_front()
+	_fit_menu()
 
 func _menu_front() -> void:
 	var s = main.s
@@ -1875,16 +1910,16 @@ func _save_rows(with_load: bool) -> void:
 	if saves.is_empty():
 		menu_page.add_child(_p(B.t("[color=#9aa7b5]There are no saved games yet. Save one under Save game.[/color]")))
 		return
-	var sc := ScrollContainer.new()
-	sc.custom_minimum_size = Vector2(460, 300)
-	sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	menu_saves = _scroll(460, 300)
 	var vb := VBoxContainer.new()
 	vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	for sv in saves:
 		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 10)
 		var l := Label.new()
 		l.text = sv.name
-		l.clip_text = true
+		l.tooltip_text = sv.name
+		l.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 		l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		row.add_child(l)
 		row.add_child(_small(_when(sv.time) + " "))
@@ -1903,8 +1938,8 @@ func _save_rows(with_load: bool) -> void:
 				main.delete_save(path)
 				_menu_page(menu_now))))
 		vb.add_child(row)
-	sc.add_child(vb)
-	menu_page.add_child(sc)
+	menu_saves.add_child(vb)
+	menu_page.add_child(menu_saves)
 
 func _menu_load() -> void:
 	menu_page.add_child(_h(B.t("Load game")))
@@ -2265,14 +2300,6 @@ var research_start = null
 var research_bar: ProgressBar
 var research_paid_label: RichTextLabel
 
-func _center(p: PanelContainer, top := 0.45) -> void:
-	p.anchor_left = 0.5
-	p.anchor_right = 0.5
-	p.anchor_top = top
-	p.anchor_bottom = top
-	p.grow_horizontal = Control.GROW_DIRECTION_BOTH
-	p.grow_vertical = Control.GROW_DIRECTION_BOTH
-
 func _build_research() -> void:
 	research_panel = PanelContainer.new()
 	research_box = VBoxContainer.new()
@@ -2446,9 +2473,11 @@ func _update_library() -> void:
 	var vp: Vector2 = root.get_viewport_rect().size if root.is_inside_tree() else Vector2(1600, 900)
 	if lib_tab in ["linje","distribution"] and not s.has_unlock("barare"):
 		lib_tab = "alla"
-	var key := "%s|%s|%d|%d|%d|%s|%s|%d|%d" % [lib_tab, str(s.library.map(func(m): return [m.id, m.name, m.versions.size()])), s.templates.size(), s.free_copies,
-		s.containers().size(), main.view, str(main.tool.get("tid", "")) + str(main.tool.get("module_id", "")), s.unlocks.size(), int(vp.x)]
-	key += "|%d|%s|%d" % [s.lines.size(), vp.y >= 800, s.get_instance_id()]
+	var key := "%s|%s|%d|%d|%d|%s|%s|%d" % [lib_tab, str(s.library.map(func(m): return [m.id, m.name, m.versions.size()])), s.templates.size(), s.free_copies,
+		s.containers().size(), main.view, str(main.tool.get("tid", "")) + str(main.tool.get("module_id", "")), s.unlocks.size()]
+	key += "|%d|%d" % [s.lines.size(), s.get_instance_id()]
+	if lib_tab not in ["linje", "distribution"]:
+		key += "|%s|%s" % [vp.x < 1320, vp.y >= 800]
 	if lib_tab == "linje":
 		key += "|%s|%d|%s" % [s.in_car, s.car_no, main.route_rec != null]
 		key += "|%d|%d|%d|%d" % [s.get_instance_id(), s.world.rev, hash(s.lines.map(func(l): return [l.id, l.rev])), hash(s.carriers.map(func(c): return [c.id, c.line]))]
@@ -2528,7 +2557,8 @@ func _update_library() -> void:
 	lib_picker = HallPicker.new()
 	lib_picker.custom_minimum_size.x = 390
 	lib_picker.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	lib_picker.size_flags_stretch_ratio = 1.15
+	# Få ritningar ger mer plats åt planen. Filtrering ändrar inte fördelningen.
+	lib_picker.size_flags_stretch_ratio = 0.85 if entries.size() < 8 and lib_tab != "mall" else 1.15
 	body.add_child(lib_picker)
 	lib_picker.setup_library(self, entries, state.get("query", ""), state.get("active", ""))
 	if lib_tab == "mall":
@@ -2537,6 +2567,7 @@ func _update_library() -> void:
 	var side := _scroll(372, 160)
 	body.add_child(side)
 	_lib_details = _column(10)
+	_lib_details.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	side.add_child(_lib_details)
 	lib_picker.selected.connect(_show_library_selection)
 	_show_library_selection(lib_picker.active)
@@ -3987,6 +4018,9 @@ var book_search: LineEdit
 var book_scroll: ScrollContainer
 var book_details: ScrollContainer
 
+func _book_columns() -> int:
+	return clampi(floori(book_scroll.size.x / 245), 1, 4)
+
 func _build_book() -> void:
 	book_panel = PanelContainer.new()
 	var hb := HBoxContainer.new()
@@ -3995,8 +4029,6 @@ func _build_book() -> void:
 	left.size_flags_horizontal = Control.SIZE_FILL
 	left.custom_minimum_size.x = 244
 	hb.add_child(left)
-	book_panel.resized.connect(func():
-		left.custom_minimum_size.x = 500 if book_panel.size.x >= 1320 else 244)
 	var search_row := HBoxContainer.new()
 	search_row.add_theme_constant_override("separation", 6)
 	var glass := TextureRect.new()
@@ -4023,7 +4055,7 @@ func _build_book() -> void:
 	book_scroll.add_child(book_list)
 	book_scroll.resized.connect(func():
 		for group in book_groups:
-			group[2].columns = 2 if book_scroll.size.x >= 490 else 1)
+			group[2].columns = _book_columns())
 	left.add_child(book_scroll)
 	book_details = _scroll(580, 280)
 	book_right = _column(9)
@@ -4232,7 +4264,7 @@ func _book_buttons() -> void:
 		book_list.add_child(heading)
 		var items: Array = g[1].filter(func(it): return available.has(it))
 		var grid := GridContainer.new()
-		grid.columns = 2 if book_scroll.size.x >= 490 else 1
+		grid.columns = _book_columns()
 		grid.add_theme_constant_override("v_separation", 2)
 		book_list.add_child(grid)
 		book_groups.append([heading, items, grid])
@@ -4438,8 +4470,11 @@ var net_key := "-"
 
 func _build_net() -> void:
 	net_panel = PanelContainer.new()
-	net_box = _column(12)
-	net_box.custom_minimum_size.x = 540
+	net_box = _column(20)
+	# Håll värd- och anslutningsvalen tillsammans även på en bred skärm.
+	net_box.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	net_box.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	net_box.custom_minimum_size.x = 800
 	net_panel.add_child(net_box)
 
 func show_net(v: bool) -> void:
@@ -4468,17 +4503,17 @@ func _update_net() -> void:
 		var ne := LineEdit.new()
 		ne.text = n.my_name
 		ne.max_length = 16
-		ne.custom_minimum_size = Vector2(200, 0)
+		ne.custom_minimum_size = Vector2(288, 38)
 		ne.text_changed.connect(func(tx): n.my_name = n.clean_name(tx, B.t("Player")))
 		nrow.add_child(ne)
 		net_box.add_child(nrow)
 		var options := HBoxContainer.new()
 		options.add_theme_constant_override("separation", 12)
 		net_box.add_child(options)
-		var host := _column(12)
-		var join := _column(12)
+		var host := _column(18)
+		var join := _column(18)
 		for col in [host, join]:
-			var card := _surface(Color("0e1e2e"), 16, 16)
+			var card := _surface(Color("0e1e2e"), 20, 20, EDGE)
 			card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			card.add_child(col)
 			options.add_child(card)
@@ -6592,6 +6627,8 @@ func _library_card(m: Dictionary, in_window := false) -> Control:
 	if in_window:
 		var plan := Control.new()
 		plan.name = "DesignPlan"
+		wrap.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		plan.size_flags_vertical = Control.SIZE_EXPAND_FILL
 		plan.custom_minimum_size.y = 156
 		plan.draw.connect(_draw_design.bind(plan, v))
 		plan.tooltip_text = B.t("Drawing board · %d × %d tiles. Green ports are inputs and orange ports are outputs.") % [v.frame.x, v.frame.y]
@@ -7084,6 +7121,8 @@ func _build_log() -> void:
 	vb.add_child(filters)
 	log_scroll = _scroll(560, 260)
 	log_text = _rich(520)
+	log_text.add_theme_constant_override("table_h_separation", 20)
+	log_text.add_theme_constant_override("table_v_separation", 10)
 	log_text.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	var bg := _surface(Color("0e1e2e"), 14, 12)
 	bg.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -7112,8 +7151,8 @@ static func log_text_of(entries: Array, now_ms: int) -> String:
 	var rows := []
 	for i in range(entries.size() - 1, -1, -1):
 		var m: Dictionary = entries[i]
-		rows.append("[color=#8a929c]%s[/color]\n%s" % [age_text(now_ms - int(m.ms)), ("[color=#ffb08a]%s[/color]" % m.text) if m.error else str(m.text)])
-	return "\n\n".join(rows)
+		rows.append("[cell][color=#9bb9cd]%s[/color][/cell][cell]%s[/cell]" % [age_text(now_ms - int(m.ms)), ("[color=#ffb08a]%s[/color]" % m.text) if m.error else str(m.text)])
+	return "[table=2]" + "".join(rows) + "[/table]"
 
 func _update_log() -> void:
 	var errors := msg_log.filter(func(m): return m.error)

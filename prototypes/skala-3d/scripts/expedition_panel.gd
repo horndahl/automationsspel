@@ -105,7 +105,7 @@ func setup(view) -> void:
 	location = hud._cta(B.t("View lander"), show_pad)
 	buttons.add_child(location)
 	var right: VBoxContainer = hud._column(10)
-	right.size_flags_horizontal = Control.SIZE_FILL
+	right.size_flags_stretch_ratio = 0.52
 	right.custom_minimum_size.x = 416
 	body.add_child(right)
 	var heading := _row()
@@ -119,7 +119,8 @@ func setup(view) -> void:
 func _blueprint(area: Control) -> void:
 	var sz := area.size
 	var center := sz * 0.5
-	for i in range(-14, 15):
+	var steps := ceili(maxf(sz.x, sz.y) / 64.0)
+	for i in range(-steps, steps + 1):
 		var dx := i * 32.0
 		area.draw_line(Vector2(center.x + dx, 0), Vector2(center.x + dx, sz.y), Color("173147"))
 		area.draw_line(Vector2(0, center.y + dx), Vector2(sz.x, center.y + dx), Color("173147"))

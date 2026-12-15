@@ -37,19 +37,23 @@ Spelets regel: **en färdig fabrik blir en maskin.** Det du bygger i arbetsbänk
 | `Prova-produktion.cmd` | öppnar produktionsöversikten med två motorlinjer, vätskor och en bruten kopparförbindelse. Autosparning är avstängd. |
 | `Prova-ror.cmd` | öppnar fabriken vid sjön på svenska med vätskorna upplåsta och autosparning avstängd |
 | `redigera.cmd` | öppnar projektet i Godot-editorn (F5 kör spelet) |
-| `testa.cmd` | kör 1 319 tester utan fönster |
+| `testa.cmd` | kör 1 331 tester utan fönster |
 | `modeller.cmd` | genererar om modellerna i `models/` från `blender/make_models.py` |
 
 Vanliga spel sparas automatiskt var tionde sekund och när fönstret stängs. Filen heter `skala3d.sav` och ligger i Godots användarmapp. **Huvudmenyn** (Esc eller *Meny* i menyraden) visas när spelet startar. Den pausar enspelarläget. *Spara spel* skapar en namngiven kopia i mappen `sparade` bredvid `skala3d.sav`. När autosparning är på och speltiden har nått en minut lägger *Nytt spel* och *Ladda spel* först undan omgången under `Auto <datum>`.
 
 ## Hitta rätt i fönstren
 
-Öppna ryggsäcken med **Q** och byt vy i sidomenyn. Fönstret följer spelytan. På breda skärmar får recept och handtillverkning två kolumner, och biblioteket visar fler kort per rad. På smala skärmar visar sidomenyn ikoner med hjälptext. Orange markerar den valda vyn. **Esc**, *Stäng* eller ett klick utanför tar dig tillbaka till samma verktyg. Fabriken fortsätter arbeta tills du pausar den med **mellanslag** eller pausknappen.
+Öppna ryggsäcken med **Q** och byt vy i sidomenyn. Fönstret följer spelytan. På breda skärmar får receptboken upp till fyra kolumner och handtillverkningen två. I biblioteket växer den valda ritningen med fönstret. På smala skärmar visar sidomenyn ikoner med hjälptext. Orange markerar den valda vyn. **Esc**, *Stäng* eller ett klick utanför tar dig tillbaka till samma verktyg. Fabriken fortsätter arbeta tills du pausar den med **mellanslag** eller pausknappen.
 
 - I [ryggsäcken](screenshots/fonster-ryggsack.png) rullar innehåll och tillverkning var för sig. Högerklicka på valfri vara för att slå upp den.
 - **Ctrl+F** öppnar [receptboken](screenshots/fonster-recept.png) och ställer markören i sökrutan. Sök på varans namn. **Enter** lämnar sökrutan och låter dig använda kortkommandona igen.
 - **F** öppnar [forskningsträdet](screenshots/fonster-forskning.png). Vid 2560 × 1440 ryms hela trädet. I smalare fönster kan du använda pilarna eller hålla **Shift** och rulla i sidled. Välj ett projekt för att se vad som krävs. Framtida recept visas som *Ny upptäckt* tills du når dem.
-- **J** visar meddelanden med ett filter för varningar. **H** eller **F1** visar kortkommandon efter aktivitet.
+- **L** visar [lärlingarna](screenshots/larlingar-filter.png) i nummerordning. I breda fönster läser du två kort per rad, från vänster till höger. Vid 1920 × 1080 ryms alla 24 i demot.
+- **M** visar [kartan](screenshots/bilar-karta.png). När det finns plats bredvid kartbilden får lagersaldona två kolumner och fordonslistan blir bredare.
+- I **B → Distribution** anpassar *Visa alla* [kartan](screenshots/distribution.png) till alla lager. Zoomar eller panorerar du själv behåller du vyn när du byter fönsterstorlek. Under *Linjer* ligger valt stopp kvar.
+- **J** visar tid och meddelande bredvid varandra. Välj *Varningar* för att filtrera. **H** eller **F1** visar kortkommandon efter aktivitet.
+- Under **Esc → Ladda spel** och **Spara spel** växer listan så länge det finns plats. Håll pekaren över ett förkortat namn för att läsa hela namnet.
 
 ## Från garaget till månen
 
@@ -741,7 +745,7 @@ scripts/routing_overlay.gd  förhandsvisning, markeringar och flödespilar
 scripts/sim/moon.gd      provkörning, avfärd, självbygge och slutresultat
 scripts/moon_view.gd     kamera och byggyta för provet och månen
 scripts/finale_panel.gd  val av last och uppföljning av båda linjerna
-tests/run_tests.gd       1 319 tester
+tests/run_tests.gd       1 331 tester
 tests/campaign.gd        från ett nytt spel till tio plåtar på månen och fritt spel
 tests/varor.gd           jämförelsebild av fyndigheter, varor och utpostens maskiner
 tests/frame_times.gd     bildtidsmätning i en separat demovärld

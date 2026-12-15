@@ -204,11 +204,10 @@ func setup(ui, entry: Dictionary) -> void:
 			B.t("Drive onto the recorded route before starting this truck."))
 		join.name = "JoinTruck"
 		left.add_child(join)
-	_scroll = hud._scroll(392, 260)
-	_scroll.size_flags_horizontal = Control.SIZE_FILL
-	_scroll.custom_minimum_size.x = 402
+	_scroll = hud._scroll(402, 260)
+	_scroll.size_flags_stretch_ratio = 0.65
 	add_child(_scroll)
-	var details: VBoxContainer = hud._column(8)
+	var details: VBoxContainer = hud._column(6)
 	_scroll.add_child(details)
 	if hud.main.route_rec != null:
 		var note := _text(B.t("Recording in progress. Close Lines to continue."), 14, GOLD)

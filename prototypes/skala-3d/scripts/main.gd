@@ -5428,6 +5428,13 @@ func _test_distribution() -> void:
 		var p = hud.delivery_page
 		_st("kartvalet börjar vid rätt lager och visar fyra fordon", p != null and p.editing and p.home == a.id and p.find_child("Type_air",true,false) != null)
 		p._exit_editor()
+		p.map.size = Vector2(1400, 360)
+		var bounds := Rect2(Vector2.ZERO, p.map.size)
+		_st("Visa alla rymmer varje lager även på en bred karta", s.depots().all(func(d): return bounds.has_point(p._pixel(Grid.storage_center(d)))))
+		p._zoom(0.5)
+		var zoomed: float = p.span
+		p.map.size = Vector2(550, 420)
+		_st("egen kartzoom behålls när fönstret ändras", is_equal_approx(p.span, zoomed))
 		_st("lagrets tabell visar samtliga behov och fordonskort",p.amounts.size() == 3 and p.statuses.size() == 4)
 		p.find_child("Supply_van",true,false).pressed.emit()
 		_st("leveransvalet ändrar bara detta lager",not Game.Distribution.enabled(a,"van") and Game.Distribution.enabled(s.world.at(26,64),"van"))
@@ -6176,7 +6183,14 @@ func _selftest(f: int) -> void:
 				hud.show_robots(true)
 		403:
 			if not saving:
-				hud.rob_panel.scroll.scroll_vertical = 330
+				var roster = hud.rob_panel
+				var previous_width: float = roster.scroll.size.x
+				roster.scroll.size.x = 1600
+				_st("två kolumner för lärlingar i breda fönster", roster.list.columns == 2)
+				roster.scroll.size.x = 950
+				_st("en kolumn för lärlingar i smala fönster", roster.list.columns == 1)
+				roster.scroll.size.x = previous_width
+				roster.scroll.scroll_vertical = 330
 		406:
 			if not saving:
 				var panel = hud.rob_panel
@@ -6185,7 +6199,7 @@ func _selftest(f: int) -> void:
 				var scroll: int = panel.scroll.scroll_vertical
 				s.robots[19].state = "nomat"
 				panel.refresh(0.0)
-				_st("ett nytt stopp flyttar varken knappen, raden eller rullningen", scroll > 0 and scroll == panel.scroll.scroll_vertical and card.panel.get_index() == pos and is_same(card.go, panel.cards[8].go))
+				_st("ett nytt stopp flyttar varken knappen, raden eller rullningen", (scroll > 0 or panel.list.size.y <= panel.scroll.size.y) and scroll == panel.scroll.scroll_vertical and card.panel.get_index() == pos and is_same(card.go, panel.cards[8].go))
 				panel.filters[3].pressed.emit()
 				s.robots[19].state = "idle"
 				s.robots[0].state = "wait"

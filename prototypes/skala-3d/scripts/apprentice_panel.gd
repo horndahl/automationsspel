@@ -12,7 +12,7 @@ var filters := []
 var refresh_btn: Button
 var shown: Label
 var scroll: ScrollContainer
-var list: VBoxContainer
+var list: GridContainer
 var empty: Label
 var place: Button
 var cards := {}
@@ -67,7 +67,12 @@ func setup(owner_hud) -> void:
 	none.add_child(place)
 	box.add_child(none)
 	scroll = hud._scroll(0, 120)
-	list = hud._column(5)
+	list = GridContainer.new()
+	list.size_flags_horizontal = SIZE_EXPAND_FILL
+	list.add_theme_constant_override("h_separation", 12)
+	list.add_theme_constant_override("v_separation", 5)
+	# Behåll korten och nummerordningen även när fönstret ändrar storlek.
+	scroll.resized.connect(func(): list.columns = 2 if scroll.size.x >= 1440 else 1)
 	scroll.add_child(list)
 	box.add_child(scroll)
 	var note: Label = hud._small(B.t("Numbers stay in order. Status updates live. Update results to include new matches."))
@@ -114,6 +119,7 @@ func _label(parent: Control, px: int, width := 0) -> Label:
 
 func _card(id: int) -> Dictionary:
 	var panel := PanelContainer.new()
+	panel.size_flags_horizontal = SIZE_EXPAND_FILL
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 12)
 	panel.add_child(row)

@@ -34,6 +34,7 @@ var terrain: Texture2D
 var stamp := 0
 var centre := Vector2.ZERO
 var span := 92.0
+var _fit_all := true
 var hover := 0
 var amounts := {}
 var statuses := {}
@@ -46,7 +47,7 @@ func setup(ui, id: int, link: bool) -> void:
 	hud = ui
 	s = hud.main.s
 	add_theme_constant_override("separation", 14)
-	var height := clampf(get_viewport_rect().size.y - 228, 410, 644)
+	size_flags_vertical = SIZE_EXPAND_FILL
 	var left: VBoxContainer = hud._column(7)
 	add_child(left)
 	var tools := HBoxContainer.new()
@@ -61,7 +62,12 @@ func setup(ui, id: int, link: bool) -> void:
 	map.name = "DeliveryMap"
 	map.texture_filter = TEXTURE_FILTER_NEAREST
 	map.clip_contents = true
-	map.custom_minimum_size = Vector2(260, height - 108)
+	map.custom_minimum_size = Vector2(260, 214)
+	map.resized.connect(func():
+		if _fit_all:
+			_fit()
+		else:
+			map.queue_redraw())
 	map.size_flags_vertical = SIZE_EXPAND_FILL
 	map.mouse_default_cursor_shape = CURSOR_POINTING_HAND
 	map.mouse_force_pass_scroll_events = false
@@ -80,9 +86,9 @@ func setup(ui, id: int, link: bool) -> void:
 	left.add_child(key)
 	controls = hud._column(8)
 	controls.custom_minimum_size.x = 416
-	controls.size_flags_horizontal = SIZE_FILL
+	controls.size_flags_stretch_ratio = 0.65
 	add_child(controls)
-	var scroll: ScrollContainer = hud._scroll(0, height-52)
+	var scroll: ScrollContainer = hud._scroll(0, 260)
 	body = hud._column(8)
 	scroll.add_child(body)
 	controls.add_child(scroll)
@@ -98,20 +104,26 @@ func _note(text: String, color := BLUE) -> Label:
 	return l
 
 func _fit() -> void:
+	_fit_all = true
 	var a = D.depot(s, home)
-	if a == null:
-		centre = WORLD.get_center()
-		span = 820
-		return
-	var box := Rect2(Grid.storage_center(a), Vector2.ZERO)
-	for e in s.depots():
-		box = box.expand(Grid.storage_center(e))
+	var box := WORLD
+	if a != null:
+		box = Rect2(Grid.storage_center(a), Vector2.ZERO)
+		for e in s.depots():
+			box = box.expand(Grid.storage_center(e))
 	centre = box.get_center()
-	span = maxf(34.0, maxf(box.size.x, box.size.y * 1.65) * 1.19 + 10)
+	span = _fit_span(box.size)
+	map.queue_redraw()
+
+func _fit_span(extent: Vector2) -> float:
+	# Samma skala längs båda axlarna, med plats för lagrens namn.
+	var aspect := map.size.x / maxf(1, map.size.y)
+	return maxf(34.0, maxf(extent.x + 10, (extent.y + 10) * aspect) * 1.12)
 
 func _zoom(factor: float, point = null) -> void:
+	_fit_all = false
 	var prev := span
-	span = clampf(span * factor, 16, 1050)
+	span = clampf(span * factor, 16, maxf(1050, _fit_span(WORLD.size)))
 	if point != null:
 		centre += (point - map.size * 0.5) * (prev - span) / map.size.x
 	map.queue_redraw()
@@ -132,6 +144,7 @@ func _near(p: Vector2) -> int:
 func _input_map(ev: InputEvent) -> void:
 	if ev is InputEventMouseMotion:
 		if ev.button_mask & (MOUSE_BUTTON_MASK_RIGHT | MOUSE_BUTTON_MASK_MIDDLE):
+			_fit_all = false
 			centre = (centre - ev.relative * span / map.size.x).clamp(WORLD.position, WORLD.end)
 		hover = _near(ev.position)
 		map.queue_redraw()

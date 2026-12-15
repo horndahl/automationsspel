@@ -80,6 +80,8 @@ func setup(parent_page) -> void:
 	left.add_child(progress)
 	var shell: PanelContainer = hud._surface(Color("192f43"), 15, 14, page.STEEL)
 	shell.custom_minimum_size.x = 316
+	shell.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	shell.size_flags_stretch_ratio = 0.52
 	add_child(shell)
 	var col: VBoxContainer = hud._column(10)
 	shell.add_child(col)

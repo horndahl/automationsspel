@@ -14,7 +14,7 @@ var hub_list: VBoxContainer
 var hub_tab: Button
 var hub_title: Label
 var stock_title: Label
-var stock: VBoxContainer
+var stock: GridContainer
 var stock_buttons := {}
 var stock_info: Label
 var stock_side: PanelContainer
@@ -36,6 +36,7 @@ var _focus_style: StyleBoxFlat
 var _normal_style: StyleBoxFlat
 var _faded := Color("a6c1d3")
 var _board_no := 0
+var _box_unlocked := false
 
 func _row(gap := 8) -> HBoxContainer:
 	var row := HBoxContainer.new()
@@ -93,7 +94,10 @@ func setup(owner_hud) -> void:
 	left.add_child(stock_title)
 	var sc: ScrollContainer = hud._scroll()
 	left.add_child(sc)
-	stock = hud._column(3)
+	stock = GridContainer.new()
+	stock.size_flags_horizontal = SIZE_EXPAND_FILL
+	stock.add_theme_constant_override("h_separation", 6)
+	stock.add_theme_constant_override("v_separation", 3)
 	sc.add_child(stock)
 	stock_info = hud._small("")
 	stock_info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -150,11 +154,35 @@ func setup(owner_hud) -> void:
 	right.add_child(buy)
 	buy_box = hud.box_truck_button()
 	right.add_child(buy_box)
+	middle.resized.connect(_fit_sides)
+	stock_side.visibility_changed.connect(_fit_sides)
+	fleet_side.visibility_changed.connect(_fit_sides)
 	_normal_style = hud._flat(Color("1a3045"), Color("294155"), 6, 6)
 	_focus_style = hud._flat(Color("413425"), hud.ACCENT, 6, 6)
 	car_icon = Models.icons.model_icon("map_car", "car", 145.0, 76)
 	player_icon = Models.icons.tool_icon({"kind": "select"})
 	_legend(v)
+
+## Fördela bara ytan utanför den skalenliga kartan. Hela världen och
+## närbilden har samma proportioner. Små fönster behåller en smal lista.
+func _fit_sides() -> void:
+	var middle: Control = stock_side.get_parent()
+	var map_width := ceili(middle.size.y * float(B.WORLD_W) / B.WORLD_H)
+	var spare := int(middle.size.x) - map_width
+	var fleet_width := 222 if _box_unlocked else 192
+	if fleet_side.visible:
+		spare -= fleet_width + 10
+	if stock_side.visible:
+		var width := clampi(spare - 10, 174, 420)
+		stock_side.custom_minimum_size.x = width
+		stock.columns = 2 if width >= 344 else 1
+		spare -= width + 10
+	fleet_side.custom_minimum_size.x = fleet_width + clampi(spare, 0, 160)
+	_fit_hubs()
+
+func _fit_hubs() -> void:
+	var rows := maxi(3, floori(stock_side.get_parent().size.y / 114.0))
+	hub_list.get_parent().custom_minimum_size.y = mini(rows, hubs.size()) * 38
 
 func highlight_ore(item: String) -> void:
 	ore = item
@@ -268,7 +296,7 @@ func update_hubs(s):
 	hub_title.visible = not hubs.is_empty() and selected == null
 	hub_tab.visible = selected != null
 	hub_list.get_parent().visible = not hubs.is_empty()
-	hub_list.get_parent().custom_minimum_size.y = mini(3, hubs.size()) * 38
+	_fit_hubs()
 	stock_title.text = B.t("In storage").to_upper() if selected == null else Grid.hub_title(selected).to_upper()
 	if selected != null and selected.inv.is_empty():
 		stock_title.text = B.t("Storage empty")
@@ -317,6 +345,7 @@ func update_stock(s, totals: Dictionary) -> void:
 			b.alignment = HORIZONTAL_ALIGNMENT_LEFT
 			b.clip_text = true
 			b.custom_minimum_size.y = 30
+			b.size_flags_horizontal = SIZE_EXPAND_FILL
 			b.add_theme_font_size_override("font_size", 13)
 			b.add_theme_constant_override("icon_max_width", 20)
 			b.add_theme_stylebox_override("normal", hud._flat(Color("192f43"), Color.TRANSPARENT, 5, 3))
@@ -378,7 +407,9 @@ func update_vehicles(s) -> void:
 	var unlocked: bool = s.has_unlock("lastbil")
 	fleet_side.visible = not s.cars.is_empty() or s.has_unlock("bil") or unlocked
 	no_vehicles.visible = s.cars.is_empty()
-	fleet_side.custom_minimum_size.x = 222 if unlocked else 192
+	if unlocked != _box_unlocked:
+		_box_unlocked = unlocked
+		_fit_sides()
 	fleet_title.text = "%s   %d" % [B.t("Vehicles").to_upper(), s.cars.size()]
 	for no in vehicles.keys():
 		if no > s.cars.size():
