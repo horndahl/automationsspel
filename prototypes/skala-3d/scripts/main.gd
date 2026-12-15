@@ -91,6 +91,10 @@ var undo_hint := false
 var mouse_down := false
 var hover = null # Vector2i i aktiv vy
 var preview = null # förhandsvisning av omförsegling
+var _preview_rev := -1
+var _seal_thread: Thread
+var _seal_job: Game.SealPlan
+var _seal_name := ""
 
 # kamera
 var camera: Camera3D
@@ -470,6 +474,7 @@ func _save_join() -> void:
 		save_thread = null
 
 func _exit_tree() -> void:
+	_cancel_seal()
 	if _trailer_template:
 		_trailer_template.free()
 	_save_join()
@@ -643,6 +648,7 @@ func adopt(g, keep := false) -> void:
 		view = "floor"
 		tool = {"kind": "select"}
 		focus = _player_pos()
+	_cancel_seal()
 	preview = null
 	hud.hide_preview()
 	drag = null
@@ -1506,11 +1512,17 @@ func _done(c: Dictionary, r) -> void:
 				_sealed(r)
 			else:
 				hud.refresh_all()
-		"reseal":
+		"refresh_part":
+			if own:
+				err(msg)
+				if msg == null:
+					hud.push_message(B.t("Draft updated. Check the belts and seal the hall again."))
+			hud.refresh_all()
+		"reseal", "confirm_reseal":
 			if own:
 				err(msg)
 				if msg == null and c.a[0] == "update":
-					hud.push_message(B.t("The wave spreads the new version to all copies. Each copy pays the difference from the backpack."))
+					hud.push_message(B.t("Update started. Follow each copy in Library → Updates (B)."))
 			if msg == null and c.a[0] == "update":
 				_clear_insyn()
 			hud.refresh_all()
@@ -4508,6 +4520,10 @@ func cancel_pointer() -> void:
 ## När musen släpps över en panel får världen ingen _unhandled_input.
 ## Avsluta draget här så att marken inte byggs eller rivs när musen kommer tillbaka.
 func _input(ev: InputEvent) -> void:
+	if preview != null and ev is InputEventKey and ev.pressed and not ev.echo and ev.keycode == KEY_ESCAPE:
+		get_viewport().set_input_as_handled()
+		resolve_preview("cancel")
+		return
 	# Även när ett sökfält har fokus ska Esc stänga det aktuella fönstret.
 	if ev is InputEventKey and ev.pressed and not ev.echo and preview == null and hud != null:
 		var close: bool = ev.keycode == KEY_ESCAPE and (hud.window_visible() or hud.menu_visible())
@@ -4942,8 +4958,45 @@ func drag_to(cell: Vector2i) -> void:
 
 # ---------- försegling (anropas från HUD) ----------
 
+## Testkör bara kopior av ritningarna. Den vanliga fabriken fortsätter under provet.
 func do_seal() -> void:
-	act("seal", [hud.design_name().left(40)])
+	if preview != null:
+		return
+	_seal_name = hud.design_name().left(40)
+	if net.active and s.bench.editing == null:
+		act("seal", [_seal_name])
+		return
+	var start: Dictionary = s.begin_seal()
+	if start.has("error"):
+		err(start.error)
+		return
+	cancel_pointer()
+	get_viewport().gui_release_focus()
+	_seal_job = start.job
+	preview = {"measuring": true}
+	hud.measure_preview()
+	_seal_thread = Thread.new()
+	if _seal_thread.start(_seal_job.run) != OK:
+		_seal_thread = null
+		_seal_job.run()
+		_finish_seal()
+
+func _cancel_seal() -> void:
+	if _seal_thread != null:
+		_seal_job.cancel()
+		_seal_thread.wait_to_finish()
+		_seal_thread = null
+	_seal_job = null
+
+func _finish_seal() -> void:
+	if _seal_thread != null:
+		_seal_thread.wait_to_finish()
+		_seal_thread = null
+	var job = _seal_job
+	_seal_job = null
+	preview = null
+	hud.hide_preview()
+	_done({"op":"seal", "a":[_seal_name]}, s.seal(_seal_name, job))
 
 func _sealed(r: Dictionary) -> void:
 	if r.has("error"):
@@ -4951,6 +5004,7 @@ func _sealed(r: Dictionary) -> void:
 		return
 	if r.has("preview"):
 		preview = r.preview
+		_preview_rev = s.world.rev
 		hud.show_preview(preview)
 		return
 	var rem: Array = r.get("removed", [])
@@ -4961,13 +5015,37 @@ func _sealed(r: Dictionary) -> void:
 	tool = {"kind": "copy", "module_id": r.module_id}
 	hud.refresh_all()
 
+func _refresh_preview() -> bool:
+	if preview == null or _seal_job != null or _preview_rev == s.world.rev:
+		return false
+	_preview_rev = s.world.rev
+	if preview.stamp != Game.SealPlan.signature(s):
+		# En annan spelare kan ha redigerat utkastet. Beslutet kontrolleras på nytt av värden.
+		return false
+	var fresh: Dictionary = s.price_preview(preview.module_id, preview.next, preview.stamp, preview.removed, preview.halls)
+	if fresh == preview:
+		return false
+	preview = fresh
+	hud.show_preview(preview)
+	return true
+
 func resolve_preview(choice: String) -> void:
 	if preview == null:
 		return
-	if choice == "cancel":
+	if _seal_job != null:
+		_cancel_seal()
+	elif choice == "cancel":
 		s.log_event("reseal", {"module": preview.module_id, "choice": "cancel", "copies": preview.copies})
+	elif choice == "update" and _refresh_preview():
+		return
+	elif net.active:
+		# Skicka bara beslutet. Alla deltagare kontrollerar samma utkast och räknar själva.
+		act("confirm_reseal", [choice, preview.stamp])
+	elif preview.stamp != Game.SealPlan.signature(s):
+		err(B.t("The design or research changed. Seal again to run a new test."))
 	else:
-		act("reseal", [choice])
+		s.apply_reseal(preview, choice)
+		_done({"op": "reseal", "a": [choice]}, null)
 	preview = null
 	hud.hide_preview()
 	hud.refresh_all()
@@ -5001,6 +5079,13 @@ func _process(dt: float) -> void:
 		# Manuset anger bildnummer. Ge det samma simuleringstid även vid hög bildtakt.
 		dt = 1.0 / 60.0
 		_selftest(frame_n)
+	if _seal_thread != null:
+		if _seal_thread.is_alive():
+			hud.measure_progress(_seal_job.progress())
+		else:
+			_finish_seal()
+	elif preview != null:
+		_refresh_preview()
 	var world_input: bool = preview == null and not _typing() and not hud.menu_visible() and not hud.window_visible()
 	var dir := _move_dir() if view == "floor" and world_input else Vector2.ZERO
 	if dir != Vector2.ZERO and not is_remote():
@@ -5505,6 +5590,7 @@ func _selftest(f: int) -> void:
 			s.order_idx = 3
 			_enter_bench(true)
 			do_seal()
+			if _seal_job != null: _finish_seal()
 			_st("första förseglingen ger en container att ställa ut", s.phase == "floor" and tool.kind == "copy")
 			s.player = Vector2(36.5, 18.5)
 			left_press(Vector2i(38, 12))
@@ -5538,7 +5624,12 @@ func _selftest(f: int) -> void:
 			else:
 				_st("ritbordet har en inport", false)
 			do_seal()
-			_st("omförsegling visar förhandsvisning", preview != null)
+			_st("provkörning visar förlopp", _seal_job != null and hud.preview_panel.visible and hud._measure_bar != null)
+			resolve_preview("cancel")
+			_st("avbrutet prov lämnar ritningen orörd", preview == null and _seal_thread == null and not hud.preview_panel.visible and s.get_module("m1").versions.size() == 1)
+			do_seal()
+			if _seal_job != null: _finish_seal()
+			_st("omförsegling visar förhandsvisning", preview != null and hud.preview_panel.visible and hud._measure_bar == null)
 		330:
 			var shot_dir: String = args.get("stdir", "")
 			if shot_dir != "":
@@ -5547,6 +5638,23 @@ func _selftest(f: int) -> void:
 			resolve_preview("update")
 			_st("uppdatera alla startar vågen", s.get_module("m1").versions.size() == 2)
 			_leave_bench()
+			set_tool({"kind":"select"})
+			var copies: Array = s.containers()
+			if not copies.is_empty():
+				selected_id = copies[-1].id
+				hud.refresh_context()
+				_st("vald kopia har egna uppgifter om uppdateringen", hud.context_box.has_node("CopyUpdate") and hud.context_box.get_node("CopyUpdate").chosen == selected_id)
+				hud.show_updates("m1", selected_id)
+				var tracker = hud.lib_box.get_node_or_null("UpgradeList")
+				_st("uppdateringar i biblioteket öppnar rätt kopia", tracker != null and tracker.chosen == selected_id and tracker.rows.size() == copies.size())
+				if tracker != null:
+					tracker.filter.pressed.emit()
+					_st("filtrera uppdateringar utan att förlora raden", tracker.pending_only and tracker.rows.has(selected_id))
+				hud.close_window()
+				hud.lib_tab = "alla"
+				selected_id = -1
+			else:
+				_st("en kopia finns i uppdateringsvyn", false)
 			s.player = Vector2(36.5, 18.5)
 			set_tool({"kind": "belt"})
 		350:
@@ -6499,6 +6607,7 @@ func _selftest(f: int) -> void:
 						upgrade[0].pressed.emit()
 						_st("servopar ändrar bara utkastet", s.bench.grid.at(4, 3).recipe == "servo_par" and s.get_module("m3").versions.size() == 1)
 						do_seal()
+						if _seal_job != null: _finish_seal()
 						_st("förhandsvisningen visar 10 till 20 servon", preview != null and preview.rates[0].before == 10.0 and preview.rates[0].after == 20.0)
 						resolve_preview("update")
 						_st("uppdatera alla ger kopian den nya ritningen", s.get_module("m3").versions.size() == 2)

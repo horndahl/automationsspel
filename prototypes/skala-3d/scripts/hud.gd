@@ -98,6 +98,12 @@ var _inside_rows := []
 var _inside_status: RichTextLabel
 var _inside_time: Label
 
+func _copy_update(e: Dictionary) -> void:
+	var tracker := UpgradePanel.new(self)
+	tracker.name = "CopyUpdate"
+	context_box.add_child(tracker)
+	tracker.compact(e)
+
 func _inside_panel(e: Dictionary) -> void:
 	var s = main.s
 	var ver = s.get_version(e.module_id, e.version)
@@ -110,6 +116,7 @@ func _inside_panel(e: Dictionary) -> void:
 	title.add_child(heading)
 	title.add_child(_top(B.t("Close") + "  I", "stang", func(): main.toggle_insyn(e), B.t("Close") + "  (Esc)"))
 	context_box.add_child(title)
+	_copy_update(e)
 	var card := _surface(Color("0b1828"), 10, 8)
 	_inside_status = _rich(332)
 	_inside_status.add_theme_constant_override("line_separation", 3)
@@ -182,8 +189,6 @@ func _inside_panel(e: Dictionary) -> void:
 	actions.add_child(_flow_button())
 	actions.add_child(_top(B.t("Drawing board"), "bibliotek", func(): open_module(e.module_id), B.t("Open on the drawing board")))
 	context_box.add_child(actions)
-	if e.stale:
-		context_box.add_child(_button(B.t("Try to upgrade"), func(): main.act("retry_upgrade", [e.id])))
 	_update_inside(e)
 
 func _update_inside(e: Dictionary) -> void:
@@ -378,8 +383,12 @@ var production_panel: ProductionPanel
 const ExpeditionPanel = preload("res://scripts/expedition_panel.gd")
 var expedition_panel: ExpeditionPanel
 var expedition_btn: Button
-var preview_panel: PanelContainer
-var preview_label: RichTextLabel
+const UpgradePanel = preload("res://scripts/upgrade_panel.gd")
+var preview_panel: ColorRect
+var _preview_card: PanelContainer
+var _measure_bar: ProgressBar
+var _update_scope := ""
+var _update_chosen := -1
 var confirm: ConfirmationDialog
 var name_edit: LineEdit
 var messages := [] # {"text", "until", "error"}
@@ -815,6 +824,8 @@ func _build_top() -> void:
 
 func _resize_hud() -> void:
 	_fit_windows()
+	if preview_panel != null and preview_panel.visible:
+		_fit_preview()
 	if menu_visible():
 		_fit_menu()
 	_fit_top()
@@ -2035,26 +2046,43 @@ func _settings_box() -> VBoxContainer:
 	return vb
 
 func _build_preview() -> void:
-	preview_panel = _panel(Color(0.06, 0.08, 0.1, 0.96))
-	preview_panel.anchor_left = 0.5
-	preview_panel.anchor_right = 0.5
-	preview_panel.anchor_top = 0.35
-	preview_panel.anchor_bottom = 0.35
-	preview_panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
-	preview_panel.grow_vertical = Control.GROW_DIRECTION_BOTH
-	var vb := VBoxContainer.new()
-	vb.add_theme_constant_override("separation", 10)
-	preview_label = _rich(520)
-	vb.add_child(preview_label)
-	var hb := HBoxContainer.new()
-	hb.add_theme_constant_override("separation", 8)
-	hb.add_child(_button(B.t("Update all"), func(): main.resolve_preview("update")))
-	hb.add_child(_button(B.t("Fork (new module)"), func(): main.resolve_preview("fork")))
-	hb.add_child(_button(B.t("Cancel"), func(): main.resolve_preview("cancel")))
-	vb.add_child(hb)
-	preview_panel.add_child(vb)
-	preview_panel.visible = false
+	preview_panel = ColorRect.new()
+	preview_panel.color = Color("061321bf")
+	preview_panel.set_anchors_preset(Control.PRESET_FULL_RECT)
+	preview_panel.mouse_force_pass_scroll_events = false
+	preview_panel.z_index = 20
+	preview_panel.hide()
 	root.add_child(preview_panel)
+	var center := CenterContainer.new()
+	center.set_anchors_preset(Control.PRESET_FULL_RECT)
+	preview_panel.add_child(center)
+	_preview_card = _surface(Color("102335"), 18, 16, EDGE)
+	center.add_child(_preview_card)
+
+func _fit_preview() -> void:
+	_preview_card.custom_minimum_size = Vector2(510,170) if _measure_bar else (root.size - Vector2(56,60)).min(Vector2(1280,860))
+
+func _present_preview() -> void:
+	_fit_preview()
+	root.get_viewport().gui_release_focus()
+	preview_panel.move_to_front()
+	preview_panel.show()
+
+func measure_preview() -> void:
+	hide_preview()
+	var col := _column(10)
+	_preview_card.add_child(col)
+	col.add_child(_h(B.t("Testing design and halls")))
+	_measure_bar = ProgressBar.new()
+	_measure_bar.custom_minimum_size.y = 25
+	col.add_child(_measure_bar)
+	col.add_child(_small(B.t("The factory keeps its current designs during the test.")))
+	col.add_child(_button(B.t("Cancel") + "   Esc", func(): main.resolve_preview("cancel")))
+	_present_preview()
+
+func measure_progress(value: float) -> void:
+	if _measure_bar:
+		_measure_bar.value = value * 100
 
 # ---------- ryggsäcken (Q) ----------
 
@@ -2411,7 +2439,7 @@ func show_distribution(id: int, link := false) -> void:
 	lib_tab = "distribution"
 	show_library(true)
 
-const LIB_TABS := [["alla", "All"], ["container", "Containers"], ["hall", "Halls"], ["mall", "Templates"], ["linje", "Lines"], ["distribution", "Distribution"]]
+const LIB_TABS := [["alla", "All"], ["container", "Containers"], ["hall", "Halls"], ["mall", "Templates"], ["linje", "Lines"], ["distribution", "Distribution"], ["updates", "Updates"]]
 var line_id := 0
 var line_page: FreightPanel
 var map_lines: Button
@@ -2447,6 +2475,12 @@ func _build_library() -> void:
 	lib_box.add_theme_constant_override("separation", 10)
 	lib_panel.add_child(lib_box)
 
+func show_updates(mid := "", selected := -1) -> void:
+	_update_scope = mid
+	_update_chosen = selected
+	lib_tab = "updates"
+	show_library(true)
+
 func show_library(v: bool) -> void:
 	_set_window(lib_panel, v)
 	if v:
@@ -2476,7 +2510,9 @@ func _update_library() -> void:
 	var key := "%s|%s|%d|%d|%d|%s|%s|%d" % [lib_tab, str(s.library.map(func(m): return [m.id, m.name, m.versions.size()])), s.templates.size(), s.free_copies,
 		s.containers().size(), main.view, str(main.tool.get("tid", "")) + str(main.tool.get("module_id", "")), s.unlocks.size()]
 	key += "|%d|%d" % [s.lines.size(), s.get_instance_id()]
-	if lib_tab not in ["linje", "distribution"]:
+	if lib_tab == "updates":
+		key = "%s|%s|%d|%d|%d|%d" % [lib_tab, _update_scope, s.get_instance_id(), s.library.size(), s.lines.size(), s.unlocks.size()]
+	elif lib_tab not in ["linje", "distribution"]:
 		key += "|%s|%s" % [vp.x < 1320, vp.y >= 800]
 	if lib_tab == "linje":
 		key += "|%s|%d|%s" % [s.in_car, s.car_no, main.route_rec != null]
@@ -2497,8 +2533,9 @@ func _update_library() -> void:
 	for c in lib_box.get_children():
 		lib_box.remove_child(c)
 		c.queue_free()
-	var head := HBoxContainer.new()
-	head.add_theme_constant_override("separation", 8)
+	var head := HFlowContainer.new()
+	head.add_theme_constant_override("h_separation", 5)
+	head.add_theme_constant_override("v_separation", 5)
 	var tabs := ButtonGroup.new()
 	for tb0 in LIB_TABS:
 		var tb := [tb0[0], B.t(tb0[1])]
@@ -2510,8 +2547,9 @@ func _update_library() -> void:
 		var n: int = s.lines.size() if id == "linje" else library_entries(s, id).size()
 		if id == "mall" and not s.has_unlock("mall"):
 			continue
-		var b := _button(tb[1] if id == "distribution" else "%s (%d)" % [tb[1], n], func():
+		var b := _button(tb[1] if id in ["distribution","updates"] else "%s (%d)" % [tb[1], n], func():
 			lib_tab = id
+			_update_scope = ""
 			_update_library())
 		b.name = "LibraryTab_" + id
 		b.toggle_mode = true
@@ -2521,11 +2559,18 @@ func _update_library() -> void:
 	var gap := Control.new()
 	gap.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	head.add_child(gap)
-	if s.has_unlock("mall") and main.view == "floor" and lib_tab not in ["linje", "distribution"]:
+	if s.has_unlock("mall") and main.view == "floor" and lib_tab not in ["linje", "distribution", "updates"]:
 		head.add_child(_cta(B.t("New template") if vp.x < 1320 else B.t("New template: mark area"), func():
 			show_library(false)
 			main.set_tool({"kind": "mall"}), B.t("Drag over what you want to save as a template")))
 	lib_box.add_child(head)
+	if lib_tab == "updates":
+		var tracker := UpgradePanel.new(self)
+		tracker.name = "UpgradeList"
+		lib_box.add_child(tracker)
+		tracker.dashboard(_update_scope if s.get_module(_update_scope) != null else "", _update_chosen)
+		_update_chosen = -1
+		return
 	if lib_tab == "distribution":
 		delivery_page = DeliveryPanel.new()
 		lib_box.add_child(delivery_page)
@@ -4651,26 +4696,18 @@ func open_module(id: String) -> void:
 	main.act("open_module", [id]) # main._done går in i ritbordet när modulen är öppnad
 
 func show_preview(pv: Dictionary) -> void:
-	var lines := [B.t("[font_size=20][b]Seal again – %s[/b][/font_size]") % B.tname(main.s.get_module(pv.module_id).name)]
-	for r in pv.rates:
-		var col := "#5cc489" if r.after > r.before + 0.01 else ("#ff7a6a" if r.after < r.before - 0.01 else "#cccccc")
-		lines.append(B.t("%s %s: %.1f/min → [color=%s][b]%.1f/min[/b][/color]") % [dot(r.item), B.item_name(r.item), r.before, col, r.after])
-	lines.append(B.t("Copies in the world: [b]%d[/b]") % pv.copies)
-	lines.append(B.t("Cost per copy: %s") % cost_bb(pv.cost_per_copy))
-	if pv.port_changes.size() > 0:
-		lines.append(B.t("[color=#ffb347]%d port(s) move or disappear – belts in the world may need to be re-laid.[/color]") % pv.port_changes.size())
-	if pv.new_ports > 0:
-		lines.append(B.t("[color=#ffb347]%d new port(s) – the copies need new belts to them.[/color]") % pv.new_ports)
-	if pv.blocked > 0:
-		lines.append(B.t("[color=#ff7a6a]%d copies have no room and stay on the old version.[/color]") % pv.blocked)
-	if pv.removed.size() > 0:
-		lines.append(B.t("[color=#aaaaaa]%d port(s) without flow are removed.[/color]") % pv.removed.size())
-	lines.append(B.t("\n[i]Update all:[/i] a wave goes over the copies and each copy pays the difference. [i]Fork:[/i] a new module, the copies are left untouched."))
-	preview_label.text = "\n".join(lines)
-	preview_panel.visible = true
+	hide_preview()
+	var ui := UpgradePanel.new(self)
+	_preview_card.add_child(ui)
+	ui.preview(pv)
+	_present_preview()
 
 func hide_preview() -> void:
-	preview_panel.visible = false
+	preview_panel.hide()
+	_measure_bar = null
+	for node in _preview_card.get_children():
+		_preview_card.remove_child(node)
+		node.queue_free()
 
 func refresh_all() -> void:
 	refresh_top()
@@ -5310,6 +5347,8 @@ func refresh_context() -> void:
 		str(sel.id if sel else -1), str(sel.get("recipe", "") if sel else ""), kind, s.item_stamp(), str(s.bench.frame)]
 	if main.view == "bench":
 		key += "|servo%d" % ProbePlan.bench_servo(s)
+		if hall:
+			key += str(s.old_parts({"entities":s.bench.grid.entities}))
 	var driving: bool = s.in_car and s.has_truck() and main.view == "floor" and main.teach == null
 	if driving:
 		var td = s.truck_depot()
@@ -5525,6 +5564,14 @@ func _context_bench(sel, query: String) -> void:
 				if bench_free("new_hall"):
 					main.act("new_hall"), B.t("A bigger drawing board where you place containers instead of machines")))
 		context_box.add_child(row)
+		if is_hall:
+			for mid0 in s.old_parts({"entities": s.bench.grid.entities}):
+				var mid: String = mid0
+				var m = s.get_module(mid)
+				var caption := B.t("Use %s v%d in this draft") % [B.tname(m.name), m.versions.size()]
+				var button := _button(caption, func(): main.act("refresh_part", [mid]), caption)
+				button.clip_text = true
+				context_box.add_child(button)
 		var servo := ProbePlan.bench_servo(s)
 		if servo >= 0:
 			context_box.add_child(_cta(B.t("Switch to Servo pair  ·  20/min"), func():
@@ -5743,12 +5790,11 @@ func _selected_block(sel: Dictionary) -> void:
 				row.add_child(_button(B.t("Remove"), func(): main.do_remove("bench", sx, sy)))
 				context_box.add_child(row)
 				return
+			_copy_update(sel)
 			context_box.add_child(_flow_button())
 			var look := B.t("Close") + "  I" if main.insyn.has(sel.id) else B.t("Look inside (I)")
 			row.add_child(_button(look, func(): main.toggle_insyn(sel)))
 			row.add_child(_button(B.t("Open on the drawing board"), func(): open_module(sel.module_id)))
-			if sel.stale:
-				row.add_child(_button(B.t("Try to upgrade"), func(): main.act("retry_upgrade", [sel.id])))
 			context_box.add_child(row)
 		"power":
 			if sel.ptype == "batteribank":
@@ -6624,6 +6670,12 @@ func _library_card(m: Dictionary, in_window := false) -> Control:
 		head.add_child(name_l)
 		head.add_child(_grey(("Hall · " if lvl >= 2 else "") + meta))
 	box.add_child(head)
+	if in_window and lvl >= 2:
+		var old: Array = s.old_parts(v)
+		if not old.is_empty():
+			var note := _p(B.t("Older containers in this hall: %s. Open the hall, update the draft and check the belts.") % ", ".join(old.map(func(id): return B.tname(s.get_module(id).name))))
+			note.modulate = Color("ffb454")
+			box.add_child(note)
 	if in_window:
 		var plan := Control.new()
 		plan.name = "DesignPlan"
@@ -6662,7 +6714,9 @@ func _library_card(m: Dictionary, in_window := false) -> Control:
 	row.add_child(_cta(B.t("Change") if in_window else B.t("Change on the drawing board"), func():
 		if in_window:
 			show_library(false)
-		open_module(mid), B.t("Open the original on the drawing board. When you seal again, all copies are upgraded.")))
+		open_module(mid), B.t("Edit the design. Seal again to preview which copies and halls can upgrade.")))
+	if in_window:
+		row.add_child(_cta(B.t("Updates"), func(): show_updates(mid)))
 	box.add_child(gap)
 	return wrap
 
@@ -6915,6 +6969,9 @@ func _context_floor(sel) -> void:
 		return
 	_route_block()
 	_context_carrier()
+	if sel != null and sel.kind == "instance" and main.tool.kind == "select" and main.teach == null:
+		_selected_block(sel)
+		return
 	# i lastbilen visar panelen flaket och lagret intill
 	if s.in_car and s.has_truck() and main.teach == null:
 		_truck_block()
@@ -7447,10 +7504,11 @@ func _inspect() -> String:
 			for i in v.card.inputs:
 				lines.append(B.t("in %s %s %.1f/min (buffer %.0f)") % [dot(i.item), B.item_name(i.item), i.rate, e.flow.inbuf.get(i.port, 0.0)])
 			lines.append(B.t("%d%% working · I = look inside") % int(e.flow.util * 100))
-			if e.pending != null:
-				lines.append(B.t("[color=#8fd8ff]waiting for upgrade to v%d (%s)[/color]") % [e.pending, e.flow.reason])
-			if e.stale:
-				lines.append(B.t("[color=#ff7a6a]no room for the new version[/color]"))
+			if e.pending != null or e.stale:
+				var info: Dictionary = s.upgrade_status(e)
+				lines.append("[color=#ffb454]→ v%d  ·  %s[/color]" % [info.target, UpgradePanel.status_name(info.state)])
+				if not info.missing.is_empty():
+					lines.append(B.t("Still needed") + "   " + Game.cost_text(info.missing))
 			return "\n".join(lines) + _power_text(e)
 		"vatska":
 			return "" if main.selected_id == e.id and main.tool.kind == "select" else _fluid_text(e)

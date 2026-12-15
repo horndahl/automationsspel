@@ -1658,6 +1658,46 @@ func _game_tests() -> void:
 		ticks(s, 40)
 		insts = s.world.entities.filter(func(e): return e.kind == "instance")
 		check("vågen väntar när ryggsäcken inte räcker", insts.all(func(e): return e.version == 1 and e.pending == 2), insts.map(func(e): return [e.version, e.flow.reason]))
+		var first_copy: Dictionary = insts[0]
+		check("nätbeslut bär bara val och ritningens kontrollsumma", Game.valid_cmd(cmd("confirm_reseal", ["update", rs.preview.stamp], s.player)) and not Game.valid_cmd(cmd("confirm_reseal", ["other", rs.preview.stamp], s.player)))
+		var shortage: Dictionary = s.upgrade_status(first_copy)
+		check("uppdateringen visar hela bristen per kopia", shortage.state == "material" and shortage.target == 2 and shortage.missing == rs.preview.cost_per_copy, shortage)
+		first_copy.flow.reason = "koppar"
+		s._tick_wave()
+		check("materialkö skriver inte över orsaken till ett produktionsstopp", first_copy.flow.reason == "koppar")
+		var resumed = Game.from_bytes(s.to_bytes())
+		var pending_copy = resumed.world.find_id(first_copy.id)
+		check("spara och ladda behåller rätt materialbesked", resumed.upgrade_status(pending_copy) == shortage)
+		var nearby := Grid.make_sink(40, 40, 0, "depot")
+		nearby.inv = shortage.missing.duplicate()
+		resumed.world.add(nearby)
+		resumed.player = Vector2(40, 40)
+		resumed.net_mode = true
+		check("nätspel använder gemensam ryggsäck trots olika närlager", resumed.upgrade_status(pending_copy).state == "material")
+		resumed.net_mode = false
+		check("ett lager inom räckhåll löser bristen", resumed.upgrade_status(pending_copy).state == "queued")
+		resumed._tick_wave()
+		check("en kopia i taget betalas och får ny version", resumed.upgrade_status(pending_copy).state == "current" and nearby.inv.is_empty() and resumed.upgrade_status(resumed.containers()[1]).state == "material")
+		# En billigare kopia längre bak ska inte blockeras av den första.
+		insts[1].module_id = "m2"
+		var old_design = s.get_module("m1").versions[0]
+		s.library.append({"id":"m2", "name":"Test", "versions":[old_design, old_design.duplicate(true)]})
+		s._tick_wave()
+		check("kön går förbi en dyr kopia som väntar på material", insts[1].version == 2 and first_copy.version == 1 and first_copy.pending == 2)
+		# Samma förhandsberäkning används vid publicering och nytt försök.
+		var larger: Dictionary = old_design.duplicate(true)
+		larger.frame.x += 2
+		var candidate = s.world.add(Grid.make_instance("m2", 2, 40, 40, 0, old_design.frame))
+		var tile := Vector2i(candidate.x + candidate.w, 40)
+		var obstruction = s.world.add(Grid.make_belt(tile.x, tile.y, 0))
+		var impact: Dictionary = s._impact("m2", larger)
+		s._publish(impact)
+		check("hindret visas före och efter beslut på samma ruta", impact.blocked > 0 and candidate.stale and s.upgrade_status(candidate).space.get("cell") == tile)
+		s.world.remove(obstruction.id)
+		check("när platsen blir ledig erbjuds ett nytt försök", s.upgrade_status(candidate).state == "retry")
+		s.retry_upgrade(candidate.id)
+		ticks(s, 30)
+		check("nytt försök uppgraderar rätt kopia", candidate.version == 3 and not candidate.stale and s.world.at(tile.x, tile.y) == candidate)
 	else:
 		check("vågen väntar när ryggsäcken inte räcker", false, rs)
 
@@ -2172,7 +2212,16 @@ func _hall_tests() -> void:
 	s.open_module("m1")
 	check("containern öppnas som en vanlig ritning", s.bench_level() == 1 and s.max_frame().x < B.HALL_W)
 	s.build("bench", {"kind": "belt"}, 6, 6, 1, false)
-	check("containern förseglas om", s.reseal("update") == null and m1.versions.size() == 2)
+	var plan: Dictionary = s.seal().preview
+	check("förhandsvisningen ändrar inget i fabriken", hall.versions.size() == 1 and m1.versions.size() == 1 and hi.pending == null)
+	check("förhandsvisningen tar med de två containrarna i hallen", plan.halls.size() == 1 and plan.halls[0].copies == 1 and plan.halls[0].total == Grid.add_cost({}, B.LOGISTICS_COST.belt, 2))
+	check("kostnaden summerar fristående kopior och hallar", plan.all_cost == Grid.add_cost({}, B.LOGISTICS_COST.belt, plan.copies + 2))
+	check("varje uppgraderbar kopia har position och egen kostnad", plan.locations.size() == plan.copies and plan.halls[0].locations[0].x == hi.x and plan.halls[0].locations[0].cost == plan.halls[0].total)
+	var later = Game.from_bytes(s.to_bytes())
+	later.world.remove(hi.id)
+	var price := later.price_preview(plan.module_id, plan.next, plan.stamp, plan.removed, plan.halls) as Dictionary
+	check("riven hall tas bort från priset utan nytt prov", price.halls[0].copies == 0 and price.all_cost == plan.total)
+	check("containern förseglas om", s.apply_reseal(plan, "update") == "m1" and m1.versions.size() == 2)
 	check("hallen får en ny version med den nya containern", hall.versions.size() == 2
 		and hall.versions[-1].entities.filter(func(e): return e.kind == "instance").all(func(e): return e.version == 2) and hi.pending == 2, hall.versions.size())
 	check("hallens nya kort kostar två band till", Grid.cost_diff(hall.versions[-1].card.cost, hv.card.cost) == Grid.add_cost({}, B.LOGISTICS_COST.belt, 2),
@@ -2181,11 +2230,17 @@ func _hall_tests() -> void:
 	check("hallen i världen uppgraderas av vågen", hi.version == 2 and hi.pending == null, [hi.version, hi.pending])
 	# en ändring som flyttar portarna: hallen kan inte följa med och står kvar
 	Demo.load_bench(s, true)
-	check("containern får en tredje inport", s.reseal("update") == null and m1.versions.size() == 3)
+	var warning: Dictionary = s.seal().preview
+	check("nya porten och hallen som inte ger något visas innan beslut", warning.new_ports > 0 and warning.halls[0].get("issue") == "ports" and warning.all_cost == warning.total)
+	check("containern får en tredje inport", s.apply_reseal(warning, "update") == "m1" and m1.versions.size() == 3)
 	check("hallen står kvar när den inte fungerar med den nya containern", hall.versions.size() == 2 and hi.pending == null
 		and s.messages[-1].text.contains("ger ingenting"), s.messages[-1].text)
 	s.open_module(hid)
 	check("på ritbordet öppnas hallen med containrarna den förseglades med", s.bench.grid.entities.filter(func(e): return e.kind == "instance").all(func(e): return e.version == 2))
+	check("äldre innehåll hittas även utan ny hallversion", s.old_parts(hall.versions[-1]) == ["m1"])
+	check("byte av container påverkar bara hallens utkast", s.refresh_part("m1") == null and s.old_parts({"entities":s.bench.grid.entities}).is_empty()
+		and s.old_parts(hall.versions[-1]) == ["m1"] and hi.version == 2)
+	check("fel utkast kan inte publiceras från en gammal förhandsvisning", s.confirm_reseal("update", warning.stamp) != null and hall.versions.size() == 2)
 
 func _mall_tests() -> void:
 	print("ritningsstämpeln")

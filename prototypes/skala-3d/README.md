@@ -37,7 +37,7 @@ Spelets regel: **en färdig fabrik blir en maskin.** Det du bygger i arbetsbänk
 | `Prova-produktion.cmd` | öppnar produktionsöversikten med två motorlinjer, vätskor och en bruten kopparförbindelse. Autosparning är avstängd. |
 | `Prova-ror.cmd` | öppnar fabriken vid sjön på svenska med vätskorna upplåsta och autosparning avstängd |
 | `redigera.cmd` | öppnar projektet i Godot-editorn (F5 kör spelet) |
-| `testa.cmd` | kör 1 331 tester utan fönster |
+| `testa.cmd` | kör 1 351 tester utan fönster |
 | `modeller.cmd` | genererar om modellerna i `models/` från `blender/make_models.py` |
 
 Vanliga spel sparas automatiskt var tionde sekund och när fönstret stängs. Filen heter `skala3d.sav` och ligger i Godots användarmapp. **Huvudmenyn** (Esc eller *Meny* i menyraden) visas när spelet startar. Den pausar enspelarläget. *Spara spel* skapar en namngiven kopia i mappen `sparade` bredvid `skala3d.sav`. När autosparning är på och speltiden har nått en minut lägger *Nytt spel* och *Ladda spel* först undan omgången under `Auto <datum>`.
@@ -432,6 +432,24 @@ En sparning från före trädet behåller det som redan var upplåst, och bil, l
 
 Snabbare band ändrar inte de containrar som redan står ute. Deras takt mättes när de förseglades, så försegla om originalet för att de ska dra nytta av de nya banden.
 
+### Följ en uppdatering
+
+Välj **Försegla igen** på ritbordet. [Förhandsvisningen](screenshots/uppdatera-pris.png) jämför den gamla och nya ritningen, produktionen per minut, råvarubehovet och portarna. Klicka på antalet kopior för att se var varje byggnad står och vad just den behöver. Två fristående kopior och en hall med två likadana containrar kostar tillsammans fyra plåtar om du lägger till ett band i ritningen. Hallar som inte fungerar i provet och kopior som saknar plats räknas bort.
+
+**Uppdatera alla** sparar den nya versionen. **Förgrena** ger dig en separat ritning. Du kan avbryta provet eller stänga jämförelsen med **Esc**.
+
+Välj en byggnad i världen eller titta in med **I**. Öppna [Bibliotek → Uppdateringar](screenshots/uppdatera-kopior.png) med **B** för att följa flera kopior. Från en ritnings eget kort begränsas listan till den ritningen och hallar som innehåller den. **Visa bara återstående** döljer färdiga kopior. **Visa** flyttar kameran till vald byggnad.
+
+| Status | Vad du kan göra |
+| --- | --- |
+| I kö | Låt tiden gå. En kopia uppdateras per halvsekund vid normal fart. |
+| Väntar på material | **Visa lager** markerar lagren med varan på kartan. Gå nära lagret, lägg materialet i ryggsäcken eller ha det på flaket när du kör. **Recept** visar hur du tillverkar varan. Kopian fortsätter på sin gamla version och försöker automatiskt igen. |
+| Saknar plats | Frigör den angivna rutan. Vid berg eller vatten behöver du flytta byggnaden eller ändra ritningen. Välj **Försök uppgradera** när det finns plats. |
+| Kontrollera hallen | Välj **Öppna hallen** och använd den nya containerversionen i utkastet. Gör plats och koppla om banden vid behov. Försegla hallen igen. |
+| Uppdaterad | Kopian använder den senaste versionen. Kontrollera el, inmatning och utmatning med **I** om produktionen har stannat. |
+
+I flerspelarläget tar automatiska uppdateringar material ur den gemensamma ryggsäcken. Då betalar alla samma kostnad oavsett var de står.
+
 ### Hallen: en fabrik av containrar
 
 En container är en fabrik av maskiner. **Hallen** är nästa nivå: en fabrik av containrar. Den låses upp med forskningsprojektet Hallen (60 motorer, 30 kretskort, efter Större ram II).
@@ -705,6 +723,8 @@ Designen bakom står i `coordination/projects/automationsspel/design/foradlingss
 
 ```
 scripts/sim/balance.gd   speltal, recept, maskiner, beställningar (samma som webbversionen)
+scripts/upgrade_panel.gd uppdateringar per kopia, versioner och material
+scripts/sim/seal_plan.gd provkörning av ritningar och berörda hallar
 scripts/sim/grid.gd      rutnätssimulering, geometri, mätning vid försegling, bandböjar
 scripts/sim/robot_path.gd lärlingarnas gångvägar, hinder och ståplatser
 scripts/sim/production.gd fem minuters lokal historik för varor och vätskor
@@ -745,7 +765,7 @@ scripts/routing_overlay.gd  förhandsvisning, markeringar och flödespilar
 scripts/sim/moon.gd      provkörning, avfärd, självbygge och slutresultat
 scripts/moon_view.gd     kamera och byggyta för provet och månen
 scripts/finale_panel.gd  val av last och uppföljning av båda linjerna
-tests/run_tests.gd       1 331 tester
+tests/run_tests.gd       1 351 tester
 tests/campaign.gd        från ett nytt spel till tio plåtar på månen och fritt spel
 tests/varor.gd           jämförelsebild av fyndigheter, varor och utpostens maskiner
 tests/frame_times.gd     bildtidsmätning i en separat demovärld
@@ -924,4 +944,4 @@ Spelets argument skrivs efter `--`:
 ## Kända begränsningar
 
 - Mätloggen för speltestet (*Exportera logg* i webbversionen) finns inte än. Händelserna sparas i `log` i sparfilen.
-- Förseglingen provkör modulen i tio simulerade minuter. Det tar någon sekund i GDScript, och spelet står still under tiden.
+- Förseglingen provkör varje berörd ritning i tio simulerade minuter. I enspelarläge sker provet i bakgrunden. I flerspelarläge kan spelet stanna till vid första förseglingen och när alla datorer kontrollerar ett godkänt byte.

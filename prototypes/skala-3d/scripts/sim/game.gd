@@ -9,6 +9,7 @@ const Production = preload("res://scripts/sim/production.gd")
 const Freight = preload("res://scripts/sim/freight.gd")
 const Distribution = preload("res://scripts/sim/distribution.gd")
 const Moon = preload("res://scripts/sim/moon.gd")
+const SealPlan = preload("res://scripts/sim/seal_plan.gd")
 var flight: Moon
 var first_landing := {}
 
@@ -1762,8 +1763,6 @@ func _troubles_now() -> Array:
 		var kind := ""
 		var item := ""
 		if e.kind == "instance":
-			if e.pending != null:
-				continue
 			var f: Dictionary = e.flow
 			if need_el and f.status == "noel":
 				kind = "noel"
@@ -2017,37 +2016,90 @@ func pay(c: Dictionary) -> void:
 func refund(c: Dictionary) -> void:
 	store = Grid.add_cost(store, c)
 
-func footprint_fits(inst: Dictionary, version: int):
-	var v = get_version(inst.module_id, version)
-	if v == null:
-		return null
+## Vågen har ingen egen spelare. I nätspel är bara ryggsäcken gemensam,
+## så olika avstånd till spelarnas lager får inte avgöra vilket steg som betalas.
+func upgrade_missing(cost: Dictionary) -> Dictionary:
+	var gap := {}
+	for it in cost:
+		var n: int = cost[it] - (int(store.get(it, 0)) if net_mode else have(it))
+		if n > 0:
+			gap[it] = n
+	return gap
+
+func upgrade_space(e: Dictionary, v: Dictionary) -> Dictionary:
 	var b := Grid.box_size(v.frame)
-	var sz := Grid.rotated_size(b.x, b.y, inst.rot)
-	if ground_error(inst.x, inst.y, sz.x, sz.y) != "":
-		return null
-	if not world.is_free(inst.x, inst.y, sz.x, sz.y, inst.id):
-		return null
-	return sz
+	var sz := Grid.rotated_size(b.x, b.y, e.rot)
+	# Den gamla ytan är redan upptagen av kopian. Sök bara när den växer.
+	if sz.x <= e.w and sz.y <= e.h:
+		return {"size": sz, "error": ""}
+	var terrain := ground_error(e.x, e.y, sz.x, sz.y)
+	if terrain != "":
+		return {"size": sz, "error": terrain}
+	for y in range(e.y, e.y + sz.y):
+		for x in range(e.x, e.x + sz.x):
+			var other = world.at(x, y)
+			if other != null and other.id != e.id:
+				return {"size": sz, "error": B.t("Clear tile %d, %d and try again.") % [x, y], "cell": Vector2i(x, y)}
+	return {"size": sz, "error": ""}
+
+func upgrade_cost(inst: Dictionary, v: Dictionary) -> Dictionary:
+	return Grid.cost_diff(v.card.cost, get_version(inst.module_id, inst.version).card.cost)
+
+## Skillnaden mot just den här kopians version, även om den har hoppat över en uppdatering.
+func upgrade_status(e: Dictionary) -> Dictionary:
+	var m = get_module(e.module_id)
+	var target: int = e.pending if e.pending != null else m.versions.size()
+	var info := {"target": target, "state": "current", "cost": {}, "missing": {}, "space": {}}
+	if target <= e.version:
+		return info
+	var v: Dictionary = m.versions[target - 1]
+	info.cost = upgrade_cost(e, v)
+	info.missing = upgrade_missing(info.cost)
+	info.space = upgrade_space(e, v)
+	if info.space.error != "":
+		info.state = "blocked"
+	elif e.pending == null:
+		info.state = "retry"
+	elif not info.missing.is_empty():
+		info.state = "material"
+	else:
+		info.state = "queued"
+	return info
+
+func old_parts(v: Dictionary) -> Array:
+	var result := []
+	for e in v.entities:
+		if e.kind == "instance" and e.version < get_module(e.module_id).versions.size() and not e.module_id in result:
+			result.append(e.module_id)
+	return result
 
 func _tick_wave() -> void:
-	var inst = null
+	# En kopia per halvsekund. Räkna bristen en gång per versionspar även i en stor fabrik.
+	var waiting := {}
 	for e in containers():
-		if e.pending != null:
-			inst = e
-			break
-	if inst == null:
+		if e.pending == null:
+			continue
+		var v = get_version(e.module_id, e.pending)
+		if v == null or e.pending <= e.version:
+			e.pending = null
+			continue
+		var space := upgrade_space(e, v)
+		if space.error != "":
+			e.pending = null
+			e.stale = true
+			continue
+		var key := [e.module_id, e.version, e.pending]
+		if waiting.has(key):
+			continue
+		var diff := upgrade_cost(e, v)
+		if not upgrade_missing(diff).is_empty():
+			waiting[key] = true
+			continue
+		pay(diff)
+		_upgrade(e, e.pending, space.size)
 		return
-	var target: int = inst.pending
-	var sz = footprint_fits(inst, target)
-	if sz == null:
-		inst.pending = null
-		inst.stale = true
-		return
-	var diff := Grid.cost_diff(get_version(inst.module_id, target).card.cost, get_version(inst.module_id, inst.version).card.cost)
-	if not can_pay(diff):
-		inst.flow.reason = "väntar på material"
-		return
-	pay(diff)
+
+func _upgrade(inst: Dictionary, target: int, sz: Vector2i) -> void:
 	var old_size := Vector2i(inst.w, inst.h)
 	inst.version = target
 	inst.w = sz.x
@@ -2100,6 +2152,8 @@ const CMD_ARGS := {
 	"set_frame": [TYPE_INT, TYPE_INT],
 	"seal": [TYPE_STRING],
 	"reseal": [TYPE_STRING],
+	"confirm_reseal": [TYPE_STRING, TYPE_INT],
+	"refresh_part": [TYPE_STRING],
 	"retry_upgrade": [TYPE_INT],
 	"new_design": [],
 	"new_hall": [],
@@ -2199,7 +2253,7 @@ static func valid_cmd(c) -> bool:
 		"set_recipe": return B.RECIPES.has(a[1])
 		"set_sorter_filter": return a[0] in VIEWS and a[2] in B.ITEMS
 		"place_port": return a[2] in ["in", "out"] and (a[3] == null or a[3] in B.ITEMS)
-		"reseal": return a[0] in ["update", "fork"]
+		"reseal", "confirm_reseal": return a[0] in ["update", "fork"]
 		"teach_robot": return _valid_steps(a[1])
 		"buy_box_truck": return a[0] > 0
 		"buy_box_for_line": return a[0] > 0 and a[1] > 0
@@ -5378,64 +5432,100 @@ static func port_label(p: Dictionary) -> String:
 		return "%s (%s)" % [B.t(B.ITEM_INFO[it].name), B.t("in port") if p.dir == "in" else B.t("out port")]
 	return B.t("An in port") if p.dir == "in" else B.t("An out port")
 
-func _prepare_version() -> Dictionary:
-	var b := bench
+func begin_seal() -> Dictionary:
+	if phase == "bench" and not has_unlock("floor"):
+		return {"error": B.t("Deliver 20 motors first.")}
 	var clash := clashing_ports()
 	if clash.size() > 0:
 		var names: Array = clash.slice(0, 2).map(func(p): return port_label(p))
 		return {"error": B.t("%s and %s end up on the same tile of the box: two tiles at the edge become one. Move one of them a step, so that there is an empty tile between them. They blink red.") % [names[0], names[1]]}
-	sync_locks()
-	var m := Grid.measure(b.frame, b.grid.entities, b.ports, self)
-	if m.card.outputs.is_empty():
-		return {"error": B.t("The module produces nothing in the test run. It needs an out port that gets items.")}
-	var unused: Array = m.unused
-	var ports: Array = b.ports.filter(func(p): return not (Grid.port_id(p) in unused)).duplicate(true)
-	return {"v": {"frame": b.frame, "entities": Grid.clean_copy(b.grid.entities), "ports": ports, "card": m.card, "level": bench_level()}, "removed": unused}
+	return {"job": SealPlan.new(self)}
 
 static func _same_port(a: Dictionary, b: Dictionary) -> bool:
-	return a.cx == b.cx and a.cy == b.cy and a.outward == b.outward and a.dir == b.dir
+	return a.cx == b.cx and a.cy == b.cy and a.outward == b.outward and a.dir == b.dir and a.item == b.item
 
-## Försegla bänken. Returnerar {error} eller {module_id} eller {preview} (omförsegling av en befintlig modul).
-func seal(name := "") -> Dictionary:
-	if phase == "bench" and not has_unlock("floor"):
-		return {"error": B.t("Deliver 20 motors first.")}
-	var p := _prepare_version()
-	if p.has("error"):
-		return p
-	var v: Dictionary = p.v
+static func rate_changes(prev: Dictionary, v: Dictionary, side: String) -> Array:
+	var before := _rate_by_item(prev, side)
+	var after := _rate_by_item(v, side)
+	var items := before.duplicate()
+	items.merge(after)
+	var rates := []
+	for it in items:
+		rates.append({"item": it, "before": before.get(it, 0.0), "after": after.get(it, 0.0)})
+	return rates
+
+static func changed_ports(prev: Dictionary, v: Dictionary) -> Dictionary:
+	var newp := Grid.box_ports(v.frame, v.ports, 0)
+	var oldp := Grid.box_ports(prev.frame, prev.ports, 0)
+	var changes := []
+	for q in oldp:
+		if not newp.any(func(n): return _same_port(n, q)):
+			changes.append(q.id)
+	var added := []
+	for n in newp:
+		if not oldp.any(func(q): return _same_port(n, q)):
+			added.append(n.id)
+	return {"port_changes": changes, "new_ports": added.size(), "added": added}
+
+func _impact(mid: String, v: Dictionary) -> Dictionary:
+	var prev: Dictionary = get_module(mid).versions[-1]
+	var info := changed_ports(prev, v)
+	info.merge({"module_id": mid, "next": v, "prev": prev, "copies": 0, "blocked": 0,
+		"cost_per_copy": Grid.cost_diff(v.card.cost, prev.card.cost), "total": {}, "refund": {},
+		"rates": rate_changes(prev, v, "outputs"), "inputs": rate_changes(prev, v, "inputs"),
+		"obstacles": [], "locations": []})
+	for e in containers():
+		if e.module_id != mid:
+			continue
+		info.copies += 1
+		var space := upgrade_space(e, v)
+		if space.error != "":
+			info.blocked += 1
+			info.obstacles.append({"x": e.x, "y": e.y, "reason": space.error})
+			continue
+		var diff := upgrade_cost(e, v)
+		info.locations.append({"x": e.x, "y": e.y, "version": e.version, "cost": diff})
+		for it in diff:
+			var dest: Dictionary = info.total if diff[it] > 0 else info.refund
+			dest[it] = dest.get(it, 0) + absi(diff[it])
+	return info
+
+## Byggnader kan tillkomma, rivas eller betala en äldre uppdatering medan
+## dialogen är öppen. Prissätt då samma prov på nytt utan att mäta om.
+func price_preview(mid: String, v: Dictionary, stamp: int, removed: Array, halls: Array) -> Dictionary:
+	var pv := _impact(mid, v)
+	pv.stamp = stamp
+	pv.removed = removed
+	pv.halls = []
+	pv.all_cost = pv.total.duplicate()
+	pv.all_refund = pv.refund.duplicate()
+	for h in halls:
+		if h.get("issue", "") != "":
+			var count := containers().filter(func(e): return e.module_id == h.module_id).size()
+			pv.halls.append({"module_id": h.module_id, "issue": h.issue, "copies": count})
+			continue
+		var impact := _impact(h.module_id, h.next)
+		pv.halls.append(impact)
+		pv.all_cost = Grid.add_cost(pv.all_cost, impact.total)
+		pv.all_refund = Grid.add_cost(pv.all_refund, impact.refund)
+	return pv
+
+## Samma beräkning i spelet, kampanjprovet och nätkommandon.
+func seal(name := "", job = null) -> Dictionary:
+	if job == null:
+		var start := begin_seal()
+		if start.has("error"):
+			return start
+		job = start.job
+		job.run()
+	if job.error != "":
+		return {"error": B.t(job.error)}
+	if job.stamp != SealPlan.signature(self):
+		return {"error": B.t("The design or research changed. Seal again to run a new test.")}
+	var v: Dictionary = job.next
 	var b := bench
 	if b.editing != null:
-		var d = get_module(b.editing)
-		var prev: Dictionary = d.versions[-1]
-		var before := _rate_by_item(prev, "outputs")
-		var after := _rate_by_item(v, "outputs")
-		var items := {}
-		for k in before: items[k] = true
-		for k in after: items[k] = true
-		var newp := Grid.box_ports(v.frame, v.ports, 0)
-		var oldp := Grid.box_ports(prev.frame, prev.ports, 0)
-		var changes := []
-		for q in oldp:
-			if not newp.any(func(n): return _same_port(n, q)):
-				changes.append(q.id)
-		var new_count := 0
-		for n in newp:
-			if not oldp.any(func(q): return _same_port(n, q)):
-				new_count += 1
-		var copies := world.entities.filter(func(e): return e.kind == "instance" and e.module_id == d.id)
-		# vilka kopior får inte plats om lådan växer?
-		d.versions.append(v)
-		var blocked := 0
-		for c in copies:
-			if footprint_fits(c, d.versions.size()) == null:
-				blocked += 1
-		d.versions.pop_back()
-		var rates := []
-		for it in items:
-			rates.append({"item": it, "before": before.get(it, 0.0), "after": after.get(it, 0.0)})
-		return {"preview": {"module_id": d.id, "next": v, "prev": prev, "copies": copies.size(),
-			"cost_per_copy": Grid.cost_diff(v.card.cost, prev.card.cost), "rates": rates,
-			"port_changes": changes, "new_ports": new_count, "blocked": blocked, "removed": p.removed}}
+		return {"preview": price_preview(b.editing, v, job.stamp, job.removed, job.halls)}
 	var id := "m%d" % next_module_id
 	next_module_id += 1
 	var dd := {"id": id, "name": name if name != "" else default_name(v), "versions": [v]}
@@ -5459,7 +5549,7 @@ func seal(name := "") -> Dictionary:
 	else:
 		b.editing = id
 		b.name = dd.name
-	return {"module_id": id, "removed": p.removed}
+	return {"module_id": id, "removed": job.removed}
 
 static func default_name(v: Dictionary) -> String:
 	var names := {"plat": "Plate line", "trad": "Wire line", "wafer": "Wafer line", "motor": "Motor line", "ram": "Frame line", "lins": "Lens line",
@@ -5481,66 +5571,47 @@ func apply_reseal(pv: Dictionary, choice: String) -> String:
 		bench.name = d.name + " B"
 		log_event("reseal", {"module": d.id, "choice": choice, "new_module": id, "copies": pv.copies})
 		return id
-	d.versions.append(pv.next)
-	var n: int = d.versions.size()
-	for e in world.entities:
-		if e.kind != "instance" or e.module_id != d.id:
-			continue
-		if footprint_fits(e, n) != null:
-			e.pending = n; e.stale = false
-		else:
-			e.stale = true; e.pending = null
-	log_event("reseal", {"module": d.id, "choice": choice, "version": n, "copies": pv.copies, "blocked": pv.blocked})
-	_propagate(d.id)
+	_publish(pv)
+	log_event("reseal", {"module": d.id, "choice": choice, "version": d.versions.size(), "copies": pv.copies, "blocked": pv.blocked})
+	for h in pv.halls:
+		var hall = get_module(h.module_id)
+		match h.get("issue", ""):
+			"space":
+				say(B.t("%s no longer fits in %s. Open the hall on the drawing board and make room.") % [B.tname(d.name), B.tname(hall.name)])
+			"ports":
+				say(B.t("%s gives nothing with the new %s. Open the hall on the drawing board and re-lay the belts.") % [B.tname(hall.name), B.tname(d.name)])
+			_:
+				_publish(h)
+				var n: int = hall.versions.size()
+				log_event("reseal", {"module": hall.id, "choice": "wave", "version": n, "from": d.id})
+				say(B.t("%s follows: v%d contains the new %s.") % [B.tname(hall.name), n, B.tname(d.name)])
 	return d.id
 
-## Sätter containrarna av modulen `mid` i `g` till dess senaste version. Falskt om någon inte får plats i ramen.
-func _bump_instances(g: Grid, frame: Vector2i, mid: String) -> bool:
-	var d = get_module(mid)
-	var n: int = d.versions.size()
-	var b := Grid.box_size(d.versions[-1].frame)
-	for e in g.entities:
-		if e.kind != "instance" or e.module_id != mid:
-			continue
-		var sz := Grid.rotated_size(b.x, b.y, e.rot)
-		if e.x + sz.x > frame.x or e.y + sz.y > frame.y or not g.is_free(e.x, e.y, sz.x, sz.y, e.id):
-			return false
-		e.version = n; e.w = sz.x; e.h = sz.y
-		e.flow = Grid.empty_flow()
-		g.touch()
-	return true
+func _publish(change: Dictionary) -> void:
+	var m = get_module(change.module_id)
+	m.versions.append(change.next)
+	for e in containers():
+		if e.module_id == m.id:
+			e.stale = upgrade_space(e, change.next).error != ""
+			e.pending = null if e.stale else m.versions.size()
 
-## Vågen går genom nivåerna: varje hall som innehåller modulen `mid` får en ny version med den nya
-## containern i, mäts om, och hallens kopior i världen uppgraderas i sin tur.
-func _propagate(mid: String) -> void:
-	sync_locks()
-	var src = get_module(mid)
-	for h in library.duplicate():
-		var hv: Dictionary = h.versions[-1]
-		if not hv.entities.any(func(e): return e.kind == "instance" and e.module_id == mid):
-			continue
-		var g := Grid.new()
-		for e in Grid.clean_copy(hv.entities):
-			e.erase("id")
-			g.add(e)
-		if not _bump_instances(g, hv.frame, mid):
-			say(B.t("%s no longer fits in %s. Open the hall on the drawing board and make room.") % [src.name, h.name])
-			continue
-		var m := Grid.measure(hv.frame, g.entities, hv.ports, self)
-		if m.card.outputs.is_empty():
-			say(B.t("%s gives nothing with the new %s. Open the hall on the drawing board and re-lay the belts.") % [h.name, src.name])
-			continue
-		h.versions.append({"frame": hv.frame, "entities": Grid.clean_copy(g.entities), "ports": hv.ports.duplicate(true),
-			"card": m.card, "level": hv.get("level", 2)})
-		var n: int = h.versions.size()
-		for e in world.entities:
-			if e.kind == "instance" and e.module_id == h.id:
-				e.pending = n; e.stale = false
-		log_event("reseal", {"module": h.id, "choice": "wave", "version": n, "from": mid})
-		say(B.t("%s follows: v%d contains the new %s.") % [h.name, n, src.name])
-		_propagate(h.id)
-	# det som står på ritbordet just nu följer också med, om det får plats
-	_bump_instances(bench.grid, bench.frame, mid)
+## En hall som tidigare inte kunde följa med kan repareras i utkastet.
+func refresh_part(mid: String):
+	var m = get_module(mid)
+	if bench_level() != 2 or m == null or not mid in old_parts({"entities": bench.grid.entities}):
+		return B.t("Open a hall with an older container first.")
+	var g := Grid.new()
+	for e in Grid.clean_copy(bench.grid.entities):
+		g.add(e)
+	if not SealPlan.bump(g, bench.frame, mid, m.versions.size(), m.versions[-1].frame):
+		return B.t("Make space in the hall or enlarge the frame, then try again.")
+	SealPlan.bump(bench.grid, bench.frame, mid, m.versions.size(), m.versions[-1].frame)
+	return null
+
+func confirm_reseal(choice: String, stamp: int):
+	if stamp != SealPlan.signature(self):
+		return B.t("The design or research changed. Seal again to run a new test.")
+	return reseal(choice)
 
 ## Omförsegling som ett enda kommando: mäter bänken som den är just nu och uppdaterar eller förgrenar.
 ## null om det gick, annars ett felmeddelande.

@@ -1341,10 +1341,19 @@ func animate(dt: float, frac: float) -> void:
 				if lbl and not lod and (_lod_k + int(e.id)) % 6 == 0:
 					var mdef = ctx.get_module(e.module_id)
 					var txt := "%s v%d" % [B.tname(mdef.name) if mdef else "?", e.version]
-					if e.pending != null:
-						txt += " → v%d (%s)" % [e.pending, B.t("waiting for material") if e.flow.reason == "väntar på material" else B.t("upgrading")]
-					elif e.stale:
-						txt += B.t(" · no room for the new version")
+					if is_world and (e.pending != null or e.stale):
+						var info: Dictionary = ctx.upgrade_status(e)
+						var note := B.t("Queued")
+						if info.state == "blocked":
+							note = B.t("No room")
+						elif info.state == "retry":
+							note = B.t("Ready to retry")
+						elif info.state == "material":
+							var it: String = info.missing.keys()[0]
+							note = B.t("Missing %d %s") % [info.missing[it], B.item_name(it).to_lower()]
+							if info.missing.size() > 1:
+								note += " +%d" % (info.missing.size() - 1)
+						txt += " → v%d · %s" % [info.target, note]
 					elif not is_world:
 						txt += " · " + {"work": B.t("working"), "starve": B.t("waiting for ") + B.item_name(e.flow.reason).to_lower(), "block": B.t("output full"), "noel": B.t("no power")}.get(st, st)
 					if lbl.text != txt:

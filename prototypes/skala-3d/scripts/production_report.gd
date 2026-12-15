@@ -57,8 +57,6 @@ func read(s, period: int) -> void:
 	# En tömd buffert kan ge noll i både förbrukning och netto. Läs därför
 	# också aktuella stopp. Räkna en maskin en gång även med två lika inlopp.
 	for e in s.containers():
-		if e.pending != null:
-			continue
 		var version = s.get_version(e.module_id, e.version)
 		if version == null:
 			continue
@@ -103,7 +101,7 @@ func read(s, period: int) -> void:
 ## bristen vid kajen till en stoppad producent av just den varan.
 static func stalled_source(s, item: String) -> Dictionary:
 	for e in s.containers():
-		if e.pending != null or e.flow.status not in ["starve", "noel", "block"]:
+		if e.flow.status not in ["starve", "noel", "block"]:
 			continue
 		var version = s.get_version(e.module_id, e.version)
 		if version != null:

@@ -609,6 +609,11 @@ static var drill_ticks := B.TICKS_PER_MIN / B.DRILL_RATE
 ## Recept som är låsta just nu (ritningar som inte är upplåsta). Sätts av Game före varje tick och mätning.
 static var locked := {}
 
+## Ritbordets prov kan gå i bakgrunden. Det läser enbart frysta regler,
+## även när ny forskning blir klar i den riktiga fabriken.
+var test_belt_step := 0
+var test_locks := {}
+
 static func machine_empty(m: Dictionary) -> bool:
 	if m.prog >= 0 or m.out > 0:
 		return false
@@ -618,10 +623,10 @@ static func machine_empty(m: Dictionary) -> bool:
 	return true
 
 ## Formarna är verb: en tom press, ugn eller dragverk ställer om sig efter råvaran som kommer in.
-static func _switch_verb(m: Dictionary, item: String) -> void:
+static func _switch_verb(m: Dictionary, item: String, locks: Dictionary = locked) -> void:
 	var by: Dictionary = B.MACHINES[m.mtype].get("by_input", {})
 	var rid = by.get(item, null)
-	if rid == null or rid == m.recipe or locked.has(rid) or not machine_empty(m):
+	if rid == null or rid == m.recipe or locks.has(rid) or not machine_empty(m):
 		return
 	m.recipe = rid
 	m.inbuf = {}
@@ -716,7 +721,7 @@ func offer(ctx, x: int, y: int, item: String, dir: int) -> bool:
 			junction_entered.emit(e)
 			return true
 		"machine":
-			_switch_verb(e, item)
+			_switch_verb(e, item, test_locks if test_belt_step else locked)
 			if not machine_accepts(e, item):
 				return false
 			e.inbuf[item] = e.inbuf.get(item, 0) + 1
@@ -730,7 +735,7 @@ func offer(ctx, x: int, y: int, item: String, dir: int) -> bool:
 			elif ctx != null and e.role == "store" and e.get("port_id", "") != "" and ctx.has_method("bag_blocks") and ctx.bag_blocks(item):
 				return false # ryggsäcken är full: bandet till Förrådet stannar
 			e.counts[item] = e.counts.get(item, 0) + 1
-			if ctx != null:
+			if ctx != null and e.role != "test":
 				ctx.on_deliver(e, item)
 			return true
 		"workbench":
@@ -831,7 +836,7 @@ func _link_belt(i: int, e: Dictionary) -> void:
 			_t_back[j] = PackedInt32Array()
 		_t_back[j].append(i)
 
-func _tick_cache() -> void:
+func _tick_cache(step: int) -> void:
 	sync_prog() # de gamla väntetiderna skrivs tillbaka innan de räknas om
 	var idx := index()
 	_t_ents = entities.duplicate()
@@ -866,7 +871,7 @@ func _tick_cache() -> void:
 	_t_blk = PackedByteArray()
 	_t_blk.resize(_t_ents.size())
 	# varor som redan är på väg: räkna ut när var och en är framme
-	_t_bs = belt_step
+	_t_bs = step
 	_t_due = PackedInt32Array()
 	_t_due.resize(_t_ents.size())
 	_t_due.fill(-1)
@@ -924,13 +929,13 @@ func _hub_outputs(ctx, e: Dictionary) -> void:
 				_meter(lane)
 
 func tick(ctx) -> void:
-	if _t_rev != rev or _t_bs != belt_step:
-		_tick_cache()
+	var bs: int = test_belt_step if test_belt_step else belt_step
+	if _t_rev != rev or _t_bs != bs:
+		_tick_cache(bs)
 	var ents := _t_ents
 	var fwd := _t_fwd
 	var back := _t_back
 	var fwdi := _t_fwdi
-	var bs: int = belt_step
 	# Läs ankomststeget direkt i ordinarie tur. Då slipper även tusentals
 	# samtidiga leveranser en separat genomgång och en extra skrivning av prog.
 	_t_in = true
@@ -992,9 +997,9 @@ func tick(ctx) -> void:
 					var l = e.lanes[k]
 					if l == null:
 						continue
-					if l.prog < belt_step:
+					if l.prog < bs:
 						l.prog += 1
-					if l.prog >= belt_step and _t_blk[i] & (1 << k) == 0:
+					if l.prog >= bs and _t_blk[i] & (1 << k) == 0:
 						if offer(ctx, e.x + DX[l.dir], e.y + DY[l.dir], l.item, l.dir):
 							e.lanes[k] = null
 							_wake(i)
@@ -1284,19 +1289,38 @@ static func build_test_grid(frame: Vector2i, ents: Array, ports: Array, live := 
 ## Provkör modulen i 10 simulerade minuter och räkna fram dess recept.
 ## `ctx` behövs när ritningen innehåller containrar (en hall): de räknas som sina kort.
 static func measure(frame: Vector2i, ents: Array, ports: Array, ctx = null) -> Dictionary:
+	var test := begin_measure(frame, ents, ports)
+	advance_measure(test, ctx, B.MEASURE_TICKS)
+	return measured_card(test, ctx)
+
+## Samma prov för direkt simulering och för ritbordets korta arbetspass mellan bilderna.
+static func begin_measure(frame: Vector2i, ents: Array, ports: Array) -> Dictionary:
 	var g := build_test_grid(frame, ents, ports)
-	var sources := g.entities.filter(func(e): return e.kind == "source")
-	var sinks := g.entities.filter(func(e): return e.kind == "sink")
-	var snap_in := {}
-	var snap_out := {}
-	for t in B.MEASURE_TICKS:
+	return {"grid": g, "step": 0, "frame": frame, "entities": ents, "ports": ports,
+		"sources": g.entities.filter(func(e): return e.kind == "source"),
+		"sinks": g.entities.filter(func(e): return e.kind == "sink"), "snap_in": {}, "snap_out": {}}
+
+static func advance_measure(test: Dictionary, ctx, steps: int) -> void:
+	var g: Grid = test.grid
+	var end := mini(test.step + steps, B.MEASURE_TICKS)
+	for t in range(test.step, end):
 		if t == B.MEASURE_WARMUP:
-			for s in sources:
-				snap_in[s.port_id] = s.emitted
-			for s in sinks:
+			for s in test.sources:
+				test.snap_in[s.port_id] = s.emitted
+			for s in test.sinks:
 				for it in s.counts:
-					snap_out[s.port_id + "|" + it] = s.counts[it]
+					test.snap_out[s.port_id + "|" + it] = s.counts[it]
 		g.tick(ctx)
+	test.step = end
+
+static func measured_card(test: Dictionary, ctx) -> Dictionary:
+	var frame: Vector2i = test.frame
+	var ents: Array = test.entities
+	var ports: Array = test.ports
+	var sources: Array = test.sources
+	var sinks: Array = test.sinks
+	var snap_in: Dictionary = test.snap_in
+	var snap_out: Dictionary = test.snap_out
 	var minutes := float(B.MEASURE_TICKS - B.MEASURE_WARMUP) / B.TICKS_PER_MIN
 	var inputs := []
 	var outputs := []

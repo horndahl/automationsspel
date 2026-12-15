@@ -139,8 +139,6 @@ static func _status(e: Dictionary) -> Dictionary:
 	var util := -1.0
 	match e.kind:
 		"instance":
-			if e.pending != null:
-				return {}
 			state = e.flow.status
 			util = e.flow.util
 			if state == "starve":

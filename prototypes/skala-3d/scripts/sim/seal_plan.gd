@@ -1,0 +1,128 @@
+extends RefCounted
+## Ett isolerat prov av utkastet och de hallar som använder det. Varken
+## bibliotek, lagersaldon eller kopior ändras innan spelaren godkänner.
+const Grid = preload("res://scripts/sim/grid.gd")
+const B = preload("res://scripts/sim/balance.gd")
+
+var _versions := {}
+var _level: int
+var _step: int
+var _locks: Dictionary
+var _mutex := Mutex.new()
+var _progress := 0.0
+var _cancelled := false
+var stamp: int
+var mid
+var version := 0
+var next := {}
+var removed := []
+var halls := []
+var error := ""
+var index := 0
+var test := {}
+
+static func signature(s) -> int:
+	var b = s.bench
+	return hash([b.editing, b.frame, b.ports, s.bench_level(), Grid.clean_copy(b.grid.entities),
+		s.library.map(func(m): return [m.id, m.versions.size()]), s.research_done, s.unlocks])
+
+func _init(s) -> void:
+	s.sync_locks()
+	_step = Grid.belt_step
+	_locks = Grid.locked.duplicate()
+	_level = s.bench_level()
+	stamp = signature(s)
+	var b = s.bench
+	mid = b.editing
+	test = Grid.begin_measure(b.frame, Grid.clean_copy(b.grid.entities), b.ports.duplicate(true))
+	_copy_cards(s, test.entities)
+	if mid == null:
+		return
+	version = s.get_module(mid).versions.size() + 1
+	for h in s.library:
+		var old: Dictionary = h.versions[-1]
+		if old.entities.any(func(e): return e.kind == "instance" and e.module_id == mid):
+			_copy_cards(s, old.entities)
+			halls.append({"module_id": h.id, "prev": old.duplicate(true), "next": {}, "issue": ""})
+
+func _copy_cards(s, entities: Array) -> void:
+	for e in entities:
+		if e.kind != "instance":
+			continue
+		if not _versions.has(e.module_id):
+			_versions[e.module_id] = {}
+		if not _versions[e.module_id].has(e.version):
+			_versions[e.module_id][e.version] = s.get_version(e.module_id, e.version).duplicate(true)
+
+## Under hallprovet syns den föreslagna versionen endast i provets egen vy.
+func get_version(id: String, n: int):
+	if id == mid and n == version:
+		return next
+	return _versions[id][n]
+
+func progress() -> float:
+	_mutex.lock()
+	var value := _progress
+	_mutex.unlock()
+	return value
+
+func cancel() -> void:
+	_mutex.lock()
+	_cancelled = true
+	_mutex.unlock()
+
+func run() -> void:
+	while index <= halls.size() and error == "":
+		if test.is_empty():
+			var h: Dictionary = halls[index - 1]
+			var g := Grid.new()
+			for e in Grid.clean_copy(h.prev.entities):
+				e.erase("id")
+				g.add(e)
+			if not bump(g, h.prev.frame, mid, version, next.frame):
+				h.issue = "space"
+				index += 1
+				continue
+			test = Grid.begin_measure(h.prev.frame, g.entities, h.prev.ports.duplicate(true))
+		test.grid.test_belt_step = _step
+		test.grid.test_locks = _locks
+		Grid.advance_measure(test, self, 64)
+		if test.step == B.MEASURE_TICKS:
+			var result := Grid.measured_card(test, self)
+			var v := {"frame": test.frame, "entities": test.entities, "ports": test.ports,
+				"card": result.card, "level": _level if index == 0 else 2}
+			if index == 0:
+				if v.card.outputs.is_empty():
+					error = "The module produces nothing in the test run. It needs an out port that gets items."
+				removed = result.unused
+				v.ports = v.ports.filter(func(p): return not Grid.port_id(p) in removed)
+				next = v
+			elif v.card.outputs.is_empty():
+				halls[index - 1].issue = "ports"
+			else:
+				halls[index - 1].next = v
+			test = {}
+			index += 1
+		_mutex.lock()
+		_progress = (index + float(test.get("step", 0)) / B.MEASURE_TICKS) / (1 + halls.size())
+		var stop := _cancelled
+		_mutex.unlock()
+		if stop:
+			return
+
+## Prova hela bytet på en kopia av hallen så att två växande lådor
+## inte kan reservera samma ruta eller lämna ett halvt ändrat utkast.
+static func bump(g: Grid, frame: Vector2i, id: String, n: int, target: Vector2i) -> bool:
+	var b := Grid.box_size(target)
+	for e in g.entities:
+		if e.kind != "instance" or e.module_id != id:
+			continue
+		var sz := Grid.rotated_size(b.x, b.y, e.rot)
+		if e.x + sz.x > frame.x or e.y + sz.y > frame.y or not g.is_free(e.x, e.y, sz.x, sz.y, e.id):
+			return false
+		e.version = n
+		e.w = sz.x
+		e.h = sz.y
+		e.flow = Grid.empty_flow()
+		g.touch()
+	return true
