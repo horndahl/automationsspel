@@ -133,6 +133,48 @@ static func right(d: int) -> int: return (d + 1) % 4
 func transport_tick() -> int:
 	return _t_now if _t_in else _t_now - 1
 
+## Ett vanligt band har spår -1. På en bro går det övre spåret (1) först.
+static func pickup_lane(e: Dictionary) -> int:
+	if e.kind == "bridge":
+		return 1 if e.lanes[1] != null else 0
+	return -1
+
+static func belt_item(e, lane: int) -> String:
+	if e != null:
+		if e.kind == "belt" and lane == -1 and e.item != null:
+			return e.item
+		if e.kind == "bridge" and lane in [0, 1] and e.lanes[lane] != null:
+			return e.lanes[lane].item
+	return ""
+
+## Mellan två steg kan spelaren ta en vara som redan har en bokad ankomst.
+## Ta bort även den tiden och väck bara dem som står i kö till just den rutan.
+func take_belt_item(e, lane: int, expected: String) -> bool:
+	if expected == "" or belt_item(e, lane) != expected:
+		return false
+	var i: int = _t_at.get(e.id, -1)
+	if e.kind == "bridge":
+		e.lanes[lane] = null
+		if _t_rev == rev and i >= 0:
+			_t_blk[i] &= ~(1 << lane)
+			_wake(i)
+	else:
+		e.item = null
+		e.prog = 0
+		if i >= 0 and is_same(_t_ents[i], e):
+			_t_due[i] = -1 # även före sync_prog när rutnätet är på väg att byggas om
+			_belt_emptied(i)
+	return true
+
+func _belt_emptied(i: int) -> void:
+	_t_sleep[i] = 1
+	var incoming = _t_back[i]
+	if incoming != null:
+		for k in incoming:
+			if _t_sleep[k] == 1:
+				_t_sleep[k] = 0
+	_wake(i)
+
 ## Bara sorterarens utgångsval har ändrats. Väck eventuell kö och
 ## rita om lokalt utan att bygga om rutregistret eller elnätet.
 func change_filter(part: Dictionary, item: String) -> void:
@@ -1012,13 +1054,7 @@ func tick(ctx) -> void:
 						_t_sleep[i] = 1 # vilar tills bandet framför har lämnat sin vara
 				elif offer(ctx, e.x + DX[e.rot], e.y + DY[e.rot], bi, e.rot):
 					e.item = null; e.prog = 0
-					_t_sleep[i] = 1
-					var bk2 = back[i]
-					if bk2 != null:
-						for k in bk2:
-							if _t_sleep[k] == 1:
-								_t_sleep[k] = 0
-					_wake(i)
+					_belt_emptied(i)
 				elif WAITABLE.has(t.kind) and _wait_on(i, e.x + DX[e.rot], e.y + DY[e.rot]):
 					_t_sleep[i] = 3 # mottagaren är full: vilar tills den har lämnat något
 			"bridge":

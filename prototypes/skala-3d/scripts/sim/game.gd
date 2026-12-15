@@ -1521,14 +1521,46 @@ func take_output(x: int, y: int):
 		return bag_full_text(item)
 	e.out = int(e.out) - n
 	store[item] = store.get(item, 0) + n
+	_count_bench_pickup(item, n)
+	log_event("take", {"item": item, "n": n})
+	return null
+
+func _count_bench_pickup(item: String, n: int) -> void:
 	var o = current_order()
 	if o != null and o.kind == "count" and o.item == item:
 		order_count += n
 	var so = current_side_order()
 	if so != null and so.kind == "count" and so.item == item:
 		side_count += n
-	log_event("take", {"item": item, "n": n})
-	return null
+
+func belt_pickup_error(view: String, cell: Vector2i) -> String:
+	if view == "bench" and phase != "bench":
+		return B.t("Items on the drawing board are for testing only.")
+	if in_car:
+		return B.t("Get out of the vehicle to pick up items (G).")
+	if view == "bench":
+		return "" if near_workbench() else B.t("Walk up to the workbench in the garage first.")
+	return "" if in_reach(cell.x, cell.y) else B.t("Too far away – go closer.")
+
+## Spåret och varan följer med kommandot. Om lasten har gått vidare när värden
+## kör det, ska nästa vara eller lasten på ett korsande band ligga kvar.
+func take_belt(view: String, cell: Vector2i, lane: int, item: String):
+	if view not in VIEWS or item not in B.ITEMS:
+		return false
+	var why := belt_pickup_error(view, cell)
+	if why != "":
+		return why
+	var g := grid_of(view)
+	if bag_room(item) < 1:
+		return bag_full_text(item)
+	if not g.take_belt_item(g.at(cell.x, cell.y), lane, item):
+		return false
+	store[item] = store.get(item, 0) + 1
+	discoveries[item] = true
+	last_action_ms = play_ms
+	if view == "bench":
+		_count_bench_pickup(item, 1)
+	return true
 
 # ---------- beställningar ----------
 
@@ -2137,6 +2169,7 @@ const CMD_ARGS := {
 	"load_coal": [TYPE_INT, TYPE_INT],
 	"load_hatch": [TYPE_INT, TYPE_INT],
 	"take_output": [TYPE_INT, TYPE_INT],
+	"take_belt": [TYPE_STRING, TYPE_VECTOR2I, TYPE_INT, TYPE_STRING],
 	"load_feeder": [TYPE_INT, TYPE_INT],
 	"lager_take": [TYPE_INT, TYPE_INT, TYPE_STRING, TYPE_INT],
 	"lager_put": [TYPE_INT, TYPE_INT, TYPE_STRING, TYPE_INT],
@@ -2253,6 +2286,7 @@ static func valid_cmd(c) -> bool:
 		"flight_control": return a[0] in ["launch", "return", "pause", "speed"]
 		"build": return a[0] in VIEWS and a[4] >= 0 and a[4] <= 3 and _valid_tool(a[1])
 		"remove_at": return a[0] in VIEWS
+		"take_belt": return a[0] in VIEWS and a[2] >= -1 and a[2] <= 1 and a[3] in B.ITEMS
 		"place_site": return a[3] >= 0 and a[3] <= 3 and _valid_tool(a[0]) and site_kind(a[0].kind)
 		"stamp": return a[3] >= 0 and a[3] <= 3
 		"set_site_rot": return a[2] >= 0 and a[2] <= 3

@@ -1409,6 +1409,11 @@ func _build_messages() -> void:
 var hint_panel: PanelContainer
 var joint_dots: Control
 var hint_text: Label
+var _pickup := {}
+
+func show_pickup(cell: Vector2i, item: String) -> void:
+	var note := B.t("+1 %s  ·  %d in backpack") % [B.item_name(item), main.s.store[item]]
+	_pickup = {"cell": cell, "view": main.view, "note": note, "until": Time.get_ticks_msec() + 850}
 
 func _build_hint() -> void:
 	joint_dots = Control.new()
@@ -1451,13 +1456,16 @@ func _update_hint() -> void:
 			main.build_hint = B.t("1 tile  ·  %s  ·  Release to build") % cost
 		else:
 			main.build_hint = B.t("%d tiles  ·  %s  ·  Release to build") % [plan.cells.size(), cost]
-	hint_panel.visible = main.build_hint != "" and main.hover != null and (not main.mouse_down or planning)
+	if not _pickup.is_empty() and (main.hover != _pickup.cell or main.view != _pickup.view or main.tool.kind != "select" or Time.get_ticks_msec() >= _pickup.until):
+		_pickup.clear()
+	var label: String = main.build_hint if _pickup.is_empty() else _pickup.note
+	hint_panel.visible = label != "" and main.hover != null and (not main.mouse_down or planning or not _pickup.is_empty())
 	if not hint_panel.visible:
 		return
 	var available := maxf(175.0, root.size.x - (48.0 if streamlined() else 770.0))
-	if hint_text.text != main.build_hint or hint_text.get_meta("width", -1.0) != available:
+	if hint_text.text != label or hint_text.get_meta("width", -1.0) != available:
 		hint_text.set_meta("width", available)
-		hint_text.text = main.build_hint
+		hint_text.text = label
 		hint_text.autowrap_mode = TextServer.AUTOWRAP_OFF
 		hint_text.custom_minimum_size.x = 0
 		if hint_text.get_minimum_size().x > available:
@@ -1793,6 +1801,7 @@ func _build_help() -> void:
 	_help_section(left, B.t("Move and look"), [
 		["W A S D", B.t("Walk. In the car, steer with A and D and reverse with S.")],
 		[B.t("Hold left"), B.t("Mine ore or chop down a tree")],
+		[B.t("Left click"), B.t("With Select (1), take one item from a belt. Hold for more.")],
 		[B.t("Wheel"), B.t("Zoom in or out")],
 		["Z / X", B.t("Turn the camera or drag with the middle button")],
 		["N", B.t("Face north")], ["G", B.t("Get in or out of the car")]])
@@ -5445,7 +5454,7 @@ func refresh_tool_hint() -> void:
 static func tool_hint(kind: String, in_world: bool, robots: bool) -> String:
 	if kind == "select":
 		if in_world:
-			return B.t("Left: select, or hold on ore and trees to mine · Right-click: demolish · Ctrl+Z: undo demolition")
+			return B.t("Click to select or take from belts · Hold to mine or chop · Right-click to demolish · Ctrl+Z to undo")
 		return B.t("Left: select · Right-click: demolish · Ctrl+Z: undo demolition")
 	if kind == "robot":
 		return B.t("Left: place the apprentice · Esc: put away")
@@ -7555,6 +7564,28 @@ func _dock_receipts(s, detailed: bool) -> String:
 		lines.append(B.t("Extra items are sold."))
 	return ("\n" if detailed else "   ").join(lines)
 
+func _inspect_belt(e: Dictionary) -> String:
+	var info: String = B.t("[b]Belt bridge[/b]\nTwo belts cross without mixing.") if e.kind == "bridge" else B.t("[b]Belt[/b]  ·  %d items/min") % (B.TICKS_PER_MIN / Grid.belt_step)
+	var lane := Grid.pickup_lane(e)
+	var cell := Vector2i(e.x, e.y)
+	if main.drag != null and main.drag.kind == "pickup" and main.drag.last == cell:
+		lane = main.drag.get("lane", lane)
+	var item := Grid.belt_item(e, lane)
+	if item != "":
+		var cargo := B.t("\nCarries: %s %s")
+		if e.kind == "bridge":
+			cargo = B.t("\nUpper belt  ·  %s %s") if lane == 1 else B.t("\nLower belt  ·  %s %s")
+		info += cargo % [dot(item), B.item_name(item)]
+	if main.teach != null:
+		return info
+	var why: String = main.s.belt_pickup_error(main.view, cell)
+	if why != "":
+		return info + "\n[color=#b8cbd9]" + why + "[/color]"
+	if main.tool.kind != "select":
+		return info + "\n" + B.t("Press 1 to pick up items.")
+	var tip := B.t("Click to pick up. Hold for more.") if item != "" else B.t("Hold left to catch the next item.")
+	return info + "\n[color=#57e3c2]" + tip + "[/color]"
+
 func _inspect() -> String:
 	var s = main.s
 	var h = main.hover
@@ -7582,10 +7613,8 @@ func _inspect() -> String:
 			return B.t("Edge: a port can sit here (In port / Out port).")
 		return ""
 	match e.kind:
-		"belt":
-			return B.t("[b]Belt[/b]\n120 items/min%s") % (B.t("\nCarries: %s %s") % [dot(e.item), B.item_name(e.item)] if e.item != null else "")
-		"bridge":
-			return B.t("[b]Belt bridge[/b]\nTwo belts cross without mixing.")
+		"belt", "bridge":
+			return _inspect_belt(e)
 		"splitter":
 			return "" if main.selected_id == e.id and main.tool.kind == "select" else B.t("[b]Splitter[/b]\nDistributes straight ahead, left and right in turn.") + _junction_stop(e)
 		"sorter":

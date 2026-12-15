@@ -1460,6 +1460,51 @@ func _active_path(key: int, item: String, now: int, prog: int) -> JunctionPath:
 		return null
 	return path
 
+## Sikta på lasten även där den ligger högt på bron eller precis i skarven
+## mot nästa ruta. Kontrollera bara rutorna under pekaren, aldrig hela bandet.
+func pickup_cell(ground: Vector3, ray: Vector3, frac: float):
+	var slope := ray / ray.y
+	var low := ground + slope * Bridge.FLOOR_Y
+	var high := ground + slope * (Bridge.DECK_Y + 0.1)
+	var radius := 0.22
+	var best := radius * radius
+	var found = null
+	var idx: Dictionary = grid.index()
+	for y in range(floori(minf(low.z, high.z) - radius), floori(maxf(low.z, high.z) + radius) + 1):
+		for x in range(floori(minf(low.x, high.x) - radius), floori(maxf(low.x, high.x) + radius) + 1):
+			var cell := Vector2i(x, y)
+			var e = idx.get(cell)
+			if e == null or (e.kind != "belt" and e.kind != "bridge"):
+				continue
+			var lane := Grid.pickup_lane(e)
+			if Grid.belt_item(e, lane) == "":
+				continue
+			var pos := cargo_position(e, lane, frac) + Vector3.UP * 0.08
+			var dist := pos.distance_squared_to(ground + slope * pos.y)
+			if dist < best:
+				best = dist
+				found = cell
+	if found == null:
+		var deck := ground + slope * Bridge.DECK_Y
+		var cell := Vector2i(floori(deck.x), floori(deck.z))
+		var e = idx.get(cell)
+		if e != null and e.kind == "bridge":
+			return cell
+	return found
+
+func cargo_position(e: Dictionary, lane: int, frac: float) -> Vector3:
+	var center := cell_center(e.x, e.y)
+	if lane >= 0:
+		var cargo = e.lanes[lane]
+		var t := Bridge.progress(cargo.prog, frac, Grid.belt_step, Bridge.early(grid, e, cargo.dir))
+		var height := Bridge.DECK_Y if lane == 1 else Bridge.FLOOR_Y
+		return center + Vector3(DX[cargo.dir], 0, DY[cargo.dir]) * (t - 0.5) + Vector3.UP * height
+	var shape: int = shapes.get(e.id, 0)
+	var early := Bridge.early(grid, e, Bridge.inlet(e.rot, shape))
+	var t := Bridge.progress(grid.belt_prog(e), frac, Grid.belt_step, early)
+	var flags := maxi(0, Bridge.track(grid, e, shape))
+	return center + Bridge.pose(shape, flags, t).origin.rotated(Vector3.UP, rot_y(e.rot))
+
 func _update_items(frac: float, margin := 0) -> void:
 	var mm := items_mm.multimesh
 	_counts = {}

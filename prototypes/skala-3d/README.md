@@ -37,7 +37,7 @@ Spelets regel: **en färdig fabrik blir en maskin.** Det du bygger i arbetsbänk
 | `Prova-produktion.cmd` | öppnar produktionsöversikten med två motorlinjer, vätskor och en bruten kopparförbindelse. Autosparning är avstängd. |
 | `Prova-ror.cmd` | öppnar fabriken vid sjön på svenska med vätskorna upplåsta och autosparning avstängd |
 | `redigera.cmd` | öppnar projektet i Godot-editorn (F5 kör spelet) |
-| `testa.cmd` | kör 1 409 tester utan fönster |
+| `testa.cmd` | kör 1 425 tester utan fönster |
 | `modeller.cmd` | genererar om modellerna i `models/` från `blender/make_models.py` |
 
 Vanliga spel sparas automatiskt var tionde sekund och när fönstret stängs. Filen heter `skala3d.sav` och ligger i Godots användarmapp. **Huvudmenyn** (Esc eller *Meny* i menyraden) visas när spelet startar. Den pausar enspelarläget. *Spara spel* skapar en namngiven kopia i mappen `sparade` bredvid `skala3d.sav`. När autosparning är på och speltiden har nått en minut lägger *Nytt spel* och *Ladda spel* först undan omgången under `Auto <datum>`.
@@ -311,6 +311,14 @@ Mätningen omfattar utvinning, skörd, tillverkning, råvaror, bränsle och för
 - **Nästa stopp** flyttar kameran vidare. **Esc** eller en rörelse tar dig tillbaka till spelaren. Kameran påverkar inte byggavståndet.
 - Peka med **Välj** på en borr eller container för att se läget och hur stor del av tiden den arbetat. På vätskemaskiner med recept syns hur långt omgången har kommit.
 - En vara på skylten visar vad som saknas. Blixten betyder elavbrott och en överstruken cirkel betyder tomt fält. Zooma ut för att se grupper av likadana varningar. Växla mellan symboler, text och av i uppdragspanelen.
+
+## Plocka från band
+
+Gå fram till ett band, tryck **1** och **vänsterklicka** på varan. Den flyger till ryggsäcken. [Kvittensen vid bandet](screenshots/plocka-band.png) visar hur många du har. Om ryggsäcken är full för den varan ligger den kvar.
+
+- Håll inne knappen för att ta fler varor när de kommer. Du kan börja på ett tomt band eller svepa längs flera bandrutor.
+- På en bro med last på båda spåren tar du den övre varan först. Håll kvar på samma ruta för att fortsätta på det spåret.
+- På arbetsbänken i garaget räknas plocket som när du hämtar en färdig vara ur maskinen. I världen räknas bara leveranser till lastkajen. Ritbordets provvaror stannar på ritbordet.
 
 ## Följ en vara över bandbron
 
@@ -636,7 +644,8 @@ Designen bakom står i `coordination/projects/automationsspel/design/foradlingss
 | Tangent | Gör |
 | --- | --- |
 | W A S D / pilar | gå (i kamerans riktning) |
-| vänster musknapp | bygga, välja, bryta malm (håll), fylla en lucka; dra för att lägga band |
+| vänster musknapp | bygga, välja, bryta malm (håll), fylla en lucka eller dra för att lägga band |
+| 1 och vänsterklick på band | ta en vara till ryggsäcken, håll inne för fler eller svep längs bandet |
 | högerklick | riva (håll och dra för att riva flera), full återbetalning |
 | Ctrl+vänsterdrag | planera band eller rör och se kostnaden |
 | C | ta upp verktyg och riktning från en befintlig byggdel |
@@ -795,7 +804,7 @@ scripts/routing_overlay.gd  förhandsvisning, markeringar och flödespilar
 scripts/sim/moon.gd      provkörning, avfärd, självbygge och slutresultat
 scripts/moon_view.gd     kamera och byggyta för provet och månen
 scripts/finale_panel.gd  val av last och uppföljning av båda linjerna
-tests/run_tests.gd       1 409 tester
+tests/run_tests.gd       1 425 tester
 tests/campaign.gd        från ett nytt spel till tio plåtar på månen och fritt spel
 tests/varor.gd           jämförelsebild av fyndigheter, varor och utpostens maskiner
 tests/frame_times.gd     bildtidsmätning i en separat demovärld

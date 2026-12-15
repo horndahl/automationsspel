@@ -85,6 +85,7 @@ func _init() -> void:
 	_net_tests()
 	_shape_tests()
 	_bridge_tests()
+	_belt_pickup_tests()
 	_junction_tests()
 	_inside_tests()
 	_hall_tests()
@@ -1910,6 +1911,90 @@ func _shape_tests() -> void:
 				var lip := Bridge.pose(shape, 0, end) * Vector3(0.485 * side, 0.07, 0)
 				joined = joined and Array(vertices).any(func(v): return v.distance_to(lip) < 0.0005)
 		check("böj %d möter det raka bandets skyddslist i båda ändar" % shape, joined)
+	view.free()
+
+func _belt_pickup_tests() -> void:
+	print("plocka från band")
+	var s := Game.new_game()
+	var g := s.world
+	var cell := Vector2i(23, 18)
+	var pos := Vector2(23.5, 20.5)
+	var front := g.add(Grid.make_belt(23, 18, 1))
+	var back := g.add(Grid.make_belt(22, 18, 1))
+	g.offer(s, 22, 18, "koppar", 1)
+	g.offer(s, 23, 18, "kol", 1)
+	gticks(g, 2 * B.BELT_STEP)
+	var args := ["floor", cell, -1, "kol"]
+	var pick := cmd("take_belt", args, pos, 2)
+	check("bara giltig vy, spår och vara tillåts i nätspel", Game.valid_cmd(pick)
+		and not Game.valid_cmd(cmd("take_belt", ["test", cell, 0, "kol"], pos))
+		and not Game.valid_cmd(cmd("take_belt", ["floor", cell, 2, "kol"], pos))
+		and not Game.valid_cmd(cmd("take_belt", ["floor", cell, -1, "x"], pos)))
+	check("avstånd och fordon hindrar plock utan att röra lasten", s.exec_cmd(cmd("take_belt", args, Vector2.ZERO)) == B.t("Too far away – go closer.")
+		and s.exec_cmd(cmd("take_belt", args, pos, 1, true)) is String and front.item == "kol" and s.store.is_empty())
+	s.store["kol"] = B.BAG_CAP
+	check("full ryggsäck lämnar bandet och kön orörda", s.exec_cmd(pick) == s.bag_full_text("kol") and front.item == "kol" and back.item == "koppar")
+	s.store.clear()
+	var rev := g.rev
+	check("plocket går till ryggsäcken en gång utan att ändra bandet eller bokföra ny produktion",
+		s.exec_cmd(pick) == true and not s.exec_cmd(pick) and s.store == {"kol": 1} and s.discoveries.has("kol")
+		and front.item == null and front.rot == 1 and g.rev == rev and s.production._now.is_empty())
+	g.tick(null)
+	check("kön fortsätter direkt och gammalt nätkommando tar inte fel vara", back.item == null and front.item == "koppar" and not s.exec_cmd(pick))
+	s.player = pos
+	check("en vara under färd försvinner även ur tidtabellen", s.take_belt("floor", cell, -1, "koppar") and g.belt_prog(front) == 0)
+	g.sync_prog()
+	var copy = Game.from_bytes(s.to_bytes())
+	check("spara och läs efter plock ger varken kopior eller förluster", copy.store == {"kol": 1, "koppar": 1} and copy.world.at(23, 18).item == null and front.prog == 0)
+	g.offer(s, 23, 18, "metall", 1)
+	gticks(g, B.BELT_STEP)
+	check("ny last går hela vägen efter avbruten färd", front.item == "metall" and g.belt_prog(front) == Grid.belt_step)
+
+	var bridge := g.add(Grid.make_bridge(24, 18))
+	g.offer(s, 24, 18, "trad", 1)
+	g.offer(s, 24, 18, "is", 2)
+	gticks(g, 2 * B.BELT_STEP)
+	var at := Vector2i(24, 18)
+	check("på bron tas övre lasten först, undre ligger kvar", Grid.pickup_lane(bridge) == 1
+		and s.take_belt("floor", at, 1, "trad") and not s.take_belt("floor", at, 1, "is")
+		and Grid.belt_item(bridge, Grid.pickup_lane(bridge)) == "is" and s.store.trad == 1)
+	g.tick(null)
+	check("bron tar genast emot nästa last från ett väntande band", front.item == null and Grid.belt_item(bridge, 1) == "metall")
+	var splitter := g.add(Grid.make_splitter(21, 18, 1))
+	g.offer(s, 21, 18, "kol", 1)
+	g.offer(s, 22, 18, "kol", 1)
+	g.offer(s, 23, 18, "kol", 1)
+	gticks(g, B.BELT_STEP * 2)
+	s.take_belt("floor", Vector2i(22, 18), -1, "kol")
+	g.tick(null)
+	check("ett plock väcker också en blockerad delare", splitter.item == null and back.item == "kol")
+
+	s = Game.new_game()
+	var b: Grid = s.bench.grid
+	b.offer(s, 3, 1, "plat", 1)
+	check("riktig plåt på arbetsbänken räknas som ett uttag ur pressen", s.take_belt("bench", Vector2i(3, 1), -1, "plat") and s.order_count == 1 and s.store.plat == 1)
+	g = s.world
+	g.add(Grid.make_belt(23, 18, 1))
+	g.offer(s, 23, 18, "plat", 1)
+	s.player = pos
+	check("ett uttag i världen är ingen leverans", s.take_belt("floor", cell, -1, "plat") and s.order_count == 1 and s.store.plat == 2 and s.flow_cur.is_empty())
+	s.phase = "floor"
+	b.offer(s, 3, 1, "plat", 1)
+	check("provkörning ger inga gratisvaror ens via nätkommando", s.exec_cmd(cmd("take_belt", ["bench", Vector2i(3, 1), -1, "plat"], B.PLAYER_START)) is String
+		and b.at(3, 1).item == "plat" and s.store.plat == 2 and s.order_count == 1)
+	# Kameran ser bron snett uppifrån. Båda pekpunkterna hamnar i fel markruta.
+	var view := GridView.new()
+	view.grid = Grid.new()
+	var deck = view.grid.add(Grid.make_bridge(0, 0))
+	view.grid.offer(null, 0, 0, "metall", 1)
+	deck.lanes[1].prog = Grid.belt_step / 2
+	var ray := Vector3(0, -1, -0.85)
+	var ground := Vector3(0.5, 0, 0.5) + ray * (Bridge.DECK_Y + 0.08)
+	check("pekaren träffar brons last ovanför markrutan", ground.z < 0 and view.pickup_cell(ground, ray, 0.0) == Vector2i.ZERO)
+	var end = view.grid.add(Grid.make_belt(3, 0, 1))
+	view.grid.offer(null, 3, 0, "koppar", 1)
+	end.prog = Grid.belt_step
+	check("en vara i skarven väljer bandet som faktiskt bär den", view.pickup_cell(Vector3(4.05, 0, 0.28), ray, 0.0) == Vector2i(3, 0))
 	view.free()
 
 func _bridge_tests() -> void:

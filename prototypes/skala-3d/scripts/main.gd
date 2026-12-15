@@ -89,6 +89,8 @@ var undo_pending := {} # "vy|x|y" -> {"id", "cmd"} tills rivningen har gått ige
 var undo_gesture := 0 # ett högerdrag är en gest: Ctrl+Z ställer tillbaka hela draget
 var undo_hint := false
 var mouse_down := false
+var _pickup_pending := false # högst ett obesvarat plockkommando i nätspel
+var _pickup_from := Vector3.ZERO
 var hover = null # Vector2i i aktiv vy
 var preview = null # förhandsvisning av omförsegling
 var _preview_rev := -1
@@ -658,6 +660,7 @@ func adopt(g, keep := false) -> void:
 	preview = null
 	hud.hide_preview()
 	drag = null
+	_pickup_pending = false
 	selected_robot = -1
 	cancel_pointer()
 	stop_watch()
@@ -749,6 +752,9 @@ func act(op: String, a := []) -> void:
 	var c := {"op": op, "a": a}
 	if net.active:
 		var failure = net.send(c)
+		if failure != null and op == "take_belt":
+			_pickup_pending = false
+			cancel_pointer()
 		if failure != null and op in ["buy_car", "buy_truck", "buy_box_truck", "buy_box_for_line", "dispatch_truck", "save_line", "buy_carrier", "teach_carrier", "teach_line"]:
 			car_pending = false
 			dispatch_exit = Vector2.INF
@@ -1475,6 +1481,21 @@ func _done(c: Dictionary, r) -> void:
 				err(msg)
 				if msg != null and c.op == "build" and drag != null and drag.kind in ["build", "pipe"]:
 					drag = null
+		"take_belt":
+			if own:
+				_pickup_pending = false
+				if msg != null:
+					if drag != null and drag.kind == "pickup":
+						cancel_pointer()
+					err(msg)
+				elif r and view == c.a[0]:
+					var cell: Vector2i = c.a[1]
+					var item: String = c.a[3]
+					hud.show_pickup(cell, item)
+					if view == "floor":
+						player_gesture()
+						_fly_chunk(item, _pickup_from)
+					play("click", -12.0)
 		"load_coal":
 			if own:
 				err(msg)
@@ -4352,7 +4373,7 @@ func _view_rect() -> Rect2:
 func rotate_camera(steps: int) -> void:
 	yaw_target += steps * PI / 4
 
-func _cell_under_mouse():
+func _cell_under_mouse(pickup := false):
 	var mp := get_viewport().get_mouse_position()
 	var o := camera.project_ray_origin(mp)
 	var d := camera.project_ray_normal(mp)
@@ -4362,6 +4383,11 @@ func _cell_under_mouse():
 	if t < 0:
 		return null
 	var p := o + d * t - _view_origin()
+	if pickup and tool.kind == "select" and teach == null and (view == "floor" or s.phase == "bench"):
+		var active = world_view if view == "floor" else bench_view
+		var hit = active.pickup_cell(p, d, anim_frac)
+		if hit != null:
+			return hit
 	var c := Vector2i(floori(p.x), floori(p.z))
 	if view == "floor" and not B.in_world(c.x, c.y):
 		return null
@@ -4450,7 +4476,7 @@ func set_tool(t: Dictionary) -> void:
 	if not s.tool_unlocked(t):
 		err(B.t("Not unlocked yet."))
 		return
-	if drag != null and drag.kind == "plan":
+	if drag != null and drag.kind in ["plan", "pickup"]:
 		cancel_pointer()
 	_manual_cell = null
 	tool = t
@@ -4680,6 +4706,9 @@ func _key(ev: InputEventKey) -> void:
 		return
 	if hud.window_visible() and k != KEY_SPACE:
 		return
+	if drag != null and drag.kind == "pickup" and k == KEY_ESCAPE:
+		cancel_pointer()
+		return
 	if drag != null and drag.kind == "plan":
 		if k == KEY_ESCAPE:
 			cancel_pointer()
@@ -4764,7 +4793,7 @@ func _mouse_button(ev: InputEventMouseButton) -> void:
 		MOUSE_BUTTON_LEFT:
 			mouse_down = ev.pressed
 			if ev.pressed:
-				var c = _cell_under_mouse()
+				var c = _cell_under_mouse(true)
 				if c != null:
 					if ev.ctrl_pressed and Planner.supports(tool) and not tool.get("site", false):
 						start_plan(c)
@@ -4778,7 +4807,7 @@ func _mouse_button(ev: InputEventMouseButton) -> void:
 				if mark != null:
 					finish_mark()
 		MOUSE_BUTTON_RIGHT:
-			if ev.pressed and drag != null and drag.kind == "plan":
+			if ev.pressed and drag != null and drag.kind in ["plan", "pickup"]:
 				cancel_pointer()
 				return
 			if ev.pressed:
@@ -4926,7 +4955,11 @@ func left_press(c: Vector2i) -> void:
 						selected_id = -1
 						hud.refresh_context()
 						return
-			if view == "floor":
+			if e != null and e.kind in ["belt", "bridge"] and teach == null and (view == "floor" or s.phase == "bench"):
+				selected_id = e.id
+				drag = {"kind": "pickup", "last": c, "next": 0}
+				_pick_belt(c)
+			elif view == "floor":
 				if e == null and (s.ore_at(c.x, c.y) != null or s.tree_at(c.x, c.y) != ""):
 					err(s.set_mining(c))
 				elif e != null:
@@ -4973,8 +5006,38 @@ func left_press(c: Vector2i) -> void:
 			do_build(view, t, c.x, c.y, rot)
 	hud.refresh_context()
 
+## Ett klick tar en vara. Vid fortsatt tryck går det att vänta in nästa
+## eller föra musen längs bandet. Håll kvar samma spår på en bandbro.
+func _pick_belt(cell: Vector2i) -> void:
+	var now := Time.get_ticks_msec()
+	# En ny ruta vid ett avsiktligt svep behöver ingen repetitionspaus.
+	# En ny träff under en stilla pekare kan däremot bero på bandets rörelse.
+	var pointer := get_viewport().get_mouse_position()
+	if _pickup_pending or (now < drag.next and (drag.last == cell or pointer.distance_squared_to(drag.pointer) < 36.0)):
+		return
+	var e = s.grid_of(view).at(cell.x, cell.y)
+	if e == null or e.kind not in ["belt", "bridge"]:
+		return
+	if drag.last != cell:
+		drag.last = cell
+		drag.erase("lane")
+	var lane: int = drag.get("lane", Grid.pickup_lane(e))
+	var item := Grid.belt_item(e, lane)
+	if item == "":
+		return
+	drag.lane = lane
+	drag.pointer = pointer
+	drag.next = now + (300 if drag.next == 0 else 100)
+	if view == "floor":
+		_pickup_from = world_view.cargo_position(e, lane, anim_frac)
+	_pickup_pending = net.active
+	act("take_belt", [view, cell, lane, item])
+
 ## Dra band ruta för ruta; tvärs över ett band mitt i en linje blir det en bandbro.
 func drag_to(cell: Vector2i) -> void:
+	if drag != null and drag.kind == "pickup":
+		_pick_belt(cell)
+		return
 	if drag != null and drag.kind == "plan":
 		plan_to(cell)
 		return
@@ -5259,14 +5322,14 @@ func _process(dt: float) -> void:
 			if frame_n > 60:
 				sim_sum += (Time.get_ticks_usec() - sim_t0) / 1000000.0
 	_pf("sim")
-	hover = _cell_under_mouse() if world_input and get_viewport().gui_get_hovered_control() == null else null
+	hover = _cell_under_mouse(true) if world_input and get_viewport().gui_get_hovered_control() == null else null
 	if args.has("hover") and world_input:
 		# för skärmbilder: håll muspekaren på en ruta, t.ex. --hover=24,18
 		var hxy: PackedStringArray = str(args.hover).split(",")
 		hover = Vector2i(int(hxy[0]), int(hxy[1]))
 	if drag != null and hover != null:
 		drag_to(hover)
-	if mouse_down and tool.kind == "select" and view == "floor" and hover != null and s.world.at(hover.x, hover.y) == null and (s.ore_at(hover.x, hover.y) != null or s.tree_at(hover.x, hover.y) != ""):
+	if mouse_down and drag == null and tool.kind == "select" and view == "floor" and hover != null and s.world.at(hover.x, hover.y) == null and (s.ore_at(hover.x, hover.y) != null or s.tree_at(hover.x, hover.y) != ""):
 		s.set_mining(hover)
 	_handle_events()
 	_pf("events")
@@ -5634,6 +5697,68 @@ func _test_dock_receipts() -> void:
 	_st("ett tömt lager försvinner från förslaget även mellan uppdateringar", hud.window_visible() and page.stock_id < 0 and page.action.text != B.t("Show storage"))
 	hud.close_window()
 	hover = null
+
+func _test_belt_pickup() -> void:
+	adopt(Game.new_game())
+	var cell := Vector2i(16, 18)
+	var belt: Dictionary = s.world.add(Grid.make_belt(cell.x, cell.y, 1))
+	s.world.offer(s, cell.x, cell.y, "kol", 1)
+	hover = cell
+	_st("bandets tips visar plock med vänsterknappen", hud._inspect().contains(B.t("Click to pick up. Hold for more.")))
+	mouse_down = true
+	left_press(cell)
+	hud._update_hint()
+	_st("vänsterklick tar en kol med kvittens och behåller bandet", belt.item == null and s.store.get("kol") == 1 and belt.rot == 1
+		and hud.hint_panel.visible and hud.hint_text.text.contains(B.item_name("kol")) and undo.is_empty())
+	s.world.offer(s, cell.x, cell.y, "koppar", 1)
+	drag_to(cell)
+	_st("ett snabbt klick tar bara en vara", belt.item == "koppar")
+	var next := cell + Vector2i.RIGHT
+	var other: Dictionary = s.world.add(Grid.make_belt(next.x, next.y, 1))
+	s.world.offer(s, next.x, next.y, "metall", 1)
+	drag_to(next)
+	var protected: bool = other.item == "metall"
+	drag.pointer -= Vector2(32, 0)
+	drag_to(next)
+	_st("ett svep tar från nästa ruta direkt men en stilla pekare väntar", protected and other.item == null and s.store.get("metall") == 1)
+	var release := InputEventMouseButton.new()
+	release.button_index = MOUSE_BUTTON_LEFT
+	_mouse_button(release)
+	_st("släpp avslutar plocket", drag == null and not mouse_down)
+	mouse_down = true
+	left_press(cell)
+	_mouse_button(release)
+	mouse_down = true
+	left_press(cell)
+	_st("ett tomt band kan invänta nästa vara", drag != null and hud._inspect().contains(B.t("Hold left to catch the next item.")))
+	s.world.offer(s, cell.x, cell.y, "trad", 1)
+	drag_to(cell)
+	_st("fortsatt tryck tar varan när den kommer", s.store.get("trad") == 1 and belt.item == null)
+	if drag != null:
+		drag.next = 0
+		s.world.offer(s, cell.x, cell.y, "kol", 1)
+		drag_to(cell)
+	_st("nästa vara kan plockas utan ett nytt klick", s.store.get("kol") == 2 and belt.item == null)
+	set_tool({"kind": "belt"})
+	_st("byte av verktyg avslutar plocket", drag == null and not mouse_down)
+	s.world.offer(s, cell.x, cell.y, "metall", 1)
+	left_press(cell)
+	_st("bandverktyget behåller lasten när det vrider bandet", belt.item == "metall" and s.store.get("metall") == 1)
+	cancel_pointer()
+	set_tool({"kind": "select"})
+	_enter_bench()
+	s.bench.grid.offer(s, 3, 1, "plat", 1)
+	hover = Vector2i(3, 1)
+	left_press(hover)
+	_st("plock fungerar också på arbetsbänken", s.store.get("plat") == 1 and s.order_count == 1)
+	cancel_pointer()
+	s.phase = "floor"
+	s.bench.grid.offer(s, 3, 1, "plat", 1)
+	left_press(hover)
+	_st("ritbordet informerar om provvaror och behåller dem", drag == null and s.bench.grid.at(3, 1).item == "plat"
+		and s.store.get("plat") == 1 and hud._inspect().contains(B.t("Items on the drawing board are for testing only.")))
+	hover = null
+	adopt(Game.new_game())
 
 func _test_distribution() -> void:
 	adopt(Demo.distribution())
@@ -6808,6 +6933,7 @@ func _selftest(f: int) -> void:
 			_test_tool_unlocks()
 			_test_dock_receipts()
 			_test_distribution()
+			_test_belt_pickup()
 			for l in selftest_log:
 				print("SJÄLVTEST ", l)
 			print("SJÄLVTEST klart: %d fel" % selftest_log.filter(func(x): return x.begins_with("FEL")).size())
