@@ -31,7 +31,7 @@ var controls: VBoxContainer
 var body: VBoxContainer
 var map: Control
 var terrain: Texture2D
-var stamp := 0
+var stamp := []
 var centre := Vector2.ZERO
 var span := 92.0
 var _fit_all := true
@@ -196,7 +196,9 @@ func _tag(p: Vector2, text: String, col: Color, fs := 13) -> void:
 func _draw_map() -> void:
 	map.draw_rect(Rect2(Vector2.ZERO, map.size), INK)
 	if terrain:
-		map.draw_texture_rect(terrain, Rect2(_pixel(WORLD.position), WORLD.size * map.size.x / span), false, Color("a0bec6"))
+		var region := Rect2(_pixel(WORLD.position), WORLD.size * map.size.x / span)
+		map.draw_texture_rect(terrain, region, false, Color("a0bec6"))
+		map.draw_texture_rect(hud.map_cover(s), region, false)
 	for v in s.couriers:
 		var col := Color(D.VEHICLES[v.kind].color)
 		if v.home != home:
@@ -296,9 +298,13 @@ func _process(dt: float) -> void:
 		_rebuild()
 	if hud._map_base_ready(s):
 		var img: Image = hud._map_structures(s)
-		if img.get_instance_id() != stamp:
-			stamp = img.get_instance_id()
-			terrain = ImageTexture.create_from_image(img)
+		var key := [img.get_instance_id(), s.world.rev]
+		if key != stamp:
+			stamp = key
+			if terrain == null:
+				terrain = ImageTexture.create_from_image(img)
+			else:
+				(terrain as ImageTexture).update(img)
 	_update_values()
 	map.queue_redraw()
 

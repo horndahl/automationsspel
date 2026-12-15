@@ -5420,6 +5420,25 @@ func _test_advisor() -> void:
 	_st("rådet öppnar kartan med metall markerad", hud.map_visible() and hud.map_panel.ore == "metall" and hud.map_panel.resources.metall.button_pressed)
 	hud._update_map()
 	_st("kartan i garaget visar bara kända fyndigheter", hud.map_panel.resources.metall.visible and hud.map_panel.resources.koppar.visible and not hud.map_panel.resources.litium.visible)
+	_st("första kartan är inzoomad och visar utforskad andel", hud.map_zoom and hud.map_panel.meter.value > 0 and hud.map_panel.meter.value < 2)
+	var surveyed: int = s.exploration.count
+	var frozen := Vector2(-6, -165)
+	hud.map_panel.highlight_ore("is")
+	hud.map_focus = frozen
+	hud._update_map()
+	var crop := Rect2i(-16, -175, 20, 20)
+	var before: Image = hud._map_image(s, 1, "", crop)
+	var far_color := before.get_pixel(10, 10)
+	_st("zoom och råvaruval avslöjar inte ett okänt isfält", surveyed == s.exploration.count and hud.map_fields(s).all(func(f): return f.item != "is") and hud.map_panel.field_hint.text.contains(B.t("No known deposits yet")))
+	var start_at: Vector2 = s.player
+	s.player = frozen
+	hud._update_map()
+	var after: Image = hud._map_image(s, 1, "", crop)
+	_st("ett besök visar fältet i både översikt och minikartans utsnitt", hud.map_fields(s).any(func(f): return f.item == "is") and after.get_pixel(10,10) != far_color and hud.map_panel.field_hint.text.contains(B.t("One known deposit")))
+	s.player = start_at
+	hud.map_focus = null
+	hud._update_map()
+	_st("området består när spelaren återvänder till garaget", s.exploration.known(frozen) and s.exploration.count > surveyed)
 	hud.show_map(false)
 	hud.map_panel.highlight_ore("")
 	hud.show_research(true)

@@ -34,6 +34,8 @@ var flow_buckets := {}
 var flow_cur := {}
 var bench := {} # frame, grid, ports, editing, name, level (1 = container, 2 = hall)
 var bench_hist := []
+const Exploration = preload("res://scripts/sim/exploration.gd")
+var exploration := Exploration.new()
 var world: Grid
 var walk_map := RobotPath.new() # härledd ur marken och byggnaderna, ingår inte i sparningen
 var library := [] # {id, name, versions: [{frame, entities, ports, card}]}
@@ -122,6 +124,7 @@ static func new_game() -> Game:
 	g.add(Grid.make_machine("dragverk", 2, 3, 1))
 	s.sync_bench_ports()
 	s.build_world()
+	s.exploration.update(s)
 	s.say(B.t(B.ORDERS[0].flavor))
 	return s
 
@@ -800,6 +803,7 @@ func move_player(dir: Vector2, dt: float) -> void:
 		player.x += step.x
 	if not _blocked(Vector2(player.x, player.y + step.y), r):
 		player.y += step.y
+	exploration.reveal(player)
 
 # ---------- bilen ----------
 
@@ -951,6 +955,7 @@ func drive_car(throttle: float, steer: float, dt: float) -> void:
 	car.v = v
 	car.steer = st
 	if player != start:
+		exploration.reveal(player)
 		_sweep_trees(start, initial_dir, box)
 
 # Dela långa bildsteg så att även en stam mellan start och slut träffas.
@@ -5003,6 +5008,7 @@ func tick() -> void:
 	_tick_robots()
 	_tick_carriers()
 	if tick_n % 10 == 0:
+		exploration.update(self)
 		_tick_research()
 	if tick_n % 20 == 0:
 		_roll_buckets()
@@ -5770,6 +5776,8 @@ func to_dict() -> Dictionary:
 		d[f] = get(f)
 	d.bench = {"frame": bench.frame, "grid": bench.grid.to_data(), "ports": bench.ports, "editing": bench.editing, "name": bench.name, "level": bench_level()}
 	d.world = world.to_data()
+	exploration.update(self)
+	d.exploration = exploration.data()
 	if flight != null:
 		d["flight"] = flight.data()
 	return d
@@ -5834,5 +5842,6 @@ static func from_dict(d):
 		if s.has_unlock("savskott"):
 			s.discoveries["ved"] = true
 		s.remember_stock()
+	s.exploration.restore(s, d.get("exploration"))
 	s.mining = null
 	return s

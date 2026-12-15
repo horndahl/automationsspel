@@ -5,6 +5,14 @@ extends RefCounted
 const NAME := "Svenska"
 
 const T := {
+	"Walk or drive to explore. Buildings reveal their surroundings. Powered field relays map their whole range. Explored areas stay visible.": "Utforska till fots eller med fordon. Byggnader visar området runt sig och fältreläer med el visar hela sin räckvidd. Utforskade områden förblir synliga.",
+	"Dark areas are unexplored. Walk or drive to reveal them.": "Gå eller kör för att utforska de mörka områdena.",
+	"Explored %s%%": "Utforskat %s %%",
+	"Unexplored. Walk or drive closer to map this area.": "Outforskat område. Gå eller kör närmare för att kartlägga det.",
+	"One known deposit": "Ett känt fält",
+	"%d known deposits": "%d kända fält",
+	"No known deposits yet": "Inga kända fält ännu",
+	"Highlight known %s deposits. Click again to show all.": "Markera kända fyndigheter av %s. Klicka igen för att visa alla.",
 	"Show locations and cost per copy. Negative amounts are returned.": "Visa position och kostnad per kopia. Minustecken betyder att du får material tillbaka.",
 	"Current · v%d": "Nu · v%d",
 	"New · v%d": "Ny · v%d",

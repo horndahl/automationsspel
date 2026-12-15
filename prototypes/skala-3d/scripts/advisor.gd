@@ -82,9 +82,12 @@ func _open() -> void:
 	var main = hud.main
 	match tip.get("action", ""):
 		"Map":
-			hud.show_map(true)
-			hud.map_zoom = false
+			hud.map_vehicle = 0
+			hud.map_panel.hub_id = 0
 			hud.map_focus = null
+			hud.map_item = ""
+			hud.show_map(true)
+			hud.map_zoom = main.s.exploration.fits_near(main.s.player, hud.MAP_NEAR)
 			hud.map_panel.highlight_ore(tip.target)
 		"Workbench":
 			if main.view != "bench" and main.s.near_workbench():

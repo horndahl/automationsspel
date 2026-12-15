@@ -3432,7 +3432,7 @@ func _update_mini_content(dt: float) -> void:
 		var corner := Vector2i(_mini_view.position.floor()) - MINI_MARGIN
 		_mini_buffer = Rect2i(corner.clamp(Vector2i(MINI_WORLD.position), Vector2i(MINI_WORLD.end) - size), size)
 	var relays: Array = s.relays().map(func(e): return s.relay_online(e))
-	var key := [_mini_buffer, s.world.get_instance_id(), s.world.rev, s.troubles(), relays]
+	var key := [_mini_buffer, s.world.get_instance_id(), s.world.rev, s.troubles(), relays, s.exploration.revision]
 	if key == _mini_key:
 		return
 	_mini_key = key
@@ -3510,6 +3510,9 @@ func _on_map_input(ev: InputEvent) -> void:
 		main.stop_remote()
 		show_map(false)
 		return
+	if not s.exploration.known(Vector2(wx, wy)):
+		main.err(B.t("Unexplored. Walk or drive closer to map this area."))
+		return
 	main.err(B.t("No field relay covers that spot. Place a powered field relay there first."))
 
 static func _map_color(it: String) -> Color:
@@ -3522,9 +3525,19 @@ static func _map_color(it: String) -> Color:
 		"is": return Color("d8f6ff")
 	return B.item_color(it)
 
+var _first_map_world := 0
+
 func show_map(v: bool) -> void:
 	_set_window(map_panel, v)
 	if v:
+		var s = main.s
+		# I början ryms den utforskade trakten i närbild. Respektera sedan
+		# spelarens zoom samt särskilda hopp till lager och fordon.
+		if _first_map_world != s.get_instance_id():
+			_first_map_world = s.get_instance_id()
+			s.exploration.update(s)
+			if map_vehicle == 0 and map_focus == null and map_item.is_empty():
+				map_zoom = s.exploration.fits_near(s.player, MAP_NEAR)
 		map_t = 0.0
 		map_relays_key = ""
 
@@ -3622,6 +3635,7 @@ func map_region(s) -> Rect2i:
 
 ## Markbilden som kartan och minikartan ritar på. Landskapet byggs i en tråd första gången.
 func _map_base_ready(s) -> bool:
+	s.exploration.update(s)
 	var available: Dictionary = s.item_catalog()
 	var ores := B.RAW.filter(func(it): return available.has(it))
 	if _map_game_id != s.get_instance_id() or _mapped_ores != ores:
@@ -3661,6 +3675,20 @@ func ore_depleted(c: Vector2i) -> void:
 		_map_ore.set_pixelv(p, Color(0.33, 0.29, 0.22))
 		if _map_base:
 			_map_base.set_pixelv(p, Color(0.33, 0.29, 0.22))
+
+## Linjer och distribution ritar körvägar över samma mörker som på kartan.
+var _cover_texture: ImageTexture
+var _cover_key := []
+
+func map_cover(s) -> ImageTexture:
+	var key := [s.get_instance_id(), s.exploration.revision]
+	if key != _cover_key:
+		_cover_key = key
+		if _cover_texture == null:
+			_cover_texture = ImageTexture.create_from_image(s.exploration.mask())
+		else:
+			_cover_texture.update(s.exploration.mask())
+	return _cover_texture
 
 ## Hela världen med byggnader, reläringar, fel, bil och gubbe. `small` är markörstorleken:
 ## 1 på den inzoomade kartan och minikartan, 3 på kartan över hela världen.
@@ -3728,6 +3756,7 @@ func _map_image(s, small: int, item := "", reg := Rect2i()) -> Image:
 	var mh: int = reg.size.y
 	var bounds := Rect2i(0, 0, mw, mh)
 	var img: Image = _map_structures(s).get_region(Rect2i(x0 - B.WORLD_X0, y0 - B.WORLD_Y0, mw, mh))
+	s.exploration.cover(img, reg.position)
 	var wide: bool = small > 1
 	# fältreläer: tydlig 40-rutors täckningsring
 	for e in s.relays():
@@ -3786,6 +3815,7 @@ func _update_map() -> void:
 	for it in map_panel.resources:
 		# Ett uttryckligt tips från rådgivaren får peka ut just sitt sökmål.
 		map_panel.resources[it].visible = it in _mapped_ores or map_panel.ore == it
+	map_panel.update_exploration(s)
 	# snabbknappar för reläerna i kartfönstret
 	var rlist: Array = s.relays()
 	var rparts := []
@@ -3796,9 +3826,7 @@ func _update_map() -> void:
 		map_relays_key = rkey
 		for c in map_relays_box.get_children():
 			c.queue_free()
-		if rlist.is_empty():
-			map_relays_box.add_child(_small(B.t("Click a resource below to highlight its deposits.")))
-		else:
+		if not rlist.is_empty():
 			map_relays_box.add_child(_group_label(B.t("Field relay")))
 		for i in rlist.size():
 			var re: Dictionary = rlist[i]
@@ -3823,7 +3851,7 @@ func _update_map() -> void:
 		map_panel.update_stock(s, totals)
 	var region := map_region(s)
 	var locations: Array = [] if map_item == "" else map_panel.locations(s, map_item).map(func(d): return d.id)
-	var layer_key := [s.world.get_instance_id(), s.world.rev, region, rkey, s.troubles(), map_item, locations]
+	var layer_key := [s.world.get_instance_id(), s.world.rev, region, rkey, s.troubles(), map_item, locations, s.exploration.revision]
 	if layer_key != _world_map_key:
 		_world_map_key = layer_key
 		var img := _map_image(s, 1 if map_zoom else 3, map_item, region)
@@ -3853,6 +3881,13 @@ var _map_fields_key := ""
 
 ## Malmfälten som kartan märker ut: varje sammanhängande fält med sin vara och sin mittpunkt.
 func map_fields(s) -> Array:
+	var visible_fields := []
+	for field in _deposits(s):
+		if s.exploration.known(field.at) and (field.item in _mapped_ores or field.item == map_panel.ore):
+			visible_fields.append(field)
+	return visible_fields
+
+func _deposits(s) -> Array:
 	var key := "%d:%d" % [s.get_instance_id(), s.ore.size()]
 	if key == _map_fields_key:
 		return _map_fields
@@ -3937,8 +3972,6 @@ func _draw_map_icons() -> void:
 			map_rect.draw_circle(at.call(v.pos),5,INK)
 			map_rect.draw_circle(at.call(v.pos),3,col)
 	for f in map_fields(s):
-		if f.item not in _mapped_ores and f.item != map_panel.ore:
-			continue
 		if not inside.has_point(f.at) or (map_panel.ore != "" and f.item != map_panel.ore):
 			continue
 		var sz := 26.0 if map_zoom else 20.0

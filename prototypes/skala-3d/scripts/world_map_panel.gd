@@ -29,6 +29,9 @@ var no_vehicles: Label
 var board: Button
 var resources := {}
 var ore := ""
+var coverage: Label
+var meter: ProgressBar
+var field_hint: Label
 var marks := {}
 var car_icon: Texture2D
 var player_icon: Texture2D
@@ -54,14 +57,37 @@ func setup(owner_hud) -> void:
 	add_child(v)
 	var top := _row()
 	v.add_child(top)
+	var progress: VBoxContainer = hud._column(3)
+	progress.size_flags_horizontal = SIZE_SHRINK_BEGIN
+	progress.custom_minimum_size.x = 143
+	progress.size_flags_vertical = SIZE_SHRINK_CENTER
+	top.add_child(progress)
+	coverage = hud._small("")
+	coverage.add_theme_color_override("font_color", Color("65e6d3"))
+	coverage.mouse_filter = MOUSE_FILTER_STOP
+	coverage.tooltip_text = B.t("Walk or drive to explore. Buildings reveal their surroundings. Powered field relays map their whole range. Explored areas stay visible.")
+	progress.add_child(coverage)
+	meter = ProgressBar.new()
+	meter.custom_minimum_size.y = 5
+	meter.show_percentage = false
+	meter.step = 0.01
+	meter.mouse_filter = MOUSE_FILTER_IGNORE
+	meter.add_theme_stylebox_override("background", hud._flat(Color("30495e"), Color.TRANSPARENT, 0, 0))
+	meter.add_theme_stylebox_override("fill", hud._flat(Color("40dcc2"), Color.TRANSPARENT, 0, 0))
+	progress.add_child(meter)
 	var links := ScrollContainer.new()
 	links.size_flags_horizontal = SIZE_EXPAND_FILL
 	links.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	links.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
 	links.custom_minimum_size.y = 36
 	links.size_flags_vertical = SIZE_SHRINK_CENTER
+	var info := _row(8)
+	links.add_child(info)
+	field_hint = hud._small("")
+	field_hint.add_theme_color_override("font_color", _faded)
+	info.add_child(field_hint)
 	hud.map_relays_box = _row(5)
-	links.add_child(hud.map_relays_box)
+	info.add_child(hud.map_relays_box)
 	top.add_child(links)
 	hud.map_lines = hud._top(B.t("Transport"), "bil", func(): hud.show_lines(), B.t("Show lines, cargo and arrivals"))
 	top.add_child(hud.map_lines)
@@ -184,10 +210,35 @@ func _fit_hubs() -> void:
 	var rows := maxi(3, floori(stock_side.get_parent().size.y / 114.0))
 	hub_list.get_parent().custom_minimum_size.y = mini(rows, hubs.size()) * 38
 
+func update_exploration(s) -> void:
+	var percent: float = s.exploration.fraction() * 100.0
+	meter.value = percent
+	var amount := "%.1f" % percent
+	coverage.text = B.t("Explored %s%%") % (amount.replace(".", ",") if B.lang == "sv" else amount)
+	field_hint.visible = ore != "" or s.relays().is_empty()
+	if ore.is_empty():
+		field_hint.text = B.t("Dark areas are unexplored. Walk or drive to reveal them.")
+		return
+	var count := 0
+	var nearby := 0
+	var region: Rect2i = hud.map_region(s)
+	for field in hud.map_fields(s):
+		if field.item == ore:
+			count += 1
+			if region.has_point(Vector2i(field.at.floor())):
+				nearby += 1
+	var hint := B.t("No known deposits yet")
+	if count > 0:
+		hint = B.t("One known deposit") if count == 1 else B.t("%d known deposits") % count
+		if nearby == 0:
+			hint += "  ·  " + B.t("Zoom out")
+	field_hint.text = B.item_name(ore) + "  ·  " + hint
+
 func highlight_ore(item: String) -> void:
 	ore = item
 	for key in resources:
 		resources[key].set_pressed_no_signal(key == ore)
+	hud.map_t = 0.0
 	hud.map_rect.queue_redraw()
 
 func _legend(parent: Control) -> void:
@@ -202,7 +253,7 @@ func _legend(parent: Control) -> void:
 	for it in B.RAW:
 		var item: String = it
 		var b: Button = hud._button(B.item_name(it), func():
-			highlight_ore("" if ore == item else item), B.t("Highlight %s deposits. Click again to show all.") % B.item_name(it).to_lower())
+			highlight_ore("" if ore == item else item), B.t("Highlight known %s deposits. Click again to show all.") % B.item_name(it).to_lower())
 		b.icon = hud.item_icon(it)
 		b.toggle_mode = true
 		b.custom_minimum_size.x = 94

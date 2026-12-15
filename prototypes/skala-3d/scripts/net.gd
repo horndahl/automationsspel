@@ -80,7 +80,7 @@ static func clean_name(nm: String, fallback := "Guest") -> String:
 ## Reglernas version: båda måste köra samma regler, annars går världarna isär.
 static func version() -> int:
 	var t := ""
-	for f in ["balance", "game", "grid", "seal_plan", "freight", "distribution", "robot_path"]:
+	for f in ["balance", "game", "grid", "seal_plan", "exploration", "freight", "distribution", "robot_path"]:
 		t += FileAccess.get_file_as_string("res://scripts/sim/%s.gd" % f).replace("\r", "")
 	return (t + FileAccess.get_sha256(Game.TERRAIN_PATH)).hash()
 
@@ -469,6 +469,7 @@ func _set_remote(id: int, nm: String, d: Array) -> void:
 		rev += 1
 	r.name = nm
 	r.pos = Vector2(d[0], d[1])
+	main.s.exploration.reveal(r.pos)
 	r.facing = d[2]
 	r.moving = d[3]
 	r.bench = d[4]

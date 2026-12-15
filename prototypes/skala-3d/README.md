@@ -37,7 +37,7 @@ Spelets regel: **en färdig fabrik blir en maskin.** Det du bygger i arbetsbänk
 | `Prova-produktion.cmd` | öppnar produktionsöversikten med två motorlinjer, vätskor och en bruten kopparförbindelse. Autosparning är avstängd. |
 | `Prova-ror.cmd` | öppnar fabriken vid sjön på svenska med vätskorna upplåsta och autosparning avstängd |
 | `redigera.cmd` | öppnar projektet i Godot-editorn (F5 kör spelet) |
-| `testa.cmd` | kör 1 351 tester utan fönster |
+| `testa.cmd` | kör 1 367 tester utan fönster |
 | `modeller.cmd` | genererar om modellerna i `models/` från `blender/make_models.py` |
 
 Vanliga spel sparas automatiskt var tionde sekund och när fönstret stängs. Filen heter `skala3d.sav` och ligger i Godots användarmapp. **Huvudmenyn** (Esc eller *Meny* i menyraden) visas när spelet startar. Den pausar enspelarläget. *Spara spel* skapar en namngiven kopia i mappen `sparade` bredvid `skala3d.sav`. När autosparning är på och speltiden har nått en minut lägger *Nytt spel* och *Ladda spel* först undan omgången under `Auto <datum>`.
@@ -171,11 +171,22 @@ Varje centrallager har 100 platser, fem gånger så många som ett vanligt lager
 
 Lagren har egna saldon. Ställ till exempel ett lager vid gruvan och ett vid fabriken och låt en bärare köra mellan dem. Under **Terminal** styr du bärarnas målsaldo och reserv. Under **Ha i det här lagret** väljer du vad som ska finnas kvar. Lediga lärlingar hämtar inom 60 rutor och du kan koppla in fordon med **Distribution**. Använd snabbvalet för stora mängder och justera med en bunt i taget med **−** och **+**.
 
+## Utforska kartan
+
+Tryck **M**. Vid garaget öppnas kartan i närbild. Välj **Hela världen** för att se [hur mycket du har utforskat](screenshots/karta-utforskad.png). Rutan **Utforskat** visar andelen av världen som du har kartlagt.
+
+- Gå eller kör ut i de mörka områdena. Mark som du har besökt förblir synlig även efter att du har åkt hem. Att flytta kameran eller zooma öppnar inga nya områden.
+- Byggnader, band, lärlingar och fordon visar marken runt sig. Ett fältrelä med el visar hela sitt byggområde. Vid strömavbrott behåller du kartan men behöver återställa elen för att bygga på distans.
+- Klicka på en råvara för att se dess kända fält. Saknas fält kan du utforska mer av världen. Is finns i norr, bauxit i nordväst och litium i söder och sydväst.
+- Minikartan, **Linjer** och **Distribution** använder samma karta. I flerspelarläget bidrar alla spelare till utforskningen.
+
+Utforskningen sparas med fabriken. Äldre sparningar saknar en fullständig färdhistorik. Spelet utgår då från nuvarande positioner, byggnader, gruvor, avverkade träd och inspelade rutter. Där du bara har passerat kan du behöva göra en ny resa.
+
 ## Bilparken, kartan och 24 lärlingar
 
 **Prova-bilar.cmd** öppnar [kartan](screenshots/bilar-karta.png) med fyra bilar och fyra fältreläer. Demot sparar ingenting. Prova gärna följande.
 
-1. Klicka på **Litium** under kartan för att hitta fälten. Klicka igen för att visa alla fyndigheter. Till vänster kan du välja en lagervara och se var den finns.
+1. Klicka på **Koppar** under kartan för att hitta kända fält. Klicka igen för att visa alla upptäckta fyndigheter. Till vänster kan du välja en lagervara och se var den finns.
 2. Välj **Bil 3** till höger för att se var den står. Välj sedan **Bil 2** och kliv i. Du kan köra direkt. [Flakbil 1](screenshots/bilpark.png) står kvar med plåt och motorer.
 3. Tryck **G** för att kliva ur. När du står till fots kliver **G** i närmaste bil. Om flera står intill dig kan du välja en bestämd bil på kartan med **M**.
 4. Öppna [lärlingslistan](screenshots/larlingar-filter.png) med **L**. I demot arbetar 21 lärlingar i sju lag. Välj **Utan syssla** för att hitta de tre andra. Välj **Alla** och skriv **8** i sökrutan för att följa just lärling 8 med **Visa**.
@@ -394,7 +405,7 @@ Beställningarna 1–6 leder fram till sondmodulen. Den sjunde kräver månlanda
 - **Skogen** har granar av två slag, tallar, björkar, breda lövträd och torrfuror, och på marken bärbuskar, stubbar med flugsvamp och timmertravar. Stammarna har fårad bark, kronorna består av många små lövklungor och granarna av taggiga grenkransar. Sten och berg har kornig yta.
 - **Hugga träd:** håll vänster musknapp på ett träd. Ett litet träd tar 4 hugg och ger 3 ved, ett stort 8 hugg och 8 ved. Trädet lämnar en stubbe och växer upp igen efter ett dygn (12 minuter), om du inte har byggt på rutan.
 - **Berg och sjöar** finns i de nya markerna. Där går det inte att bygga, gå eller köra, så du får bygga och köra runt dem. Den gamla världen och marken runt varje malmfält är alltid fri, och alla fält går att nå med bil.
-- **Kartan** öppnas med **M**. Den visar hela världen: fälten, skogen, bergen, sjöarna, det du har byggt och var du står. **Zooma in** visar trakten runt dig, **Hela världen** går tillbaka.
+- **Kartan** öppnas med **M**. Den visar utforskade områden, det du har byggt och var du står. Med **Zooma in** och **Hela världen** växlar du mellan din närmiljö och översikten.
 
 ### Rådgivaren
 
@@ -731,6 +742,7 @@ scripts/sim/production.gd fem minuters lokal historik för varor och vätskor
 scripts/production_report.gd takter, lager och maskiner som väntar på råvaror
 scripts/apprentice_panel.gd lärlingarnas fasta rader, sökning och filter
 scripts/world_map_panel.gd kartans ikonförklaring, lager och bilpark
+scripts/sim/exploration.gd utforskade områden, kartans mörker och sparat kartminne
 scripts/expedition_panel.gd expeditionens last, leveranstakt och genvägar till stopp
 scripts/lander.gd        landaren och de tre lastfacken i världen och i expeditionens fönster
 scripts/production_panel.gd produktionsöversikt med sökning och väg till stoppet
@@ -765,7 +777,7 @@ scripts/routing_overlay.gd  förhandsvisning, markeringar och flödespilar
 scripts/sim/moon.gd      provkörning, avfärd, självbygge och slutresultat
 scripts/moon_view.gd     kamera och byggyta för provet och månen
 scripts/finale_panel.gd  val av last och uppföljning av båda linjerna
-tests/run_tests.gd       1 351 tester
+tests/run_tests.gd       1 367 tester
 tests/campaign.gd        från ett nytt spel till tio plåtar på månen och fritt spel
 tests/varor.gd           jämförelsebild av fyndigheter, varor och utpostens maskiner
 tests/frame_times.gd     bildtidsmätning i en separat demovärld
