@@ -94,6 +94,7 @@ func _init() -> void:
 	_freight_tests()
 	_speed_tests()
 	_movement_tests()
+	_model_tests()
 	_look_tests()
 	_tree_tests()
 	_bag_tests()
@@ -3349,6 +3350,64 @@ func _tree_tests() -> void:
 	s.set_mining(Vector2i(27, 11))
 	check("malm är inte ett träd", s.mining != null and not s.mining.tree and s.tree_at(27, 11) == "")
 	check("veden har en modell och ett namn", Models.has("item_ved") and B.item_name("ved") == "Ved" and "ved" in B.ITEMS)
+
+func _model_tests() -> void:
+	print("maskiner, rörliga delar och fordon")
+	var view := GridView.new()
+	for kind in B.MACHINES:
+		var local := Vector3.ZERO
+		var ok := true
+		for rot in 4:
+			var e := Grid.make_machine(kind, 3, 5, rot, "motor" if kind == "montering" else null)
+			e.id = rot + 1
+			var n := view._make(e, 0, [])
+			var lamp: MeshInstance3D = n.get_node("StatusLamp")
+			if rot == 0:
+				local = lamp.position
+			var offset := n.basis * lamp.position
+			ok = ok and lamp.position.is_equal_approx(local) and absf(offset.x) < e.w * 0.5 and absf(offset.z) < e.h * 0.5
+			ok = ok and lamp.mesh.get_faces().size() < 600
+			n.free()
+		check("statuslampan följer " + kind + " i alla fyra riktningar", ok)
+	view.free()
+	for kind in ["montering", "slipverk", "slutmontering", "dragverk"]:
+		var a := Models.inst(kind)
+		var b := Models.inst(kind)
+		var part := a.find_child("Spin", true, false) as Node3D
+		var other := b.find_child("Spin", true, false) as Node3D
+		var state := {}
+		var ok := part != null and other != null
+		if ok:
+			var start := other.transform
+			for i in 64:
+				GridView.move_tool(part, kind, 0.05, state)
+				match kind:
+					"montering":
+						var tip := part.transform * Vector3(0.9, -0.42, 0)
+						ok = ok and absf(tip.x) < 0.91 and absf(tip.z) < 0.91
+					"slutmontering":
+						ok = ok and part.basis.is_equal_approx(start.basis) and absf(part.position.z) < 1.27
+					_:
+						ok = ok and part.position.is_equal_approx(start.origin) and absf(part.basis.x.x - start.basis.x.x) < 0.001
+			ok = ok and other.transform.is_equal_approx(start) and not part.transform.is_equal_approx(start)
+		check("arbetsdelen rör sig i " + kind + " utan att påverka nästa maskin", ok)
+		a.free()
+		b.free()
+	var truck := Models.inst("truck")
+	Models.one(truck)
+	var rolling := true
+	for key in ["FrontAxle", "RearAxle"]:
+		var axle := truck.find_child(key, true, false) as MeshInstance3D
+		rolling = rolling and axle != null and absf(axle.position.y + axle.get_aabb().position.y) < 0.01 and axle.mesh.get_surface_count() == 1
+	check("leveransbilens båda axlar har roterbara hjul på marken", rolling)
+	truck.free()
+	const DeliveryView = preload("res://scripts/delivery_view.gd")
+	var delivery := DeliveryView.new()
+	for hub in [false, true]:
+		var pad := delivery.mesh("dock_hub" if hub else "dock")
+		var base := DeliveryView.PAD_Y + pad.get_aabb().position.y
+		var top := 1.38 if hub else 0.68
+		check("drönarplattan vilar på " + ("centrallager" if hub else "lager"), base <= top and base > top - 0.06 and pad.get_surface_count() == 1, base)
 
 func _look_tests() -> void:
 	print("dygnet och malmens modeller")

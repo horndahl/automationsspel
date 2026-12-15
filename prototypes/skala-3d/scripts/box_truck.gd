@@ -126,6 +126,9 @@ static func _chassis(n: Node3D) -> void:
 	_shell(n, edge, 2.09, 3.64, 0.924, 0.96, 2.84, 0.055)
 	_block(n, white, 2.102, 1.72, 3.53, 0, 1.93, 0.924)
 	_block(n, white, 1.97, 0.04, 3.53, 0, 2.85, 0.924)
+	# De längsgående fogarna syns också uppifrån på rutt.
+	for k in range(-2,3):
+		_block(n, edge, 0.032, 0.024, 3.412, k*0.372, 2.881, 0.924)
 	_block(n, dark, 2.05, 0.14, 3.62, 0, 0.963, 0.924)
 	_block(n, black, 2.03, 1.82, 0.044, 0, 1.901, 2.744)
 	_block(n, dark, 1.9, 0.32, 0.12, 0, 0.81, 2.718)
@@ -159,6 +162,11 @@ static func _chassis(n: Node3D) -> void:
 			_block(n, dark, 0.044, 0.53, 0.076, f*0.942, 0.631, z)
 		_block(n, chrome, 0.076, 0.118, 1.31, f*0.997, 0.43, -0.199)
 		_block(n, chrome, 0.056, 0.05, 3.5, f*1.036, 2.84, 0.924)
+		_block(n, edge, 0.023, 0.079, 3.45, f*1.053, 1.173, 0.924)
+		for z in [-0.614, 0.414, 1.442, 2.47]:
+			_block(n, tail, 0.022, 0.061, 0.369, f*1.068, 1.173, z)
+		for z in [-0.783, 2.627]:
+			_block(n, chrome, 0.025, 1.57, 0.064, f*1.054, 1.986, z)
 		for z in [-0.71, 0.328, 1.515, 2.541]:
 			_block(n, amber, 0.028, 0.062, 0.123, f*1.054, 1.017, z)
 		for z in [-0.68, 0.39, 1.46, 2.53]:

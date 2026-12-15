@@ -185,6 +185,9 @@ const ROAD_Z := B.DELIVERY.position.y + B.DELIVERY.size.y / 2.0
 const ROAD_HALF_WIDTH := 2.5
 const RESEARCH_PAD := Vector3(75.5, 0, ROAD_Z - 11.0)
 var truck: Node3D
+var truck_axles: Array[Node3D] = []
+const DOCK_WHEEL_RADIUS := 0.35
+const DOCK_REAR := 2.10 # från bilens origo till bakgaveln i landmarks.py
 var truck_home := Vector3.ZERO
 var truck_state := {"phase": "parked", "t": 0.0, "count": 0}
 const Lander = preload("res://scripts/lander.gd")
@@ -1921,60 +1924,55 @@ func _build_ground() -> void:
 		var mmi := MultiMeshInstance3D.new()
 		mmi.multimesh = mm
 		root.add_child(mmi)
-	# garaget: gula linjer, bakvägg, stolpar och koner
-	var line_mat := StandardMaterial3D.new()
-	line_mat.albedo_color = Color("d9b13a")
+	root.add_child(_garage())
+
+## Den öppna långsidan ger fri sikt över bänken. Stolpar och markeringar
+## delar ett enda nät och ligger på samma sida om linjen som tidigare.
+func _garage() -> MeshInstance3D:
+	const S = Models.Shapes
+	var base := Node3D.new()
+	var steel := S._mat(Color("607588"), 0.0, 0.52, 0.35)
+	var dark := S._mat(Color("24384b"))
+	var orange := S._mat(Color("ef741e"))
+	var yellow := S._mat(Color("edba36"))
+	var white := S._mat(Color("ecf2ee"))
+	var light := S._mat(Color("a0edff"), 0.6)
 	var g := B.GARAGE
-	var segs := [
-		[Vector2(g.position.x, g.position.y), Vector2(g.end.x, g.position.y)],
-		[Vector2(g.position.x, g.end.y), Vector2(g.end.x, g.end.y)],
-		[Vector2(g.position.x, g.position.y), Vector2(g.position.x, g.end.y)],
-		[Vector2(g.end.x, g.position.y), Vector2(g.end.x, 12)],
-		[Vector2(g.end.x, 16), Vector2(g.end.x, g.end.y)],
-	]
-	for seg in segs:
-		var a: Vector2 = seg[0]
-		var b2: Vector2 = seg[1]
-		var bm := BoxMesh.new()
-		bm.size = Vector3(max(abs(b2.x - a.x), 0.12), 0.02, max(abs(b2.y - a.y), 0.12))
-		var l := MeshInstance3D.new()
-		l.mesh = bm
-		l.material_override = line_mat
-		l.position = Vector3((a.x + b2.x) / 2.0, 0.01, (a.y + b2.y) / 2.0)
-		root.add_child(l)
-	var steel := StandardMaterial3D.new()
-	steel.albedo_color = Color("59606b")
-	steel.metallic = 0.6
-	steel.roughness = 0.5
-	for x in [6.0, 13.0, 20.0]:
-		var post := MeshInstance3D.new()
-		var pm := BoxMesh.new()
-		pm.size = Vector3(0.3, 3.2, 0.3)
-		post.mesh = pm
-		post.material_override = steel
-		post.position = Vector3(x, 1.6, 8)
-		root.add_child(post)
-	var wall := MeshInstance3D.new()
-	var wm := BoxMesh.new()
-	wm.size = Vector3(14.0, 1.4, 0.2)
-	wall.mesh = wm
-	var wall_mat := StandardMaterial3D.new()
-	wall_mat.albedo_color = Color("6d7480")
-	wall.material_override = wall_mat
-	wall.position = Vector3(13, 0.7, 7.9)
-	root.add_child(wall)
-	for p in [Vector2(6, 20), Vector2(20, 20)]:
-		var cone := MeshInstance3D.new()
-		var cm := CylinderMesh.new()
-		cm.top_radius = 0.05
-		cm.bottom_radius = 0.22
-		cm.height = 0.6
-		cone.mesh = cm
-		var om := StandardMaterial3D.new()
-		om.albedo_color = Color("e8742a")
-		cone.material_override = om
-		cone.position = Vector3(p.x, 0.3, p.y)
-		root.add_child(cone)
+	var left := float(g.position.x)
+	var mid := left + g.size.x * 0.5
+	var right := float(g.end.x)
+	var z := float(g.position.y)
+	var end := float(g.end.y)
+	S._part(base, S._box(0.12, 0.02, g.size.y), yellow, Vector3(left, 0.01, (z + end) / 2))
+	for row in [z, end]:
+		S._part(base, S._box(g.size.x, 0.02, 0.12), yellow, Vector3(mid, 0.01, row))
+	for edge in [left, right]:
+		S._part(base, S._box(0.51, 0.067, 0.51), dark, Vector3(edge, 0.034, end))
+		S._part(base, S._cyl(0.05, 0.22, 0.6, 12), orange, Vector3(edge, 0.36, end))
+		S._part(base, S._cyl(0.096, 0.133, 0.115, 12), white, Vector3(edge, 0.45, end))
+	for offset in [2, 10]:
+		S._part(base, S._box(0.12, 0.02, 4), yellow, Vector3(right, 0.01, z + offset))
+	S._part(base, S._box(g.size.x, 1.4, 0.2), steel, Vector3(mid, 0.7, z - 0.1))
+	S._part(base, S._box(g.size.x, 0.2, 0.32), dark, Vector3(mid, 1.44, z))
+	for x in [left, mid, right]:
+		S._part(base, S._box(0.32, 3.2, 0.32), dark, Vector3(x, 1.6, z))
+		S._part(base, S._box(0.48, 0.46, 0.46), steel, Vector3(x, 0.23, z))
+		S._part(base, S._box(0.35, 0.22, 0.35), yellow, Vector3(x, 0.64, z))
+	for x in [mid - 3.5, mid + 3.5]:
+		S._part(base, S._box(6.78, 0.28, 0.62), dark, Vector3(x, 3, z + 0.12))
+		S._part(base, S._box(6.7, 0.09, 0.07), yellow, Vector3(x, 3.09, z + 0.45))
+		S._part(base, S._box(3.88, 0.105, 0.09), light, Vector3(x, 2.935, z + 0.45))
+		for k in range(-2, 3):
+			S._part(base, S._box(0.08, 1.33, 0.09), dark, Vector3(x + k * 1.28, 0.72, z + 0.034))
+		for side in [-1, 1]:
+			S._part(base, S._box(0.17, 1.02, 0.19), steel, Vector3(x + side * 2.98, 2.56, z), Vector3(0, 0, side * 0.81))
+			S._part(base, S._box(1.03, 0.75, 0.12), dark, Vector3(x + side * 1.92, 0.83, z + 0.055))
+			for j in 3:
+				S._part(base, S._box(0.85, 0.075, 0.077), steel, Vector3(x + side * 1.92, 0.63 + j * 0.19, z + 0.139))
+	var facade := MeshInstance3D.new()
+	facade.mesh = Models.one_surface(S.merged(base))
+	base.free()
+	return facade
 
 func _build_decor() -> void:
 	_build_mountains()
@@ -2026,6 +2024,7 @@ func _build_decor() -> void:
 
 func _prop(model: String, pos: Vector3, yaw := 0.0, sc := 1.0) -> Node3D:
 	var n := Models.inst(model)
+	Models.one(n)
 	n.position = pos
 	n.rotation.y = yaw
 	n.scale = Vector3.ONE * sc
@@ -2255,6 +2254,7 @@ func _update_grass() -> void:
 ## Samma fäste för tornet, startplattan och raketen. Gången slutar vid vägrenen.
 func _build_research_pad() -> void:
 	var site := Models.inst("launch_site")
+	Models.one(site)
 	site.name = "ResearchPad"
 	site.position = RESEARCH_PAD
 	site.rotation.y = PI / 2
@@ -2291,6 +2291,7 @@ func _build_research_pad() -> void:
 func _build_landmarks() -> void:
 	_build_research_pad()
 	rocket = Models.inst("rocket")
+	Models.one(rocket)
 	rocket.position = rocket_home
 	add_child(rocket)
 	rocket_fx = CPUParticles3D.new()
@@ -2321,6 +2322,7 @@ func _build_landmarks() -> void:
 	rocket_fx.position = Vector3(0, 0.2, 0)
 	rocket.add_child(rocket_fx)
 	var dish := Models.inst("dish")
+	Models.one(dish)
 	dish.position = Vector3(63, 0, 30)
 	add_child(dish)
 	var head: Node3D = dish.find_child("Head", true, false)
@@ -2328,6 +2330,7 @@ func _build_landmarks() -> void:
 		spinners.append([head, Vector3.UP, 0.15, true])
 	for p in [Vector3(-14, 0, 4), Vector3(-16, 0, 22), Vector3(26, 0, -16), Vector3(46, 0, -18), Vector3(14, 0, 50), Vector3(40, 0, 52)]:
 		var t := Models.inst("turbine")
+		Models.one(t)
 		t.position = p
 		t.rotation.y = 0.4
 		add_child(t)
@@ -2336,7 +2339,11 @@ func _build_landmarks() -> void:
 			spinners.append([rotor, Vector3(0, 0, 1), 0.9 + Game.hash01(int(p.x), int(p.z), 5) * 0.5, true])
 	# lastbilen vid lastkajen
 	truck = Models.inst("truck")
-	truck_home = Vector3(B.DELIVERY.end.x + 1.6, 0, ROAD_Z)
+	Models.one(truck)
+	for axle in ["FrontAxle", "RearAxle"]:
+		truck_axles.append(truck.find_child(axle, true, false))
+	# Bakgaveln ska nå gummistoppen utan att hjulen skär ner i asfalten.
+	truck_home = Vector3(B.DELIVERY.end.x + DOCK_REAR + 0.10, 0.04, ROAD_Z)
 	truck.position = truck_home
 	truck.rotation.y = -PI / 2 # hytten österut, släpet mot lastkajen
 	add_child(truck)
@@ -2345,6 +2352,12 @@ func launch_rocket() -> void:
 	if rocket_state.phase != "idle":
 		return
 	rocket_state = {"phase": "countdown", "t": 0.0}
+
+func _move_dock_truck(distance: float) -> void:
+	var roll := (truck.position.x - truck_home.x - distance) / DOCK_WHEEL_RADIUS
+	for axle in truck_axles:
+		axle.rotate_x(roll)
+	truck.position = truck_home + Vector3.RIGHT * distance
 
 func _animate_landmarks(dt: float) -> void:
 	if s.expedition_open() and (s.flight == null or not s.flight.lunar):
@@ -2407,7 +2420,7 @@ func _animate_landmarks(dt: float) -> void:
 				ts.t = 0.0
 				audio.play_at("truck", truck.position, -2.0)
 		"leaving":
-			truck.position = truck_home + Vector3(ts.t * ts.t * 2.5, 0, 0)
+			_move_dock_truck(ts.t * ts.t * 2.5)
 			if ts.t > 4.0:
 				ts.phase = "away"
 				ts.t = 0.0
@@ -2416,10 +2429,11 @@ func _animate_landmarks(dt: float) -> void:
 			if ts.t > 3.0:
 				ts.phase = "arriving"
 				ts.t = 0.0
+				_move_dock_truck(30.0)
 				truck.visible = true
 		"arriving":
 			var k: float = clampf(1.0 - ts.t / 3.0, 0.0, 1.0)
-			truck.position = truck_home + Vector3(30.0 * k * k, 0, 0)
+			_move_dock_truck(30.0 * k * k)
 			if ts.t > 3.0:
 				truck.position = truck_home
 				ts.phase = "parked"
@@ -2703,7 +2717,11 @@ func _place_trailer(trailer: Node3D, vehicle: Node3D, axle: Vector2) -> Vector2:
 	var d := Grid.trailer_dir(h, axle, back, TRAILER_MAX)
 	trailer.global_position = Vector3(h.x, 0, h.y)
 	trailer.global_rotation = Vector3(0, atan2(d.x, d.y), 0)
-	return h + d * TRAILER_L
+	var next := h + d * TRAILER_L
+	var roll := (next - axle).dot(d)
+	if absf(roll) > 0.00001:
+		trailer.get_node("Axle").rotate_x(roll / TRAILER_RADIUS)
+	return next
 
 ## Halkskydd, spännen, reflexer och bakljus bakas ihop med underredet.
 func _finish_trailer(bed: Node3D) -> void:
@@ -2732,6 +2750,29 @@ func _finish_trailer(bed: Node3D) -> void:
 		part.free()
 	bed.add_child(mesh)
 
+const TRAILER_RADIUS := 0.34
+
+## Båda hjulen sitter i ett gemensamt nät med centrum på den simulerade axeln.
+static func _trailer_wheels() -> MeshInstance3D:
+	const S = Models.Shapes
+	var parts := Node3D.new()
+	var rubber := S._mat(Color("1c1f24"))
+	var steel := S._mat(Color("8da1b3"), 0, 0.41, 0.4)
+	var amber := S._mat(Color("f29423"))
+	var across := Vector3(0, 0, PI / 2)
+	S._part(parts, S._cyl(0.07, 0.07, 1.86, 8), rubber, Vector3.ZERO, across)
+	for side in [-1.0, 1.0]:
+		S._part(parts, S._cyl(TRAILER_RADIUS, TRAILER_RADIUS, 0.26, 18), rubber, Vector3(side * 0.918, 0, 0), across)
+		S._part(parts, S._cyl(0.21, 0.21, 0.049, 14), steel, Vector3(side * 1.045, 0, 0), across)
+		S._part(parts, S._cyl(0.088, 0.088, 0.056, 10), amber, Vector3(side * 1.075, 0, 0), across)
+		S._bolts(parts, rubber, Vector3(side * 1.072, 0, 0), 0.151, 6, 0.04, 0)
+	var wheels := MeshInstance3D.new()
+	wheels.name = "Axle"
+	wheels.mesh = Models.one_surface(S.merged(parts))
+	wheels.position = Vector3(0, TRAILER_RADIUS, TRAILER_L)
+	parts.free()
+	return wheels
+
 ## Parkeringen och det rörliga ekipaget delar samma underrede.
 func _new_trailer() -> Node3D:
 	if _trailer_template != null:
@@ -2742,22 +2783,16 @@ func _new_trailer() -> Node3D:
 	trailer.add_child(bed)
 	var steel := Color("4a5562")
 	bed.add_child(_bed_box(Vector3(1.7, 0.14, 2.3), Vector3(0, 0.55, 0), Color("c9701f")))
-	trailer.add_child(_bed_box(Vector3(0.16, 0.12, 0.85), Vector3(0, 0.5, 0.4), steel)) # draget
-	trailer.add_child(_bed_box(Vector3(0.22, 0.2, 0.22), Vector3(0, 0.5, 0), steel)) # kulan
+	trailer.add_child(_trailer_wheels())
+	var hitch_z := -bed.position.z
+	bed.add_child(_bed_box(Vector3(0.16, 0.12, 0.85), Vector3(0, 0.5, hitch_z + 0.4), steel))
+	bed.add_child(_bed_box(Vector3(0.22, 0.2, 0.22), Vector3(0, 0.5, hitch_z), steel))
 	for sx in [-0.85, 0.85]:
 		bed.add_child(_bed_box(Vector3(0.08, 0.3, 2.3), Vector3(sx, 0.75, 0), steel))
-		var wh := MeshInstance3D.new()
-		var cm := CylinderMesh.new()
-		cm.top_radius = 0.34
-		cm.bottom_radius = 0.34
-		cm.height = 0.26
-		wh.mesh = cm
-		wh.rotation_degrees = Vector3(0, 0, 90)
-		wh.position = Vector3(sx * 1.08, 0.34, 0.25)
-		var wm := StandardMaterial3D.new()
-		wm.albedo_color = Color("1c1f24")
-		wh.material_override = wm
-		bed.add_child(wh)
+		bed.add_child(_bed_box(Vector3(0.27, 0.065, 0.86), Vector3(sx * 1.1, 0.747, 0.25), steel))
+		var brace := _bed_box(Vector3(0.072, 0.085, 0.98), Vector3(sx * 0.34, 0.5, hitch_z + 0.528), steel)
+		brace.rotation.y = signf(sx) * 0.632
+		bed.add_child(brace)
 	bed.add_child(_bed_box(Vector3(1.7, 0.3, 0.08), Vector3(0, 0.75, 1.15), steel))
 	_finish_trailer(bed)
 	var crates := Node3D.new()
@@ -5619,6 +5654,14 @@ func _selftest(f: int) -> void:
 				toggle_insyn(inst)
 				_st("insyn öppnas", insyn.size() == 1)
 		290:
+			var placed = s.world.at(38, 12)
+			var body: Node3D = world_view.nodes.get(placed.id) if placed else null
+			var signs := body.get_children().filter(func(n): return n.is_in_group("near_sign")) if body else []
+			var expected := [Models.icons.port_board("metall", "in"), Models.icons.port_board("koppar", "in"), Models.icons.port_board("motor", "out")]
+			for sign in signs:
+				if sign is Sprite3D and sign.no_depth_test and sign.pixel_size * sign.texture.get_width() <= 1.0:
+					expected.erase(sign.texture)
+			_st("portskyltar ryms på varsitt band och visar metall in, koppar in och motor ut", signs.size() == 3 and expected.is_empty())
 			var shot_dir: String = args.get("stdir", "")
 			if shot_dir != "":
 				get_viewport().get_texture().get_image().save_png(shot_dir + "/selftest-insyn.png")

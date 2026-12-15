@@ -37,7 +37,7 @@ Spelets regel: **en färdig fabrik blir en maskin.** Det du bygger i arbetsbänk
 | `Prova-produktion.cmd` | öppnar produktionsöversikten med två motorlinjer, vätskor och en bruten kopparförbindelse. Autosparning är avstängd. |
 | `Prova-ror.cmd` | öppnar fabriken vid sjön på svenska med vätskorna upplåsta och autosparning avstängd |
 | `redigera.cmd` | öppnar projektet i Godot-editorn (F5 kör spelet) |
-| `testa.cmd` | kör 1 367 tester utan fönster |
+| `testa.cmd` | kör 1 382 tester utan fönster |
 | `modeller.cmd` | genererar om modellerna i `models/` från `blender/make_models.py` |
 
 Vanliga spel sparas automatiskt var tionde sekund och när fönstret stängs. Filen heter `skala3d.sav` och ligger i Godots användarmapp. **Huvudmenyn** (Esc eller *Meny* i menyraden) visas när spelet startar. Den pausar enspelarläget. *Spara spel* skapar en namngiven kopia i mappen `sparade` bredvid `skala3d.sav`. När autosparning är på och speltiden har nått en minut lägger *Nytt spel* och *Ladda spel* först undan omgången under `Auto <datum>`.
@@ -664,6 +664,14 @@ Designen bakom står i `coordination/projects/automationsspel/design/foradlingss
 
 ## Grafik och ljud
 
+### Byggnader och fordon i bild
+
+[Fordonsparken och robotarna](screenshots/modeller-fordon.png) · [Fabrik och maskiner](screenshots/modeller-fabrik.png) · [Lager och transporter](screenshots/modeller-logistik.png) · [Rör och vätskor](screenshots/modeller-vatskor.png) · [Energi, odling och rymdteknik](screenshots/modeller-energi.png)
+
+Vid [lastkajen](screenshots/modeller-lastkaj.png) hämtar Norrskens blå leveransbil varorna. Din skåplastbil har röd hytt. På [hallar och containrar](screenshots/modeller-hall.png) visar varje använd port en varuikon och **in** eller **ut**. Zooma in för att läsa skyltarna. Vid insyn döljs de så att du ser banden. Siffran över ett litet lager visar antalet varor. På centrallagret visas antalet upptagna platser.
+
+### Detaljer i spelvärlden
+
 - **Gubben:**
   - Han har ansikte, hjälm med kam, pannlampa, hörselkåpor och uppfällda glasögon, overall med fickor, blixtlås och reflexband, bälte med väskor och hammare, knäskydd, kängor och handskar.
   - Ryggsäcken har lock, sidofickor, liggunderlag, termos, spade och en antenn som svajar. Malmen han bär syns överst i ryggsäcken och får färg efter det han har mest av.
@@ -763,7 +771,8 @@ scripts/icons.gd         ikoner av modellerna (varor, verktyg) och receptskyltar
 scripts/audio.gd         ljudbussar, effekter i världen, loopar för brum, band, miljö och musik, volym
 scripts/demo.gd          demolägen och testfixturer
 shaders/                 mark och rullband (raka och böjda, chevroner som rör sig)
-blender/make_models.py   skapar alla modeller (.glb); models_v3.py, models_kol.py och models_v4.py körs sist i den
+blender/make_models.py   skapar spelets .glb-modeller. SKALA_SKIP=detaljer bygger om tolv modeller.
+blender/landmarks.py     leveransbil, raket, uppskjutningstorn, parabol och turbin
 blender/models_bil.py    bilen (SKALA_SKIP=bil bygger bara den)
 blender/models_el.py     elstolpe, vindsnurra och kolkraftverk (SKALA_SKIP=el bygger bara dem)
 blender/models_v4.py     de detaljerade maskinerna och föremålen till världen (SKALA_SKIP=v4 bygger bara dem)
@@ -777,7 +786,7 @@ scripts/routing_overlay.gd  förhandsvisning, markeringar och flödespilar
 scripts/sim/moon.gd      provkörning, avfärd, självbygge och slutresultat
 scripts/moon_view.gd     kamera och byggyta för provet och månen
 scripts/finale_panel.gd  val av last och uppföljning av båda linjerna
-tests/run_tests.gd       1 367 tester
+tests/run_tests.gd       1 382 tester
 tests/campaign.gd        från ett nytt spel till tio plåtar på månen och fritt spel
 tests/varor.gd           jämförelsebild av fyndigheter, varor och utpostens maskiner
 tests/frame_times.gd     bildtidsmätning i en separat demovärld

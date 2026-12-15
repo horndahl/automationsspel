@@ -109,6 +109,16 @@ static func _cyl(r_top: float, r_bot: float, h: float, seg := 16, caps := true) 
 	c.rings = 0 # sidorna är plana, så inga extra ringar behövs
 	return c
 
+# En tunn cylindervägg försvinner sedd rakt framifrån och halva ringen
+# blir osynlig från sidan. Ventilratt och fläktkåpa har en rund profil.
+static func _rim(radius: float, thickness: float) -> TorusMesh:
+	var m := TorusMesh.new()
+	m.inner_radius = radius - thickness
+	m.outer_radius = radius + thickness
+	m.rings = 16
+	m.ring_segments = 6
+	return m
+
 static func _ball(r: float, h: float) -> SphereMesh:
 	var s := SphereMesh.new()
 	s.radius = r
@@ -536,21 +546,15 @@ const PLANTS := ["trad_gran_a", "trad_gran_b", "trad_tall", "trad_torr", "trad_b
 
 const FLUID_SHAPES := ["ror", "rorbro", "tank", "pump", "post", "extraktor", "destillator", "smaltare",
 	"fraktionator", "spjalkare", "ventil", "tappverk", "power_biokraft", "skordare", "raffinaderi", "laddare", "power_batteribank"]
-static var _fluid_tpl := {}
-
-static func _fluid_build(name: String) -> Node3D:
-	if not _fluid_tpl.has(name):
-		var t := Node3D.new()
-		_fluid_model(t, name)
-		_bake(t)
-		_fluid_tpl[name] = t
-	return _fluid_tpl[name].duplicate()
+# Återanvänd både nät och material. Rörliga delar får egen transform i varje kopia.
+const WORKSHOP_SHAPES := ["slutmontering", "slipverk", "plantskola", "power_sol", "funnel", "odling", "power_vedpanna"]
+static var _templates := {}
 
 ## Mallarna hör inte till något träd, så de frias för hand när spelet stängs.
 static func free_templates() -> void:
-	for k in _fluid_tpl:
-		_fluid_tpl[k].free()
-	_fluid_tpl = {}
+	for t in _templates.values():
+		t.free()
+	_templates.clear()
 
 ## Slår ihop delarna som inte rör sig till ett nät per material. Delar med eget namn (Fluid, Tank) lämnas,
 ## och grupperna (Spin, Glow) slås ihop var för sig.
@@ -563,7 +567,7 @@ static func _bake(root: Node3D) -> void:
 		var tools := {}
 		var order := []
 		for mi in g.get_children():
-			if not (mi is MeshInstance3D) or str(mi.name) in ["Fluid", "Tank"]:
+			if not (mi is MeshInstance3D) or str(mi.name) in ["Fluid", "Tank", "Soil", "Glow"]:
 				continue
 			var mat: Material = mi.material_override
 			if not tools.has(mat):
@@ -1114,7 +1118,7 @@ static func _fluid_model(n: Node3D, name: String) -> void:
 			_part(wheel, _cyl(0.1, 0.1, 0.1, 10), dark, Vector3.ZERO)
 			for i in 4:
 				_part(wheel, _box(0.34, 0.02, 0.12), steel, Vector3(cos(i * PI / 2) * 0.2, 0.03, sin(i * PI / 2) * 0.2), Vector3(0.3, -i * PI / 2, 0))
-			_part(n, _cyl(0.4, 0.4, 0.04, 16, false), dark, Vector3(-0.36, 1.2, -0.1))
+			_part(n, _rim(0.4, 0.028), dark, Vector3(-0.36, 1.2, -0.1))
 		"post":
 			_part(n, _cyl(0.22, 0.3, 0.12, 12), dark, Vector3(0, 0.06, 0))
 			_part(n, _cyl(0.15, 0.18, 0.1, 12), steel, Vector3(0, 0.17, 0))
@@ -1155,6 +1159,14 @@ static func _fluid_model(n: Node3D, name: String) -> void:
 				_part(n, _box(0.04, 0.5, 0.26), dark, Vector3(-0.63, 0.7, -0.42 + 0.28 * i))
 			_part(n, _cyl(0.78, 0.36, 0.56, 4), yellow, Vector3(0, 1.5, 0), Vector3(0, PI / 4, 0))
 			_part(n, _cyl(0.83, 0.8, 0.07, 4), dark, Vector3(0, 1.8, 0), Vector3(0, PI / 4, 0))
+			# Bark under skruven. Ljusare flisor gör rörelsen tydlig från ovan.
+			_part(n, _box(0.976, 0.04, 0.976), _mat(Color("79452c")), Vector3(0, 1.824, 0))
+			for j in 8:
+				var a := j * PI / 4 + 0.26
+				_part(n, _box(0.19, 0.031, 0.082), brass if j % 3 else copper, Vector3(cos(a) * 0.369, 1.852, sin(a) * 0.369), Vector3(0, a * 2.0, 0))
+			_part(n, _box(0.81, 0.37, 0.047), deck, Vector3(0, 0.72, -0.622))
+			for side in [-1, 1]:
+				_part(n, _box(0.086, 0.286, 0.036), yellow, Vector3(side * 0.285, 0.72, -0.652))
 			_part(n, _cyl(0.36, 0.3, 0.14, 4), dark, Vector3(0, 1.16, 0), Vector3(0, PI / 4, 0))
 			# savröret i hörnet, med lock, botten och ett rör in från pressen
 			var efl := _part(n, _cyl(0.15, 0.15, 1.0, 12), glass, Vector3(0.74, 0.8, -0.74))
@@ -1164,10 +1176,10 @@ static func _fluid_model(n: Node3D, name: String) -> void:
 			_limb(n, copper, Vector3(0.6, 0.45, -0.3), Vector3(0.74, 0.4, -0.6), 0.05, 0.05, 6)
 			var screw := Node3D.new()
 			screw.name = "Spin"
-			screw.position = Vector3(0, 1.86, 0)
+			screw.position = Vector3(0, 1.907, 0)
 			n.add_child(screw)
 			_part(screw, _cyl(0.08, 0.08, 0.5, 8), steel, Vector3(0, -0.2, 0))
-			_part(screw, _box(0.9, 0.06, 0.14), dark, Vector3.ZERO)
+			_part(screw, _box(0.9, 0.06, 0.14), lite, Vector3.ZERO)
 			_part(screw, _box(0.14, 0.06, 0.9), dark, Vector3.ZERO)
 			_part(screw, _cyl(0.12, 0.12, 0.1, 10), red, Vector3(0, 0.05, 0))
 		"destillator":
@@ -1214,18 +1226,19 @@ static func _fluid_model(n: Node3D, name: String) -> void:
 			_part(n, _box(0.86, 0.05, 0.08), steel, Vector3(0, 0.52, 0.84))
 			_part(n, _box(0.86, 0.05, 0.08), steel, Vector3(0, 0.26, 0.84))
 			_part(n, _cyl(0.84, 0.72, 0.66, 18), steel, Vector3(0, 0.89, 0))
-			_part(n, _cyl(0.9, 0.9, 0.07, 18, false), lite, Vector3(0, 1.2, 0))
+			_part(n, _cyl(0.9, 0.9, 0.07, 18), lite, Vector3(0, 1.2, 0))
+			_part(n, _cyl(0.775, 0.775, 0.024, 18), deck, Vector3(0, 1.236, 0))
 			_part(n, _cyl(0.875, 0.875, 0.05, 18, false), dark, Vector3(0, 0.78, 0))
 			_bolts(n, dark, Vector3(0, 1.0, 0), 0.82, 12, 0.05)
 			for sx in [-1.0, 1.0]:
 				_part(n, _cyl(0.1, 0.1, 0.2, 10), dark, Vector3(float(sx) * 0.92, 0.95, 0), Vector3(0, 0, PI / 2))
 				_part(n, _box(0.1, 0.7, 0.26), dark, Vector3(float(sx) * 0.98, 0.58, 0))
-			var sfl := _part(n, _cyl(0.76, 0.76, 0.08, 18), glass, Vector3(0, 1.14, 0))
+			var sfl := _part(n, _cyl(0.746, 0.746, 0.022, 18), glass, Vector3(0, 1.256, 0))
 			sfl.name = "Fluid"
 			var ice := _mat(Color("d6f4ff"), 0.3, 0.15)
-			_part(n, _box(0.3, 0.22, 0.26), ice, Vector3(0.2, 1.2, -0.15), Vector3(0.2, 0.5, 0.1))
-			_part(n, _box(0.2, 0.18, 0.22), ice, Vector3(-0.3, 1.19, 0.2), Vector3(0.1, 1.2, 0.3))
-			_part(n, _box(0.16, 0.14, 0.14), ice, Vector3(-0.1, 1.18, -0.4), Vector3(0.4, 0.2, 0.2))
+			_part(n, _box(0.3, 0.22, 0.26), ice, Vector3(0.2, 1.302, -0.15), Vector3(0.2, 0.5, 0.1))
+			_part(n, _box(0.2, 0.18, 0.22), ice, Vector3(-0.3, 1.298, 0.2), Vector3(0.1, 1.2, 0.3))
+			_part(n, _box(0.16, 0.14, 0.14), ice, Vector3(-0.1, 1.285, -0.4), Vector3(0.4, 0.2, 0.2))
 			# rökrör baktill
 			_part(n, _cyl(0.09, 0.11, 1.5, 10), dark, Vector3(-0.66, 1.0, -0.66))
 			_part(n, _cyl(0.17, 0.09, 0.1, 10), dark, Vector3(-0.66, 1.8, -0.66))
@@ -1302,7 +1315,7 @@ static func _fluid_model(n: Node3D, name: String) -> void:
 			cspin.position = Vector3(0, 1.92, 0)
 			n.add_child(cspin)
 			_part(cspin, _cyl(0.03, 0.03, 0.16, 6), dark, Vector3(0, -0.04, 0))
-			_part(cspin, _cyl(0.3, 0.3, 0.04, 14, false), red, Vector3.ZERO)
+			_part(cspin, _rim(0.3, 0.031), red, Vector3.ZERO)
 			_part(cspin, _box(0.6, 0.035, 0.05), red, Vector3.ZERO)
 			_part(cspin, _box(0.05, 0.035, 0.6), red, Vector3.ZERO)
 		"ventil":
@@ -1322,9 +1335,10 @@ static func _fluid_model(n: Node3D, name: String) -> void:
 			vspin.name = "Spin"
 			vspin.position = Vector3(0.34, 0.3, 0)
 			n.add_child(vspin)
-			_part(vspin, _cyl(0.17, 0.17, 0.035, 12, false), red, Vector3.ZERO, Vector3(0, 0, PI / 2))
+			_part(vspin, _rim(0.17, 0.024), red, Vector3.ZERO, Vector3(0, 0, PI / 2))
 			_part(vspin, _box(0.03, 0.32, 0.04), red, Vector3.ZERO)
 			_part(vspin, _box(0.03, 0.04, 0.32), red, Vector3.ZERO)
+			_part(vspin, _cyl(0.047, 0.047, 0.06, 6), lite, Vector3.ZERO, Vector3(0, 0, PI / 2))
 		"skordare":
 			# en mast med en svängarm som bär en gripklo med sågklinga, en tratt för skott och en korg för barken
 			var leaf := _mat(Color("6fcf4f"), 0.0, 0.8)
@@ -1356,7 +1370,9 @@ static func _fluid_model(n: Node3D, name: String) -> void:
 			_part(harm, _cyl(0.2, 0.2, 0.14, 12), dark, Vector3.ZERO)
 			_part(harm, _box(1.5, 0.1, 0.14), yellow, Vector3(0.5, 0.02, 0))
 			_part(harm, _box(0.3, 0.2, 0.22), dark, Vector3(-0.36, 0.02, 0))
-			_limb(harm, steel, Vector3(0.3, 0.1, 0), Vector3(1.0, 0.3, 0), 0.03, 0.03, 6)
+			_part(harm, _box(0.115, 0.34, 0.125), dark, Vector3(0.03, 0.194, 0))
+			_part(harm, _box(1.134, 0.055, 0.074), steel, Vector3(0.59, 0.2, 0), Vector3(0, 0, -0.241))
+			_stripes(harm, yellow, dark, Vector3(0.12, 0.078, 0), Vector3(0.944, 0.078, 0), 9, 0.018, 0.142)
 			_part(harm, _cyl(0.05, 0.05, 0.5, 8), steel, Vector3(1.2, -0.25, 0))
 			_part(harm, _cyl(0.2, 0.2, 0.03, 14), lite, Vector3(1.2, -0.5, 0))
 			_part(harm, _cyl(0.06, 0.06, 0.06, 8), red, Vector3(1.2, -0.5, 0))
@@ -1719,9 +1735,20 @@ static func _warehouse(n: Node3D) -> void:
 static func build(name: String) -> Node3D:
 	if name == "ror":
 		return pipe(10) # rak sektion i verktygsraden
-	if name in FLUID_SHAPES:
-		return _fluid_build(name)
-	var n := Node3D.new()
+	if _templates.has(name):
+		return _templates[name].duplicate()
+	if name in FLUID_SHAPES or name in WORKSHOP_SHAPES:
+		var template := Node3D.new()
+		if name in FLUID_SHAPES:
+			_fluid_model(template, name)
+		else:
+			_build(template, name)
+		_bake(template)
+		_templates[name] = template
+		return template.duplicate()
+	return _build(Node3D.new(), name)
+
+static func _build(n: Node3D, name: String) -> Node3D:
 	var violet := _mat(Color("b47cff"), 0.55, 0.25)
 	var violet2 := _mat(Color("8a5cf0"), 0.4, 0.25)
 	var dark := _mat(Color("23262d"), 0.0, 0.55)
@@ -1796,12 +1823,18 @@ static func build(name: String) -> Node3D:
 					_part(n, _box(0.33, 0.41, 0.33), dark, Vector3(sx * 1.6, 0.445, sz * 1.6))
 					_part(n, _box(0.32, 0.09, 0.32), yellow, Vector3(sx * 1.6, 2.86, sz * 1.6))
 					_part(n, _box(0.21, 0.04, 0.21), glass, Vector3(sx * 1.6, 3.125, sz * 1.6))
-			# traversen med lyftblock: snurrar långsamt när maskinen går (Spin)
+			# Traversens vagnar löper längs de två takbalkarna.
+			for side in [-1, 1]:
+				_part(n, _box(0.105, 0.06, 3.08), dark, Vector3(1.6 * side, 2.882, 0))
 			var spin := Node3D.new()
 			spin.name = "Spin"
 			spin.position = Vector3(0, 2.86, 0)
 			n.add_child(spin)
 			_part(spin, _box(3.2, 0.14, 0.2), yellow, Vector3.ZERO)
+			for side in [-1, 1]:
+				_part(spin, _box(0.263, 0.17, 0.425), dark, Vector3(1.58 * side, -0.07, 0))
+				_part(spin, _box(0.147, 0.089, 0.28), yellow, Vector3(1.721 * side, -0.06, 0))
+			_stripes(spin, dark, yellow, Vector3(-1.25, 0.083, 0), Vector3(-0.49, 0.083, 0), 7, 0.032, 0.17)
 			_part(spin, _box(0.34, 0.2, 0.34), dark, Vector3(0.9, -0.12, 0))
 			_part(spin, _cyl(0.02, 0.02, 0.7, 5), dark, Vector3(0.9, -0.55, 0))
 			_part(spin, _box(0.16, 0.1, 0.16), steel, Vector3(0.9, -0.92, 0))
@@ -1809,7 +1842,13 @@ static func build(name: String) -> Node3D:
 			_part(n, _cyl(0.62, 0.8, 0.5, 8), gold2, Vector3(0, 0.95, 0))
 			_part(n, _cyl(0.36, 0.6, 0.55, 8), hull2, Vector3(0, 1.47, 0))
 			_part(n, _ball(0.36, 0.4), hull2, Vector3(0, 1.74, 0))
-			_part(n, _box(0.2, 0.16, 0.05), glass, Vector3(0, 1.55, -0.47))
+			_part(n, _cyl(0.58, 0.625, 0.085, 8), dark, Vector3(0, 1.235, 0))
+			_part(n, _cyl(0.275, 0.33, 0.11, 12), steel, Vector3(0, 1.919, 0))
+			for j in 8:
+				var yaw := j * PI / 4.0
+				var ring := Basis(Vector3.UP, yaw)
+				_part(n, _box(0.315, 0.19, 0.05), dark, ring * Vector3(0, 1.485, -0.468), Vector3(-0.41, yaw, 0))
+				_part(n, _box(0.237, 0.113, 0.038), glass, ring * Vector3(0, 1.49, -0.491), Vector3(-0.41, yaw, 0))
 			for a in 4:
 				var ang2 := PI / 4 + a * PI / 2
 				var d2 := Vector3(cos(ang2), 0, sin(ang2))
@@ -1875,17 +1914,28 @@ static func build(name: String) -> Node3D:
 			# tratten för kristall
 			_part(n, _cyl(0.34, 0.16, 0.34, 4), violet2, Vector3(0, 0.9, 0.5), Vector3(0, PI / 4, 0))
 			_part(n, _box(0.52, 0.04, 0.52), dark, Vector3(0, 1.061, 0.5))
-			_part(n, _box(0.414, 0.02, 0.414), violet, Vector3(0, 1.089, 0.5))
+			_part(n, _box(0.414, 0.02, 0.414), violet2, Vector3(0, 1.089, 0.5))
+			for j in range(-1, 2):
+				_crystal(n, violet, Vector3(j * 0.115, 1.084, 0.5), 0.082, 0.205 - absi(j) * 0.06, Vector3(0.19, 0, j * -0.39))
 			_gauge(n, dark, steel, yellow, Vector3(-0.2, 0.51, 0.865), 0, 0.105)
 			for i in 4:
 				_part(n, _box(0.044, 0.245, 0.035), dark, Vector3(0.035 + i * 0.078, 0.46, 0.86))
 			# slipskivan, stående tvärs över bandet
 			var wheel := Node3D.new()
-			wheel.name = "Wheel"
+			wheel.name = "Spin"
 			wheel.position = Vector3(0, 0.62, -0.42)
 			n.add_child(wheel)
 			_part(wheel, _cyl(0.4, 0.4, 0.12, 20), _mat(Color("d9dde4"), 0.0, 0.9), Vector3.ZERO, Vector3(0, 0, PI / 2))
-			_part(wheel, _cyl(0.1, 0.1, 0.2, 12), dark, Vector3.ZERO, Vector3(0, 0, PI / 2))
+			_part(wheel, _cyl(0.105, 0.105, 0.38, 12), dark, Vector3.ZERO, Vector3(0, 0, PI / 2))
+			for side in [-1, 1]:
+				_bolts(wheel, steel, Vector3(side * 0.07, 0, 0), 0.175, 6, 0.042, 0)
+				_part(n, _cyl(0.081, 0.081, 0.051, 10), yellow, Vector3(side * 0.25, 0.62, -0.42), Vector3(0, 0, PI / 2))
+				for i in 4:
+					_part(n, _box(0.025, 0.238, 0.053), dark, Vector3(side * 0.39, 0.46, 0.202 + i * 0.12))
+			# Slipdammskåpa över skivans övre båge.
+			for k in range(-2, 3):
+				var a := k * 0.362
+				_part(n, _box(0.24, 0.053, 0.164), yellow, Vector3(0, 0.62 + cos(a) * 0.45, -0.42 + sin(a) * 0.45), Vector3(a, 0, 0))
 			for sx in [-1.0, 1.0]:
 				_part(n, _box(0.08, 0.6, 0.2), dark, Vector3(0.2 * sx, 0.44, -0.42))
 			_part(n, _box(0.5, 0.06, 0.34), glass, Vector3(0, 0.2, -0.76))
@@ -1904,6 +1954,9 @@ static func build(name: String) -> Node3D:
 				_part(n, _ball(0.4, 0.34), copper, Vector3(-0.2 + 0.52 * sx, 1.22, 0.1))
 			for bx in [-0.5, -0.2, 0.1]:
 				_part(n, _cyl(0.415, 0.415, 0.05, 14), steel, Vector3(bx, 1.22, 0.1), Vector3(0, 0, PI / 2))
+			_gauge(n, dark, steel, yellow, Vector3(-0.19, 1.24, 0.497), 0, 0.127)
+			_part(n, _cyl(0.17, 0.17, 0.075, 12), steel, Vector3(-0.3, 1.82, -0.3))
+			_part(n, _cyl(0.12, 0.12, 0.025, 10), dark, Vector3(-0.3, 2.721, -0.3))
 			# skorstenen
 			_part(n, _cyl(0.13, 0.16, 1.5, 10), soot, Vector3(-0.3, 1.95, -0.3))
 			_part(n, _cyl(0.19, 0.19, 0.08, 10), steel, Vector3(-0.3, 2.68, -0.3))
@@ -1915,7 +1968,10 @@ static func build(name: String) -> Node3D:
 			# en liten ångmaskin med svänghjul och kopplingslåda
 			_part(n, _box(0.34, 0.5, 0.4), steel, Vector3(0.6, 0.35, -0.55))
 			_part(n, _cyl(0.24, 0.24, 0.07, 14), yellow, Vector3(0.8, 0.5, -0.55), Vector3(0, 0, PI / 2))
-			_part(n, _cyl(0.04, 0.04, 0.7, 8), copper, Vector3(0.45, 1.0, -0.3), Vector3(0.6, 0, -0.6))
+			_part(n, _cyl(0.04, 0.04, 0.63, 8), copper, Vector3(0.61, 0.966, -0.55))
+			_part(n, _cyl(0.04, 0.04, 0.52, 8), copper, Vector3(0.61, 1.245, -0.316), Vector3(PI / 2, 0, 0))
+			_part(n, _cyl(0.073, 0.073, 0.69, 10), dark, Vector3(0.537, 0.5, -0.55), Vector3(0, 0, PI / 2))
+			_bolts(n, dark, Vector3(0.84, 0.5, -0.55), 0.159, 6, 0.037, 0)
 			# vedtraven
 			var vbark2 := _mat(Color("6b4a32"), 0.0, 0.95)
 			var vwood2 := _mat(Color("d9b98a"), 0.0, 0.85)
@@ -1926,6 +1982,10 @@ static func build(name: String) -> Node3D:
 		"power_sol":
 			_part(n, _box(1.5, 0.12, 1.5), dark, Vector3(0, 0.06, 0))
 			_part(n, _cyl(0.09, 0.11, 0.9, 10), steel, Vector3(0, 0.55, 0.1))
+			_part(n, _cyl(0.24, 0.26, 0.091, 12), steel, Vector3(0, 0.16, 0.1))
+			_bolts(n, dark, Vector3(0, 0.21, 0.1), 0.184, 6, 0.045)
+			for side in [-1, 1]:
+				_part(n, _box(0.067, 0.79, 0.07), steel, Vector3(0.31 * side, 0.744, 0.054), Vector3(0, 0, -1.02 * side))
 			var panel := Node3D.new()
 			panel.position = Vector3(0, 1.05, 0)
 			panel.rotation = Vector3(0.5, 0, 0)
@@ -2003,6 +2063,17 @@ static func build(name: String) -> Node3D:
 			for cx in [-1.0, 1.0]:
 				for cz in [-1.0, 1.0]:
 					_part(n, _box(0.2, 0.42, 0.2), _mat(Color("5d452c"), 0.0, 0.9), Vector3(1.38 * cx, 0.21, 1.38 * cz))
+					_part(n, _box(0.211, 0.084, 0.211), dark, Vector3(1.38 * cx, 0.404, 1.38 * cz))
+					_part(n, _cyl(0.044, 0.044, 0.033, 6), steel, Vector3(1.38 * cx, 0.451, 1.38 * cz))
+			# Fyra planteringsplatser. Droppslang och munstycken lämnar jorden fri att byta färg.
+			for axis in 2:
+				var angle := Vector3(0, axis * PI / 2, 0)
+				_part(n, _box(2.68, 0.064, 0.081), dark, Vector3(0, 0.234, 0), angle)
+				for s in [-1, 1]:
+					_part(n, _box(0.1, 0.106, 0.114), steel, Basis.from_euler(angle) * Vector3(0.7 * s, 0.241, 0), angle)
+					_part(n, _box(0.196, 0.297, 0.159), dark, Basis.from_euler(angle) * Vector3(0, 0.169, 1.38 * s), angle)
+			_part(n, _cyl(0.124, 0.124, 0.087, 10), steel, Vector3(0, 0.273, 0))
+			_part(n, _cyl(0.076, 0.076, 0.048, 10), yellow, Vector3(0, 0.324, 0))
 			var soil := _part(n, _box(2.66, 0.2, 2.66), _mat(Color("3a2a1c"), 0.0, 1.0), Vector3(0, 0.12, 0))
 			soil.name = "Soil"
 		"plantskola":
@@ -2011,11 +2082,18 @@ static func build(name: String) -> Node3D:
 			_part(n, _box(0.9, 0.16, 1.9), dark, Vector3(0, 0.08, 0))
 			_part(n, _box(0.8, 0.34, 1.5), _matx(Color("8a6a44"), "bark", 0.9), Vector3(0, 0.33, 0.1))
 			_part(n, _box(0.7, 0.06, 1.4), _mat(Color("3a2a1c"), 0.0, 1.0), Vector3(0, 0.51, 0.1))
+			var bright := _mat(Color("a2ed65"))
+			var leaf := _ball(0.097, 0.069)
+			leaf.radial_segments = 7
+			leaf.rings = 3
 			for i in 4:
-				_part(n, _ball(0.09, 0.14), pgreen, Vector3(0.16 * (1 if i % 2 == 0 else -1), 0.6, -0.35 + 0.3 * i))
+				var sprout := Vector3(0.135 * (1 if i % 2 == 0 else -1), 0.546, -0.39 + 0.321 * i)
+				_part(n, _cyl(0.016, 0.02, 0.149, 6), pgreen, sprout + Vector3.UP * 0.068)
+				for d in [-1, 1]:
+					_part(n, leaf, bright if d > 0 else pgreen, sprout + Vector3(0.074 * d, 0.161, 0), Vector3(0, 0, d * 0.46))
 			var lid := _mat(Color("9fe8ff"), 0.15, 0.1)
 			lid.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-			lid.albedo_color.a = 0.35
+			lid.albedo_color.a = 0.21
 			_part(n, _box(0.84, 0.36, 1.54), lid, Vector3(0, 0.7, 0.1))
 			# Taket är genomskinligt. Behåll smala spröjsar så att skotten syns uppifrån.
 			for x in [-0.415, 0.415]:
@@ -2028,6 +2106,12 @@ static func build(name: String) -> Node3D:
 			_part(n, _box(0.155, 0.033, 0.026), glass, Vector3(-0.18, 0.47, 0.904))
 			_part(n, _box(0.6, 0.3, 0.06), yellow, Vector3(0, 0.3, -0.93))
 		"funnel":
+			# Trattens hals går ner i luckan och sidostöden vilar på träkanten.
+			_part(n, _box(0.281, 0.406, 0.281), dark, Vector3(0, 0.43, 0))
+			_part(n, _box(0.335, 0.088, 0.335), steel, Vector3(0, 0.582, 0))
+			for s in [-1, 1]:
+				_part(n, _box(0.063, 0.724, 0.093), steel, Vector3(0.352 * s, 0.582, 0), Vector3(0, 0, s * 0.17))
+				_part(n, _box(0.093, 0.062, 0.216), dark, Vector3(0.394 * s, 0.271, 0))
 			_part(n, _cyl(0.42, 0.2, 0.36, 4), violet2, Vector3(0, 0.78, 0), Vector3(0, PI / 4, 0))
 			_part(n, _box(0.62, 0.05, 0.62), yellow, Vector3(0, 0.97, 0))
 			_part(n, _box(0.5, 0.028, 0.5), dark, Vector3(0, 0.999, 0))
@@ -2035,8 +2119,6 @@ static func build(name: String) -> Node3D:
 				for z in [-0.273, 0.273]:
 					_part(n, _box(0.047, 0.03, 0.047), steel, Vector3(x, 1.0, z))
 			_stripes(n, yellow, dark, Vector3(-0.29, 0.971, 0.312), Vector3(0.29, 0.971, 0.312), 9, 0.056, 0.02)
-	if name in ["slutmontering", "slipverk", "plantskola", "power_sol", "funnel"]:
-		_bake(n)
 	return n
 
 ## Som merged(), men med förenklade versioner för långt håll (LOD), som motorn väljer efter storleken på skärmen.

@@ -170,27 +170,44 @@ func recipe_board(rid: String) -> Texture2D:
 	if _boards.has(rid):
 		return _boards[rid]
 	var r: Dictionary = B.RECIPES[rid]
+	var size := Vector2i(104 * r.inputs.size() + (215 if int(r.count) > 1 else 180), 96)
+	return _board(rid, size, recipe_row(rid, 64, 44))
+
+## En kort skylt per vara och riktning, även när samma hall byggs många gånger.
+func port_board(item: String, direction: String) -> Texture2D:
+	var label := B.t(direction)
+	var key := "port:" + item + ":" + label
+	if _boards.has(key):
+		return _boards[key]
+	var row := HBoxContainer.new()
+	row.add_child(_icon_rect(item, 68))
+	var tag := _count(label, 49)
+	tag.add_theme_color_override("font_color", Color("76e9ed") if direction == "in" else Color("ffc169"))
+	row.add_child(tag)
+	return _board(key, Vector2i(168 if label.length() > 2 else 144, 80), row, true)
+
+func _board(key: String, size: Vector2i, row: HBoxContainer, compact := false) -> Texture2D:
 	var vp := SubViewport.new()
-	vp.size = Vector2i(104 * r.inputs.size() + (215 if int(r.count) > 1 else 180), 96)
+	vp.size = size
 	vp.transparent_bg = true
 	vp.disable_3d = true
-	vp.render_target_update_mode = SubViewport.UPDATE_ALWAYS # ikonerna kan bli klara en bildruta senare
+	vp.render_target_update_mode = SubViewport.UPDATE_ONCE
 	add_child(vp)
 	var bg := PanelContainer.new()
 	var sb := StyleBoxFlat.new()
-	sb.bg_color = Color(0.05, 0.07, 0.1, 0.82)
+	sb.bg_color = Color(0.05, 0.07, 0.1, 0.93 if compact else 0.82)
 	sb.set_corner_radius_all(18)
-	sb.content_margin_left = 16
-	sb.content_margin_right = 16
-	sb.content_margin_top = 8
-	sb.content_margin_bottom = 8
+	sb.content_margin_left = 6 if compact else 16
+	sb.content_margin_right = sb.content_margin_left
+	sb.content_margin_top = 4 if compact else 8
+	sb.content_margin_bottom = sb.content_margin_top
 	bg.add_theme_stylebox_override("panel", sb)
 	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
-	var row := recipe_row(rid, 64, 44)
 	row.alignment = BoxContainer.ALIGNMENT_CENTER
 	bg.add_child(row)
 	vp.add_child(bg)
-	_boards[rid] = vp.get_texture()
-	# efter en stund behöver skylten inte ritas om längre
-	get_tree().create_timer(1.0).timeout.connect(func(): vp.render_target_update_mode = SubViewport.UPDATE_DISABLED)
-	return _boards[rid]
+	_boards[key] = vp.get_texture()
+	# Nya varuikoner kan bli färdiga först i slutet av bildrutan.
+	# Koppla direkt till vyn så att även en väntande anslutning försvinner med den.
+	RenderingServer.frame_post_draw.connect(vp.set.bind("render_target_update_mode", SubViewport.UPDATE_ONCE), CONNECT_ONE_SHOT)
+	return _boards[key]

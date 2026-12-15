@@ -315,7 +315,8 @@ def hall5():
     w, d, wall_h = 9.76, 7.76, 3.68
     wall_low = cmat('hall_low', '293a4b', 0.58, 0.46)
     wall_hi = cmat('hall_hi', '3e6380', 0.52, 0.38)
-    trim = cmat('hall_trim', 'cfd6de', 0.40, 0.60)
+    # Borstad kantplåt håller nere solblänk över portskyltarna även vid låg sol.
+    trim = cmat('hall_trim', 'bbc6d0', 0.72, 0.36)
     roof_m = cmat('hall_roof', '2a3038', 0.66, 0.40)
     accent = cmat('hall_orange', 'dc7228', 0.48, 0.15)
     # Varma takfönster/hallfönster i bärnstensguld: fyllig glöd både dagtid och i skymning utan vitt klipp

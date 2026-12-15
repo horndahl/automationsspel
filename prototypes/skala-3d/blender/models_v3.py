@@ -1,4 +1,4 @@
-# v3-modeller: varor med egna former, landmärken, lastbil, gräs. Körs i slutet av make_models.py.
+# v3-modeller: varor med egna former, gräs. Körs i slutet av make_models.py.
 # Använder hjälpfunktionerna och materialen i make_models.py (exec i samma namnrymd).
 
 
@@ -65,19 +65,6 @@ def items():
         box('Panel', (0.36, 0.02, 0.1), (0, 0, 0.15), cmat('i_solar', '2a3d6a', 0.2, 0.6, '304a90', 0.4), 0.005)])
 
 
-def truck():
-    clear()
-    logo = cmat('logo', '2a4a8a', 0.4, 0.2, '4a7ad0', 0.8)
-    parts = [box('Cab', (1.6, 1.7, 1.6), (0, 1.4, 0.95), M['truck'], 0.1),
-             box('Window', (1.4, 0.05, 0.6), (0, 2.26, 1.3), M['glass'], 0.0),
-             box('Trailer', (1.9, 2.6, 2.0), (0, -0.8, 1.15), M['container_trim'], 0.06),
-             box('Logo', (1.92, 1.2, 0.5), (0, -0.8, 1.3), logo, 0.0)]
-    parts += [box('Light', (0.25, 0.05, 0.15), (x, 2.27, 0.55), M['lamp'], 0.0) for x in (-0.55, 0.55)]
-    parts += [cyl('Wheel', 0.35, 0.25, (sx * 0.85, y, 0.35), M['rubber'], 16, (0, math.pi / 2, 0)) for sx in (-1, 1) for y in (-1.5, 1.6)]
-    join(parts, 'Truck')
-    export('truck')
-
-
 def dock2():
     clear()
     parts = [box('Platform', (2.0, 4.0, 0.5), (0, 0, 0.25), M['concrete'], 0.04),
@@ -88,60 +75,6 @@ def dock2():
     parts += [box('Post', (0.12, 0.12, 2.5), (x, y, 1.75), M['steel'], 0.01) for x in (-0.9, 1.5) for y in (-2.0, 2.0)]
     join(parts, 'Body')
     export('dock')
-
-
-def launch_site():
-    clear()
-    parts = [cyl('Pad', 5.0, 0.4, (0, 0, 0.2), M['concrete'], 32),
-             cyl('Ring', 5.05, 0.05, (0, 0, 0.42), M['yellow'], 32)]
-    parts += [box('T', (0.25, 0.25, 22), (x, y, 11), M['red'], 0.0) for x in (-1.0, 1.0) for y in (2.4, 4.4)]
-    for z in range(2, 22, 3):
-        for y in (2.4, 4.4):
-            parts.append(box('Cross', (2.3, 0.15, 0.15), (0, y, z), M['red'], 0.0, (0, math.radians(30 if (z // 3) % 2 else -30), 0)))
-    parts += [box('Arm', (0.3, 2.4, 0.3), (0, 1.3, z), M['steel'], 0.02) for z in (8, 15)]
-    join(parts, 'Site')
-    export('launch_site')
-    clear()
-    white = cmat('rocket', 'f2f4f6', 0.35, 0.3)
-    parts = [cyl('Body', 1.1, 14, (0, 0, 7.6), white, 24, bevel=0.03),
-             cyl('Nose', 1.1, 4, (0, 0, 16.6), white, 24, r2=0.05),
-             box('Logo', (0.05, 1.0, 2.0), (1.1, 0, 9.5), cmat('logo', '2a4a8a', 0.4, 0.2, '4a7ad0', 0.8), 0.0)]
-    parts += [cyl('Band', 1.12, 0.6, (0, 0, z), cmat('rocket_band', '1a1d22', 0.5, 0.2), 24) for z in (4, 12)]
-    parts += [box('Fin', (0.12, 1.4, 2.2), (math.cos(a) * 1.3, math.sin(a) * 1.3, 1.6), M['red'], 0.02, (0, 0, a)) for a in (0, math.pi / 2, math.pi, 1.5 * math.pi)]
-    parts += [cyl('Eng', 0.4, 0.8, (math.cos(a) * 0.5, math.sin(a) * 0.5, 0.4), M['dark'], 12, r2=0.25) for a in (0.4, 2.5, 4.6)]
-    join(parts, 'Rocket')
-    export('rocket')
-
-
-def dish():
-    clear()
-    join([box('Base', (1.6, 1.6, 0.6), (0, 0, 0.3), M['concrete'], 0.05),
-          cyl('Mast', 0.25, 3.0, (0, 0, 2.0), M['steel'], 12)], 'Body')
-    head = cyl('Dish', 2.0, 0.5, (0, 0, 3.6), M['white'], 32, (math.radians(55), 0, 0), r2=0.6)
-    feed = cyl('Feed', 0.06, 1.6, (0, 0.6, 4.0), M['steel'], 8, (math.radians(55), 0, 0))
-    h = join([head, feed], 'Head')
-    bpy.context.view_layer.objects.active = h
-    bpy.context.scene.cursor.location = (0, 0, 3.5)
-    bpy.ops.object.origin_set(type='ORIGIN_CURSOR')
-    export('dish')
-
-
-def turbine():
-    clear()
-    join([cyl('Tower', 0.35, 16, (0, 0, 8), M['white'], 16, r2=0.2),
-          box('Nacelle', (0.7, 1.6, 0.7), (0, 0.2, 16.2), M['white'], 0.1)], 'Body')
-    parts = [sphere('Hub', 0.35, (0, 1.05, 16.2), M['white'], 1)]
-    for i in range(3):
-        b = box('Blade', (0.35, 0.08, 6.0), (0, 0, 0), M['white'], 0.0)
-        b.data.transform(Matrix.Translation((0, 0, 3.0)))
-        b.data.transform(Matrix.Rotation(math.radians(120 * i), 4, 'Y'))
-        b.location = (0, 1.1, 16.2)
-        parts.append(b)
-    r = join(parts, 'Rotor')
-    bpy.context.view_layer.objects.active = r
-    bpy.context.scene.cursor.location = (0, 1.05, 16.2)
-    bpy.ops.object.origin_set(type='ORIGIN_CURSOR')
-    export('turbine')
 
 
 def grass():
@@ -171,6 +104,6 @@ def grass():
     export('flower')
 
 
-for _f in (() if SKIP else (items, truck, dock2, launch_site, dish, turbine, grass)):
+for _f in (() if SKIP else (items, dock2, grass)):
     _f()
 print('KLART3')

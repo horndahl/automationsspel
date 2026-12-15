@@ -143,7 +143,9 @@ def ugn4():
          cyl('StackRing', 0.15, 0.05, (0.2, -0.62, 1.3), M['iron'], 12),
          cyl('StackCap', 0.19, 0.04, (0.2, -0.62, 1.96), M['iron'], 12, r2=0.06),
          cyl('CapLeg', 0.012, 0.08, (0.2, -0.62, 1.915), M['iron'], 4),
-         cyl('Hopper', 0.26, 0.3, (-0.14, -0.6, 1.3), M['yellow'], 4, (0, 0, math.pi / 4), r2=0.1),
+         cyl('Hopper', 0.106, 0.3, (-0.14, -0.6, 1.3), M['yellow'], 4, (0, 0, math.pi / 4), r2=0.25),
+         box('Intake', (0.28, 0.28, 0.022), (-0.14, -0.6, 1.45), M['dark'], 0),
+         box('HeatShield', (0.42, 0.43, 0.05), (0.035, 0.03, 1.18), M['dark'], 0.01),
          pipe('Gas', (-0.46, -0.8, 0.3), (-0.46, 0.5, 0.3), 0.03, M['copper']),
          pipe('Gas', (-0.46, 0.5, 0.3), (-0.46, 0.5, 0.6), 0.03, M['copper']),
          cyl('Valve', 0.05, 0.03, (-0.5, 0.1, 0.3), M['lamp_red'], 8, (0, math.pi / 2, 0)),
@@ -156,6 +158,8 @@ def ugn4():
     p += [box('Louvre', (0.02, 0.36, 0.03), (0.43, -0.42, 0.42 + i * 0.07), M['iron'], 0.0) for i in range(5)]
     p += bolts(corners(0.4, 0.9), 0.235)
     p += chute4(0.96)
+    for i in range(4):
+        p.append(box('Slat', (0.33, 0.042, 0.036), (0.035, -0.1 + 0.088 * i, 1.211), M['steel'], 0))
     join(p, 'Body')
     box('Glow', (0.42, 0.03, 0.26), (0, 0.672, 0.62), M['glow'], 0.0)
     export('ugn')
@@ -207,7 +211,10 @@ def smaltverk4():
          cyl('StackRing', 0.17, 0.05, (-0.66, -0.7, 1.15), M['iron'], 12),
          cyl('StackCap', 0.22, 0.05, (-0.66, -0.7, 2.06), M['iron'], 12, r2=0.07),
          box('StackBase', (0.4, 0.4, 0.78), (-0.66, -0.7, 0.61), M['iron'], 0.03),
-         cyl('Hopper', 0.32, 0.36, (0.62, -0.68, 1.38), M['yellow'], 4, (0, 0, math.pi / 4), r2=0.14),
+         cyl('Hopper', 0.16, 0.36, (0.62, -0.68, 1.38), M['yellow'], 4, (0, 0, math.pi / 4), r2=0.32),
+         box('Intake', (0.36, 0.36, 0.023), (0.62, -0.68, 1.56), M['dark'], 0),
+         box('Bracket', (0.45, 0.32, 0.087), (0.62, -0.748, 1.19), M['iron'], 0),
+         cyl('Crucible', 0.634, 0.025, (0, -0.1, 1.341), M['rubber'], 16),
          box('HopperLeg', (0.06, 0.06, 0.98), (0.8, -0.86, 0.7), M['iron'], 0.0),
          box('HopperLeg', (0.06, 0.06, 0.98), (0.44, -0.86, 0.7), M['iron'], 0.0),
          pipe('Feed', (0.62, -0.68, 1.2), (0.3, -0.4, 1.36), 0.07, M['iron']),
@@ -223,11 +230,14 @@ def smaltverk4():
           for a in (0.6, 1.9, 3.3, 4.5, 5.6)]
     p += cabinet(-0.3, -0.88, 0.22, 0.3, 0.1, 0.44)
     p += stack_light(0.0, -0.9, 0.22)
+    for j in range(12):
+        a = j * math.tau / 12
+        p.append(cyl('Rivet', 0.028, 0.024, (0.684 * math.cos(a), -0.1 + 0.684 * math.sin(a), 1.35), M['iron'], 6))
     p += hazard_edge(1.9, 1.9, 0.226)
     p += bolts(corners(0.86, 0.86), 0.235)
     p += chute4(0.96, 0.5)
     join(p, 'Body')
-    cyl('Glow', 0.62, 0.03, (0, -0.1, 1.31), M['glow'], 16)
+    cyl('Glow', 0.604, 0.025, (0, -0.1, 1.353), cmat('hot_melt', 'ff923e', 0.4, 0, 'ff5c12', 1.55), 16)
     export('smaltverk')
 
 
@@ -395,7 +405,7 @@ def workbench4():
     clear()
     p = [box('Top', (4.6, 3.4, 0.16), (0, 0, 0.95), M['wood'], 0.03),
          box('Shelf', (4.2, 3.0, 0.08), (0, 0, 0.3), M['wood_dark'], 0.02),
-         box('Blueprint', (1.6, 1.1, 0.01), (-0.6, 0.2, 1.04), M['paper'], 0.0, (0, 0, math.radians(-8))),
+         box('Blueprint', (1.6, 1.1, 0.01), (-0.6, 0.2, 1.04), cmat('plan', '225982'), 0.0, (0, 0, math.radians(-8))),
          box('Blueprint2', (0.9, 0.6, 0.01), (0.7, -0.6, 1.04), M['cream'], 0.0, (0, 0, math.radians(14))),
          box('Vise', (0.5, 0.35, 0.3), (1.7, -1.2, 1.18), M['steel'], 0.04),
          cyl('ViseScrew', 0.03, 0.5, (1.7, -1.5, 1.2), M['chrome'], 8, (math.pi / 2, 0, 0)),
@@ -423,6 +433,18 @@ def workbench4():
     p += [box('Plank', (4.6, 0.015, 0.165), (0, -1.7 + i * 0.57, 0.951), M['wood_dark'], 0.0) for i in range(1, 6)]
     p += [box('Crate', (0.5, 0.5, 0.45), (-1.6 + i * 0.6, -1.1, 0.57), M['wood_dark'], 0.03) for i in range(2)]
     p += [box('Screw', (0.05, 0.05, 0.03), (0.2 + i * 0.12, 0.9 + (i % 2) * 0.1, 1.045), M['chrome'], 0.0) for i in range(5)]
+    # Ritning av tre maskiner och deras band. Samma vridning som arket.
+    plan = Matrix.Translation((-0.6, 0.2, 1.05)) @ Matrix.Rotation(math.radians(-8), 4, 'Z')
+    for x, y, w, h in ((-0.45, 0.16, 0.36, 0.35), (-0.45, -0.23, 0.36, 0.26), (0.32, 0, 0.58, 0.62)):
+        for s in (-1, 1):
+            p.append(box('Line', (w, 0.032, 0.007), plan @ Vector((x, y + s * h/2, 0)), M['paper'], 0, plan.to_euler()))
+            p.append(box('Line', (0.032, h, 0.007), plan @ Vector((x + s * w/2, y, 0)), M['paper'], 0, plan.to_euler()))
+    for y in (-0.23, 0.16):
+        p.append(box('Route', (0.29, 0.04, 0.008), plan @ Vector((-0.12, y, 0)), M['screen'], 0, plan.to_euler()))
+    p += [box('Pencil', (0.048, 0.86, 0.043), (0.46, 0.32, 1.052), M['yellow'], 0, (0, 0, 0.31)),
+          box('ViseJaw', (0.49, 0.089, 0.07), (1.7, -1.32, 1.352), M['dark'], 0.01),
+          box('ViseJaw', (0.49, 0.089, 0.07), (1.7, -1.08, 1.352), M['dark'], 0.01),
+          pipe('LampArm', (1.9, 1.3, 1.9), (1.75, 1.15, 1.9), 0.038, M['iron'])]
     join(p, 'Body')
     export('workbench')
 
@@ -449,6 +471,20 @@ def dock4():
     p += [cyl('Bollard', 0.07, 0.6, (-1.1, y, 0.3), M['yellow'], 8) for y in (-1.9, 1.9)]
     p += [box('Crate', (0.5, 0.5, 0.45), (0.5, 1.2 + i * 0.05, 0.73 + i * 0.46), M['wood_dark'], 0.02) for i in range(2)]
     p.append(box('Crate', (0.5, 0.5, 0.45), (-0.1, 1.5, 0.73), M['wood'], 0.02))
+    # Räfflad baldakin, takljus och stoppklossar för bilen.
+    for i in range(-4, 5):
+        p.append(box('Seam', (2.65, 0.043, 0.032), (0.3, i * 0.5, 3.06), M['iron'], 0.008))
+    for s in (-1, 1):
+        p += [box('Skylight', (1.47, 0.72, 0.075), (0.28, s * 0.97, 3.094), M['dark'], 0.023),
+              box('CanopyEdge', (2.76, 0.08, 0.14), (0.3, s * 2.25, 2.992), M['yellow'], 0.012),
+              box('PostFoot', (0.24, 0.24, 0.58), (1.5, s * 2, 0.29), M['iron'], 0.01),
+              box('Bollard', (0.18, 0.18, 0.28), (1.5, s * 2, 0.67), M['yellow'], 0.01)]
+        for i in range(-2, 3):
+            p.append(box('Pane', (0.247, 0.588, 0.036), (0.28 + i * 0.275, s * 0.97, 3.142),
+                         cmat('daylight', '76bbd4', 0.27, 0.3), 0.01))
+        for i in range(5):
+            p.append(box('Bumper', (0.12, 0.18, 0.19), (1.037, s * (0.2 + i * 0.18), 0.47),
+                         M['yellow'] if i % 2 else M['iron'], 0))
     join(p, 'Body')
     export('dock')
 
@@ -552,6 +588,9 @@ def props4():
             x += wdt + 0.05
     join(p, 'Shelf')
     export('shelf')
+
+
+def forklift4():
     clear()
     p = [box('Chassis', (0.9, 1.5, 0.45), (0, -0.1, 0.45), M['yellow'], 0.06),
          box('Counter', (0.9, 0.4, 0.5), (0, -0.75, 0.6), M['iron'], 0.05),
@@ -567,6 +606,26 @@ def props4():
          cyl('Beacon', 0.06, 0.1, (0.3, -0.5, 1.83), M['lamp_amber'], 10)]
     p += [box('RoofPost', (0.05, 0.05, 1.0), (sx * 0.42, y, 1.25), M['iron'], 0.0) for sx in (-1, 1) for y in (-0.62, 0.22)]
     p += [cyl('Tyre', 0.24, 0.2, (sx * 0.46, y, 0.24), M['rubber'], 14, (0, math.pi / 2, 0)) for sx in (-1, 1) for y in (-0.55, 0.45)]
+    # Hydraulcylinder och ryggstöd sitter mellan de båda lyftskenorna.
+    p += [box('Cross', (0.66, 0.1, 0.105), (0, 0.7, 1.87), M['yellow'], 0.01),
+          cyl('Hydraulic', 0.078, 0.96, (0, 0.65, 0.75), M['dark'], 10),
+          cyl('Rod', 0.04, 0.68, (0, 0.65, 1.53), M['steel'], 10),
+          box('Guard', (0.81, 0.05, 0.07), (0, 0.805, 1.14), M['yellow'], 0),
+          box('Dash', (0.63, 0.13, 0.25), (0, 0.37, 0.85), M['dark'], 0.03),
+          cyl('Steering', 0.15, 0.036, (0, 0.066, 1.085), M['rubber'], 12, (math.radians(56), 0, 0)),
+          box('Tail', (0.62, 0.025, 0.095), (0, -0.948, 0.71), M['yellow'], 0)]
+    for i in range(-2, 3):
+        p += [box('Rail', (0.033, 0.045, 0.48), (i * 0.19, 0.8, 0.91), M['iron'], 0),
+              box('Rib', (0.044, 0.75, 0.022), (i * 0.16, -0.2, 1.78), M['steel'], 0)]
+    for s in (-1, 1):
+        p += [box('ForkHeel', (0.1, 0.06, 0.39), (s * 0.25, 0.813, 0.39), M['steel'], 0),
+              box('Jack', (0.04, 0.043, 1.14), (s * 0.3, 0.76, 1.28), M['steel'], 0),
+              box('Fender', (0.23, 0.64, 0.08), (s * 0.462, 0.38, 0.54), M['yellow'], 0.02),
+              box('Light', (0.15, 0.08, 0.09), (s * 0.34, 0.26, 1.72), M['lamp_white'], 0),
+              box('Rear', (0.12, 0.035, 0.085), (s * 0.344, -0.95, 0.71), M['lamp_red'], 0)]
+        for y in (-0.55, 0.45):
+            p += [cyl('Rim', 0.14, 0.035, (s * 0.56, y, 0.24), M['steel'], 12, (0, math.pi / 2, 0)),
+                  cyl('Nut', 0.068, 0.044, (s * 0.577, y, 0.24), M['yellow'], 8, (0, math.pi / 2, 0))]
     join(p, 'Forklift')
     export('forklift')
 
@@ -761,6 +820,6 @@ def cutter4():
 
 if not os.environ.get('SKALA_SKIP') or os.environ.get('SKALA_SKIP') == 'v4':
     for _f in (press4, dragverk4, ugn4, montering4, smaltverk4, drill4, belt4, bridge4, splitter4, sorter4, hatch4,
-               store4, container4, workbench4, dock4, trees4, props4, player4, pickaxe4, cutter4):
+               store4, container4, workbench4, dock4, trees4, props4, forklift4, player4, pickaxe4, cutter4):
         _f()
 print('KLART5')

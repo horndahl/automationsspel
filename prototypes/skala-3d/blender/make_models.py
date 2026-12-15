@@ -542,3 +542,11 @@ exec(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "models_v4.py
 exec(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "models_bil.py"), encoding="utf-8").read())
 exec(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "models_el.py"), encoding="utf-8").read())
 exec(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "models_v5.py"), encoding="utf-8").read())
+exec(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "landmarks.py"), encoding="utf-8").read())
+
+if not SKIP or SKIP == 'detaljer':
+    for f in (truck, launch_site, dish, turbine):
+        f()
+    if SKIP:  # Snabbbygge av de modeller som annars ingår i v4, v5 och el.
+        for f in (forklift4, dock4, workbench4, power_kolkraft, smaltverk4, ugn4, hall5):
+            f()

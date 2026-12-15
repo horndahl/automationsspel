@@ -135,6 +135,10 @@ func _drone(n: Node3D) -> void:
 	Truck._shell(n,orange,0.84,1.08,0,0.79,1.045,0.115,0.045)
 	Truck._shell(n,white,0.78,1.015,0,1.04,1.161,0.115,0.06)
 	_box(n,ink,0.51,0.138,0.085,0,0.95,-0.551)
+	_box(n,dark,0.475,0.037,0.524,0,1.165,0.04)
+	_box(n,orange,0.48,0.103,0.389,0,0.741,0)
+	for i in 4:
+		_box(n,cyan if i == 0 else chrome,0.356,0.024,0.049,0,1.186,-0.115+i*0.102)
 	for k in [-1,1]:
 		_box(n,cyan,0.111,0.071,0.07,k*0.136,0.98,-0.59)
 		_bar(n,dark,Vector3(k*0.48,0.08,-0.54),Vector3(k*0.48,0.08,0.54),0.041)
@@ -144,6 +148,10 @@ func _drone(n: Node3D) -> void:
 			_bar(n,dark,Vector3(k*0.48,0.08,j*0.34),Vector3(k*0.3,0.84,j*0.33),0.038)
 			S._part(n,S._cyl(0.135,0.11,0.228,12),dark,p)
 			S._part(n,S._cyl(0.126,0.126,0.062,12),cyan if j == -1 else red,p-Vector3.UP*0.09)
+			# Ringskydden sitter på tre stag under varje rotor.
+			for i in 3:
+				var yaw := i*TAU/3
+				_bar(n,chrome,p-Vector3.UP*0.064,p+Vector3(cos(yaw)*0.46,0.13,sin(yaw)*0.46),0.019)
 			for i in 16:
 				var a := i*TAU/16
 				var b := (i+1)*TAU/16
@@ -172,6 +180,30 @@ func _parcels(n: Node3D, kind: String, row: int) -> void:
 		for k in [-1,0,1]:
 			_bar(n,leaf,Vector3(x,y+h+0.155,z+0.17),Vector3(x+0.121*k,y+h+0.357-absf(k)*0.067,z+0.199),0.042)
 
+# Plattan är alltid i samma höjd. Stöden går till just det här lagrets tak.
+const PAD_Y := 2.34
+const SKID_Y := 0.039
+const DECK_Y := 0.105
+
+func _dock(n: Node3D, hub: bool) -> void:
+	var reach := 0.638 if hub else 0.381
+	var low := (1.356 if hub else 0.641) - PAD_Y
+	_box(n,dark,1.54,0.18,1.54,0,0,0)
+	for k in [-1,1]:
+		_box(n,cyan,1.43,0.034,0.086,0,0.113,k*0.659)
+		_box(n,cyan,0.086,0.034,1.43,k*0.659,0.113,0)
+		_box(n,white,0.12,0.034,0.784,k*0.281,0.1,0)
+		_box(n,chrome,0.045,0.06,1.34,k*0.77,-0.01,0)
+		for j in [-1,1]:
+			var x: float = k * reach
+			var z: float = j * reach
+			_box(n,dark,0.086,-low,0.086,x,low/2.0,z)
+			_box(n,chrome,0.127,0.134,0.127,x,low+0.067,z)
+			_box(n,orange,0.11,0.108,0.11,x,-0.207,z)
+			_box(n,amber,0.083,0.044,0.083,k*0.718,0.109,j*0.718)
+			_bar(n,chrome,Vector3(x,-0.375,z),Vector3(x-0.276*k,-0.075,z),0.032)
+	_box(n,white,0.51,0.034,0.119,0,0.1,0)
+
 func mesh(key: String) -> Mesh:
 	if not cache.has(key):
 		var n := Node3D.new()
@@ -182,13 +214,7 @@ func mesh(key: String) -> Mesh:
 			"blade":
 				_box(n,ink,0.814,0.028,0.068,0,0,0)
 				_ball(n,white,0.065,0,0,0)
-			"dock":
-				_box(n,dark,1.54,0.18,1.54,0,0,0)
-				for k in [-1,1]:
-					_box(n,cyan,1.43,0.034,0.086,0,0.113,k*0.659)
-					_box(n,cyan,0.086,0.034,1.43,k*0.659,0.113,0)
-					_box(n,white,0.12,0.034,0.784,k*0.281,0.1,0)
-				_box(n,white,0.51,0.034,0.119,0,0.1,0)
+			"dock", "dock_hub": _dock(n, key == "dock_hub")
 			_: _parcels(n,key.left(-1),int(key.right(1)))
 		cache[key] = Models.one_surface(S.merged(n))
 		n.free()
@@ -218,7 +244,6 @@ func _build(parent, v: Dictionary) -> Dictionary:
 		_add(n,v.kind)
 		entry.packages.append(_add(n,v.kind+"0"))
 		if v.kind == "air":
-			entry.dock = _add(parent,"dock")
 			for k in [-1,1]:
 				for j in [-1,1]:
 					entry.rotors.append(_add(n,"blade",Vector3(k*0.78,1.152,j*0.741)))
@@ -252,18 +277,20 @@ static func flight_height(v: Dictionary) -> float:
 		return 0.0
 	var leg: PackedVector2Array = v.legs[maxi(0,v.index)].path
 	var altitude := clampf(minf(v.pos.distance_to(leg[0]),v.pos.distance_to(leg[-1]))/5.0,0.0,1.0)
-	return lerpf(2.53,8.5,altitude)
+	return lerpf(PAD_Y + DECK_Y - SKID_Y,8.5,altitude)
 
 var nodes := {}
+var docks := {} # Lagrets id -> platta, delad även om flera drönare har samma hem
 
 func update(main, dt: float) -> void:
 	var s = main.s
+	if s.couriers.is_empty() and nodes.is_empty() and docks.is_empty():
+		return
+	var active := {}
 	for id in nodes.keys():
 		var v = D.vehicle(s,id)
 		if v == null or nodes[id].kind != v.kind:
 			nodes[id].n.queue_free()
-			if nodes[id].has("dock"):
-				nodes[id].dock.queue_free()
 			nodes.erase(id)
 	for v in s.couriers:
 		if not nodes.has(v.id):
@@ -272,12 +299,17 @@ func update(main, dt: float) -> void:
 		var n: Node3D = en.n
 		var height := flight_height(v)
 		if v.kind == "air":
-			var base: Vector2 = v.legs[0].path[0]
-			en.dock.position = Vector3(base.x,2.34,base.y)
-			en.dock.visible = D.depot(s,v.home) != null
+			var home = D.depot(s,v.home)
+			if home != null:
+				active[v.home] = true
+				var mount: Node3D = main.world_view.nodes.get(v.home)
+				if mount and (not is_instance_valid(docks.get(v.home)) or docks[v.home].get_parent() != mount):
+					var pad := _add(mount,"dock_hub" if home.has("hub") else "dock",Vector3.UP*PAD_Y)
+					docks[v.home] = pad
+					mount.get_node("Count").no_depth_test = true
 			if v.to != 0:
-				for blade in en.rotors:
-					blade.rotate_y(dt*35.0)
+				for i in en.rotors.size():
+					en.rotors[i].rotate_y(dt * (35.0 if i == 0 or i == 3 else -35.0))
 		var goal := Vector3(v.pos.x,height,v.pos.y)
 		var prev := n.position
 		var fac := minf(1.0,dt*15.0)
@@ -301,3 +333,12 @@ func update(main, dt: float) -> void:
 			if tag.text != txt:
 				tag.text = txt
 			tag.modulate = Color("ff946b") if v.state in ["blocked","lost","battery","full"] else Color.WHITE
+	if active.size() < docks.size():
+		for id in docks.keys():
+			if active.has(id):
+				continue
+			var pad = docks[id]
+			if is_instance_valid(pad):
+				pad.get_parent().get_node("Count").no_depth_test = false
+				pad.queue_free()
+			docks.erase(id)

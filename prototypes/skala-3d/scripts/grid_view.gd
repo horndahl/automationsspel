@@ -432,6 +432,29 @@ static func pipe_model(e: Dictionary, links: Array, preview := false) -> Node3D:
 			_mount(n, "tank" if vt == "tank" else "socket", _local_contact(e, link.at), d)
 	return n
 
+# Lokala fästen på maskinens hölje. Världens bredd och höjd byter
+# plats vid rotation men lampan följer samma del av maskinen.
+const MACHINE_LAMPS := {
+	"press": Vector3(0.26, 1.31, 0.11), "dragverk": Vector3(0.21, 0.774, 0.20),
+	"ugn": Vector3(-0.25, 1.21, -0.37), "smaltverk": Vector3(-0.299, 0.71, 0.88),
+	"slipverk": Vector3(0.293, 0.783, 0.083), "plantskola": Vector3(0.335, 0.95, 0.849),
+	"montering": Vector3(-0.24, 1.105, 0.86), "slutmontering": Vector3(1.6, 3.151, 1.6)
+}
+static var _lens: SphereMesh
+
+static func machine_lamp(kind: String, mat: Material) -> MeshInstance3D:
+	if _lens == null:
+		_lens = Shapes._ball(0.08, 0.16)
+		_lens.radial_segments = 10
+		_lens.rings = 5
+	var lamp := MeshInstance3D.new()
+	lamp.mesh = _lens
+	lamp.material_override = mat
+	lamp.position = MACHINE_LAMPS[kind]
+	lamp.name = "StatusLamp"
+	lamp.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	return lamp
+
 func _make(e: Dictionary, shape: int, links: Array, track := -1) -> Node3D:
 	var n: Node3D
 	var center := Vector3(e.x + e.w / 2.0, 0, e.y + e.h / 2.0)
@@ -470,17 +493,9 @@ func _make(e: Dictionary, shape: int, links: Array, track := -1) -> Node3D:
 		"machine":
 			n = Models.inst(e.mtype)
 			n.rotation.y = rot_y(e.rot)
-			var lamp := MeshInstance3D.new()
-			var sm := SphereMesh.new()
-			sm.radius = 0.08
-			sm.height = 0.16
-			lamp.mesh = sm
 			var lm := StandardMaterial3D.new()
 			lm.emission_enabled = true
-			lamp.material_override = lm
-			lamp.position = Vector3(0.3 * e.w / 1.0 - 0.15, 1.25 if e.mtype != "montering" else 1.55, 0.3 * e.h - 0.15)
-			lamp.name = "StatusLamp"
-			n.add_child(lamp)
+			n.add_child(machine_lamp(e.mtype, lm))
 			lamp_mats[e.id] = lm
 			# skylt ovanför maskinen: vad som går in och vad som kommer ut
 			var big: bool = e.mtype == "montering" or e.mtype == "smaltverk" or e.mtype == "slutmontering"
@@ -503,7 +518,7 @@ func _make(e: Dictionary, shape: int, links: Array, track := -1) -> Node3D:
 					if not hide_ports:
 						board.fixed_size = true
 						board.pixel_size = 0.00042 if big else 0.00036
-					board.position = Vector3(0, 2.4 if big else 1.85, 0)
+					board.position = Vector3(0, 3.59 if e.mtype == "slutmontering" else (2.4 if big else 1.85), 0)
 					n.add_child(board)
 				else:
 					n.add_child(_label(B.recipe_name(e.recipe), Vector3(0, 1.9 if big else 1.6, 0), 40 if big else 34))
@@ -516,7 +531,7 @@ func _make(e: Dictionary, shape: int, links: Array, track := -1) -> Node3D:
 				var m := StandardMaterial3D.new()
 				m.albedo_color = B.item_color(e.item)
 				fill.material_override = m
-			var l := _label("", Vector3(0, 0.7, 0), 36)
+			var l := _label("", Vector3(0, 1.29 if e.role == "feeder" else 0.7, 0), 36)
 			l.name = "Count"
 			n.add_child(l)
 			if not is_world and not hide_ports and e.role != "hatch" and Models.icons != null:
@@ -534,7 +549,7 @@ func _make(e: Dictionary, shape: int, links: Array, track := -1) -> Node3D:
 		"sink":
 			if is_world and e.role != "depot":
 				n = Models.inst("dock")
-				n.add_child(_label(B.t("Loading dock · Norrsken Rymdteknik"), Vector3(0.2, 3.1, 0), 44))
+				n.add_child(_label(B.t("Loading dock · Norrsken Rymdteknik"), Vector3(0.2, 3.42, 0), 44))
 			else:
 				n = Models.inst("central" if e.has("hub") else "store")
 				n.rotation.y = rot_y(e.rot) if e.role == "depot" else 0.0
@@ -856,7 +871,18 @@ func _make_container(e: Dictionary) -> Node3D:
 			ar.rotation.y = rot_y(d)
 			Models.tint(ar, B.item_color(item))
 			root.add_child(ar)
-			var pl := _label("%s %s" % [B.item_name(item), B.t("in") if p.dir == "in" else B.t("out")], c + out * 1.1 + Vector3(0, 0.9, 0), 32, 0.005)
+			var pl: Node3D
+			if is_world and Models.icons != null:
+				# En hög hall skymmer lätt portarna på andra sidan. Håll skylten inom bandets bredd.
+				var chip := Sprite3D.new()
+				chip.texture = Models.icons.port_board(item, p.dir)
+				chip.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+				chip.no_depth_test = true
+				chip.pixel_size = 0.83 / chip.texture.get_width()
+				chip.position = c + out * 0.95 + Vector3.UP * 0.99
+				pl = chip
+			else:
+				pl = _label("%s %s" % [B.item_name(item), B.t(p.dir)], c + out * 1.1 + Vector3(0, 0.9, 0), 32, 0.005)
 			pl.add_to_group("near_sign") # portskyltarna visas bara på nära håll
 			pl.visible = not far_view
 			root.add_child(pl)
@@ -1034,6 +1060,8 @@ func _ensure_cache(changed = null) -> void:
 			"machine":
 				p["spin"] = n.find_child("Spin", true, false)
 				p["warn"] = n.get_node_or_null("Warn")
+				if e.mtype == "smaltverk" or e.mtype == "ugn":
+					p["glow"] = n.find_child("Glow", true, false)
 				if e.mtype == "press":
 					p["ram"] = n.find_child("Ram", true, false)
 			"sink":
@@ -1121,6 +1149,22 @@ func _terminal(e: Dictionary, node: Node3D, p: Dictionary) -> void:
 	roof.mesh = terminal_mesh(it)
 	roof.get_child(0).mesh = Models.one_surface(Models.cargo_mesh("item_" + it))
 	roof.show()
+
+## Monteringsarmens led finns i hörnet och traversen på två raka skenor.
+## Fas per instans så rörelsen fortsätter där den stannade efter ett stopp.
+static func move_tool(tool: Node3D, kind: String, dt: float, state: Dictionary) -> void:
+	match kind:
+		"montering", "slutmontering":
+			var phase := fposmod(float(state.get("phase", 0.0)) + dt * 2.5, TAU)
+			state.phase = phase
+			if kind == "montering":
+				tool.rotation.y = (1.0 - cos(phase)) * PI / 8.0
+			else:
+				tool.position.z = sin(phase) * 1.14
+		"slipverk":
+			tool.rotate_object_local(Vector3.RIGHT, dt * 8.0)
+		_:
+			tool.rotate_object_local(Vector3.UP, dt * 8.0)
 
 func animate(dt: float, frac: float) -> void:
 	if grid == null:
@@ -1234,9 +1278,10 @@ func animate(dt: float, frac: float) -> void:
 			"machine":
 				var spin: Node3D = p.spin
 				var working: bool = moving and e.status == "work"
-				if spin:
-					if working:
-						spin.rotate_object_local(Vector3.UP, dt * (2.5 if e.mtype == "montering" else 8.0))
+				if spin and working:
+					move_tool(spin, e.mtype, dt, p)
+				if p.get("glow"):
+					p.glow.visible = working
 				if e.mtype == "press":
 					var ram: Node3D = p.get("ram")
 					if ram:
@@ -1274,7 +1319,7 @@ func animate(dt: float, frac: float) -> void:
 					if dl:
 						dl.visible = not small_stage and not (far_view and is_world)
 						if dl.visible:
-							var dt_txt := B.t("Storage %d") % Grid.inv_total(e)
+							var dt_txt := str(Grid.inv_total(e)) if is_world else B.t("Storage %d") % Grid.inv_total(e)
 							dl.position.y = 1.0
 							if e.has("terminal"):
 								dl.position.y = 1.38
