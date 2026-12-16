@@ -92,7 +92,7 @@ const ITEM_INFO := {
 	"litium": {"name": "Lithium", "color": Color("3ee6c4")},
 	"aluminium": {"name": "Aluminium", "color": Color("c5eaf7")},
 	"batteri": {"name": "Empty battery", "color": Color("eea74a")},
-	"laddat": {"name": "Charged battery", "color": Color("44ebad")},
+	"laddat": {"name": "Charged battery", "color": Color("6b8f4e")},
 	"kraftmodul": {"name": "Power module", "color": Color("ffac4a")},
 }
 

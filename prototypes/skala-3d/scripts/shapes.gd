@@ -2,6 +2,8 @@ extends RefCounted
 ## Modeller som byggs av enkla former i stället för att läsas från en fil: kristallen, optikgrenens varor,
 ## slipverket, solpanelen och matarens tratt. Framåt (utgången) är -Z, som för de andra modellerna.
 
+const B = preload("res://scripts/sim/balance.gd")
+
 static func _mat(col: Color, glow := 0.0, rough := 0.6, metal := 0.0) -> StandardMaterial3D:
 	var m := StandardMaterial3D.new()
 	m.albedo_color = col
@@ -1622,10 +1624,11 @@ static func _cargo(n: Node3D, name: String) -> void:
 				_part(n, _box(0.125, 0.052, 0.031), lamp if i == 1 else metal, Vector3(0, 0.197, (i - 1) * 0.061))
 		"item_batteri", "item_laddat":
 			var full := name == "item_laddat"
-			var status := _mat(Color("34f3a5"), 0.55, 0.2) if full else brass
+			var casing := _mat(B.item_color("laddat"), 0.0, 0.82) if full else brass
+			var status := _mat(Color("99ba6b"), 0.08, 0.7) if full else brass
 			_part(n, _box(0.26, 0.163, 0.155), dark, Vector3(0, 0.093, 0))
 			for y in [0.018, 0.18]:
-				_part(n, _box(0.274, 0.034, 0.169), status, Vector3(0, y, 0))
+				_part(n, _box(0.274, 0.034, 0.169), casing, Vector3(0, y, 0))
 			for side in [-1, 1]:
 				_part(n, _cyl(0.028, 0.028, 0.038, 8), metal if side < 0 else copper, Vector3(side * 0.08, 0.216, 0))
 				for i in 3:
