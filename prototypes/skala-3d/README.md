@@ -17,32 +17,39 @@ Spelets regel: **en färdig fabrik blir en maskin.** Det du bygger i arbetsbänk
 | `spela.cmd -- --new` | startar ett nytt spel. Det skriver över det sparade efter tio sekunder, precis som *Nytt spel*. |
 | `spela.cmd -- --demo` | startar med en färdig fabrik: två Motorlinjer som ger 24 motorer/min (sparar inte) |
 | `spela.cmd -- --demo=bank` | öppnar arbetsbänken med motorlinjen byggd (sparar inte) |
-| `Prova-stopp.cmd` | öppnar två motorlinjer med tre driftstopp och autosparning avstängd |
-| `Prova-flode.cmd` | öppnar samma fabrik med flödesvyn på motorlinjen. Autosparning är avstängd. |
-| `Prova-verkstad.cmd` | öppnar [Uppfinnarverkstaden](#forskning) med Bilen på vridbordet och Ugn i kö. Autosparning är avstängd. |
-| `Prova-bandbro.cmd` | visar två korsande band i närbild. Autosparning är avstängd. |
-| `Prova-sortering.cmd` | visar koppar och motorer på väg genom en sorterare och en delare. Autosparning är avstängd. |
-| `Prova-insyn.cmd` | öppnar två motorlinjer där den nedre saknar koppar. Autosparning är avstängd. |
-| `Prova-larlingar.cmd` | visar tre lärlingar som delar upp ett malmfält och går runt en solpanel. Autosparning är avstängd. |
-| `Prova-skaplastbil.cmd` | startar vid Verkstaden med en skåplastbil och en flakbil. Autosparning är avstängd. |
-| `Prova-lastrutt.cmd` | börjar spela in en [rutt för skåplastbilen](#automatisk-rutt-med-skåplastbilen) vid Verkstaden. Autosparning är avstängd. |
-| `Prova-sondlinjen.cmd` | öppnar [sondlinjen](#från-kretskort-till-sondmoduler) med en servolinje att förbättra. Autosparning är avstängd. |
-| `Prova-packbil.cmd` | följ packbilen från två lager hem till dig. Prova uttag med **Q → Packbil**. Autosparning är avstängd. |
-| `Prova-distribution.cmd` | följ Solviks flakmoped, distributionsbil, skåplastbil och lastdrönare mellan sex lager. Autosparning är avstängd. |
-| `Prova-lagerbehov.cmd` | visar lärlingarnas räckvidd med två lager på var sin sida om gränsen. Autosparning är avstängd. |
-| `Prova-centrallager.cmd` | visar en blå ingång för tråd, två utgångar för motorer och plåt samt en bärare som levererar stål. Autosparning är avstängd. |
-| `Prova-bilar.cmd` | visar fyra bilar på kartan och 24 lärlingar. Autosparning är avstängd. |
-| `Prova-tio-platar.cmd` | öppnar [Tio plåtar till](#tio-plåtar-till) med en fullastad landare och två lärlingar. Autosparning är avstängd. |
-| `Prova-expedition.cmd` | öppnar Jordens sista order med ett avbrott i batterileveransen. Autosparning är avstängd. |
-| `Prova-transport.cmd` | visar två bärare på aluminiumlinjen och en tredje som kör batterier i båda riktningarna. Autosparning är avstängd. |
-| `Prova-utpost.cmd` | öppnar bauxitgruvan med raffinaderi, batterislinga och en bärare på väg till kajen. Autosparning är avstängd. |
-| `Prova-produktion.cmd` | öppnar produktionsöversikten med två motorlinjer, vätskor och en bruten kopparförbindelse. Autosparning är avstängd. |
-| `Prova-ror.cmd` | öppnar fabriken vid sjön på svenska med vätskorna upplåsta och autosparning avstängd |
 | `redigera.cmd` | öppnar projektet i Godot-editorn (F5 kör spelet) |
-| `testa.cmd` | kör 1 455 tester utan fönster |
+| `testa.cmd` | kör speltesterna utan fönster |
 | `modeller.cmd` | genererar om modellerna i `models/` från `blender/make_models.py` |
 
 Vanliga spel sparas automatiskt var tionde sekund och när fönstret stängs. Filen heter `skala3d.sav` och ligger i Godots användarmapp. **Huvudmenyn** (Esc eller *Meny* i menyraden) visas när spelet startar. Den pausar enspelarläget. *Spara spel* skapar en namngiven kopia i mappen `sparade` bredvid `skala3d.sav`. När autosparning är på och speltiden har nått en minut lägger *Nytt spel* och *Ladda spel* först undan omgången under `Auto <datum>`.
+
+### Prova spelet
+
+Öppna mappen [Prova](Prova/) och dubbelklicka på en startfil. Alla demoscenarier körs med autosparning avstängd.
+
+| Startfil | Scenario |
+| --- | --- |
+| [`Prova-stopp.cmd`](Prova/Prova-stopp.cmd) | öppnar två motorlinjer med tre driftstopp |
+| [`Prova-flode.cmd`](Prova/Prova-flode.cmd) | öppnar samma fabrik med flödesvyn på motorlinjen |
+| [`Prova-verkstad.cmd`](Prova/Prova-verkstad.cmd) | öppnar [Uppfinnarverkstaden](#forskning) med Bilen på vridbordet och Ugn i kö |
+| [`Prova-bandbro.cmd`](Prova/Prova-bandbro.cmd) | visar två korsande band i närbild |
+| [`Prova-sortering.cmd`](Prova/Prova-sortering.cmd) | visar koppar och motorer på väg genom en sorterare och en delare |
+| [`Prova-insyn.cmd`](Prova/Prova-insyn.cmd) | öppnar två motorlinjer där den nedre saknar koppar |
+| [`Prova-larlingar.cmd`](Prova/Prova-larlingar.cmd) | visar tre lärlingar som delar upp ett malmfält och går runt en solpanel |
+| [`Prova-skaplastbil.cmd`](Prova/Prova-skaplastbil.cmd) | startar vid Verkstaden med en skåplastbil och en flakbil |
+| [`Prova-lastrutt.cmd`](Prova/Prova-lastrutt.cmd) | börjar spela in en [rutt för skåplastbilen](#automatisk-rutt-med-skåplastbilen) vid Verkstaden |
+| [`Prova-sondlinjen.cmd`](Prova/Prova-sondlinjen.cmd) | öppnar [sondlinjen](#från-kretskort-till-sondmoduler) med en servolinje att förbättra |
+| [`Prova-packbil.cmd`](Prova/Prova-packbil.cmd) | följ packbilen från två lager hem till dig. Prova uttag med **Q → Packbil** |
+| [`Prova-distribution.cmd`](Prova/Prova-distribution.cmd) | följ Solviks flakmoped, distributionsbil, skåplastbil och lastdrönare mellan sex lager |
+| [`Prova-lagerbehov.cmd`](Prova/Prova-lagerbehov.cmd) | visar lärlingarnas räckvidd med två lager på var sin sida om gränsen |
+| [`Prova-centrallager.cmd`](Prova/Prova-centrallager.cmd) | visar en blå ingång för tråd, två utgångar för motorer och plåt samt en bärare som levererar stål |
+| [`Prova-bilar.cmd`](Prova/Prova-bilar.cmd) | visar fyra bilar på kartan och 24 lärlingar |
+| [`Prova-tio-platar.cmd`](Prova/Prova-tio-platar.cmd) | öppnar [Tio plåtar till](#tio-plåtar-till) med en fullastad landare och två lärlingar |
+| [`Prova-expedition.cmd`](Prova/Prova-expedition.cmd) | öppnar Jordens sista order med ett avbrott i batterileveransen |
+| [`Prova-transport.cmd`](Prova/Prova-transport.cmd) | visar två bärare på aluminiumlinjen och en tredje som kör batterier i båda riktningarna |
+| [`Prova-utpost.cmd`](Prova/Prova-utpost.cmd) | öppnar bauxitgruvan med raffinaderi, batterislinga och en bärare på väg till kajen |
+| [`Prova-produktion.cmd`](Prova/Prova-produktion.cmd) | öppnar produktionsöversikten med två motorlinjer, vätskor och en bruten kopparförbindelse |
+| [`Prova-ror.cmd`](Prova/Prova-ror.cmd) | öppnar fabriken vid sjön på svenska med vätskorna upplåsta |
 
 ## Hitta rätt i fönstren
 
@@ -87,7 +94,7 @@ När du klarar kretskortsordern får du **20 kretskort**. De räcker till Sensor
 | Sondmodul | Forska med 10 sensorer och 10 servon. Nu får du också receptet **Servopar**. |
 | Till kajen | Montera 1 ram, 2 servon och 1 sensor. Skicka 6 moduler i minuten under tre minuter. |
 
-[**Prova-sondlinjen.cmd**](Prova-sondlinjen.cmd) öppnar [en fabrik som når fem moduler i minuten](screenshots/sondlinje.png). Autosparning är avstängd.
+[**Prova-sondlinjen.cmd**](Prova/Prova-sondlinjen.cmd) öppnar [en fabrik som når fem moduler i minuten](screenshots/sondlinje.png). Autosparning är avstängd.
 
 1. Klicka på **Sondlinje** i beställningen. [Receptboken](screenshots/sondplan.png) visar hur många delar fabriken gör per minut och vad som krävs för sex moduler. En vanlig servolinje klarar 10 av 12 servon.
 2. Välj **Öppna servolinjen på ritbordet** och **Byt till Servopar**. Med två motorer och ett kretskort får du två servon på sex sekunder.
@@ -105,7 +112,7 @@ Väljer du ett lager anpassas kartan så att räckvidden syns. När du går vida
 
 Kör du på en stam med bilen, släpet eller skåplastbilen faller trädet i färdriktningen. Det gäller även när du backar. Trädet växer upp igen efter ett speldygn om rutan är fri. För att få ved och skott behöver du hugga trädet eller låta en lärling göra det.
 
-**Prova-skaplastbil.cmd** öppnar [Verkstaden med båda fordonen](screenshots/godsfordon.png) utan autosparning. Du sitter i skåplastbil 2 med 14 av 24 platser fyllda. Flakbil 1 står intill med egen last.
+[**Prova-skaplastbil.cmd**](Prova/Prova-skaplastbil.cmd) öppnar [Verkstaden med båda fordonen](screenshots/godsfordon.png) utan autosparning. Du sitter i skåplastbil 2 med 14 av 24 platser fyllda. Flakbil 1 står intill med egen last.
 
 1. Klicka på **Lasta på allt** för att fylla de sista tio platserna.
 2. Kör rakt fram med **W** eller **pil upp** en kort stund. Stanna när **Södra depån** visas till höger och klicka på **Lossa allt**. Depån tar emot 480 varor.
@@ -115,7 +122,7 @@ Kör du på en stam med bilen, släpet eller skåplastbilen faller trädet i fä
 
 ### Automatisk rutt med skåplastbilen
 
-[Prova-lastrutt.cmd](Prova-lastrutt.cmd) öppnar två centrallager med en tom skåplastbil. Inspelningen är redan igång. I en egen fabrik forskar du fram **Bäraren** efter **Godsfordon**, kliver in i skåplastbilen och väljer **Spela in rutt**.
+[Prova-lastrutt.cmd](Prova/Prova-lastrutt.cmd) öppnar två centrallager med en tom skåplastbil. Inspelningen är redan igång. I en egen fabrik forskar du fram **Bäraren** efter **Godsfordon**, kliver in i skåplastbilen och väljer **Spela in rutt**.
 
 1. Välj **Lasta på allt** vid Verkstaden. Lastbilen tar 24 buntar stål.
 2. Kör rakt fram med **W**. När Södra depån visas väljer du **Lossa allt**.
@@ -148,7 +155,7 @@ Efter **Bäraren** kan du bygga en egen [packbil](screenshots/packbil-vid-spelar
 2. Föraren besöker lager och centrallager, lämnar deras reserver och kör till dig även om en vara saknas. Klicka på bilen eller välj **Q → Packbil** för att se [lasten, bristen och målen](screenshots/packbil.png). Med **Följ** följer kameran bilen. **Kom hit** avbryter hämtningen och kallar in bilen direkt.
 3. Ta en bunt eller välj **Ta allt** när bilen är framme. Det som inte ryms ligger kvar. Bilen fyller på igen så länge behovet finns. Välj **Pausa** för att låta den stå kvar eller **×** för att ta bort ett mål och behålla lasten.
 
-I [Prova-packbil.cmd](Prova-packbil.cmd) har Verkstaden och Södra depån tillsammans 16 av de 20 motorer du vill ha. Fyll på fyra motorer i ett lager för att se föraren hämta resten.
+I [Prova-packbil.cmd](Prova/Prova-packbil.cmd) har Verkstaden och Södra depån tillsammans 16 av de 20 motorer du vill ha. Fyll på fyra motorer i ett lager för att se föraren hämta resten.
 
 Leveransbilen vid lastkajen kör in med hytten först. Den svänger runt på den [asfalterade vändplatsen](screenshots/kajens-vandplats.png) och backar den sista biten mot porten.
 
@@ -158,7 +165,7 @@ Välj [**Skapa förbindelse**](screenshots/skapa-forbindelse.png) och ett nytt f
 
 När du har forskat fram **Bäraren** hittar du **Distribution** bredvid **Produktion** i toppraden och under **Översikt** i sidomenyn. På smala skärmar visas en ikon med tre hopkopplade paket. Tryck **U** för att öppna eller stänga sidan. Du kan växla till en annan sida och komma tillbaka till samma lager, kartläge och påbörjade förbindelse. Klickar du på ett distributionsfordon i världen öppnas dess hemmalager.
 
-Kör [Prova-distribution.cmd](Prova-distribution.cmd) för att följa en [distributionsbil](screenshots/distributionsbil.png) med plåt på väg från Solvik. På hemvägen hämtar den ramar. Tryck **U**, välj **Solvik** och följ [trafiken på kartan](screenshots/distribution.png). Bilen betjänar två lager. Skåplastbilen kör tråd till Stålhamn och tar med sig stål tillbaka.
+Kör [Prova-distribution.cmd](Prova/Prova-distribution.cmd) för att följa en [distributionsbil](screenshots/distributionsbil.png) med plåt på väg från Solvik. På hemvägen hämtar den ramar. Tryck **U**, välj **Solvik** och följ [trafiken på kartan](screenshots/distribution.png). Bilen betjänar två lager. Skåplastbilen kör tråd till Stålhamn och tar med sig stål tillbaka.
 
 1. Öppna lagret där du vill ha varorna och välj **Distribution → Lägg till behov**. Ange målsaldot. Stjärnan ger varan förtur. Välj vilka transportsätt som får fylla på lagret.
 2. Välj hemmalagret på kartan eller i listan. Klicka på **Skapa förbindelse**. Välj det andra lagret och [fordon](screenshots/distribution-vag.png). De två lagrens behov styr både utresan och returen.
@@ -181,7 +188,7 @@ Kör [Prova-distribution.cmd](Prova-distribution.cmd) för att följa en [distri
 
 ## Lagerbehov och räckvidd
 
-**Prova-lagerbehov.cmd** öppnar [lagerpanelen](screenshots/behov-liten.png) i en separat provfabrik. En lärling hämtar ramar. Litium ligger 61 rutor bort. Prova att lägga till ett behov av kristall som ligger precis innanför gränsen.
+[**Prova-lagerbehov.cmd**](Prova/Prova-lagerbehov.cmd) öppnar [lagerpanelen](screenshots/behov-liten.png) i en separat provfabrik. En lärling hämtar ramar. Litium ligger 61 rutor bort. Prova att lägga till ett behov av kristall som ligger precis innanför gränsen.
 
 - Välj ett lager eller centrallager och klicka på **Behov**. **60 rutor** öppnar [kartan över området](screenshots/behov-karta.png). Fyllda gröna punkter är lager inom räckvidd och tomma ringar ligger utanför. Gränsen syns även på marken och minikartan när du väljer eller placerar lager.
 - Avståndet räknas fågelvägen från mitt till mitt. Exakt 60 rutor fungerar. Lärlingen måste dessutom vara högst 60 rutor från lagret där den ska hämta varan.
@@ -189,7 +196,7 @@ Kör [Prova-distribution.cmd](Prova-distribution.cmd) för att följa en [distri
 
 ## Centrallager
 
-**Prova-centrallager.cmd** öppnar [en fabrik med tre centrallager](screenshots/centrallager.png) utan autosparning. En bärare hämtar stål i Stålhamn och fyller på centrallager 1 upp till 600 stål. Bandet från vänster levererar tråd.
+[**Prova-centrallager.cmd**](Prova/Prova-centrallager.cmd) öppnar [en fabrik med tre centrallager](screenshots/centrallager.png) utan autosparning. En bärare hämtar stål i Stålhamn och fyller på centrallager 1 upp till 600 stål. Bandet från vänster levererar tråd.
 
 1. Följ de två banden på framsidan. Port A matar ut 60 motorer per minut och port B matar ut 30 plåt per minut.
 2. Välj **Stängd** på A. Motorerna som redan är ute på bandet rullar vidare och B fortsätter att leverera plåt. Välj **Motor** igen för att starta om.
@@ -227,7 +234,7 @@ Utforskningen sparas med fabriken. Äldre sparningar saknar en fullständig fär
 
 ## Bilparken, kartan och 24 lärlingar
 
-**Prova-bilar.cmd** öppnar [kartan](screenshots/bilar-karta.png) med fyra bilar och fyra fältreläer. Demot sparar ingenting. Prova gärna följande.
+[**Prova-bilar.cmd**](Prova/Prova-bilar.cmd) öppnar [kartan](screenshots/bilar-karta.png) med fyra bilar och fyra fältreläer. Demot sparar ingenting. Prova gärna följande.
 
 1. Klicka på **Koppar** under kartan för att hitta kända fält. Klicka igen för att visa alla upptäckta fyndigheter. Till vänster kan du välja en lagervara och se var den finns.
 2. Välj **Bil 3** till höger för att se var den står. Välj sedan **Bil 2** och kliv i. Du kan köra direkt. [Flakbil 1](screenshots/bilpark.png) står kvar med plåt och motorer.
@@ -238,7 +245,7 @@ Lärlingarna står i nummerordning. **Ctrl+F** söker på nummer, syssla, status
 
 ## Jordens sista order
 
-Starta **Prova-expedition.cmd**. Lastningen har stannat vid **2:00**. Is från norr och drivceller från sjön fortsätter komma in, men ingen kraftmodul når kajen.
+Starta [**Prova-expedition.cmd**](Prova/Prova-expedition.cmd). Lastningen har stannat vid **2:00**. Is från norr och drivceller från sjön fortsätter komma in, men ingen kraftmodul når kajen.
 
 ![Expeditionen visar tre lastfack, leveranserna den senaste minuten och var batteribandet är avbrutet](screenshots/expedition.png)
 
@@ -268,7 +275,7 @@ Låt banden gå direkt till kajen eller bygg ett mellanlager och ställ in **Ban
 
 Du gjorde de första tio plåtarna. Nu är det lärlingens tur. Landaren tar med sig en enda plåtlinje. Lärlingen ska använda den för att bygga en till.
 
-[Starta demot](Prova-tio-platar.cmd) utan autosparning. I din egen fabrik trycker du **O** när lastningen är klar.
+[Starta demot](Prova/Prova-tio-platar.cmd) utan autosparning. I din egen fabrik trycker du **O** när lastningen är klar.
 
 1. Välj [ritning, byggmall och lärling](screenshots/tio-prov.png). Prova **Gryning** med **Kompakt**. En press och nio band väger motsvarande 14 plåt. Med de två yttre banden kostar kopian 16 plåt.
 2. Klicka på **Prova på jorden**. Den övre linjen A försörjer bygget. De turkosa markeringarna visar vad som återstår. Välj **Följ** för att gå nära, **Översikt** för att se båda linjerna. Knapparna vid följkameran styr tid och paus på byggytan. Jordfabriken kan fortsätta arbeta.
@@ -287,7 +294,7 @@ Provkörningen och månbygget hör till den delade fabriken i nätspel. Om någo
 
 ## Följ frakten från gruvan till kajen
 
-Starta **Prova-transport.cmd**. På linje 2 kör två bärare mellan gruvan i nordväst och kajen. Klicka på **Följ** vid bäraren som har aluminium på flaket. **Esc** lämnar kameravyn. Du hittar linjerna under **B → Linjer** eller **M → Transport**. I produktionsöversikten (**T**) kan du välja en vara och trycka på **Följ last**.
+Starta [**Prova-transport.cmd**](Prova/Prova-transport.cmd). På linje 2 kör två bärare mellan gruvan i nordväst och kajen. Klicka på **Följ** vid bäraren som har aluminium på flaket. **Esc** lämnar kameravyn. Du hittar linjerna under **B → Linjer** eller **M → Transport**. I produktionsöversikten (**T**) kan du välja en vara och trycka på **Följ last**.
 
 ![Aluminiumlinjen med två bärare, nästa ankomst och lager vid båda stoppen](screenshots/transport.png)
 
@@ -305,7 +312,7 @@ Kartan visar tiden till nästa stopp i spelsekunder, orsaken till eventuell vän
 
 ## Ge en gruva el och skicka hem aluminium
 
-Starta **Prova-utpost.cmd**. Två borrar matar det röda raffinaderiet. Pumpen hämtar vatten vid stranden. Till höger om gruvan går fulla batterier åt vänster och tomma tillbaka till laddaren. Tryck **V** över batteribanken för att se riktning och laddning. Tryck **T** för att följa takten.
+Starta [**Prova-utpost.cmd**](Prova/Prova-utpost.cmd). Två borrar matar det röda raffinaderiet. Pumpen hämtar vatten vid stranden. Till höger om gruvan går fulla batterier åt vänster och tomma tillbaka till laddaren. Tryck **V** över batteribanken för att se riktning och laddning. Tryck **T** för att följa takten.
 
 ![Utposten med två elnät, lastning och returbana](screenshots/utpost.png)
 
@@ -334,13 +341,13 @@ Tryck **T** eller välj stapeldiagrammet för att öppna [produktionsöversikten
 
 **Netto = producerat − förbrukat − levererat.** Ett rött minustal betyder att det går åt mer än fabriken producerar. Ett utropstecken visar att en maskin väntar på råvaran. Det kan hända även när fabriken som helhet har ett överskott. **Brist** samlar båda fallen.
 
-Prova med `Prova-produktion.cmd`. Välj **Koppar** och **Visa stopp**. Kameran visar [den saknade bandrutan](screenshots/produktion-stopp.png) vid **37, 22** och spelaren står kvar. Tryck **2** och klicka på pilen för att laga bandet. När kopparn når motorlinjen försvinner utropstecknet. Nettot kan ligga kvar på minus en stund eftersom det gäller hela den valda perioden.
+Prova med [`Prova-produktion.cmd`](Prova/Prova-produktion.cmd). Välj **Koppar** och **Visa stopp**. Kameran visar [den saknade bandrutan](screenshots/produktion-stopp.png) vid **37, 22** och spelaren står kvar. Tryck **2** och klicka på pilen för att laga bandet. När kopparn når motorlinjen försvinner utropstecknet. Nettot kan ligga kvar på minus en stund eftersom det gäller hela den valda perioden.
 
 Mätningen omfattar utvinning, skörd, tillverkning, råvaror, bränsle och försäljning vid lastkajen. Förseglade kopior och hallar räknas vid ytterportarna utifrån hur länge de faktiskt arbetar. Transporter, byggkostnader, forskning och provkörningar ingår inte. **I lager** avser lagerbyggnader. För vätskor visas mängden i rör och tankar. Minutvyerna börjar om när du laddar spelet och visar snittet för de hela spelsekunder som hunnit mätas.
 
 ## Följ en motorlinje och laga bandet
 
-1. Öppna `Prova-flode.cmd`. I [flödesvyn](screenshots/flode.png) leder gröna pilar in till produktionen och blå pilar ut. Orange visar var en vara saknas eller en förbindelse slutar. Den övre motorlinjen väntar på koppar.
+1. Öppna [`Prova-flode.cmd`](Prova/Prova-flode.cmd). I [flödesvyn](screenshots/flode.png) leder gröna pilar in till produktionen och blå pilar ut. Orange visar var en vara saknas eller en förbindelse slutar. Den övre motorlinjen väntar på koppar.
 2. Tryck **V** eller **Esc**. Välj rullband med **2** och klicka på luckan vid 35, 18. Bandet vänder sig mot nästa del när riktningen är entydig. Tryck **R** för att välja själv.
 3. Välj containern igen och tryck **V**. Följ hur kopparbufferten fylls. Den uppskattade takten bygger på arbetstid och elförsörjning. Kapaciteten gäller vid full drift. I [rörvyn](screenshots/rornat.png) visas i stället volym och anslutningar. Vyn följer upp till 600 förbindelser och säger till om den behöver avbryta.
 4. Prova **F2** för en kompakt verktygsrad. Peka på en byggdel och tryck **C** för att ta upp verktyget med samma riktning. **F2** återställer panelerna.
@@ -349,7 +356,7 @@ Mätningen omfattar utvinning, skörd, tillverkning, råvaror, bränsle och för
 
 ## Hitta flaskhalsen
 
-Öppna `Prova-stopp.cmd` och välj **Visa stopp** under uppdragen. Kameran följer kopparbandet till [den saknade rutan](screenshots/stopp.png). Den orange pilen visar åt vilket håll bandet ska gå. Välj **Rullband** med **2**, vrid med **R** och fyll luckan. Markeringen försvinner direkt. När kopparn når fram kan du se [motorlinjen i drift](screenshots/i-drift.png).
+Öppna [`Prova-stopp.cmd`](Prova/Prova-stopp.cmd) och välj **Visa stopp** under uppdragen. Kameran följer kopparbandet till [den saknade rutan](screenshots/stopp.png). Den orange pilen visar åt vilket håll bandet ska gå. Välj **Rullband** med **2**, vrid med **R** och fyll luckan. Markeringen försvinner direkt. När kopparn når fram kan du se [motorlinjen i drift](screenshots/i-drift.png).
 
 - **Nästa stopp** flyttar kameran vidare. **Esc** eller en rörelse tar dig tillbaka till spelaren. Kameran påverkar inte byggavståndet.
 - Peka med **Välj** på en borr eller container för att se läget och hur stor del av tiden den arbetat. På vätskemaskiner med recept syns hur långt omgången har kommit.
@@ -365,7 +372,7 @@ Gå fram till ett band, tryck **1** och **vänsterklicka** på varan. Den flyger
 
 ## Följ en vara över bandbron
 
-Öppna `Prova-bandbro.cmd`. Motorer och metall rullar uppför rampen från väster och vidare ned till det östra lagret. Koppar går samtidigt under bron till ett eget lager i norr. **Z** och **X** vrider kameran. **Mellanslag** pausar och **F2** visar de vanliga panelerna. Lagren innehåller 400 varor per linje och tar slut efter drygt tre minuter vid normal fart.
+Öppna [`Prova-bandbro.cmd`](Prova/Prova-bandbro.cmd). Motorer och metall rullar uppför rampen från väster och vidare ned till det östra lagret. Koppar går samtidigt under bron till ett eget lager i norr. **Z** och **X** vrider kameran. **Mellanslag** pausar och **F2** visar de vanliga panelerna. Lagren innehåller 400 varor per linje och tar slut efter drygt tre minuter vid normal fart.
 
 ![En motor på brodäcket och koppar på det undre bandet](screenshots/bandbro.png)
 
@@ -375,7 +382,7 @@ De anslutande bandrutorna blir ramper automatiskt. Även en böj kan bilda en ra
 
 ## Titta in i en kopia
 
-Starta `Prova-insyn.cmd`. Klicka på den nedre motorlinjen. Den väntar på koppar. Tryck **2**, klicka på den orange pilen vid **37, 22** och tryck **Esc** för att lägga undan bandet. Välj linjen igen och följ hur kopparn kommer fram. Den första motorn räknas när den lämnar utloppet.
+Starta [`Prova-insyn.cmd`](Prova/Prova-insyn.cmd). Klicka på den nedre motorlinjen. Den väntar på koppar. Tryck **2**, klicka på den orange pilen vid **37, 22** och tryck **Esc** för att lägga undan bandet. Välj linjen igen och följ hur kopparn kommer fram. Den första motorn räknas när den lämnar utloppet.
 
 ![Två öppna motorlinjer där den nedre väntar på koppar](screenshots/insyn.png)
 
@@ -388,7 +395,7 @@ Tryck **I** över en container eller hall för att lyfta av taket. Du kan också
 
 ## Följ en vara genom sorteringen
 
-Starta `Prova-sortering.cmd`. Det västra lagret matar ut koppar och motorer varannan gång. Den gula **sorteraren** skickar koppar åt vänster i färdriktningen. Motorerna fortsätter rakt fram till den blå **delaren**. Den fördelar dem på tre lager och hoppar över utlopp som är upptagna.
+Starta [`Prova-sortering.cmd`](Prova/Prova-sortering.cmd). Det västra lagret matar ut koppar och motorer varannan gång. Den gula **sorteraren** skickar koppar åt vänster i färdriktningen. Motorerna fortsätter rakt fram till den blå **delaren**. Den fördelar dem på tre lager och hoppar över utlopp som är upptagna.
 
 ![En motor passerar den gula sorteraren medan en annan lämnar den blå delaren](screenshots/sortering.png)
 
@@ -398,7 +405,7 @@ Starta `Prova-sortering.cmd`. Det västra lagret matar ut koppar och motorer var
 
 ## Prova rör i fabriken vid sjön
 
-Starta `Prova-ror.cmd` eller kör `spela.cmd -- --demo=rorbro --lang=sv`. I fabriken passerar tryckkärl under en vattenledning. Tappverket fyller dem med biodrivmedel och skickar drivcellerna till det nedre lagret.
+Starta [`Prova-ror.cmd`](Prova/Prova-ror.cmd) eller kör `spela.cmd -- --demo=rorbro --lang=sv`. I fabriken passerar tryckkärl under en vattenledning. Tappverket fyller dem med biodrivmedel och skickar drivcellerna till det nedre lagret.
 
 1. Klicka på glastanken vid sjön och välj **Dra rör**. Peka på en ledig ruta intill tanken. De gröna punkterna visar var röret ansluter.
 2. Dra från en maskin, tank eller befintlig ledning. Håll in vänster musknapp och sväng för att bygga en böj. Högerklicka för att riva. **Ctrl+Z** ångrar rivningen.
@@ -486,7 +493,7 @@ Välj **Starta projekt**. Överst i forskningsfönstret ser du vilka delar som s
 
 Om du **avbryter eller byter projekt** stannar materialet i verkstaden. Nästa projekt kan återanvända det. Övriga delar får du tillbaka med **Hämta överskott** vid garaget. Det som inte ryms i ryggsäcken ligger kvar. En äldre sparning behåller det aktiva projektet, inbetalda delar och kön.
 
-**Prova på en minut.** Starta [Prova-verkstad.cmd](Prova-verkstad.cmd). Plåten kommer redan på band. Tryck **F** och lämna 20 tråd från ryggsäcken. Slå på lärlingarna så hämtar de motorerna till Ugn när Bilen är klar. Du kan också låta dem hämta tråden från början.
+**Prova på en minut.** Starta [Prova-verkstad.cmd](Prova/Prova-verkstad.cmd). Plåten kommer redan på band. Tryck **F** och lämna 20 tråd från ryggsäcken. Slå på lärlingarna så hämtar de motorerna till Ugn när Bilen är klar. Du kan också låta dem hämta tråden från början.
 
 Beställningarna 1–3 låser fortfarande upp borren, monteringen, delaren och förseglingen. Därefter öppnar forskningen nya maskiner och recept. Beställning 7 låser upp kraftmodulen.
 
@@ -609,7 +616,7 @@ Förseglingen gör en container av det som står på ritbordet. **Ritningsstämp
 
 ### Lärlingar
 
-**Prova själv.** Starta `Prova-larlingar.cmd` och välj en av de tre lärlingarna vid metallfältet. Den gröna linjen visar den planerade gångvägen. Punkten visar var lärlingen ska stå och ringen visar var den ska arbeta. Följ metallen från lagret genom bandets båda gula böjar.
+**Prova själv.** Starta [`Prova-larlingar.cmd`](Prova/Prova-larlingar.cmd) och välj en av de tre lärlingarna vid metallfältet. Den gröna linjen visar den planerade gångvägen. Punkten visar var lärlingen ska stå och ringen visar var den ska arbeta. Följ metallen från lagret genom bandets båda gula böjar.
 
 ![En lärling på väg runt solpanelen medan två andra bryter metall på varsin ruta](screenshots/lagarbete.png)
 

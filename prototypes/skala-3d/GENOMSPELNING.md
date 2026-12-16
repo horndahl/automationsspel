@@ -4,7 +4,7 @@
 
 Testspelaren i `tests/campaign.gd` hämtar nu delar, går tillbaka till garaget och lämnar dem till varje projekt. I omgången med Servopar nådde den månen och tillverkade tio plåtar. Den klarade 28 forskningsprojekt, 211 byggdelar och 393 203 spelsteg. Resorna blev 10 689 rutor till fots och 886 med bil. Det är 940 fler rutor till fots än i den tidigare omgången med Servopar nedan.
 
-I [verkstadsdemot](Prova-verkstad.cmd) går det att göra samma leveranser med band och lärlingar. De separata testerna kontrollerar att lagren får behålla sitt eget behov och att överflödig last kommer tillbaka om spelaren lämnar delarna medan lärlingen är på väg.
+I [verkstadsdemot](Prova/Prova-verkstad.cmd) går det att göra samma leveranser med band och lärlingar. De separata testerna kontrollerar att lagren får behålla sitt eget behov och att överflödig last kommer tillbaka om spelaren lämnar delarna medan lärlingen är på väg.
 
 ## Före Uppfinnarverkstaden
 
