@@ -495,7 +495,7 @@ const ORDERS := [
 		"flavor": "The assembler is unlocked. One motor = 1 plate + 3 wire. Lead both plate and wire into the assembler, and lay a belt from the green arrow to Stores. That is where the motors are counted."},
 	{"id": 4, "text": "Motors 45/min for 2 min", "kind": "flow", "item": "motor", "amount": 45, "minutes": 2,
 		"unlocks": [], "reward": {"plat": 120, "trad": 80},
-		"flavor": "Power your drills and containers with wind. Research Belt bridge and Storage (F). Research can use stored goods. The dock sells every delivery."},
+		"flavor": "Power your drills and containers with wind. Start Belt bridge, then Storage (F). Deliver parts to the workshop in the garage. The dock sells every delivery."},
 	{"id": 5, "text": "Circuit boards 10/min for 2 min", "kind": "flow", "item": "kretskort", "amount": 10, "minutes": 2,
 		"unlocks": [], "reward": {"plat": 150, "trad": 100, "kretskort": 20},
 		"flavor": "Research the Furnace (F) with 20 motors. Combine 1 wafer and 2 wire. This order pays 20 boards, enough to research Sensor."},
@@ -619,11 +619,14 @@ const RESEARCH := [
 		"text": "You may place two containers without paying.", "fx": {"free_copies": 2}},
 ]
 
+# Projektet slås upp vid varje bandleverans, hämtning och statusvisning.
+static var _projects := {}
+
 static func research_def(id: String):
-	for r in RESEARCH:
-		if r.id == id:
-			return r
-	return null
+	if _projects.is_empty():
+		for r in RESEARCH:
+			_projects[r.id] = r
+	return _projects.get(id)
 
 ## Recept som kräver en ritning (upplåsning "recipe:<id>") innan en form byter till dem.
 const GATED_VERBS := ["folie", "trad_folie"]

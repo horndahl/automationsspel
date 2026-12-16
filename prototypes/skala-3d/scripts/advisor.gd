@@ -215,12 +215,26 @@ static func _project(s, id: String) -> Dictionary:
 		return _tip(s.research_block(r.id))
 	if state == "queued":
 		return _tip(B.t("%s is already queued. Check its materials before it starts.") % project, "Research", r.id)
+	if state == "active":
+		# Tipsa först om det spelaren redan kan lämna. Räkna av bokade hämtningar.
+		var first := ""
+		for it in r.cost:
+			var need: int = s.workshop_missing(it)
+			if need <= 0 or (s.workshop_haul and s.haul_incoming(s.workbench(), it) >= need):
+				continue
+			if int(s.store.get(it, 0)) > 0:
+				return _tip(B.t("%s · You have %d of the %d still needed for %s. Deliver at the garage (F).") % [B.item_name(it), mini(need, s.store[it]), need, project], "Research", r.id)
+			if first.is_empty():
+				first = it
+		if first != "":
+			return _tip(B.t("The workshop needs %d more %s for %s. Deliver at the garage (F) or by belt.") % [s.workshop_missing(first), B.item_name(first).to_lower(), project], "Research", r.id)
+		if s.workshop_needs_parts():
+			return _tip(B.t("Apprentices are fetching the remaining parts for %s.") % project, "Research", r.id)
+		return _tip(B.t("%s is underway. You have all the materials it needs.") % project, "Research", r.id)
 	for it in r.cost:
 		var n: int = s.research_stock(it, r.id)
 		if n < r.cost[it]:
-			return _tip(B.t("%s %d/%d for %s. Put the rest in storage or your backpack.") % [B.item_name(it), n, r.cost[it], project], "Research", r.id)
-	if state == "active":
-		return _tip(B.t("%s is underway. You have all the materials it needs.") % project, "Research", r.id)
+			return _tip(B.t("%s %d/%d for %s. Start the project and supply the workshop at the garage.") % [B.item_name(it), n, r.cost[it], project], "Research", r.id)
 	if s.research_active != "":
 		return _tip(B.t("You can queue %s while your current project runs.") % project, "Research", r.id)
 	match r.id:

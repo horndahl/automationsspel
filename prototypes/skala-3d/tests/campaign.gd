@@ -325,6 +325,12 @@ func research(id: String) -> void:
 	if failed:
 		return
 	expect(s.start_research(id), "Forska " + id)
+	for it in B.research_def(id).cost:
+		supply(it, s.workshop_missing(it))
+	if not s.near_workbench():
+		walk(Vector2i(12, 16))
+	if s.workshop_hand() > 0:
+		expect(s.deliver_research(id), "Lämna till verkstaden " + id)
 	wait_for(func(): return s.research_is_done(id), 900, "forskning " + id)
 	if not failed:
 		note("F " + id)

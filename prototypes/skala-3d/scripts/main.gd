@@ -2520,8 +2520,75 @@ func _update_port_clash() -> void:
 	if clash_mat != null and not bad.is_empty():
 		clash_mat.emission_energy_multiplier = 0.6 + 1.6 * absf(sin(Time.get_ticks_msec() / 260.0))
 
+# Den fasta verkstaden och portarna sitter i GridView. Bara vid projektbyte
+# byts modellen på vridbordet. Mätaren skalas utan att bygga om geometrin.
+var workshop_turntable: Node3D
+var workshop_meter: MeshInstance3D
+var workshop_sign: Label3D
+var workshop_status := -1
+var workshop_last_tick := -1
+
+func _show_invention(r) -> void:
+	var p := Grid.storage_center(s.workbench())
+	var at := Vector3(p.x, 0, p.y)
+	workshop_sign = world_view._label(B.t("Invention workshop (F)"), at + Vector3(0, 2.67, -1.42), 40)
+	wb_markers.add_child(workshop_sign)
+	workshop_status = -1
+	workshop_last_tick = -1
+	workshop_turntable = Node3D.new()
+	workshop_turntable.position = at + Vector3.UP * 1.505
+	wb_markers.add_child(workshop_turntable)
+	# När inget projekt pågår står en modell av den första containern kvar.
+	var model: Node3D = Models.icons.workshop_model(r.icon if r != null else "tool:copy")
+	workshop_turntable.add_child(model)
+	var box := AABB()
+	var first := true
+	var local := workshop_turntable.global_transform.affine_inverse()
+	for part in model.find_children("*", "MeshInstance3D", true, false):
+		var bounds: AABB = local * part.global_transform * part.get_aabb()
+		box = bounds if first else box.merge(bounds)
+		first = false
+	var k := minf(1.25 / maxf(box.size.y, 0.01), 1.8 / maxf(Vector2(box.size.x, box.size.z).length(), 0.01))
+	model.scale *= k
+	model.position = -Vector3(box.get_center().x, box.position.y, box.get_center().z) * k
+	workshop_turntable.rotation.y = 0.6
+	const S = Models.Shapes
+	workshop_meter = S._part(wb_markers, S._box(2.42, 0.024, 0.17), S._mat(Color("44e9ae"), 0.55), at + Vector3(0, 1.34, 1.56))
+	workshop_meter.visible = false
+
+func _update_invention() -> void:
+	var key: String = "workshop/" + s.research_active
+	if wb_key != key:
+		wb_key = key
+		for c in wb_markers.get_children():
+			c.queue_free()
+		_show_invention(B.research_def(s.research_active))
+	if s.research_active.is_empty() or focus.distance_squared_to(workshop_turntable.position) > 85.0 * 85.0:
+		return
+	workshop_turntable.rotation.y = fmod((s.tick_n + anim_frac) * 0.7 / B.TPS, TAU)
+	if workshop_last_tick == s.tick_n and not paused:
+		return
+	workshop_last_tick = s.tick_n
+	var r = B.research_def(s.research_active)
+	if r == null:
+		return
+	var missing: bool = s.workshop_needs_parts()
+	var progress: float = s.research_progress()
+	var status := int(progress * 100) * 2 + int(missing)
+	if status == workshop_status:
+		return
+	workshop_status = status
+	workshop_meter.visible = progress > 0
+	workshop_meter.scale.x = maxf(progress, 0.001)
+	workshop_meter.position.x = workshop_turntable.position.x - (1.0 - progress) * 1.21
+	workshop_sign.text = B.t("Invention workshop (F)") + "\n" + B.t(r.name) + "  ·  %d %%" % int(progress * 100)
+	workshop_sign.modulate = Color("ffcd81") if missing else Color("94ffde")
+
 ## Markeringar för bänkens luckor på arbetsbänken i världen (bänkfasen).
 func _rebuild_wb_markers() -> void:
+	if s.research_open():
+		_update_invention()
+		return
 	var key := "%s:%s:%s:%d" % [s.phase, str(s.bench.ports), str(s.bench.frame), s.item_stamp()]
 	if key == wb_key:
 		return
@@ -3811,6 +3878,9 @@ func _available_cost() -> Dictionary:
 		have[item] = s.have(item)
 	return have
 
+func _show_inlet(e) -> bool:
+	return view == "floor" and e != null and ((e.kind == "sink" and e.role == "depot") or (e.kind == "workbench" and s.research_open()))
+
 ## Samma blå port vid pekning, Ctrl-drag och färdigt band.
 ## Förhandsvisningen är fristående från rutnätet och följer sista bandrutan.
 func _preview_inlet(cell: Vector2i, direction: int, depot: Dictionary) -> void:
@@ -3856,7 +3926,7 @@ func _update_ghost() -> void:
 			var cell: Vector2i = plan.cells[-1]
 			var d: int = plan.dirs[-1]
 			var target = g.at(cell.x + DX[d], cell.y + DY[d])
-			if target != null and target.kind == "sink" and target.role == "depot":
+			if _show_inlet(target):
 				_preview_inlet(cell, d, target)
 	if tool.kind == "stamp" and hover != null and view == "floor" and not stamp_shape.is_empty():
 		var extent := Vector2i(stamp_shape.w, stamp_shape.h)
@@ -3963,9 +4033,9 @@ func _update_ghost() -> void:
 		var dest = g.at(hover.x + step.x, hover.y + step.y)
 		if dest != null and view == "floor" and (dest.kind == "sink" or (dest.kind == "belt" and dest.rot != Grid.opposite(direction)) or (dest.kind == "instance" and Grid.instance_ports(dest, s).any(func(p): return p.dir == "in" and p.outward == Grid.opposite(direction) and Vector2i(p.ax, p.ay) == hover + step))):
 			build_contacts.append(Vector3(hover.x + 0.5 + step.x * 0.5, 0.32, hover.y + 0.5 + step.y * 0.5))
-		if dest != null and dest.kind == "sink" and dest.role == "depot" and view == "floor":
+		if _show_inlet(dest):
 			_preview_inlet(hover, direction, dest)
-			build_hint = B.t("Storage input · R to rotate")
+			build_hint = B.t("Workshop input · R to rotate") if dest.kind == "workbench" else B.t("Storage input · R to rotate")
 		elif direction != rot:
 			build_hint = B.t("Auto-aligned · R to adjust")
 	if plumbing:
@@ -4964,7 +5034,12 @@ func left_press(c: Vector2i) -> void:
 					err(s.set_mining(c))
 				elif e != null:
 					selected_id = e.id
-					if e.kind == "workbench" and s.near_workbench():
+					if e.kind == "workbench" and s.research_open() and teach == null:
+						if s.research_active.is_empty():
+							hud.show_research(true)
+						else:
+							hud._focus_research(s.research_active)
+					elif e.kind == "workbench" and s.phase == "bench" and s.near_workbench():
 						toggle_bench()
 					elif e.kind == "power" and e.ptype == "batteribank":
 						act("fluid_take" if not e.get("out", {}).is_empty() else "load_coal", [c.x, c.y])
@@ -5566,10 +5641,26 @@ func _test_tool_unlocks() -> void:
 	hud.show_research(true)
 	s.start_research("bro")
 	s.queue_research("lager")
+	hud.update(0.01)
+	_st("visa verkstad finns på avstånd", hud.workshop_locate.visible and not hud.workshop_deliver.visible)
+	var before: Vector2 = s.player
+	hud.workshop_locate.pressed.emit()
+	_st("visa verkstad flyttar endast kameran", issue_focus.get("id") == s.workbench().id and s.player == before and not s.near_workbench())
+	left_press(B.WORKBENCH_POS + Vector2i(2, 1))
+	_st("klick på verkstaden visar aktiv forskning", hud.research_visible() and hud.research_sel == "bro")
+	stop_watch()
+	s.player = B.PLAYER_START
+	hud.update(0.01)
+	_st("inlämning finns vid garaget", hud.workshop_deliver.visible and not hud.workshop_deliver.disabled)
+	hud.workshop_deliver.pressed.emit()
+	hud.update(0.01)
+	_st("leveransknappen lämnar rätt mängd", s.workshop.get("plat") == 40 and hud.workshop_deliver.disabled)
 	for i in 200:
 		s.tick()
 	hud.update(0.01)
 	_st("bandbro öppnas direkt medan lager forskas fram", not hud.tools_box.get_child(bridge).disabled and hud.tools_box.get_child(depot).disabled and s.research_active == "lager")
+	_st("leveransraden följer nästa projekt", hud.workshop_project == "lager" and not hud.workshop_deliver.disabled)
+	hud.workshop_deliver.pressed.emit()
 	for i in 150:
 		s.tick()
 	hud.update(0.01)

@@ -58,6 +58,23 @@ func bed_model(plots: Array) -> Node3D:
 		n.add_child(t)
 	return n
 
+## Visningsmodellen på verkstadens vridbord. Använd samma föremål som i trädet.
+func workshop_model(spec: String) -> Node3D:
+	var p := spec.split(":")
+	var key: String = p[1]
+	match p[0]:
+		"item": key = "item_" + key
+		"power": key = "power_" + key
+		"tool":
+			match key:
+				"belt", "bridge": return _belt_model(key == "bridge")
+				"odling": return bed_model([960, 500, 960, 120])
+				"robot": return Robot.build()
+				"lager": key = "store"
+				"select": key = "player"
+				"copy": key = "container"
+	return Models.inst(key if Models.has(key) else "item")
+
 ## Samma pilar och brohöjd som i världen. Stillbilden tas alltid vid samma fas.
 func _belt_model(bridge: bool) -> Node3D:
 	var mat := ShaderMaterial.new()

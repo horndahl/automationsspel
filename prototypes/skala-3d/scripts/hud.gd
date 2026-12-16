@@ -937,7 +937,7 @@ func refresh_top() -> void:
 	robots_btn = _top(B.t("Apprentices"), "larlingar", func(): show_robots(not robots_visible()), B.t("L: what each apprentice is doing and where it is"))
 	robots_btn.visible = false
 	top_bar.add_child(robots_btn)
-	research_btn = _top(_research_short(), "forskning", func(): show_research(not research_visible()), B.t("F: the research tree and the queue"))
+	research_btn = _top(_research_short(), "forskning", func(): show_research(not research_visible()), B.t("F · Invention workshop, research tree and queue"))
 	top_bar.add_child(research_btn)
 	top_bar.add_child(_top(B.t("Production"), "produktion", func(): show_production(not production_panel.visible), B.t("T  ·  Production, consumption and shortages")))
 	distribution_btn = _top(B.t("Distribution"), "distribution", func(): show_distribution(not distribution_panel.visible),
@@ -1130,7 +1130,7 @@ func _order_step(s, o, tight: bool) -> void:
 			var n: int = mini(r.cost[it], s.research_stock(it, project))
 			var color := ProbePlan.GOOD if n >= r.cost[it] else ProbePlan.LOW
 			parts.append("%s [color=#%s]%d/%d[/color]" % [dot(it), color.to_html(false), n, r.cost[it]])
-		step_button.tooltip_text = B.t("Open this research project. Includes paid items, backpack and all storage.")
+		step_button.tooltip_text = B.t("Total in the factory, including the workshop. Open Research to see what still needs delivery.")
 	else:
 		step_target = o.item
 		probe_plan.sample(s)
@@ -2743,8 +2743,128 @@ func _paid_text(r: Dictionary) -> String:
 	var s = main.s
 	var parts := []
 	for it in r.cost:
-		parts.append("%s %d/%d" % [dot(it), int(s.research_paid.get(it, 0)), int(r.cost[it])])
-	return "  ".join(parts)
+		parts.append("%s %d/%d" % [dot(it), int(r.cost[it]) - s.workshop_missing(it), int(r.cost[it])])
+	return B.t("Delivered") + "   " + "   ".join(parts)
+
+# Samma leveransrad finns kvar när spelaren tittar på ett annat kort i trädet.
+var workshop_info: RichTextLabel
+var workshop_locate: Button
+var workshop_deliver: Button
+var workshop_collect: Button
+var workshop_auto: Button
+var workshop_project := ""
+var _workshop_stamp := []
+
+func _locate_workshop() -> void:
+	close_window()
+	end_flow()
+	if main.view == "bench":
+		main._leave_bench()
+	main.set_tool({"kind": "select"})
+	var wb = main.s.workbench()
+	var p := Grid.storage_center(wb)
+	main.selected_robot = -1
+	main.selected_carrier = -1
+	main.selected_id = wb.id
+	main.focus_issue({"kind":"workbench", "id":wb.id, "x":p.x, "y":p.y})
+
+func _workshop_strip() -> PanelContainer:
+	_workshop_stamp.clear()
+	var panel := _surface(Color("102637"), 10, 5, EDGE)
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 6)
+	panel.add_child(row)
+	workshop_info = _rich(210)
+	workshop_info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	workshop_info.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	row.add_child(workshop_info)
+	workshop_auto = _top("", "larlingar", func():
+		main.act("set_workshop_haul", [not main.s.workshop_haul]),
+		B.t("Idle apprentices fetch surplus within %d tiles for the current project and the queue. They respect storage requests and reserves.") % B.HAUL_RANGE)
+	workshop_auto.toggle_mode = true
+	workshop_auto.add_theme_stylebox_override("pressed", _flat(Color("175551"), Color("38cfb8"), 8, 5))
+	workshop_collect = _top("", "vaska", func(): main.act("collect_research"))
+	workshop_locate = _top(B.t("Show workshop"), "karta", _locate_workshop,
+		B.t("View the garage. Walk there to deliver parts or connect a belt to any side."))
+	workshop_deliver = _cta("", func(): main.act("deliver_research", [workshop_project]), "", true)
+	workshop_deliver.icon = ui_icon("vaska")
+	workshop_deliver.add_theme_constant_override("icon_max_width", 18)
+	workshop_deliver.add_theme_color_override("icon_normal_color", Color("271907"))
+	for b in [workshop_auto, workshop_collect, workshop_locate, workshop_deliver]:
+		b.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		row.add_child(b)
+	return panel
+
+func _update_workshop(s) -> void:
+	var near: bool = s.near_workbench()
+	# Leveranser och handgrepp direkt. Transportläget läses av ett par gånger i sekunden.
+	var stamp := [near, s.workshop_haul, s.workshop.hash(), s.research_paid.hash(), s.store.hash(), s.tick_n / 8]
+	if stamp == _workshop_stamp:
+		return
+	_workshop_stamp = stamp
+	var r = B.research_def(s.research_active)
+	var hand: int = s.workshop_hand()
+	var free := 0
+	var extra := []
+	for it in s.workshop:
+		var n: int = s.workshop_spare(it)
+		if n > 0:
+			free += mini(n, s.bag_room(it))
+			extra.append("%s × %d" % [B.item_name(it), n])
+	workshop_auto.visible = s.has_unlock("robot")
+	workshop_auto.set_pressed_no_signal(s.workshop_haul)
+	workshop_auto.text = B.t("Apprentices on") if s.workshop_haul else B.t("Apprentices off")
+	workshop_locate.visible = not near
+	workshop_collect.visible = near and not extra.is_empty()
+	workshop_collect.text = B.t("Take surplus") if free > 0 else B.t("Backpack full")
+	workshop_collect.disabled = free == 0
+	workshop_collect.tooltip_text = ", ".join(extra)
+	workshop_deliver.visible = near and r != null
+	workshop_deliver.disabled = hand == 0
+	workshop_deliver.text = B.t("Deliver · %d") % hand if hand > 0 else B.t("Deliver parts")
+	if r != null and is_instance_valid(research_bar):
+		var progress: float = s.research_progress()
+		research_bar.value = progress
+		research_paid_label.text = _paid_text(r) + "   ·   " + B.t("%d %% processed") % int(progress * 100.0)
+	var line := "[b][color=#80decd]%s[/color][/b]" % B.t("Invention workshop")
+	var detail := B.t("Start a project. Bring parts to the garage or feed them by belt.")
+	if r != null:
+		line += "   ·   " + B.t(r.name)
+		var gaps := []
+		var giving := []
+		var incoming := false
+		var why := ""
+		var wb: Dictionary = s.workbench()
+		for it in r.cost:
+			var need: int = s.workshop_missing(it)
+			if need <= 0:
+				continue
+			gaps.append("%s %d" % [dot(it), need])
+			var n := mini(need, int(s.store.get(it, 0)))
+			if n > 0:
+				giving.append("%s × %d" % [B.item_name(it), n])
+			if s.workshop_haul:
+				var state: Dictionary = s.haul_status(wb, it)
+				if state.amount > 0:
+					incoming = true
+					gaps[-1] += " [color=#7aefcd](" + B.t("%d on the way") % state.amount + ")[/color]"
+				if why.is_empty():
+					match state.why:
+						"nosource": why = B.t("No surplus of %s") % B.item_name(it).to_lower()
+						"far": why = B.t("%s beyond %d tiles") % [B.item_name(it), B.HAUL_RANGE]
+						"noidle": why = B.t("No free apprentice")
+						"wait": why = B.t("Waiting for an apprentice")
+		detail = B.t("All parts delivered") if gaps.is_empty() else "[color=#ffc478]%s[/color]  %s" % [B.t("Still needed"), "   ".join(gaps)]
+		if not incoming and not why.is_empty():
+			detail += "   ·   " + why
+		elif not near and hand > 0:
+			detail += "   ·   " + B.t("In backpack · %d") % hand
+		workshop_deliver.tooltip_text = ", ".join(giving) if hand > 0 else (detail if gaps.is_empty() else B.t("No matching parts in your backpack."))
+	elif not extra.is_empty():
+		detail = B.t("Surplus at the garage") + "   " + ", ".join(extra)
+	var message := line + "\n" + detail
+	if workshop_info.text != message:
+		workshop_info.text = message
 
 var research_sel := "" # projektet som visas i rutan under trädet
 var research_scroll: ScrollContainer
@@ -2777,7 +2897,7 @@ func _update_research_btn(dt: float) -> void:
 	var t := _research_short()
 	if research_btn.get_meta("caption") != t or robots_btn.visible != main.s.has_unlock("robot") or distribution_btn.visible != main.s.has_unlock("barare") or expedition_btn.visible != main.s.expedition_open():
 		research_btn.set_meta("caption", t)
-		research_btn.tooltip_text = t + "\n" + B.t("F: the research tree and the queue")
+		research_btn.tooltip_text = t + "\n" + B.t("F · Invention workshop, research tree and queue")
 		_fit_top()
 		research_btn.add_theme_color_override("font_color", Color(1.0, 0.75, 0.45) if main.s.research_waiting() else Color(0.6, 0.85, 1.0) if main.s.research_active != "" else Color(0.88, 0.88, 0.88))
 
@@ -2785,6 +2905,9 @@ func _update_research() -> void:
 	var s = main.s
 	var key := "%d|%s|%s|%s|%d|%s" % [s.get_instance_id(), str(s.research_done), s.research_active, s.phase, s.item_stamp(), str(s.research_queue)]
 	if key != research_key:
+		if research_sel == workshop_project and s.research_active != "":
+			research_sel = s.research_active
+		workshop_project = s.research_active
 		research_key = key
 		_rebuild_research()
 	elif research_displayed != research_sel:
@@ -2798,11 +2921,8 @@ func _update_research() -> void:
 		research_box.remove_child(research_detail)
 		research_detail.queue_free()
 		_research_details()
-	if research_bar != null and is_instance_valid(research_bar):
-		research_bar.value = s.research_progress()
-		var r = B.research_def(s.research_active)
-		if r != null and research_paid_label != null and is_instance_valid(research_paid_label):
-			research_paid_label.text = _paid_text(r)
+	if s.research_open():
+		_update_workshop(s)
 
 func _research_icon(spec: String) -> Texture2D:
 	var p := spec.split(":")
@@ -2984,15 +3104,13 @@ func _rebuild_research() -> void:
 	qrow.add_theme_constant_override("separation", 6)
 	qs.add_child(qrow)
 	research_box.add_child(qs)
-	var info := Label.new()
-	info.add_theme_color_override("font_color", MUTED)
-	info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	info.add_theme_font_size_override("font_size", 14)
-	if s.research_open():
-		info.text = B.t("Select a project to see its cost. Research uses items from your backpack and storage.")
-	else:
-		info.text = B.t("Research opens when you have sealed your first container.")
 	var controls := HBoxContainer.new()
+	var info: Control
+	if s.research_open():
+		info = _workshop_strip()
+		info.tooltip_text = B.t("Supply the active project from your backpack at the garage or by belt. Vehicles can deliver to storage connected by belt.")
+	else:
+		info = _small(B.t("Research opens when you have sealed your first container."))
 	info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	controls.add_child(info)
 	controls.add_child(_top("", "vanster", func(): research_scroll.scroll_horizontal -= int(research_scroll.size.x * 0.75), B.t("Pan left")))
@@ -3099,6 +3217,7 @@ func _rebuild_research() -> void:
 	fit.call()
 
 func _research_details() -> void:
+	_workshop_stamp.clear()
 	var s = main.s
 	research_displayed = research_sel
 	research_bar = null
@@ -3157,8 +3276,9 @@ func _research_details() -> void:
 			research_paid_label = _rich(370)
 			dv.add_child(research_paid_label)
 			var brow := HBoxContainer.new()
-			brow.add_child(_button(B.t("Cancel (the items come back)"), func(): main.act("stop_research"),
-				B.t("The next project in the queue takes over") if not s.research_queue.is_empty() else ""))
+			brow.add_child(_button(B.t("Cancel project"), func(): main.act("stop_research"),
+				B.t("Parts stay at the garage for reuse or pickup. The next queued project starts.")))
+			brow.add_child(_small(B.t("Parts stay at the garage.")))
 			dv.add_child(brow)
 		elif st == "queued":
 			var ql := _small(B.t("Queued, place %d of %d.") % [s.research_queue.find(r.id) + 1, s.research_queue.size()])
@@ -3167,7 +3287,7 @@ func _research_details() -> void:
 			var brow := HBoxContainer.new()
 			brow.add_theme_constant_override("separation", 8)
 			brow.add_child(_button(B.t("Remove from queue"), func(): main.act("unqueue_research", [rid2]), B.t("What is queued and builds on this is removed too")))
-			brow.add_child(_button(B.t("Research now instead"), func(): main.act("start_research", [rid2]), B.t("What is running is put first in the queue, and what was paid on it comes back")))
+			brow.add_child(_button(B.t("Research now instead"), func(): main.act("start_research", [rid2]), B.t("The current project moves to the front of the queue. Its parts stay in the workshop.")))
 			dv.add_child(brow)
 		elif st == "locked":
 			var ll := _small(s.research_block(r.id))
@@ -3180,13 +3300,13 @@ func _research_details() -> void:
 			dv.add_child(brow)
 		elif s.research_active == "":
 			var brow := HBoxContainer.new()
-			brow.add_child(_cta(B.t("Research it"), func(): main.act("start_research", [rid2]), "", true))
+			brow.add_child(_cta(B.t("Start project"), func(): main.act("start_research", [rid2]), B.t("Bring parts to the garage or connect a belt to any side."), true))
 			dv.add_child(brow)
 		else:
 			var brow := HBoxContainer.new()
 			brow.add_theme_constant_override("separation", 8)
 			brow.add_child(_cta(B.t("Add to queue"), func(): main.act("queue_research", [rid2]), B.t("Starts when what is running and what is ahead in the queue is done"), true))
-			brow.add_child(_button(B.t("Research now instead"), func(): main.act("start_research", [rid2]), B.t("What is running is put first in the queue, and what was paid on it comes back")))
+			brow.add_child(_button(B.t("Research now instead"), func(): main.act("start_research", [rid2]), B.t("The current project moves to the front of the queue. Its parts stay in the workshop.")))
 			dv.add_child(brow)
 	research_box.add_child(det)
 
@@ -7666,6 +7786,12 @@ func _inspect() -> String:
 				return B.t("[b]The loading dock[/b] to Norrsken Rymdteknik\nWhat is delivered is sold. Lead some of it to a storage if you want to keep anything.%s") % (B.t("\n%s: %.0f/min") % [B.item_name(o.item), s.flow_rate(o.item)] if o != null else "")
 			return B.t("[b]Stores[/b] → the backpack") if e.role == "store" else B.t("[b]Out port[/b] (test run)")
 		"workbench":
+			if s.research_open():
+				var t := "[b]%s  ·  F[/b]\n" % B.t("Invention workshop")
+				var project = B.research_def(s.research_active)
+				if project != null:
+					t += B.t(project.name) + "\n" + _paid_text(project) + "\n"
+				return t + B.t("Click for research. Bring parts here or connect a belt. E opens the drawing board.")
 			return B.t("[b]The workbench[/b]\nPress E when you stand at it.")
 		"instance":
 			var m = s.get_module(e.module_id)

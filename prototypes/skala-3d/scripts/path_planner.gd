@@ -27,7 +27,7 @@ static func snap(s, view: String, cell: Vector2i, fallback: int) -> int:
 			var back: Vector2i = cell - STEP[d]
 			if grid._feeds(grid.at(back.x, back.y), cell, d, s):
 				candidates.append(d)
-		elif part.kind == "sink":
+		elif part.kind == "sink" or (part.kind == "workbench" and s.research_open()):
 			candidates.append(d)
 	return candidates[0] if candidates.size() == 1 else fallback
 
@@ -70,7 +70,7 @@ static func _anchor(s, grid, cell: Vector2i, other: Vector2i, start: bool, pipe:
 				best = {"cell": pos, "dir": p.outward if start else Grid.opposite(p.outward), "item": p.item if p.item != null else ""}
 				dist = score
 		return best
-	var accept: bool = not start and e.kind in ["sink", "machine", "belt", "splitter", "sorter"]
+	var accept: bool = not start and (e.kind in ["sink", "machine", "belt", "splitter", "sorter"] or (e.kind == "workbench" and s.research_open()))
 	var output := ""
 	if not pipe and start and e.kind == "vatska":
 		var items: Dictionary = Grid.fluid_recipe(e).get("items", {})

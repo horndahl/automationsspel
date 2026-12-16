@@ -784,12 +784,35 @@ static func build(name: String):
 			for i in B.TICKS_PER_MIN:
 				s.tick()
 			return s
+		"verkstad":
+			# Bilen får plåt på band. Lämna tråd själv eller låt lärlingarna hämta.
+			var s = floor_phase()
+			s.unlocks.erase("bil")
+			s.unlocks.append("robot")
+			s.player = Vector2(12.5, 16.8)
+			s.store = {"plat": 60, "trad": 40, "motor": 4}
+			_depot(s, Vector2i(5, 14), 1, "plat", 30)
+			line(s, [Vector2i(6, 14), Vector2i(10, 14)])
+			_depot(s, Vector2i(16, 19), 3, "trad", 20)
+			_depot(s, Vector2i(14, 19), 3, "motor", 20)
+			s.buy_robot(15, 16)
+			s.buy_robot(16, 16)
+			s.store = {"trad": 20}
+			s.start_research("bil")
+			s.queue_research("ugn")
+			for i in 106:
+				s.tick()
+			return s
 		"forskning":
 			# forskningsfönstret (--research) med ett projekt på gång och tre i kö
 			var s = build("ved")
+			s.unlocks.erase("bridge")
+			s.unlocks.erase("lager")
 			s.store = {"plat": 200, "trad": 100, "motor": 12}
 			for id in ["bro", "band1", "lager", "band2"]:
 				s.queue_research(id)
+			s.player = Vector2(12.5, 17.5)
+			s.deliver_research(s.research_active)
 			for i in 12:
 				s._tick_research()
 			return s

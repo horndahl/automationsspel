@@ -129,6 +129,7 @@ func _init() -> void:
 	_save_line_tests()
 	_skordare_tests()
 	_overflow_tests()
+	_workshop_tests()
 	_lang_tests()
 	Shapes.free_templates()
 	print("%d ok, %d fel" % [passed, failed])
@@ -246,6 +247,86 @@ func _discovery_tests() -> void:
 	s.unlocks.append("recipe:trad_folie")
 	check("upplåst ritning visas", s.recipe_known("trad_folie") and Hud.machine_about("dragverk", s).contains("folie"))
 
+func _workshop_tests() -> void:
+	var s = Game.new_game()
+	s.phase = "floor"
+	s.store = {"plat": 7}
+	s.start_research("bro")
+	var c := {"op":"deliver_research", "a":["bro"], "pos":Vector2(70, 32), "car":false}
+	check("nätspel använder den som lämnar delar", Game.valid_cmd(c) and s.exec_cmd(c) != "" and s.store.plat == 7)
+	c.pos = B.PLAYER_START
+	c.a[0] = "fel"
+	check("okänt projekt avslås", not Game.valid_cmd(c))
+	c.a[0] = "band1"
+	check("försenad leverans går inte till annat projekt", Game.valid_cmd(c) and s.exec_cmd(c) != "" and s.store.plat == 7)
+	c.a[0] = "bro"
+	check("en del av kostnaden kan lämnas", s.exec_cmd(c) == "" and s.store.plat == 0 and s.workshop_missing("plat") == 33)
+	s._tick_research()
+	s.set_workshop_haul(true)
+	var restored = Game.from_bytes(s.to_bytes())
+	check("delar, bearbetning och hämtning överlever nätets omstart", restored.workshop == {"plat":5} and restored.research_paid == {"plat":2} and restored.workshop_haul and restored.net_state() == s.net_state())
+	var old: Dictionary = s.snapshot()
+	old.erase("workshop")
+	old.erase("workshop_haul")
+	var migrated = Game.from_dict(old)
+	check("äldre sparning behåller projekt och använda delar utan nya hämtningar", migrated.workshop_missing("plat") == 38 and migrated.research_waiting() and not migrated.workshop_haul)
+	s.stop_research()
+	s.store.plat = B.BAG_CAP - 2
+	s.player = Vector2(70, 32)
+	check("verkstaden kan inte tömmas på avstånd", s.collect_research() != "" and s.workshop.plat == 7)
+	s.player = B.PLAYER_START
+	check("bara det som ryms hämtas ut", s.collect_research() == "" and s.store.plat == B.BAG_CAP and s.workshop.plat == 5)
+	var g = s.world
+	var path := Planner.plan(s, "floor", {"kind":"belt"}, Vector2i(12, 19), Vector2i(12, 15), 1)
+	check("Ctrl-drag kan sluta vid verkstaden", path.error == "" and path.cells.back() == Vector2i(12, 16) and path.dirs.back() == 0, path)
+	check("enskilt band riktas in i verkstaden", Planner.snap(s, "floor", Vector2i(9, 14), 2) == 1)
+	g.add(Grid.make_source(6, 13, 1, "plat", "test", 0, 0, 0))
+	for x in range(7, 10):
+		g.add(Grid.make_belt(x, 13, 1))
+	ticks(s, 100)
+	var inlets := GridView.belt_gates(g, s.workbench(), s)
+	check("bandet får en blå verkstadsport vid rätt ruta", inlets.size() == 1 and inlets[0].at == Vector2(10, 13.5) and inlets[0].fitting == "store_in")
+	check("utan projekt ligger varan kvar på bandet", g.at(9,13).item == "plat" and s.workshop.plat == 5)
+	s.start_research("bro")
+	check("fel vara avvisas", not g.offer(s, 10, 13, "motor", 1))
+	ticks(s, 500)
+	check("ett band klarar projektet och stannar vid exakt kostnad", s.research_is_done("bro") and s.workshop.is_empty() and g.at(9, 13).item == "plat" and s.store.plat == B.BAG_CAP)
+	s = Game.new_game()
+	s.phase = "floor"
+	s.unlocks.append_array(["lager", "robot"])
+	s.store = {"plat": 20, "motor": 4, "trad": 20}
+	s.buy_robot(13, 17)
+	s.buy_robot(14, 17)
+	var d = s.world.add(Grid.make_sink(21, 16, 0, "depot"))
+	d.inv = {"plat": 50}
+	d.want = {"plat": 36}
+	s.start_research("bro")
+	ticks(s, 100)
+	check("lärlingar väntar på beställning", s.robots.size() == 2 and d.inv.plat == 50 and s.haul_incoming(s.workbench(), "plat") == 0)
+	s.set_workshop_haul(true)
+	ticks(s, 10)
+	check("hämtningar bokas utan att röra lagrets behov", s.haul_incoming(s.workbench(), "plat") == 14 and d.inv.plat == 50 and s.workshop.is_empty())
+	ticks(s, 560)
+	check("överskott levereras fysiskt till garaget", d.inv.plat == 36 and s.research_waiting() and s.workshop_missing("plat") == 26, [d.inv, s.research_paid, s.robots])
+	d.want.clear()
+	ticks(s, 500)
+	check("lärlingarna avslutar projektet utan överleverans", s.research_is_done("bro") and s.workshop.is_empty() and d.inv.plat == 10)
+	# En rutt och en handinlämning kan hinna före ett inbokat bud.
+	var demo = Demo.build("verkstad")
+	demo.set_workshop_haul(true)
+	ticks(demo, 50)
+	var saved = Game.from_text(demo.to_text())
+	check("båda hämtningarna följer med sparningen", saved.haul_incoming(saved.workbench(), "trad") == 20 and saved.workshop_haul)
+	check("handinlämning under hämtningen", saved.deliver_research("bil") == "" and saved.store.trad == 0)
+	ticks(saved, 650)
+	check("överflödig tråd återlämnas medan nästa projekt får sina motorer", saved.research_is_done("bil") and saved.research_is_done("ugn") and saved.world.at(16, 19).inv.get("trad", 0) == 20 and saved.workshop.is_empty(), saved.robots)
+	demo.set_workshop_haul(false)
+	ticks(demo, 320)
+	check("avstängd hämtning behåller tråd i lagret och ryggsäcken", demo.research_waiting() and demo.workshop_missing("trad") == 20 and demo.store.trad == 20 and demo.world.at(16, 19).inv.get("trad", 0) == 20, demo.robots)
+	demo.set_workshop_haul(true)
+	ticks(demo, 620)
+	check("verkstadsdemot går att spela till två klara projekt utan handinlämning", demo.research_done == ["bil", "ugn"] and demo.store.trad == 20)
+
 func _kol_tests() -> void:
 	print("kolgrenen")
 	Grid.locked = {}
@@ -311,6 +392,8 @@ func _kol_tests() -> void:
 	s.phase = "floor"
 	s.store["motor"] = 30
 	check("smältverket forskas fram", s.start_research("smaltverk") == "")
+	s.player = B.PLAYER_START
+	s.deliver_research("smaltverk")
 	ticks(s, 200)
 	check("och går sedan att välja som verktyg", s.research_state("smaltverk") == "done" and s.tool_unlocked({"kind": "machine", "mtype": "smaltverk"}), s.unlocks)
 	s.phase = "bench"
@@ -1275,9 +1358,12 @@ func _map_tests() -> void:
 	check("Snabbband II kräver Snabbband I", s.start_research("band2") != "" and s.research_active == "")
 	check("ett projekt går att starta", s.start_research("band1") == "" and s.research_active == "band1")
 	ticks(s, 100)
-	check("avbruten forskning ger varorna tillbaka", s.research_paid.get("motor", 0) > 0)
+	check("verkstaden drar inget ur ryggsäcken av sig själv", s.store.motor == 200 and s.research_waiting() and s.research_paid.is_empty())
+	check("endast projektets behov lämnas och inget två gånger", s.deliver_research("band1") == "" and s.deliver_research("band1") != "" and s.store.motor == 160 and s.workshop == {"motor":40})
+	ticks(s, 100)
+	check("delar bearbetas i verkstaden", s.research_paid.get("motor", 0) == 20 and s.workshop.motor == 20)
 	s.stop_research()
-	check("ryggsäcken är hel efter avbrottet", s.store.motor == 200 and s.research_active == "")
+	check("avbrott behåller även bearbetade delar i garaget", s.store.motor == 160 and s.workshop == {"motor":40} and s.research_active == "")
 	s.start_research("band1")
 	ticks(s, 300)
 	check("klar forskning drar varorna och ger snabbare band", "band1" in s.research_done and s.store.motor == 160 and Grid.belt_step == 8, [s.research_done, s.store, Grid.belt_step])
@@ -1298,7 +1384,9 @@ func _map_tests() -> void:
 	var q_text: String = q.to_text()
 	check("kön sparas", Game.from_text(q_text).research_queue == ["lager", "band1"])
 	check("kön: forska nu ställer det som pågick först i kön", q.start_research("band1") == "" and q.research_active == "band1" and q.research_queue == ["bro", "lager"] and q.store.plat == 200, [q.research_queue, q.store])
-	ticks(q, 2000)
+	for id in ["band1", "bro", "lager"]:
+		check("kön väntar på leverans till " + id, q.research_active == id and q.research_waiting() and q.deliver_research(id) == "")
+		ticks(q, 220)
 	check("kön forskas i tur och ordning", q.research_done == ["band1", "bro", "lager"] and q.research_active == "" and q.research_queue.is_empty(), [q.research_done, q.research_queue])
 	q.queue_research("band2")
 	q.queue_research("borr1")
@@ -1316,13 +1404,16 @@ func _map_tests() -> void:
 	ticks(s, B.TICKS_PER_MIN)
 	check("bandet flyttar 150 varor per minut efter Snabbband I", sk.counts.metall - b0 == 150, sk.counts.metall - b0)
 	s.start_research("borr1")
+	s.deliver_research("borr1")
 	ticks(s, 300)
 	check("Borr II ger 45 per minut", Grid.drill_ticks == B.TICKS_PER_MIN / 45, Grid.drill_ticks)
 	s.start_research("ram1")
+	s.deliver_research("ram1")
 	ticks(s, 900)
 	check("Större ram I tillåter 12 × 9", s.max_frame() == Vector2i(12, 9) and s.set_frame(12, 9) == null and s.bench.frame == Vector2i(12, 9), s.bench.frame)
 	var fc: int = s.free_copies
 	s.start_research("frikopior")
+	s.deliver_research("frikopior")
 	ticks(s, 400)
 	check("Två fria kopior ger två fria kopior", s.free_copies == fc + 2)
 	s2 = Game.from_text(s.to_text())
@@ -1340,17 +1431,22 @@ func _map_tests() -> void:
 	check("lagret är låst under bandbron", t3.research_state("lager") == "locked" and t3.start_research("lager").contains("Bandbro") and not t3.tool_unlocked({"kind": "lager"}))
 	check("smältverket är låst tills kolet är hittat", t3.research_state("smaltverk") == "locked" and t3.start_research("smaltverk").contains("kol"))
 	t3.start_research("bro")
+	t3.deliver_research("bro")
 	ticks(t3, 30)
 	var paid: int = int(t3.research_paid.get("plat", 0))
 	t3.start_research("bil")
-	check("byter man projekt kommer det betalda tillbaka", paid > 0 and t3.research_active == "bil" and t3.store.plat == 200, t3.store)
+	check("projektbyte frigör material på plats", paid > 0 and t3.research_active == "bil" and t3.store.plat == 160 and t3.workshop.plat == 40)
+	t3.deliver_research("bil")
+	check("överskott kan hämtas, beställda delar ligger kvar", t3.collect_research() == "" and t3.store.plat == 170 and t3.workshop.plat == 30)
 	check("det avbrutna projektet står först i kön", t3.research_queue == ["bro"])
 	t3.unqueue_research("bro")
 	ticks(t3, 300)
 	check("Bilen låser upp bilen", t3.has_unlock("bil") and t3.research_state("bil") == "done" and t3.research_state("bil2") == "open" and t3.store.plat == 170)
 	t3.start_research("bro")
+	t3.deliver_research("bro")
 	ticks(t3, 300)
 	t3.start_research("lager")
+	t3.deliver_research("lager")
 	ticks(t3, 300)
 	check("Bandbro och Lager låser upp byggnaderna", t3.tool_unlocked({"kind": "bridge"}) and t3.tool_unlocked({"kind": "lager"}) and t3.research_state("sorterare") == "open")
 	t3.unlocks.append_array(["ugn", "recipe:kretskort", "recipe:ram"])
@@ -2978,7 +3074,7 @@ func _advisor_tests() -> void:
 	s.research_active = "ugn"
 	s.research_paid = {"motor": 7}
 	var advice := Advisor.suggest(s, "floor")
-	check("kostnaden räknar ryggsäck, lager och redan betalt", advice.target == "ugn" and advice.text.contains("15/20"), advice)
+	check("rådgivaren skiljer material som finns från levererade delar", advice.target == "ugn" and advice.text.contains("13") and s.research_stock("motor", "ugn") == 15, advice)
 	s.research_active = ""
 	s.research_paid.clear()
 	s.research_done = ["ugn"]
@@ -3421,9 +3517,9 @@ func _bag_tests() -> void:
 	check("betalningen tar ryggsäcken först och resten ur lagret", g.store.plat == 0 and int(dep.inv.plat) == 45 and int(dep.inv.trad) == 46, [g.store, dep.inv])
 	g.player = Vector2(120.5, 20.5)
 	check("lager långt bort räknas inte", g.have("plat") == 0 and not g.can_pay({"plat": 1}))
-	check("forskningen dras ur lager var de än står", g.queue_research("band1") == "" and not g.research_waiting())
+	check("lager långt bort försörjer inte verkstaden av sig själva", g.queue_research("band1") == "" and g.research_waiting())
 	ticks(g, 400)
-	check("forskningen blev klar ur lagret", "band1" in g.research_done and int(dep.inv.motor) == 20, [g.research_done, dep.inv])
+	check("lagret är orört och projektet väntar", g.research_active == "band1" and int(dep.inv.motor) == 60 and g.research_paid.is_empty())
 	g.player = Vector2(20.5, 20.5)
 	g.store = {"plat": B.BAG_CAP - 10}
 	check("ur lagret får man bara det som ryms", g.lager_take(22, 20, "plat") == null and g.store.plat == B.BAG_CAP and int(dep.inv.plat) == 35, [g.store, dep.inv])
@@ -4012,6 +4108,8 @@ func _rela_tests() -> void:
 	s.unlocks.append_array(["robot", "mall", "lager"])
 	s.store = {"plat": 200, "stal": 200, "kretskort": 200, "motor": 200, "trad": 200}
 	check("forskningen för fältreläet kan startas när mallen är klar", s.start_research("rela") == "")
+	s.player = B.PLAYER_START
+	s.deliver_research("rela")
 	ticks(s, 3000)
 	check("forskningen låser upp fältreläet", s.research_is_done("rela") and s.has_unlock("rela") and s.tool_unlocked({"kind": "rela"}))
 	# bygg en utpost långt norrut (nära isfältet, ~170 rutor bort)
@@ -4752,8 +4850,12 @@ func _outpost_tests() -> void:
 	s.unlocks.append_array(["vatska", "kol"])
 	s.store = {"motor": 8, "stal": 10, "aluminium": 12, "litium": 2, "grafit": 9, "koppar": 1}
 	check("aluminium öppnas av vätskor", s.start_research("aluminium") == "")
+	s.player = B.PLAYER_START
+	s.deliver_research("aluminium")
 	ticks(s, 200)
 	check("raffinaderiet kommer före batterierna", s.tool_unlocked(refine) and not s.tool_unlocked(charge) and not s.hand_unlocked("batteri") and s.start_research("batteri") == "")
+	s.player = B.PLAYER_START
+	s.deliver_research("batteri")
 	ticks(s, 200)
 	check("laddare, bank, montering och handarbete öppnas ihop", s.tool_unlocked(charge) and s.tool_unlocked(bank_tool) and s.hand_unlocked("batteri") and s.has_unlock("recipe:batteri"))
 	check("tomma batterier kan tillverkas för hand", s.queue_craft("batteri", 1) == "")
@@ -5097,6 +5199,7 @@ func _probe_tests() -> void:
 	s._complete_order()
 	check("kretskortsordern betalar hela Sensor", Plan.next_project(s) == "sensor" and s.research_stock("kretskort") == B.research_def("sensor").cost.kretskort)
 	s.start_research("sensor")
+	s.deliver_research("sensor")
 	s._tick_research()
 	check("betalda kort är kvar i räknaren bara för rätt projekt", s.research_stock("kretskort", "sensor") == 20 and s.research_stock("kretskort", "servo") == 18)
 	s.queue_research("servo")
@@ -5108,12 +5211,20 @@ func _probe_tests() -> void:
 	Grid.inv_add(depot, "kretskort", 20)
 	s.store.motor = 20
 	ticks(s, 12 * B.TPS)
-	check("forskningen hittar även kretskort i fjärrlager", Plan.next_project(s) == "sond" and s.research_active == "sond" and s.research_stock("kretskort") == 0)
+	check("projektet väntar trots känt lagersaldo", s.research_waiting() and s.research_stock("kretskort") == 20 and depot.inv.kretskort == 20)
+	s.player = Vector2(81.5, 80.5)
+	s.lager_take(80, 80, "kretskort")
+	s.player = B.PLAYER_START
+	s.deliver_research("servo")
+	ticks(s, 12 * B.TPS)
+	check("levererade kort låser upp nästa projekt", Plan.next_project(s) == "sond" and s.research_active == "sond" and s.research_stock("kretskort") == 0)
 	s.store.sensor = 10
-	Grid.inv_add(depot, "servo", 9)
+	s.store.servo = 9
+	s.deliver_research("sond")
 	ticks(s, 8 * B.TPS)
 	check("sista servot behövs för båda recepten", s.research_stock("servo", "sond") == 9 and not s.has_unlock("recipe:servo_par") and not s.has_unlock("recipe:sondmodul"))
 	s.store.servo = 1
+	s.deliver_research("sond")
 	ticks(s, B.TPS)
 	check("Sondmodul ger två recept utan att ändra grundreceptet", Plan.next_project(s) == "" and s.has_unlock("recipe:sondmodul") and s.has_unlock("recipe:servo_par") and B.RECIPES.servo.count == 1)
 	check("takterna kommer från antal delar per sond och kajens beställning", [Plan.target("ram"), Plan.target("servo"), Plan.target("sensor"), Plan.target("sondmodul")] == [6, 12, 6, 6])

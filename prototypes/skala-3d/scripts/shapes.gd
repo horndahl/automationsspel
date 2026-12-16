@@ -878,6 +878,8 @@ static func fitting(kind: String) -> MeshInstance3D:
 				for y in [0.17, 0.24]:
 					_part(n, _cyl(0.08, 0.095, 0.045, 10), light, Vector3(0, y, 0))
 				_part(n, _cyl(0.056, 0.056, 0.055, 10), gold, Vector3(0, 0.33, 0))
+			"workshop":
+				_invention_bench(n, dark, steel, light, gold)
 			"marker":
 				_part(n, _box(0.79, 0.063, 0.54), dark, Vector3.ZERO)
 				var mint := _mat(Color("52f3b2"), 0.37, 0.32)
@@ -1628,6 +1630,97 @@ static func _cargo(n: Node3D, name: String) -> void:
 				_part(n, _cyl(0.028, 0.028, 0.038, 8), metal if side < 0 else copper, Vector3(side * 0.08, 0.216, 0))
 				for i in 3:
 					_part(n, _box(0.048, 0.085, 0.012), status if full or i == 0 else rim, Vector3(0.062 * (i - 1), 0.102, 0.079 * side))
+
+## Uppfinnarverkstad på arbetsbänkens fem gånger fyra rutor.
+## Bänken bakas en gång. Modellen på vridbordet och mätaren är separata.
+static func _invention_bench(n: Node3D, dark: Material, steel: Material, light: Material, gold: Material) -> void:
+	var ink := _mat(Color("0b192c"))
+	var enamel := _mat(Color("236190"), 0.0, 0.38, 0.38)
+	var wood := _mat(Color("bc7946"))
+	var mint := _mat(Color("40efd8"), 0.55)
+	var ice := _mat(Color("a2edff"), 0.48)
+	var orange := _mat(Color("f78b32"), 0.13)
+	var lamp := _mat(Color("fff3bc"), 1.1)
+	# Verktygsskåp, skyddslist och träskiva. Håll sockeln fri för bandluckorna.
+	_part(n, _box(4.78, 0.16, 3.78), dark, Vector3(0, 0.1, 0))
+	_part(n, _box(4.72, 0.9, 3.72), enamel, Vector3(0, 0.61, 0))
+	for side in [-1, 1]:
+		for z in [-1.76, 1.76]:
+			_part(n, _box(0.18, 0.92, 0.24), dark, Vector3(side * 2.32, 0.59, z))
+		for j in 3:
+			var y := 0.32 + j * 0.24
+			_part(n, _box(1.81, 0.21, 0.06), dark, Vector3(side * 1.13, y, 1.88))
+			_part(n, _box(0.46, 0.054, 0.05), steel, Vector3(side * 1.13, y + 0.02, 1.92))
+	_part(n, _box(4.94, 0.12, 3.95), dark, Vector3(0, 1.02, 0))
+	_part(n, _box(4.98, 0.065, 3.97), gold, Vector3(0, 1.095, 0))
+	for j in 6:
+		_part(n, _box(4.88, 0.1, 0.642), wood, Vector3(0, 1.16, (j - 2.5) * 0.65))
+	# Bakstycke med två skärmar, kopplingsschema och en arbetslampa.
+	_part(n, _box(4.65, 1.08, 0.14), dark, Vector3(0, 1.71, -1.78))
+	for side in [-1, 1]:
+		_part(n, _box(0.16, 1.18, 0.28), orange, Vector3(side * 2.28, 1.76, -1.78))
+		_part(n, _box(1.88, 0.82, 0.07), ink, Vector3(side * 1.05, 1.71, -1.68))
+		_part(n, _box(1.74, 0.71, 0.04), enamel, Vector3(side * 1.05, 1.71, -1.63))
+		for j in 8:
+			var x: float = side * (0.36 + j * 0.19)
+			var h: float = [0.18, 0.36, 0.26, 0.47, 0.35, 0.21, 0.4, 0.5][j]
+			if side > 0:
+				_part(n, _box(0.1, h, 0.02), mint if j < 6 else gold, Vector3(x, 1.44 + h * 0.5, -1.6))
+			else:
+				_part(n, _box(0.12, 0.12, 0.02), ice, Vector3(x, 1.46 + h, -1.6))
+				_part(n, _box(0.028, h, 0.02), mint, Vector3(x, 1.46 + h * 0.5, -1.6))
+	_part(n, _box(4.62, 0.125, 0.37), light, Vector3(0, 2.27, -1.72))
+	_part(n, _box(4.24, 0.057, 0.05), lamp, Vector3(0, 2.24, -1.52))
+	# Vridbord på blå skärmatta med graderad ring och infälld förloppsmätare.
+	_part(n, _box(2.52, 0.035, 2.54), enamel, Vector3(0, 1.23, -0.07))
+	for i in 11:
+		_part(n, _box(0.009, 0.008, 2.48), steel, Vector3((i - 5) * 0.24, 1.25, -0.07))
+		_part(n, _box(2.46, 0.008, 0.009), steel, Vector3(0, 1.25, (i - 5) * 0.24 - 0.07))
+	_part(n, _cyl(1.08, 1.13, 0.18, 40), dark, Vector3(0, 1.34, 0))
+	_part(n, _cyl(0.94, 0.97, 0.06, 40), mint, Vector3(0, 1.44, 0))
+	_part(n, _cyl(0.87, 0.87, 0.056, 40), ink, Vector3(0, 1.47, 0))
+	for i in 28:
+		var a := i * TAU / 28
+		_part(n, _box(0.042, 0.016, 0.087), gold if i % 7 == 0 else steel, Basis(Vector3.UP, a) * Vector3(0, 1.43, 1.02), Vector3(0, a, 0))
+	_part(n, _box(2.78, 0.1, 0.46), dark, Vector3(0, 1.255, 1.56))
+	_part(n, _box(2.46, 0.03, 0.23), ink, Vector3(0, 1.31, 1.56))
+	# Tre provkolvar, ett ställ med provrör och en skruvad sockel.
+	_part(n, _box(0.96, 0.08, 1.21), dark, Vector3(-1.85, 1.25, -0.67))
+	for i in 3:
+		var p := Vector3(-1.86 + (i - 1) * 0.208, 1.29, -1.02 + i * 0.36)
+		_part(n, _cyl(0.16, 0.22, 0.24, 12), [orange, mint, enamel][i], p + Vector3.UP * 0.12)
+		_part(n, _cyl(0.075, 0.16, 0.14, 12), ice, p + Vector3.UP * 0.31)
+		_part(n, _cyl(0.075, 0.075, 0.19, 12), light, p + Vector3.UP * 0.47)
+		_part(n, _cyl(0.102, 0.102, 0.06, 12), steel, p + Vector3.UP * 0.55)
+		_part(n, _cyl(0.065, 0.065, 0.024, 12), ink, p + Vector3.UP * 0.58)
+	for y in [1.25, 1.54]:
+		_part(n, _box(0.92, 0.055, 0.28), steel, Vector3(-1.84, y, 0.44))
+	for i in 5:
+		var x := -2.2 + i * 0.18
+		_part(n, _cyl(0.066, 0.066, 0.48, 10), [mint, orange, ice][i % 3], Vector3(x, 1.48, 0.44))
+		_part(n, _cyl(0.071, 0.071, 0.064, 10), dark, Vector3(x, 1.72, 0.44))
+	# Ledad inspektionslampa. Ljuskäglan pekar mot vridbordet.
+	var base := Vector3(1.93, 1.34, -0.85)
+	_part(n, _cyl(0.32, 0.39, 0.15), dark, base)
+	_bolts(n, steel, base + Vector3.UP * 0.08, 0.26, 6, 0.045)
+	var elbow := Vector3(2.1, 2.29, -0.52)
+	var head := Vector3(1.38, 2.54, 0.12)
+	_limb(n, orange, base, elbow, 0.09, 0.09, 8)
+	_limb(n, dark, elbow, head, 0.07, 0.07, 8)
+	_part(n, _ball(0.15, 0.3), steel, elbow)
+	_part(n, _cyl(0.14, 0.31, 0.34), gold, head, Vector3(0, 0, -0.46))
+	_part(n, _cyl(0.29, 0.28, 0.06), lamp, head + Vector3(-0.08, -0.16, 0), Vector3(0, 0, -0.46))
+	# Anteckningsblock, penna och instrument med visare och rattar.
+	_part(n, _box(0.68, 0.048, 0.81), light, Vector3(-1.91, 1.24, 1.31), Vector3(0, -0.18, 0))
+	_part(n, _box(0.08, 0.07, 0.68), orange, Vector3(-1.88, 1.3, 1.34), Vector3(0, 0.44, 0))
+	_part(n, _box(0.88, 0.35, 1.24), dark, Vector3(1.86, 1.39, 0.85))
+	var dial := Vector3(1.86, 1.57, 0.74)
+	_part(n, _cyl(0.31, 0.31, 0.09, 20), steel, dial)
+	_part(n, _cyl(0.26, 0.26, 0.02, 20), light, dial + Vector3.UP * 0.05)
+	_part(n, _box(0.037, 0.018, 0.23), orange, dial + Vector3(0.07, 0.07, -0.07), Vector3(0, -0.8, 0))
+	_part(n, _cyl(0.055, 0.055, 0.066), ink, dial + Vector3.UP * 0.074)
+	for i in 4:
+		_part(n, _cyl(0.07, 0.07, 0.095), [mint, steel, steel, orange][i], Vector3(1.56 + i * 0.2, 1.6, 1.28))
 
 ## Rutkanten är z = 0. Bandet kommer från -Z, in mot väggen.
 ## En port delar ett enda nät med alla likadana portar, även i förhandsvisningen.

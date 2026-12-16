@@ -88,6 +88,8 @@ var tree := 1 # forskningsträdets version; sparningar utan fältet är från f�
 var research_done := []
 var research_active := ""
 var research_paid := {}
+var workshop := {} # mottagna delar i garaget som ännu inte använts
+var workshop_haul := false # lediga lärlingar får hämta delar till det aktiva projektet
 var research_queue := [] # projekt som forskas i tur och ordning efter det som pågår
 var free_copies := 0
 var records := {"best_rate": 0.0, "min_area": null, "min_cost": null}
@@ -304,8 +306,11 @@ func on_deliver(sink: Dictionary, item: String) -> void:
 		flow_cur[item] = flow_cur.get(item, 0) + 1
 
 func workbench_accept(_wb: Dictionary, x: int, y: int, item: String, dir: int) -> bool:
-	if phase != "bench":
-		return false # efter förseglingen är bänken ett ritbord
+	if research_open():
+		if workshop_missing(item) <= 0:
+			return false
+		workshop[item] = int(workshop.get(item, 0)) + 1
+		return true
 	for p in workbench_ports():
 		if p.dir != "in" or p.ax != x or p.ay != y or p.outward != Grid.opposite(dir) or p.item != item:
 			continue
@@ -587,9 +592,9 @@ func start_research(id: String) -> String:
 	if research_active != id:
 		research_queue.erase(id)
 		if research_active != "":
-			# det som var betalt på det förra projektet kommer tillbaka, och det ställs först i kön
+			# Redan använda delar kan återbrukas, men stannar i garaget.
 			var prev := research_active
-			store = Grid.add_cost(store, research_paid)
+			workshop = Grid.add_cost(workshop, research_paid)
 			research_queue.push_front(prev)
 		research_active = id
 		research_paid = {}
@@ -657,42 +662,94 @@ func _research_next() -> void:
 			return
 
 func stop_research() -> void:
-	# det som redan är betalt går tillbaka till ryggsäcken. Kön går vidare med nästa projekt.
-	store = Grid.add_cost(store, research_paid)
+	workshop = Grid.add_cost(workshop, research_paid)
 	research_active = ""
 	research_paid = {}
 	_research_next()
 
-## Sant när forskningen står still för att ryggsäcken saknar det som är kvar att betala.
+## Leveranser begränsas till projektet som är igång. En ny beställning
+## räknar även av de delar som redan finns på hyllan efter ett avbrott.
+func _workshop_left(it: String) -> int:
+	var r = B.research_def(research_active)
+	return 0 if r == null else maxi(0, int(r.cost.get(it, 0)) - int(research_paid.get(it, 0)))
+
+func workshop_missing(it: String) -> int:
+	return maxi(0, _workshop_left(it) - int(workshop.get(it, 0)))
+
+func workshop_spare(it: String) -> int:
+	return maxi(0, int(workshop.get(it, 0)) - _workshop_left(it))
+
+func workshop_hand() -> int:
+	var r = B.research_def(research_active)
+	var n := 0
+	if r != null:
+		for it in r.cost:
+			n += mini(workshop_missing(it), int(store.get(it, 0)))
+	return n
+
+func deliver_research(id: String) -> String:
+	if not research_open() or id.is_empty() or id != research_active:
+		return B.t("Select the current project first.")
+	if not near_workbench():
+		return B.t("Walk up to the invention workshop in the garage.")
+	if workshop_hand() <= 0:
+		return B.t("No matching parts in your backpack.")
+	for it in B.research_def(id).cost:
+		var n := mini(workshop_missing(it), int(store.get(it, 0)))
+		if n > 0:
+			store[it] -= n
+			workshop[it] = int(workshop.get(it, 0)) + n
+	return ""
+
+func collect_research() -> String:
+	if not research_open() or not near_workbench():
+		return B.t("Walk up to the invention workshop in the garage.")
+	for it in workshop.keys():
+		var n := mini(workshop_spare(it), bag_room(it))
+		if n > 0:
+			store[it] = int(store.get(it, 0)) + n
+			_workshop_take(it, n)
+	return ""
+
+func set_workshop_haul(enabled: bool) -> void:
+	if research_open():
+		workshop_haul = enabled
+
+func workshop_needs_parts() -> bool:
+	var r = B.research_def(research_active)
+	if r != null:
+		for it in r.cost:
+			if workshop_missing(it) > 0:
+				return true
+	return false
+
 func research_waiting() -> bool:
 	var r = B.research_def(research_active)
 	if r == null:
 		return false
+	var pending := false
 	for it in r.cost:
-		if int(r.cost[it]) > int(research_paid.get(it, 0)) and research_stock(it) > 0:
-			return false
-	return true
+		if _workshop_left(it) > 0:
+			if int(workshop.get(it, 0)) > 0:
+				return false
+			pending = true
+	return pending
 
-## Forskningen betalas ur ryggsäcken och ur alla lager, var de än står.
+## Planeringssaldo för order och rådgivare. Endast verkstadens egna delar kan bearbetas.
 func research_stock(it: String, project := "") -> int:
-	var n: int = int(store.get(it, 0))
+	var n: int = int(store.get(it, 0)) + int(workshop.get(it, 0))
 	if project != "" and project == research_active:
 		n += int(research_paid.get(it, 0))
 	for e in depots():
 		n += int(e.get("inv", {}).get(it, 0))
 	return n
 
-func _research_take(it: String, n: int) -> int:
-	var k: int = mini(n, int(store.get(it, 0)))
+func _workshop_take(it: String, n: int) -> int:
+	var k := mini(n, int(workshop.get(it, 0)))
 	if k > 0:
-		store[it] = int(store[it]) - k
-	for e in depots():
-		if k >= n:
-			break
-		var d: int = mini(n - k, int(e.get("inv", {}).get(it, 0)))
-		if d > 0:
-			Grid.inv_add(e, it, -d)
-			k += d
+		workshop[it] -= k
+		if workshop[it] == 0:
+			workshop.erase(it)
 	return k
 
 func research_progress() -> float:
@@ -715,7 +772,7 @@ func _tick_research() -> void:
 		var left: int = int(r.cost[it]) - int(research_paid.get(it, 0))
 		if left <= 0:
 			continue
-		var n: int = _research_take(it, mini(left, 2))
+		var n: int = _workshop_take(it, mini(left, 2))
 		if n > 0:
 			research_paid[it] = int(research_paid.get(it, 0)) + n
 		if left - n > 0:
@@ -2164,6 +2221,9 @@ const CMD_ARGS := {
 	"clear_craft": [TYPE_STRING],
 	"start_research": [TYPE_STRING],
 	"stop_research": [],
+	"deliver_research": [TYPE_STRING],
+	"collect_research": [],
+	"set_workshop_haul": [TYPE_BOOL],
 	"queue_research": [TYPE_STRING],
 	"unqueue_research": [TYPE_STRING],
 	"load_coal": [TYPE_INT, TYPE_INT],
@@ -2292,7 +2352,7 @@ static func valid_cmd(c) -> bool:
 		"set_site_rot": return a[2] >= 0 and a[2] <= 3
 		"set_rot": return a[0] in VIEWS and a[3] >= 0 and a[3] <= 3
 		"queue_craft": return a[1] > 0
-		"start_research", "queue_research", "unqueue_research": return B.research_def(a[0]) != null
+		"start_research", "queue_research", "unqueue_research", "deliver_research": return B.research_def(a[0]) != null
 		"set_recipe": return B.RECIPES.has(a[1])
 		"set_sorter_filter": return a[0] in VIEWS and a[2] in B.ITEMS
 		"place_port": return a[2] in ["in", "out"] and (a[3] == null or a[3] in B.ITEMS)
@@ -2384,7 +2444,7 @@ func net_state() -> Dictionary:
 func _net_state() -> Dictionary:
 	return {"tick": tick_n, "phase": phase, "store": store, "unlocks": unlocks,
 		"orders": [order_idx, order_count, flow_hold, payload, side_idx, side_count, side_hold, ice_idx, ice_count, ice_hold],
-		"ore_used": ore_used, "research": [research_done, research_active, research_paid],
+		"ore_used": ore_used, "research": [research_done, research_active, research_paid, workshop, workshop_haul],
 		"library": library.map(func(m): return [m.id, m.name, m.versions.size()]), "next_module": next_module_id,
 		"free_copies": free_copies, "craft": [craft, craft_prog], "robots": [robots, chores, next_robot_id, next_chore_id],
 		"flak": beds, "barare": [carriers, next_carrier_id, lines], "distribution": [couriers, next_courier],
@@ -2628,8 +2688,7 @@ func load_feeder(x: int, y: int):
 	return null
 
 # ---------- lagret ----------
-# Lagret och ryggsäcken är skilda. Band och lärlingar lämnar i lagret. Du bygger och forskar ur ryggsäcken,
-# så det du vill använda hämtar du själv i lagret.
+# Byggen kan använda närliggande lager. Forskning kräver leverans till verkstaden.
 
 ## Alla lager i världen, i byggordning.
 func depots() -> Array:
@@ -3515,7 +3574,7 @@ func nearby_surplus(target: Dictionary) -> Dictionary:
 
 ## Både bokningar hos avsändaren och verklig last räknas, en gång vardera.
 func haul_incoming(e: Dictionary, item: String, except = null) -> int:
-	var n := Distribution.incoming(self,e,item)
+	var n := 0 if e.get("kind") == "workbench" else Distribution.incoming(self, e, item)
 	var at := Vector2i(e.x,e.y)
 	for r in robots:
 		var h = r.get("haul")
@@ -3525,6 +3584,8 @@ func haul_incoming(e: Dictionary, item: String, except = null) -> int:
 
 ## Återstående behov begränsas av de buntar som får plats efter alla bokningar.
 func haul_short(e: Dictionary, item: String, except = null) -> int:
+	if e.get("kind") == "workbench":
+		return maxi(0, workshop_missing(item) - haul_incoming(e, item, except)) if workshop_haul else 0
 	var w: int = int(e.get("want", {}).get(item, 0))
 	if w <= 0:
 		return 0
@@ -3537,7 +3598,8 @@ func haul_short(e: Dictionary, item: String, except = null) -> int:
 func haul_status(e: Dictionary, item: String) -> Dictionary:
 	var at := Vector2i(e.x, e.y)
 	var coming := 0
-	var amount := Distribution.incoming(self, e, item)
+	var workshop_target: bool = e.get("kind") == "workbench"
+	var amount := 0 if workshop_target else Distribution.incoming(self, e, item)
 	var by_vehicle := amount
 	for r in robots:
 		var h = r.get("haul")
@@ -3549,9 +3611,10 @@ func haul_status(e: Dictionary, item: String) -> Dictionary:
 		return {"coming":coming, "amount":amount, "why":"vehicle", "vehicles":by_vehicle}
 	if coming == 0:
 		var dp := Grid.storage_center(e)
-		if int(e.get("inv", {}).get(item, 0)) >= int(e.get("want", {}).get(item, 0)):
+		var needs: int = workshop_missing(item) if workshop_target else int(e.get("want", {}).get(item, 0)) - int(e.get("inv", {}).get(item, 0))
+		if needs <= 0:
 			why = "ok"
-		elif Grid.inv_room(e, item) <= 0:
+		elif not workshop_target and Grid.inv_room(e, item) <= 0:
 			why = "full"
 		elif not Distribution.enabled(e, "walk"):
 			why = "vehicles_only"
@@ -3581,8 +3644,12 @@ func _find_haul(r: Dictionary):
 	var best = null
 	var bd := 1e18
 	var cap := robot_carry_max()
-	for d in depots():
-		var want: Dictionary = d.get("want", {})
+	var targets := depots()
+	# Verkstaden är bara ett mål. Den får aldrig ingå i lagersaldot för byggen.
+	if workshop_haul and research_active != "" and not targets.is_empty():
+		targets = targets + [workbench()]
+	for d in targets:
+		var want: Dictionary = B.research_def(research_active).cost if d.kind == "workbench" else d.get("want", {})
 		if want.is_empty() or not Distribution.enabled(d, "walk"):
 			continue
 		var dp := Grid.storage_center(d)
@@ -3618,7 +3685,7 @@ func _tick_hauler(r: Dictionary, spd: float, quick: int) -> bool:
 		r["haul"] = h
 		r.prog = 0
 	var src = _depot_at(h.from.x, h.from.y)
-	var dst = _depot_at(h.to.x, h.to.y)
+	var dst = workbench() if h.to == B.WORKBENCH_POS else _depot_at(h.to.x, h.to.y)
 	if dst == null or (not h.got and src == null):
 		r["haul"] = null # lagret är rivet: det lärlingen bär lämnas i närmaste lager
 		r.erase("route")
@@ -3646,7 +3713,10 @@ func _tick_hauler(r: Dictionary, spd: float, quick: int) -> bool:
 		return true
 	var k := mini(int(r.carry.get(h.it, 0)), haul_short(dst, h.it, h))
 	if k > 0:
-		Grid.inv_add(dst, h.it, k)
+		if dst.kind == "workbench":
+			workshop[h.it] = int(workshop.get(h.it, 0)) + k
+		else:
+			Grid.inv_add(dst, h.it, k)
 		r.carry[h.it] = int(r.carry[h.it]) - k
 		if int(r.carry[h.it]) <= 0:
 			r.carry.erase(h.it)
@@ -5673,7 +5743,7 @@ func seal(name := "", job = null) -> Dictionary:
 	if first:
 		phase = "floor"
 		free_copies = 1
-		say(B.t("What you built was a machine all along. Place the container in the world and feed it with belts from the drills. The bench is now your drawing board (Tab)."))
+		say(B.t("Place your first container and feed it by belt from the drills. The garage now houses the invention workshop (F). Open the drawing board with Tab."))
 		var o = current_order()
 		if o != null:
 			say(B.t(o.flavor))
@@ -5876,7 +5946,7 @@ func bench_has_content() -> bool:
 # ---------- sparning ----------
 
 const FIELDS := ["first_landing", "tick_n", "play_ms", "phase", "store", "unlocks", "order_idx", "order_count", "flow_hold", "payload", "flow_buckets",
-	"flow_cur", "side_idx", "side_count", "side_hold", "ice_idx", "ice_count", "ice_hold", "ore_used", "discoveries", "research_done", "research_active", "research_paid", "research_queue", "library", "next_module_id", "player", "cars", "car_no", "in_car", "mined_total", "free_copies", "records", "log", "last_action_ms", "messages", "craft", "craft_prog", "crew", "tree", "robots", "chores", "next_robot_id", "next_chore_id",
+	"flow_cur", "side_idx", "side_count", "side_hold", "ice_idx", "ice_count", "ice_hold", "ore_used", "discoveries", "research_done", "research_active", "research_paid", "research_queue", "workshop", "workshop_haul", "library", "next_module_id", "player", "cars", "car_no", "in_car", "mined_total", "free_copies", "records", "log", "last_action_ms", "messages", "craft", "craft_prog", "crew", "tree", "robots", "chores", "next_robot_id", "next_chore_id",
 	"templates", "next_template_id", "sites", "next_site_id", "beds", "carriers", "next_carrier_id", "lines", "couriers", "next_courier", "felled", "chop_hits"]
 
 func to_text() -> String:

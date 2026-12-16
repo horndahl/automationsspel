@@ -19,6 +19,7 @@ Spelets regel: **en färdig fabrik blir en maskin.** Det du bygger i arbetsbänk
 | `spela.cmd -- --demo=bank` | öppnar arbetsbänken med motorlinjen byggd (sparar inte) |
 | `Prova-stopp.cmd` | öppnar två motorlinjer med tre driftstopp och autosparning avstängd |
 | `Prova-flode.cmd` | öppnar samma fabrik med flödesvyn på motorlinjen. Autosparning är avstängd. |
+| `Prova-verkstad.cmd` | öppnar [Uppfinnarverkstaden](#forskning) med Bilen på vridbordet och Ugn i kö. Autosparning är avstängd. |
 | `Prova-bandbro.cmd` | visar två korsande band i närbild. Autosparning är avstängd. |
 | `Prova-sortering.cmd` | visar koppar och motorer på väg genom en sorterare och en delare. Autosparning är avstängd. |
 | `Prova-insyn.cmd` | öppnar två motorlinjer där den nedre saknar koppar. Autosparning är avstängd. |
@@ -37,7 +38,7 @@ Spelets regel: **en färdig fabrik blir en maskin.** Det du bygger i arbetsbänk
 | `Prova-produktion.cmd` | öppnar produktionsöversikten med två motorlinjer, vätskor och en bruten kopparförbindelse. Autosparning är avstängd. |
 | `Prova-ror.cmd` | öppnar fabriken vid sjön på svenska med vätskorna upplåsta och autosparning avstängd |
 | `redigera.cmd` | öppnar projektet i Godot-editorn (F5 kör spelet) |
-| `testa.cmd` | kör 1 425 tester utan fönster |
+| `testa.cmd` | kör 1 455 tester utan fönster |
 | `modeller.cmd` | genererar om modellerna i `models/` från `blender/make_models.py` |
 
 Vanliga spel sparas automatiskt var tionde sekund och när fönstret stängs. Filen heter `skala3d.sav` och ligger i Godots användarmapp. **Huvudmenyn** (Esc eller *Meny* i menyraden) visas när spelet startar. Den pausar enspelarläget. *Spara spel* skapar en namngiven kopia i mappen `sparade` bredvid `skala3d.sav`. När autosparning är på och speltiden har nått en minut lägger *Nytt spel* och *Ladda spel* först undan omgången under `Auto <datum>`.
@@ -48,7 +49,7 @@ Vanliga spel sparas automatiskt var tionde sekund och när fönstret stängs. Fi
 
 - I [ryggsäcken](screenshots/fonster-ryggsack.png) rullar innehåll och tillverkning var för sig. Högerklicka på valfri vara för att slå upp den.
 - **Ctrl+F** öppnar [receptboken](screenshots/fonster-recept.png) och ställer markören i sökrutan. Sök på varans namn. **Enter** lämnar sökrutan och låter dig använda kortkommandona igen.
-- **F** öppnar [forskningsträdet](screenshots/fonster-forskning.png). Vid 2560 × 1440 ryms hela trädet. I smalare fönster kan du använda pilarna eller hålla **Shift** och rulla i sidled. Välj ett projekt för att se vad som krävs. Framtida recept visas som *Ny upptäckt* tills du når dem.
+- **F** öppnar [forskningsträdet och Uppfinnarverkstaden](screenshots/verkstad-forskning.png). Vid 2560 × 1440 ryms hela trädet. I smalare fönster kan du använda pilarna eller hålla **Shift** och rulla i sidled. Välj ett projekt för att se vad som krävs. Framtida recept visas som *Ny upptäckt* tills du når dem.
 - **L** visar [lärlingarna](screenshots/larlingar-filter.png) i nummerordning. I breda fönster läser du två kort per rad, från vänster till höger. Vid 1920 × 1080 ryms alla 24 i demot.
 - **M** visar [kartan](screenshots/bilar-karta.png). När det finns plats bredvid kartbilden får lagersaldona två kolumner och fordonslistan blir bredare.
 - I **Distribution (U)** anpassar *Visa alla* [kartan](screenshots/distribution.png) till alla lager. Zoomar eller panorerar du själv behåller du vyn när du byter fönsterstorlek. Under *Linjer* ligger valt stopp kvar.
@@ -63,7 +64,7 @@ Vanliga spel sparas automatiskt var tionde sekund och när fönstret stängs. Fi
 
 ## Från kretskort till sondmoduler
 
-När du klarar kretskortsordern får du **20 kretskort**. De räcker till Sensor. Har du redan forskat fram den kan du använda korten till Servo. Under nästa order visar knappen i [uppdraget](screenshots/sondforskning.png) vad du har i ryggsäcken och alla lager samt vad som redan är betalt för just det projektet. Ett klick öppnar rätt projekt. Du bestämmer när det ska starta.
+När du klarar kretskortsordern får du **20 kretskort**. De räcker till Sensor. Har du redan forskat fram den kan du använda korten till Servo. Under nästa order visar knappen i [uppdraget](screenshots/sondforskning.png) hur mycket material som finns i fabriken, inklusive det som redan ligger i Uppfinnarverkstaden. Ett klick öppnar rätt projekt. Där ser du vad som återstår att leverera.
 
 | Steg | Gör så här |
 | --- | --- |
@@ -383,7 +384,7 @@ Starta `Prova-ror.cmd` eller kör `spela.cmd -- --demo=rorbro --lang=sv`. I fabr
 
 **Tillverka för hand** i ryggsäcken. Varje rad visar vilka råvaror som krävs och hur många omgångar som går att göra. *+5* beställer upp till fem omgångar och *Allt* så många råvarorna räcker till. Knappen *×* tömmer kön för varan. Materialet dras först när en omgång är klar. Från början kan du göra plåt och tråd. Fler recept tillkommer när du låser upp maskiner och recept. Det du gör för hand räknas inte till beställningarna.
 
-**Lager och ryggsäck är skilda saker.** Ryggsäcken rymmer **200 av varje vara**. När den är full av en vara går det inte att bryta, hugga, ta ur lager eller ta emot mer av den från bänkens Förråd (bandet dit stannar). Det som redan låg över taket i en äldre sparning ligger kvar. Du förädlar för hand ur ryggsäcken. Byggen och köp betalas ur ryggsäcken först, sedan ur lager inom räckhåll och ur lasten om du sitter i ett godsfordon. Forskningen dras ur ryggsäcken och ur alla lager, var de än står. Det som når **lastkajen** räknas som levererat och går till expeditionen eller säljs. Vill du ha motorer att forska för leder du en del av dem till ett lager med en delare och hämtar dem där. Verktyget **Lager** (6 plåt) ställer ut en låda i världen med **20 platser**. På varje plats ligger en bunt om högst 20 av samma vara, så ett lager rymmer 400 av en sort men bara 20 sorter:
+**Lager och ryggsäck är skilda saker.** Ryggsäcken rymmer **200 av varje vara**. När den är full av en vara går det inte att bryta, hugga, ta ur lager eller ta emot mer av den från bänkens Förråd (bandet dit stannar). Det som redan låg över taket i en äldre sparning ligger kvar. Du förädlar för hand ur ryggsäcken. Byggen och köp betalas ur ryggsäcken först, sedan ur lager inom räckhåll och ur lasten om du sitter i ett godsfordon. Forskningen använder bara delar som levererats till Uppfinnarverkstaden i garaget. Det som når **lastkajen** räknas som levererat och går till expeditionen eller säljs. Vill du ha motorer att forska för leder du en del av dem till ett lager med en delare och hämtar dem där. Verktyget **Lager** (6 plåt) ställer ut en låda i världen med **20 platser**. På varje plats ligger en bunt om högst 20 av samma vara, så ett lager rymmer 400 av en sort men bara 20 sorter:
 
 - Band och lärlingar lämnar varor i lagret. De stannar där, de hamnar inte i ryggsäcken. Ett fullt lager stoppar bandet.
 - Klicka på lagret (verktyget *Välj*) för att öppna det. Panelen visar de tjugo platserna med en bunt på varje, och ryggsäcken under. Ett klick på en bunt tar den, ett klick på en vara i ryggsäcken lägger i en bunt om 20. *Ta allt* och *Lägg i allt* flyttar allt som får plats. Du måste stå inom räckhåll för att flytta något.
@@ -420,7 +421,7 @@ Beställningarna 1–6 leder fram till sondmodulen. Den sjunde kräver månlanda
 
 ### Rådgivaren
 
-[Rådgivaren i orderpanelen](screenshots/radgivare.png) är på från start. Du får ett råd i taget. Öppna kartan från rådet för att markera rätt malm. När motorordern är klar visar rådgivaren hur du gör den första containern. Senare kan du gå direkt till rätt forskningsprojekt och se vad som saknas. Varor i ryggsäcken och lagren räknas ihop med det som projektet redan har fått. Du väljer själv när forskningen ska starta.
+[Rådgivaren i orderpanelen](screenshots/radgivare.png) är på från start. Du får ett råd i taget. Öppna kartan från rådet för att markera rätt malm. När motorordern är klar visar rådgivaren hur du gör den första containern. Senare kan du gå direkt till rätt forskningsprojekt och se vad som saknas. Före projektstart räknas materialet i hela fabriken. Sedan tipsar rådgivaren om det som ännu saknas i verkstaden. Du väljer själv när forskningen ska starta.
 
 Krysset på kortet stänger av råden. Du kan alltid slå på eller av dem under **Esc → Inställningar → Rådgivaren**. Valet sparas lokalt i vanliga spel. I kompaktläge döljs hela orderpanelen tills du trycker **F2** igen.
 
@@ -428,7 +429,22 @@ Krysset på kortet stänger av råden. Du kan alltid slå på eller av dem under
 
 Forskningen öppnas med **F** när du har förseglat din första container. Den är ett träd som växer nedåt från förseglingen. Där låser du upp nya byggnader, farkoster, recept och uppgraderingar. Det som ligger längre ner kräver det ovanför. Ett projekt forskas i taget. Pågår något kan du ställa fler i **kö** (*Lägg i kö*), även sådant som bygger på något som redan står i kön, och de tar vid i tur och ordning. *Forska nu i stället* ställer det som pågår först i kön. Knappen i menyraden visar vad som forskas, hur långt det har kommit, om det väntar på varor och hur många som står i kö.
 
-Klicka på ett projekt för att se vad det ger och vad det kostar, och tryck *Forska*. Ett projekt är aktivt i taget, och varorna dras ur ryggsäcken medan det pågår. Avbryter du eller byter projekt kommer varorna tillbaka.
+Efter första förseglingen blir arbetsbänken i garaget **Uppfinnarverkstaden**. Den står kvar på samma plats även i äldre sparningar. Tryck **E** eller **Tab** för ritbordet. Klicka på verkstaden för att visa projektet på vridbordet. Från andra sidan kartan kan du trycka **F** och välja **Visa verkstad**. Kameran flyttas till garaget och **Esc** tar dig tillbaka.
+
+![Bilen på vridbordet i verkstaden, plåt på band och två lediga lärlingar](screenshots/uppfinnarverkstad.png)
+
+Välj **Starta projekt**. Överst i forskningsfönstret ser du vilka delar som saknas och hur många lärlingarna är på väg med. **Levererat** visar vad som kommit fram. Stapeln visar hur mycket verkstaden har bearbetat.
+
+| Sätt att leverera | Så gör du |
+|---|---|
+| Ryggsäck | Gå fram till verkstaden och tryck **F**. Välj **Lämna**. Siffran på knappen är antalet delar du kan lämna just nu. Håll pekaren över knappen för att se varorna. |
+| Band | Rikta ett band mot valfri sida eller dra med **Ctrl** till verkstaden. En blå ingång visar anslutningen. Projektet tar bara det som saknas. Varor som blir över stannar på bandet. Använd separata band för olika varor så att de inte blockerar varandra. |
+| Lärlingar | Slå på **Lärlingar** i forskningsfönstret. Lediga lärlingar hämtar överskott från lager inom 60 rutor och följer projektkön. De lämnar lagrens egna behov och reserver ifred. Hämtningen är avstängd från början. |
+| Fordon | Kör till ett lager vid garaget och anslut lagret med band till verkstaden. |
+
+Om du **avbryter eller byter projekt** stannar materialet i verkstaden. Nästa projekt kan återanvända det. Övriga delar får du tillbaka med **Hämta överskott** vid garaget. Det som inte ryms i ryggsäcken ligger kvar. En äldre sparning behåller det aktiva projektet, inbetalda delar och kön.
+
+**Prova på en minut.** Starta [Prova-verkstad.cmd](Prova-verkstad.cmd). Plåten kommer redan på band. Tryck **F** och lämna 20 tråd från ryggsäcken. Slå på lärlingarna så hämtar de motorerna till Ugn när Bilen är klar. Du kan också låta dem hämta tråden från början.
 
 Beställningarna 1–3 låser fortfarande upp borren, monteringen, delaren och förseglingen. Därefter öppnar forskningen nya maskiner och recept. Beställning 7 låser upp kraftmodulen.
 
@@ -659,7 +675,7 @@ Designen bakom står i `coordination/projects/automationsspel/design/foradlingss
 | **Z / X**, mittenknappen | vrida kameran; **N** ställer norr uppåt |
 | Q | öppna eller stänga ryggsäcken |
 | K / Ctrl+F | öppna receptboken / söka efter en vara |
-| F | forskning |
+| F | Uppfinnarverkstaden, forskning och projektkö |
 | M | karta, lager och fordon |
 | G | kliva i närmaste bil eller gå ur bilen |
 | L | lärlingslista med filter och sökning |
@@ -804,7 +820,7 @@ scripts/routing_overlay.gd  förhandsvisning, markeringar och flödespilar
 scripts/sim/moon.gd      provkörning, avfärd, självbygge och slutresultat
 scripts/moon_view.gd     kamera och byggyta för provet och månen
 scripts/finale_panel.gd  val av last och uppföljning av båda linjerna
-tests/run_tests.gd       1 425 tester
+tests/run_tests.gd       1 455 tester
 tests/campaign.gd        från ett nytt spel till tio plåtar på månen och fritt spel
 tests/varor.gd           jämförelsebild av fyndigheter, varor och utpostens maskiner
 tests/frame_times.gd     bildtidsmätning i en separat demovärld

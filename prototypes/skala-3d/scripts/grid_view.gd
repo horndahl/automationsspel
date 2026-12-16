@@ -16,6 +16,7 @@ const DY := [-1, 0, 1, 0]
 var grid # Grid
 var ctx # Game (för containrarnas versioner)
 var is_world := false
+var _workshop := false
 var hide_ports := false # insyn: luckor och förråd ritas inte
 var playback := false # insynens varurörelser är en modell, inte driftdata
 var show_arrows := false
@@ -176,6 +177,12 @@ static func rot_y(r: int) -> float:
 func sync() -> void:
 	if grid == null:
 		return
+	# Försegling byter modell även om spelaren inte bygger något i världen.
+	if is_world and ctx != null and _workshop != ctx.research_open():
+		_workshop = ctx.research_open()
+		var wb = grid.at(B.WORKBENCH_POS.x, B.WORKBENCH_POS.y)
+		if wb != null and wb.kind == "workbench" and built_rev >= 0:
+			_sync_one(wb)
 	if built_rev == grid.rev:
 		return
 	var ch = grid.changes_since(built_rev)
@@ -215,7 +222,7 @@ func sync() -> void:
 						var step := Vector2i(x - clampi(x, c[1], c[1] + c[3] - 1), y - clampi(y, c[2], c[2] + c[4] - 1))
 						if step.length_squared() == 1:
 							var end = idx.get(_bridge_end(grid, Vector2i(x, y), step) + step)
-							if end != null and end.kind == "sink" and end.role == "depot":
+							if end != null and (end.kind == "workbench" or (end.kind == "sink" and end.role == "depot")):
 								todo[end.id] = end
 		for id in todo:
 			# En ersatt granne kan ha en annan tur i simuleringen även om
@@ -276,6 +283,7 @@ func _sync_one(e: Dictionary) -> void:
 
 func _key(e: Dictionary, shape: int) -> String:
 	match e.kind:
+		"workbench": return "workshop" if _workshop else "workbench"
 		"belt": return "belt:%d:%d" % [e.rot, shape]
 		"instance": return "inst:%s:%d:%d:%d:%d" % [e.module_id, e.version, e.rot, e.w, e.h]
 		"machine": return "mach:%s:%d:%s:%d" % [e.mtype, e.rot, str(e.recipe), int(e.get("far_outlet", false))]
@@ -347,7 +355,8 @@ static func _bridge_end(g, c: Vector2i, step: Vector2i) -> Vector2i:
 
 ## Slussar där ett band faktiskt leder in i eller ut ur en byggnad.
 static func belt_gates(g, e: Dictionary, context = null) -> Array:
-	var takes: bool = e.kind in ["machine", "sink"] or (e.kind == "power" and e.ptype in B.BURNERS)
+	var workshop: bool = e.kind == "workbench" and context != null and context.research_open()
+	var takes: bool = workshop or e.kind in ["machine", "sink"] or (e.kind == "power" and e.ptype in B.BURNERS)
 	var gives: bool = e.kind == "machine" or (e.kind == "sink" and e.role == "depot")
 	if e.get("ptype") == "batteribank":
 		takes = true
@@ -369,7 +378,7 @@ static func belt_gates(g, e: Dictionary, context = null) -> Array:
 			if o == null:
 				continue
 			var junction: bool = o.kind in ["splitter", "sorter"]
-			var bridge: bool = storage and o.kind == "bridge"
+			var bridge: bool = (storage or workshop) and o.kind == "bridge"
 			if o.kind != "belt" and not junction and not bridge:
 				continue
 			var feeds: bool = gives and o.rot == d and (not junction or e.kind == "machine")
@@ -386,7 +395,9 @@ static func belt_gates(g, e: Dictionary, context = null) -> Array:
 			if not feeds and not (takes and accepts):
 				continue
 			var gate := {"at": Vector2(c) + Vector2(0.5, 0.5) - Vector2(step) * 0.5, "dir": d}
-			if storage:
+			if workshop:
+				gate.fitting = "store_high" if bridge and d % 2 else "store_in"
+			elif storage:
 				gate.inlet = accepts
 				gate.lane = 1 if e.has("hub") and c == Grid.hub_exit(e, 1) else 0
 				if accepts:
@@ -630,8 +641,12 @@ func _make(e: Dictionary, shape: int, links: Array, track := -1) -> Node3D:
 				lamp_mats[e.id] = rm
 				rlamp.material_override = rm
 		"workbench":
-			n = Models.inst("workbench")
-			n.add_child(_label(B.t("Workbench (E)"), Vector3(0, 2.4, 0), 40))
+			if _workshop:
+				n = Node3D.new()
+				n.add_child(Shapes.fitting("workshop"))
+			else:
+				n = Models.inst("workbench")
+				n.add_child(_label(B.t("Workbench (E)"), Vector3(0, 2.4, 0), 40))
 		"instance":
 			n = _make_container(e)
 		_:

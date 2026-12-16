@@ -34,7 +34,7 @@ func guide(s) -> String:
 		"ugn": return B.t("Research the Furnace to unlock boards and frames.")
 		"sensor": return B.t("Use the boards from your order to research Sensor. Feed a board and a wafer into an assembler.")
 		"servo": return B.t("Keep making sensors. Research Servo and combine a motor with a circuit board.")
-		"sond": return B.t("Put 10 servos and 10 sensors in storage for research. This also unlocks Servo pair.")
+		"sond": return B.t("Deliver 10 servos and 10 sensors to the workshop for research. This also unlocks Servo pair.")
 	if s.flow_hold > 0:
 		return B.t("Keep this rate. Save the next 40 modules for Final assembly.")
 	sample(s)

@@ -1,5 +1,13 @@
 # Från garaget till månen
 
+## Med Uppfinnarverkstaden · 16 december 2026
+
+Testspelaren i `tests/campaign.gd` hämtar nu delar, går tillbaka till garaget och lämnar dem till varje projekt. I omgången med Servopar nådde den månen och tillverkade tio plåtar. Den klarade 28 forskningsprojekt, 211 byggdelar och 393 203 spelsteg. Resorna blev 10 689 rutor till fots och 886 med bil. Det är 940 fler rutor till fots än i den tidigare omgången med Servopar nedan.
+
+I [verkstadsdemot](Prova-verkstad.cmd) går det att göra samma leveranser med band och lärlingar. De separata testerna kontrollerar att lagren får behålla sitt eget behov och att överflödig last kommer tillbaka om spelaren lämnar delarna medan lärlingen är på väg.
+
+## Före Uppfinnarverkstaden
+
 **Skala 3D · 13 december 2026 · Godot 4.7.2 på Windows**
 
 Två körningar från ett helt nytt garage nådde alla åtta huvudorder, sex order från Bergslaget och fyra från Frostviken. Lärling 1 byggde en kopia av den egna plåtlinjen på månen. Tio plåtar nådde lager B. Efteråt gick det att ladda om, bygga vidare på jorden och riva det nya bandet igen.
