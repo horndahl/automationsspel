@@ -7,6 +7,7 @@ const Game = preload("res://scripts/sim/game.gd")
 const RobotPath = preload("res://scripts/sim/robot_path.gd")
 const Production = preload("res://scripts/sim/production.gd")
 const Freight = preload("res://scripts/sim/freight.gd")
+const Road = preload("res://scripts/sim/road.gd")
 const Distribution = preload("res://scripts/sim/distribution.gd")
 const Moon = preload("res://scripts/sim/moon.gd")
 const SealPlan = preload("res://scripts/sim/seal_plan.gd")
@@ -1002,26 +1003,39 @@ func drive_car(throttle: float, steer: float, dt: float) -> void:
 	var omega := clampf(v / wheelbase * tan(st * B.CAR_STEER_MAX), -B.CAR_TURN_MAX, B.CAR_TURN_MAX)
 	var start := player
 	var initial_dir: float = car.dir
-	var dir: float = wrapf(car.dir + omega * dt, -PI, PI)
-	if not box or dir == car.dir or _box_clear(player, dir, car_no):
-		car.dir = dir
-	var step := Vector2(-sin(car.dir), -cos(car.dir)) * v * dt
-	var hit := 0
-	if box and step == Vector2.ZERO:
-		car.v = v
+	if is_zero_approx(v):
+		car.v = 0.0
 		car.steer = st
 		return
-	if _drive_clear(Vector2(player.x + step.x, player.y), box):
-		player.x += step.x
-	elif absf(step.x) > 1e-6:
-		hit += 1
-	if _drive_clear(Vector2(player.x, player.y + step.y), box):
-		player.y += step.y
-	elif absf(step.y) > 1e-6:
-		hit += 1
-	if hit > 0:
-		# skrapar mot något: farten går ner. Står den rakt emot stannar den.
-		v = 0.0 if (hit == 2 or absf(step.x) < 1e-6 or absf(step.y) < 1e-6) else move_toward(v, 0.0, dt * B.CAR_BRAKE * 1.5)
+	# Prova hela rörelsen först. Dela långa bildsteg så att inget hinder
+	# kan hoppas över. Vid sned kontakt fortsätter bilen längs den fria axeln.
+	var steps := maxi(1, ceili(absf(v) * dt / 0.45))
+	for i in steps:
+		var dir := wrapf(car.dir + omega * dt / steps, -PI, PI)
+		var step := Vector2(-sin(dir), -cos(dir)) * v * dt / steps
+		if box and dir != car.dir:
+			if _box_clear(player + step, dir, car_no):
+				car.dir = dir
+				player += step
+				continue
+			step = Vector2(-sin(car.dir), -cos(car.dir)) * v * dt / steps
+		else:
+			car.dir = dir
+		if _drive_clear(player + step, box):
+			player += step
+			continue
+		# En fast hastighetsgräns i stället för att bromsa till noll varje bildruta.
+		v = clampf(v, -4.0, 4.0)
+		step = step.limit_length(absf(v) * dt / steps)
+		var slide := Vector2(step.x, 0)
+		if absf(step.y) > absf(step.x):
+			slide = Vector2(0, step.y)
+		if not _drive_clear(player + slide, box):
+			slide = step - slide
+			if slide.length() < step.length() * 0.15 or not _drive_clear(player + slide, box):
+				v = 0.0
+				break
+		player += slide
 	car.x = player.x
 	car.y = player.y
 	car.v = v
@@ -4662,9 +4676,7 @@ func _begin_truck_turn(c: Dictionary) -> bool:
 
 func _truck_pose(c: Dictionary, pos: Vector2, angle: float) -> bool:
 	if not _box_clear(pos, angle, -1):
-		if c.state != "blocked":
-			c.waiting = tick_n
-		c.state = "blocked"
+		Road.blocked(self, c)
 		return false
 	c.erase("waiting")
 	c.dir = angle
@@ -4707,6 +4719,9 @@ func _tick_carriers() -> void:
 	for c in carriers:
 		if c.route.is_empty():
 			c.state = "idle"
+			continue
+		if c.has("detour"):
+			Road.advance(self, c, B.CARRIER_SPEED)
 			continue
 		if c.has("turn"):
 			_turn_truck(c)
@@ -5596,7 +5611,7 @@ func set_recipe(id: int, recipe: String) -> void:
 		return
 	if not has_unlock("recipe:" + recipe):
 		return
-	e.recipe = recipe; e.inbuf = {}; e.prog = -1; e.out = 0
+	bench.grid.change_recipe(e, recipe)
 	log_event("recipe", {"recipe": recipe})
 
 func set_sorter_filter(view: String, id: int, item: String) -> void:

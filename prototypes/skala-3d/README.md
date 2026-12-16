@@ -56,6 +56,12 @@ Vanliga spel sparas automatiskt var tionde sekund och när fönstret stängs. Fi
 - **J** visar tid och meddelande bredvid varandra. Välj *Varningar* för att filtrera. **H** eller **F1** visar kortkommandon efter aktivitet.
 - Under **Esc → Ladda spel** och **Spara spel** växer listan så länge det finns plats. Håll pekaren över ett förkortat namn för att läsa hela namnet.
 
+### Ritbordet
+
+Välj en inport för att se [varor med namn och ikon](screenshots/inportstabell.png). Den valda varan är markerad. **Ctrl+F** söker bland varorna och du kan byta vara direkt i träfflistan.
+
+[Receptskylten](screenshots/receptbyte.png) över monteringen visar vad som går åt och vad maskinen gör. Den uppdateras när du byter recept. Även pressar, ugnar och dragverk byter skylt när de ställer om efter råvaran.
+
 ## Vad fattas?
 
 - Vid [fordonsköp](screenshots/fordonsmaterial.png) visar **Saknas** hur mycket mer du behöver av varje vara. Med 21 stål till en skåplastbil som kostar 30 behöver du skaffa 9 till. Låt rutan stå öppen så uppdateras den vid leverans.
@@ -119,7 +125,11 @@ Linjen finns kvar under **B → Linjer**. Välj en linje och tryck [**Bygg skåp
 
 På en öppen rutt gör skåplastbilen en [trepunktsvändning](screenshots/lastbil-vander.png) vid ändstoppen. Lämna gärna plats framför och på ena sidan om lastbilen. Om det är trångt backar den längs den inspelade vägen tills det finns plats att vända. Du kan också köra in hela vägen tillbaka till första stoppet för att skapa en slinga.
 
-Har du redan en skåplastbil kan du starta den på linjen när du står på den inspelade vägen. Parkera skåplastbilarna före en ny inspelning av samma linje. Bilen behöver fri väg för hela skåpet. Om du bygger i vägen väntar den tills hindret är borta.
+Har du redan en skåplastbil kan du starta den på linjen när du står på den inspelade vägen. Parkera skåplastbilarna före en ny inspelning av samma linje. Bilen behöver fri väg för hela skåpet.
+
+**När du bygger nära en väg** visas en [gul ram och en varning](screenshots/byggvarning.png) om en byggnad riskerar att spärra vägen. Du kan fortfarande placera den. Skåplastbilar på linje och markfordon i Distribution söker en [lokal omväg](screenshots/omvag.png) runt nya hinder. På kartan visas omvägen i gult. Den gäller bara det berörda fordonet och ändrar inga lagerstopp.
+
+Om det saknas utrymme för en omväg väntar föraren med lasten och försöker igen. Frigör plats vid stoppet om det är blockerat. För en skåplastbil på linje kan du även välja **Parkera lastbil** och köra den själv.
 
 ## Välj vad lärlingar får lämna
 
@@ -131,7 +141,7 @@ Lärlingarna kan fortfarande hämta varor. Band, fordon och det du lägger in sj
 
 ## Distribution mellan lager
 
-Välj **Skapa förbindelse** och ett nytt fordon. [Tillgängligt / kostnad](screenshots/distribution-material.png) visar hur mycket du har i ryggsäcken, i lager inom räckhåll och på flaket om du kör. **Saknas just nu** visar vilka varor du behöver och hur många som fattas. Knappen **Bygg och starta** blir aktiv när både material och körväg är klara.
+Välj [**Skapa förbindelse**](screenshots/skapa-forbindelse.png) och ett nytt fordon. [Tillgängligt / kostnad](screenshots/distribution-material.png) visar hur mycket du har i ryggsäcken, i lager inom räckhåll och på flaket om du kör. **Saknas just nu** visar vilka varor du behöver och hur många som fattas. Knappen **Bygg och starta** blir aktiv när både material och körväg är klara.
 
 När du har forskat fram **Bäraren** hittar du **Distribution** bredvid **Produktion** i toppraden och under **Översikt** i sidomenyn. På smala skärmar visas en ikon med tre hopkopplade paket. Tryck **U** för att öppna eller stänga sidan. Du kan växla till en annan sida och komma tillbaka till samma lager, kartläge och påbörjade förbindelse. Klickar du på ett distributionsfordon i världen öppnas dess hemmalager.
 
@@ -509,7 +519,7 @@ I flerspelarläget tar automatiska uppdateringar material ur den gemensamma rygg
 
 ### Hallen: en fabrik av containrar
 
-En container är en fabrik av maskiner. **Hallen** är nästa nivå: en fabrik av containrar. Den låses upp med forskningsprojektet Hallen (60 motorer, 30 kretskort, efter Större ram II).
+I en container bygger du med maskiner. I en [**hall**](screenshots/hallfonster.png) bygger du med containrar. Den låses upp med forskningsprojektet Hallen (60 motorer, 30 kretskort, efter Större ram II).
 
 1. Gå in på ritbordet (Tab) och tryck **Ny hall**. Ramen är 20 × 16 från början och kan bli 30 × 24.
 2. Välj en container i [rutnätet till höger](screenshots/hallval.png) eller via verktygsraden och ställ den i ramen. Varje ruta visar produktens ikon, takt per minut och storleken i hallen. Håll pekaren över en ruta för att se alla in- och utvaror. Har du fler än fyra containrar kan du söka på namn eller produkt med **Ctrl+F**. Du betalar först när du bygger hallen.

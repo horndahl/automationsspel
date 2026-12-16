@@ -320,8 +320,12 @@ def hall5():
     roof_m = cmat('hall_roof', '2a3038', 0.66, 0.40)
     accent = cmat('hall_orange', 'dc7228', 0.48, 0.15)
     # Varma takfönster/hallfönster i bärnstensguld: fyllig glöd både dagtid och i skymning utan vitt klipp
-    skylight = cmat('hall_skylight', 'f0c878', 0.18, 0.10, 'e8b454', 0.85)
-    win_warm = cmat('hall_window', 'efc06a', 0.16, 0.10, 'e8ae48', 1.05)
+    skylight = cmat('hall_skylight', 'f0c878', 0.48, 0.10, 'e8b454', 0.60)
+    win_warm = cmat('hall_window', 'eab968', 0.54, 0.10, 'e8ae48', 0.62)
+    # Karmens ytterplan ligger 0,06 utanför väggen. Glas och spröjs måste ha
+    # skilda djup även efter komprimering i spelet och skalning av små hallar.
+    pane = 0.078  # glasets utsida +0,098
+    bar = 0.094   # spröjsens utsida +0,124
 
     p = [
         # Tung betonggrund och stålsockel
@@ -341,6 +345,10 @@ def hall5():
     # Yttre stålpelare (H-balkar) längs alla fyra väggar för rejäl industriell rytm
     for x in (-4.82, -2.42, 0.0, 2.42, 4.82):
         for y in (-d / 2 - 0.04, d / 2 + 0.04):
+            if x == 0.0 and y < 0:
+                # Mittpelaren på portsidan börjar först ovanför skärmtaket.
+                p.append(box('ColX', (0.28, 0.24, wall_h - 2.71), (x, y, (wall_h + 2.71) / 2), trim, 0.02))
+                continue
             p.append(box('ColX', (0.28, 0.24, wall_h - 0.15), (x, y, 0.24 + (wall_h - 0.15) / 2), trim, 0.02))
             p.append(box('ColFootX', (0.38, 0.34, 0.26), (x, y, 0.36), M['iron'], 0.02))
     for y in (-3.82, -1.28, 1.28, 3.82):
@@ -361,9 +369,9 @@ def hall5():
             p.append(box('Seam', (0.06, (y1 - y0) - 0.06, 0.05), (sx, (y0 + y1) / 2, 4.18), M['iron'], 0.0, (math.radians(-16.0), 0, 0)))
         # Varmt lysande takfönster längs den vertikala sydsidan av varje sågtand
         p.append(box('SkyFrame', (bay_w - 0.16, 0.08, 0.50), (0, y0 - 0.01, 4.14), M['iron'], 0.01))
-        p.append(box('Skylight', (bay_w - 0.32, 0.04, 0.38), (0, y0 - 0.04, 4.14), skylight, 0.0))
+        p.append(box('Skylight', (bay_w - 0.32, 0.04, 0.38), (0, y0 - 0.066, 4.14), skylight, 0.0))
         for mx in (-3.2, -1.6, 0.0, 1.6, 3.2):
-            p.append(box('Mullion', (0.06, 0.09, 0.44), (mx, y0 - 0.02, 4.14), M['iron'], 0.0))
+            p.append(box('Mullion', (0.065, 0.06, 0.44), (mx, y0 - 0.082, 4.14), M['iron'], 0.0))
 
     # Dubbla tunga takfläktar / avgashuvar på östra takkanten (precis vid ångpartiklarna x=2.4, y=-1.0)
     for vx, vy in ((2.4, -1.0), (2.4, 1.35)):
@@ -385,8 +393,8 @@ def hall5():
     # Stor rullport i mittsektionen (x = 0)
     p += [
         box('BayFrame', (2.10, 0.16, 2.38), (0.0, -d / 2 - 0.02, 1.46), M['iron'], 0.02),
-        box('BayDoor', (1.84, 0.08, 2.18), (0.0, -d / 2 + 0.02, 1.38), M['steel'], 0.01),
-        *[box('DoorSlat', (1.82, 0.10, 0.04), (0.0, -d / 2 - 0.01, 0.56 + i * 0.22), M['iron'], 0.0) for i in range(8)],
+        box('BayDoor', (1.84, 0.08, 2.18), (0.0, -d / 2 - 0.088, 1.38), M['steel'], 0.01),
+        *[box('DoorSlat', (1.82, 0.04, 0.04), (0.0, -d / 2 - 0.129, 0.56 + i * 0.22), M['iron'], 0.0) for i in range(8)],
         box('Canopy', (2.36, 0.65, 0.10), (0.0, -d / 2 - 0.32, 2.66), M['iron'], 0.015),
         box('CanopyStripe', (2.38, 0.08, 0.11), (0.0, -d / 2 - 0.62, 2.66), M['yellow'], 0.0),
         box('DoorLamp', (0.36, 0.06, 0.06), (0.0, -d / 2 - 0.12, 2.56), M['lamp_amber'], 0.0),
@@ -398,8 +406,8 @@ def hall5():
         # Övre verkstadsfönster (varmt upplysta!)
         if abs(wx) > 2.0:
             p.append(box('WinFrame', (1.76, 0.10, 0.90), (wx, -d / 2 - 0.01, 2.68), M['iron'], 0.015))
-            p.append(box('WinGlass', (1.58, 0.04, 0.72), (wx, -d / 2 - 0.04, 2.68), win_warm, 0.0))
-            p.append(box('WinBar', (0.06, 0.09, 0.76), (wx, -d / 2 - 0.02, 2.68), M['iron'], 0.0))
+            p.append(box('WinGlass', (1.58, 0.04, 0.72), (wx, -d / 2 - pane, 2.68), win_warm, 0.0))
+            p.append(box('WinBar', (0.07, 0.06, 0.76), (wx, -d / 2 - bar, 2.68), M['iron'], 0.0))
     # Transformator + styrskåp på nedre sydvästra facket (-3.6) och ventilgaller på sydöstra (+3.6)
     p += [
         box('Trafo', (1.10, 0.42, 1.10), (-3.60, -d / 2 - 0.20, 0.86), M['iron'], 0.03),
@@ -409,17 +417,19 @@ def hall5():
         *[box('EastVent', (1.26, 0.06, 0.05), (3.60, -d / 2 - 0.05, 0.70 + i * 0.13), M['steel'], 0.0) for i in range(6)],
     ]
 
-    # Norra fasaden (+Y): fönsterrad och kylenheter
-    for wx in (-3.60, 0.0, 3.60):
+    # Norra fasaden (+Y). Ett fönster mellan varje par pelare.
+    for wx in (-3.62, -1.21, 1.21, 3.62):
         p.append(box('NWinF', (1.80, 0.10, 0.84), (wx, d / 2 + 0.01, 2.68), M['iron'], 0.015))
-        p.append(box('NWinG', (1.62, 0.04, 0.66), (wx, d / 2 + 0.04, 2.68), win_warm, 0.0))
+        p.append(box('NWinG', (1.62, 0.04, 0.66), (wx, d / 2 + pane, 2.68), win_warm, 0.0))
+        p.append(box('NWinBar', (0.07, 0.06, 0.72), (wx, d / 2 + bar, 2.68), M['iron'], 0.0))
 
     # Östra (+X) och västra (-X) gavlarna: sidoportar, fönster och takstege
     for sx in (-1, 1):
         p.append(box('SideWinF', (0.10, 2.10, 0.84), (sx * (w / 2 + 0.01), 0.0, 2.68), M['iron'], 0.015))
-        p.append(box('SideWinG', (0.04, 1.92, 0.66), (sx * (w / 2 + 0.04), 0.0, 2.68), win_warm, 0.0))
+        p.append(box('SideWinG', (0.04, 1.92, 0.66), (sx * (w / 2 + pane), 0.0, 2.68), win_warm, 0.0))
+        p.append(box('SideWinBar', (0.06, 0.07, 0.72), (sx * (w / 2 + bar), 0.0, 2.68), M['iron'], 0.0))
         p.append(box('SideDoorF', (0.10, 1.60, 1.90), (sx * (w / 2 + 0.01), -2.55, 1.24), M['iron'], 0.015))
-        p.append(box('SideDoor', (0.06, 1.40, 1.74), (sx * (w / 2 + 0.03), -2.55, 1.18), M['steel'], 0.01))
+        p.append(box('SideDoor', (0.06, 1.40, 1.74), (sx * (w / 2 + 0.068), -2.55, 1.18), M['steel'], 0.01))
     # Stege med skyddsbur på västra gaveln upp till taket
     p += [box('HLRail', (0.05, 0.05, wall_h), (-w / 2 - 0.12, 2.40 + dy, wall_h / 2 + 0.15), M['chrome'], 0.0) for dy in (-0.24, 0.24)]
     p += [box('HLRung', (0.04, 0.48, 0.04), (-w / 2 - 0.12, 2.40, 0.40 + i * 0.32), M['chrome'], 0.0) for i in range(11)]
@@ -530,6 +540,9 @@ if not _skip or _skip == 'v5':
     for _f in (power_vind5, store5, container5, hall5, rela5):
         _f()
     print('KLART V5')
+elif _skip == 'hall':
+    hall5()
+    print('KLART HALL')
 elif _skip == 'rela':
     rela5()
     print('KLART RELA')

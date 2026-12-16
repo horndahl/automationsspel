@@ -132,6 +132,8 @@ func _init() -> void:
 	_lager_filter_tests()
 	_workshop_tests()
 	_material_tests()
+	_recipe_board_tests()
+	_road_tests()
 	_lang_tests()
 	Shapes.free_templates()
 	print("%d ok, %d fel" % [passed, failed])
@@ -248,6 +250,116 @@ func _discovery_tests() -> void:
 	check("en alternativ ritning visas först när den är upplåst", not s.recipe_known("trad_folie") and s.recipe_known("folie"))
 	s.unlocks.append("recipe:trad_folie")
 	check("upplåst ritning visas", s.recipe_known("trad_folie") and Hud.machine_about("dragverk", s).contains("folie"))
+
+func _recipe_board_tests() -> void:
+	print("receptskyltar på ritbordet")
+	var s = Demo.floor_phase()
+	s.new_design()
+	s.unlocks.append_array(["recipe:motor", "recipe:batteri"])
+	var g: Grid = s.bench.grid
+	var e := g.add(Grid.make_machine("montering", 4, 3, 1, "motor"))
+	var press := g.add(Grid.make_machine("press", 0, 0, 1))
+	var view := GridView.new()
+	view._ready()
+	view.setup(g, s)
+	view.sync()
+	var old = view.nodes[press.id]
+	var before := g.rev
+	var power := g.power_rev
+	s.set_recipe(e.id, "batteri")
+	view.sync()
+	check("bara den ändrade monteringen byter modell direkt", g.rev == before+1 and g.power_rev == power and is_same(old, view.nodes[press.id]) and ":batteri:" in view.nodes[e.id].get_meta("key"))
+	check("tomt batteri tar litium, grafit och koppar", not g.offer(null,4,3,"plat",1) and g.offer(null,4,3,"litium",1) and g.offer(null,4,3,"grafit",1) and g.offer(null,4,3,"koppar",1))
+	s.set_recipe(e.id, "batteri")
+	check("omval bevarar material utan ny modell", e.inbuf.size() == 3 and g.rev == before+1)
+	gticks(g, 101)
+	check("tillverkningen matchar skylten", e.recipe == "batteri" and e.out == 1)
+	g.test_belt_step = B.BELT_STEP
+	g.offer(null, 0, 0, "koppar", 1)
+	view.sync()
+	check("automatisk omställning visar också rätt skylt", press.recipe == "folie" and ":folie:" in view.nodes[press.id].get_meta("key"))
+	view.free()
+
+func _road_tests() -> void:
+	print("trånga passager och nya hinder")
+	var s = Demo.freight_yard()
+	for no in [2, 1]:
+		s.car_no = no
+		for fps in [30, 144]:
+			s.player = Vector2(35.29 if no == 2 else 37.29, 30)
+			s.car.x = s.player.x
+			s.car.y = s.player.y
+			s.car.dir = -3.0 * PI / 4
+			s.car.v = 0.0
+			var safe := true
+			for i in fps * 2:
+				s.drive_car(1.0, 0.0, 1.0 / fps)
+				safe = safe and s._drive_clear(s.player, no == 2)
+			check("fordon %d glider längs hörnet vid %d bilder/s" % [no, fps], safe and s.player.y > 34.0, s.player)
+	s = Demo.freight_yard()
+	var route := [{"k":"load", "p":Vector2(42.4,31.5), "dir":PI, "c":Vector2i(38,30), "items":["stal"]},
+		{"k":"go", "p":Vector2(42.4,37.5), "dir":PI},
+		{"k":"unload", "p":Vector2(42.4,44.5), "dir":PI, "c":Vector2i(38,43), "items":["stal"]}]
+	var id: int = s.save_line(route).id
+	var copy: Array = s.lines[-1].route.duplicate(true)
+	check("varning på linjen men inte bredvid", Game.Road.risk(s,Rect2i(42,37,2,2)) != "" and Game.Road.risk(s,Rect2i(33,37,2,2)) == "")
+	s.buy_box_for_line(id,3)
+	s.buy_box_for_line(id,4)
+	if s.carriers.size() != 2:
+		check("två skåplastbilar på linjen", false)
+		return
+	var a: Dictionary = s.carriers[0]
+	var b: Dictionary = s.carriers[1]
+	a.carry = {"stal":75}
+	a.step = 1
+	b.y = 44.5
+	b.dir = 0.0
+	b.back = true
+	b.step = 1
+	s.world.at(38,30).inv = {}
+	s.world.at(38,43).inv = {}
+	s.world.add(Grid.make_drill(42,37,1,"metall"))
+	var seen := {}
+	var saved = null
+	var clear := true
+	for i in 300:
+		s.tick_n += 1
+		s._tick_carriers()
+		for c in s.carriers:
+			clear = clear and s._box_clear(Vector2(c.x,c.y), c.dir, -1)
+			if c.has("detour"):
+				seen[c.id] = true
+		if saved == null and seen.size() == 2:
+			saved = Game.from_bytes(s.to_bytes())
+		elif saved != null:
+			saved.tick_n += 1
+			saved._tick_carriers()
+		if b.state == "wait_load" and s.world.at(38,43).inv.get("stal",0) == 75:
+			break
+	check("två blockerade skåplastbilar tar sig runt ett nybygge från båda håll", seen.size() == 2 and clear and b.state == "wait_load" and s.world.at(38,43).inv == {"stal":75}, [seen,clear,a.state,b.state])
+	check("omvägen bevarar linje, last och stopp även efter laddning", saved != null and s.lines[-1].route == copy and saved.checksum() == s.checksum())
+	for kind in ["box","van","moped"]:
+		s = Demo.freight_yard()
+		var home = s.world.at(38,30)
+		var dest = s.world.at(38,43)
+		home.inv = {"stal":40}
+		dest.inv = {}
+		s.lager_want(dest.x,dest.y,"stal",40)
+		var path := PackedVector2Array([Vector2(44.5,31.5), Vector2(44.5,37.5), Vector2(44.5,44.5)])
+		var result = s.distribution_link(home.id,dest.id,kind,0,path)
+		if result is String:
+			check("anslut " + kind, false, result)
+			continue
+		var v = s.couriers[0]
+		s.world.add(Grid.make_sink(44,37,0,"depot"))
+		var detour := false
+		for i in 500:
+			s.tick_n += 1
+			Game.Distribution.tick(s)
+			detour = detour or v.state == "detour"
+			if v.trips == 1:
+				break
+		check(kind + " når lagret och kommer hem runt nytt hinder", detour and v.trips == 1 and dest.inv == {"stal":40} and v.carry.is_empty() and v.legs[0].path == path, [v.state,v.pos,v.trips,dest.inv])
 
 func _material_tests() -> void:
 	print("materialbesked vid delbetalning")
@@ -3716,6 +3828,17 @@ func _tree_tests() -> void:
 
 func _model_tests() -> void:
 	print("maskiner, rörliga delar och fordon")
+	var hall := Models.inst("hall")
+	var body: MeshInstance3D = hall.find_child("Body", true, false)
+	var panes := AABB()
+	for i in body.mesh.get_surface_count():
+		var mat := body.mesh.surface_get_material(i)
+		if mat != null and mat.resource_name.begins_with("hall_window"):
+			for pt in body.mesh.surface_get_arrays(i)[Mesh.ARRAY_VERTEX]:
+				panes = panes.expand(body.transform * pt)
+	# Karmarnas ytterplan ligger vid x = ±4,94 och z = ±3,94.
+	check("hallens glas går fritt från karmarna på alla fyra sidor", panes.position.x < -4.96 and panes.end.x > 4.96 and panes.position.z < -3.96 and panes.end.z > 3.96, panes)
+	hall.free()
 	var view := GridView.new()
 	for kind in B.MACHINES:
 		var local := Vector3.ZERO

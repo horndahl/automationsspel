@@ -141,6 +141,10 @@ var ghost_key := ""
 var build_hint := ""
 var build_contacts := PackedVector3Array()
 var build_error := false
+var build_risk := false
+var _road_area := Rect2i()
+var _road_check := 0
+var _road_hint := ""
 var build_frame: MeshInstance3D
 var selected_frame: MeshInstance3D
 var _selection_key := Vector3i.ZERO
@@ -627,6 +631,7 @@ func halted() -> bool:
 ## Byter till en annan värld: den som värden skickade, eller min egen igen när jag lämnar.
 ## `keep` behåller vyn och verktyget (när världen bara hämtas om).
 func adopt(g, keep := false) -> void:
+	_road_check = 0
 	hud.end_flow()
 	clear_parking(parking)
 	_active_vehicle = 0
@@ -958,11 +963,13 @@ func _route_stop(k: String, x: int, y: int, item: String) -> void:
 	route_rec.last = s.player
 	hud.refresh_context()
 
-## Vägen jag kör mellan stoppen blir vägpunkter, en var tredje ruta.
+## Tre rutor på raksträckor. Tätare punkter i svängar så skåpet följer körspåret.
 func _route_sample() -> void:
 	if route_rec == null or not s.in_car or route_rec.steps.is_empty():
 		return
-	if s.player.distance_to(route_rec.last) >= 3.0:
+	var previous: Dictionary = route_rec.steps[-1]
+	var turning: bool = Game.is_box(s.bed()) and absf(angle_difference(previous.get("dir", s.car.dir), s.car.dir)) > 0.12
+	if s.player.distance_to(route_rec.last) >= (0.6 if turning else 3.0):
 		if route_rec.steps.size() >= B.CARRIER_STEPS - 1:
 			if not route_rec.get("overflow", false):
 				route_rec.overflow = true
@@ -982,7 +989,7 @@ func carrier_key() -> String:
 		k += "|%s|%d|%d|%s|%d" % [cb.state, hash(cb.carry), cb.line, cb.get("pending", false), s.lines.size()]
 	return k
 
-const CARRIER_STATE := {"turning": "turning around", "blocked": "road blocked", "go": "driving", "load": "loading", "unload": "unloading", "wait_load": "waiting for any item", "wait_full": "waiting, the storage is full",
+const CARRIER_STATE := {"detour": "Taking a detour", "turning": "turning around", "blocked": "road blocked", "go": "driving", "load": "loading", "unload": "unloading", "wait_load": "waiting for any item", "wait_full": "waiting, the storage is full",
 	"lost": "can't find the storage", "idle": "has no route", "wait_goal": "target reached", "wait_filter": "check terminal filter", "wait_reserve": "stock reserved"}
 
 ## Terminalen kan begränsa ett stopp för "allt" till en enda vara.
@@ -1753,7 +1760,7 @@ func set_speed(sp: int) -> void:
 
 ## Sant när man skriver i ett textfält: då ska tangenterna inte flytta gubben.
 func _can_search() -> bool:
-	return not _typing() or hud.book_visible() or hud.robots_visible() or hud.production_panel.visible or hud.library_visible() or (not hud.window_visible() and hud.hall_picker != null and hud.hall_picker.search.visible)
+	return not _typing() or hud.book_visible() or hud.robots_visible() or hud.production_panel.visible or hud.library_visible() or (not hud.window_visible() and (hud.port_search != null or (hud.hall_picker != null and hud.hall_picker.search.visible)))
 
 func _typing() -> bool:
 	return get_viewport().gui_get_focus_owner() is LineEdit
@@ -3908,12 +3915,29 @@ func _preview_inlet(cell: Vector2i, direction: int, depot: Dictionary) -> void:
 	inlet_preview.rotation.y = GridView.rot_y(Grid.opposite(direction))
 	inlet_preview.visible = true
 
+func _blocks_road(t: Dictionary) -> bool:
+	return t.kind in ["copy","lager","central","drill","power","rela","odling"] or (t.kind == "vatska" and B.FLUID_PARTS[t.vt].get("machine", false))
+
+func _warn_road(area: Rect2i) -> void:
+	if s.lines.is_empty() and s.couriers.is_empty():
+		return
+	var now := Time.get_ticks_msec()
+	if area != _road_area or now >= _road_check:
+		_road_area = area
+		_road_check = now + 400
+		_road_hint = Game.Road.risk(s, area)
+	if not _road_hint.is_empty():
+		build_risk = true
+		build_hint = _road_hint if build_hint.is_empty() else build_hint + " · " + _road_hint
+		build_frame.material_override.albedo_color = Color("ffb448")
+
 func _update_ghost() -> void:
 	var o := _view_origin()
 	build_frame.visible = false
 	build_hint = ""
 	build_contacts.clear()
 	build_error = false
+	build_risk = false
 	var g = s.grid_of(view)
 	var sk := Vector3i(g.get_instance_id(), g.rev, selected_id if tool.kind == "select" else -1)
 	if sk != _selection_key:
@@ -3946,6 +3970,8 @@ func _update_ghost() -> void:
 		build_frame.material_override.albedo_color = Color("49efac") if full else (Color("ff6356") if build_error else Color("50c3ff"))
 		if not full:
 			build_hint = B.t("%d of %d parts fit") % [stamp_fit_count, stamp_shape.parts.size()]
+		if not build_error and stamp_shape.parts.any(func(q): return _blocks_road(q.t)):
+			_warn_road(Rect2i(hover, extent))
 	var model := _ghost_model(tool)
 	if model == "" or hover == null or drag != null:
 		if ghost:
@@ -4067,6 +4093,8 @@ func _update_ghost() -> void:
 		hover_box.visible = false
 		_footprint(build_frame, ghost.position, sz)
 		build_frame.material_override.albedo_color = (Color("319df5") if remote_site else Color("49efac")) if valid else Color("ff6356")
+		if valid and view == "floor" and _blocks_road(tool):
+			_warn_road(Rect2i(hover, sz))
 		var mat := ghost_ok if valid else ghost_bad
 		if ghost.get_meta("tint", 0) != mat.get_instance_id():
 			# Behåll material, form och ljus på den byggbara modellen. Ramen anger status.
@@ -5811,6 +5839,51 @@ func _test_dock_receipts() -> void:
 	hud.close_window()
 	hover = null
 
+func _test_board_and_road() -> void:
+	adopt(Demo.freight_yard())
+	s.leave_car(Vector2(43, 35))
+	s.save_line([{"k":"load", "p":Vector2(42.4,31.5), "c":Vector2i(38,30), "items":[]},
+		{"k":"unload", "p":Vector2(42.4,44.5), "c":Vector2i(38,43), "items":[]}])
+	hover = Vector2i(42, 37)
+	set_tool({"kind":"lager"})
+	_update_ghost()
+	_st("gul byggvarning visar linjen men hindrar inte placering", build_risk and not build_error and build_hint.contains(B.t("Line %d") % s.lines[0].id))
+	set_tool({"kind":"belt"})
+	_update_ghost()
+	_st("band påverkar inte vägen", not build_risk)
+	hover = null
+	adopt(Demo.floor_phase())
+	s.unlocks.append_array(["recipe:batteri", "batteri", "hall"])
+	s.discoveries["batteri"] = true
+	toggle_bench(true)
+	act("new_design")
+	act("place_port", [-1,3,"in","koppar"])
+	s.build("bench", {"kind":"machine","mtype":"montering","recipe":"motor"},5,3,1)
+	var e = s.bench.grid.at(5,3)
+	selected_id = e.id
+	set_tool({"kind":"select"})
+	bench_view.sync()
+	var pick = hud.context_box.find_children("*","OptionButton",true,false).back()
+	for i in pick.item_count:
+		if pick.get_item_text(i).begins_with(B.item_name("batteri")):
+			pick.select(i)
+			pick.item_selected.emit(i)
+			break
+	bench_view.sync()
+	_st("receptväljaren byter även skylten över monteringen", e.recipe == "batteri" and bench_view.nodes[e.id].get_children().any(
+		func(n): return n is Sprite3D and n.texture == Models.icons.recipe_board("batteri")))
+	selected_id = s.bench.grid.at(-1,3).id
+	hud.refresh_context()
+	var table = hud.context_box.find_child("PortItems", true, false)
+	var copper = table.get_node("PortItem_koppar")
+	var battery = table.get_node("PortItem_batteri")
+	_st("inporten visar namn, större ikoner och aktiv vara i två kolumner", table.columns == 2 and copper.button_pressed and copper.text == B.item_name("koppar") and copper.icon != null and copper.get_theme_constant("icon_max_width") >= 32)
+	hud.port_search.text = "batt"
+	hud.port_search.text_changed.emit("batt")
+	_st("inportens sökfält filtrerar på varunamn", not copper.visible and battery.visible)
+	battery.pressed.emit()
+	_st("inporten byter vara och behåller sökningen", s.bench.grid.at(-1,3).item == "batteri" and hud.port_search.text == "batt" and hud.context_box.find_child("PortItem_batteri", true, false).button_pressed)
+
 func _test_belt_pickup() -> void:
 	adopt(Game.new_game())
 	var cell := Vector2i(16, 18)
@@ -5889,6 +5962,8 @@ func _test_distribution() -> void:
 	hud.distribution_btn.pressed.emit()
 	_st("toppraden öppnar distribution direkt med rätt rubrik", hud.open_window() == "distribution" and hud.page_title.text == B.t("Distribution")
 		and hud.page_tabs[hud.distribution_panel].button_pressed and not hud.library_visible())
+	var new_link: Button = hud.delivery_page.find_child("NewLink", true, false)
+	_st("Skapa förbindelse har en egen ikon på distributionskartan", new_link != null and new_link.icon == hud.ui_icon("transport_link"))
 	hud.page_shortcut(KEY_B)
 	_st("B går tillbaka till biblioteket", hud.library_visible() and not hud.distribution_panel.visible)
 	hud.page_tabs[hud.distribution_panel].pressed.emit()
@@ -5897,7 +5972,7 @@ func _test_distribution() -> void:
 	hud.show_freight_stop(Vector2i(24,44))
 	hud.refresh_context()
 	var open: Button = hud.context_box.find_child("CreateLink",true,false)
-	_st("en förbindelse kan öppnas direkt från ett centrallager",open != null)
+	_st("samma ikon för Skapa förbindelse direkt från ett centrallager", open != null and open.icon == hud.ui_icon("transport_link"))
 	if open != null:
 		open.pressed.emit()
 		var p = hud.delivery_page
@@ -7095,6 +7170,7 @@ func _selftest(f: int) -> void:
 			_test_dock_receipts()
 			_test_distribution()
 			_test_belt_pickup()
+			_test_board_and_road()
 			for l in selftest_log:
 				print("SJÄLVTEST ", l)
 			print("SJÄLVTEST klart: %d fel" % selftest_log.filter(func(x): return x.begins_with("FEL")).size())

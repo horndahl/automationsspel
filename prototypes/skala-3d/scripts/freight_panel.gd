@@ -483,6 +483,13 @@ func _draw_network() -> void:
 	var bounds := Rect2(line.route[0].p, Vector2.ZERO)
 	for st in line.route:
 		bounds = bounds.expand(st.p)
+	var bypasses := []
+	for v in vehicles:
+		if v.c.has("detour"):
+			var bypass := Game.Road.remaining(v.c)
+			for p in bypass:
+				bounds = bounds.expand(p)
+			bypasses.append(bypass)
 	var size := canvas.size
 	var center := bounds.get_center() if not _wide else world.get_center()
 	var fit := bounds.size.max(Vector2(31, 11)) if not _wide else world.size
@@ -526,6 +533,12 @@ func _draw_network() -> void:
 		var d := pts[i - 1].direction_to(pts[i])
 		var side := d.orthogonal()
 		canvas.draw_colored_polygon(PackedVector2Array([mid + d*10, mid - d*5 + side*8, mid - d*5 - side*8]), LIGHT)
+	for bypass in bypasses:
+		var points := PackedVector2Array()
+		for q in bypass:
+			points.append(origin + q * scale_map)
+		canvas.draw_polyline(points, INK, 7.0, true)
+		canvas.draw_polyline(points, GOLD, 3.5, true)
 	for i in stop_points.size():
 		var p: Vector2 = stop_points[i]
 		var stop: Dictionary = stops[i]

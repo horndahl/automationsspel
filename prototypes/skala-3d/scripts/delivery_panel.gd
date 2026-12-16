@@ -216,6 +216,8 @@ func _draw_map() -> void:
 		for leg in v.legs:
 			_route(leg.path, col)
 			_docks(v.home,leg.id,leg.path,col)
+		if v.has("detour"):
+			_route(D.Road.remaining(v), GOLD)
 	_route(path, GOLD)
 	_docks(home,dest,path,GOLD)
 	for p in via:
@@ -385,7 +387,7 @@ func _needs(e: Dictionary) -> void:
 	add.size_flags_horizontal = SIZE_EXPAND_FILL
 	add.name = "AddNeed"
 	toolbar.add_child(add)
-	var link: Button = hud._cta(B.t("Create transport link"),func(): _edit(0),"",true)
+	var link: Button = hud.transport_link_button(func(): _edit(0), true)
 	link.name = "NewLink"
 	toolbar.add_child(link)
 	body.add_child(toolbar)

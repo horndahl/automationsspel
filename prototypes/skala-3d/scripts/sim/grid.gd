@@ -183,11 +183,27 @@ func change_filter(part: Dictionary, item: String) -> void:
 	part.filter = item
 	if _t_rev == rev:
 		_t_sleep[_t_at[part.id]] = 0
+	_setting_changed(part)
+
+## Recept och filter syns på modellen, men flyttar inga delar eller band.
+func _setting_changed(part: Dictionary) -> void:
+	if _t_rev == rev:
 		_t_rev += 1
 	if _idx_rev == rev:
 		_idx_rev += 1
 	rev += 1
-	_log_change([rev, int(part.x), int(part.y), 1, 1, -1])
+	_log_change([rev, int(part.x), int(part.y), int(part.w), int(part.h), -1])
+
+func change_recipe(machine: Dictionary, recipe: String) -> void:
+	if machine.recipe == recipe:
+		return
+	machine.recipe = recipe
+	machine.inbuf = {}
+	machine.prog = -1
+	machine.out = 0
+	machine.missing = null
+	machine.status = "idle"
+	_setting_changed(machine)
 
 ## Ny version på samma plats. Väntande inlopp måste få försöka igen
 ## även om portarna flyttat. Vid annan storlek byggs bandens länkar om.
@@ -673,13 +689,14 @@ static func machine_empty(m: Dictionary) -> bool:
 	return true
 
 ## Formarna är verb: en tom press, ugn eller dragverk ställer om sig efter råvaran som kommer in.
-static func _switch_verb(m: Dictionary, item: String, locks: Dictionary = locked) -> void:
+static func _switch_verb(m: Dictionary, item: String, locks: Dictionary = locked) -> bool:
 	var by: Dictionary = B.MACHINES[m.mtype].get("by_input", {})
 	var rid = by.get(item, null)
 	if rid == null or rid == m.recipe or locks.has(rid) or not machine_empty(m):
-		return
+		return false
 	m.recipe = rid
 	m.inbuf = {}
+	return true
 
 # ---------- överlämning ----------
 
@@ -771,7 +788,8 @@ func offer(ctx, x: int, y: int, item: String, dir: int) -> bool:
 			junction_entered.emit(e)
 			return true
 		"machine":
-			_switch_verb(e, item, test_locks if test_belt_step else locked)
+			if _switch_verb(e, item, test_locks if test_belt_step else locked):
+				_setting_changed(e)
 			if not machine_accepts(e, item):
 				return false
 			e.inbuf[item] = e.inbuf.get(item, 0) + 1

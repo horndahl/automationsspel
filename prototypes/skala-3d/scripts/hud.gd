@@ -397,6 +397,7 @@ var pack_label: RichTextLabel
 var order_label: RichTextLabel
 const HallPicker = preload("res://scripts/hall_picker.gd")
 var hall_picker: HallPicker
+var port_search: LineEdit
 var _input_check := []
 var _suggested_inputs := []
 var context_box: VBoxContainer
@@ -673,6 +674,13 @@ static func ui_icon(name: String) -> ImageTexture:
 			dot.call(Vector2(12, 9.5), 1.8)
 			box.call(1, 20, 6, 22)
 			box.call(18, 20, 23, 22)
+		"transport_link":
+			# Två hållplatser med en ny sträcka mellan dem.
+			line.call([Vector2(8,19), Vector2(18,19), Vector2(18,9)], 2.6)
+			ring.call(Vector2(5,19), 3.1, 2.4)
+			ring.call(Vector2(18,5.5), 3.3, 2.4)
+			line.call([Vector2(2,7), Vector2(10,7)], 2.6)
+			line.call([Vector2(6,3), Vector2(6,11)], 2.6)
 		"distribution":
 			# Ett lager som förser två andra. Samma symbol i alla ingångar.
 			line.call([Vector2(12, 8), Vector2(12, 12)], 2.2)
@@ -807,6 +815,16 @@ func _top(text: String, icon: String, cb: Callable, tip := "") -> Button:
 	b.add_theme_constant_override("h_separation", 5)
 	b.add_theme_stylebox_override("normal", _flat(Color("1d3043"), Color.TRANSPARENT, 8, 5))
 	b.add_theme_stylebox_override("hover", _flat(Color("304c61"), EDGE, 8, 5))
+	return b
+
+func transport_link_button(cb: Callable, primary := false) -> Button:
+	var caption := B.t("Create transport link")
+	var b := _cta(caption, cb, "", true) if primary else _button(caption, cb)
+	b.icon = ui_icon("transport_link")
+	b.add_theme_constant_override("icon_max_width", 19)
+	b.add_theme_constant_override("h_separation", 6)
+	for state in ["normal", "hover", "pressed", "focus"]:
+		b.add_theme_color_override("icon_" + state + "_color", Color("1a1206") if primary else Color("abd5e4"))
 	return b
 
 func _button(text: String, cb: Callable, tip := "") -> Button:
@@ -1357,7 +1375,7 @@ func _fit_context() -> void:
 	var total := maxf(100.0, root.size.y - (135.0 if streamlined() else 208.0) - (y - 12.0))
 	var reserve := minf(want + 26.0, total * 0.54) if context_panel.visible else 0.0
 	# Ge biblioteket mer plats. Sidouppdragen finns kvar om man rullar i orderpanelen.
-	if hall_picker != null and hall_picker.search.visible:
+	if port_search != null or (hall_picker != null and hall_picker.search.visible):
 		reserve = maxf(reserve, total - maxf(88, order_label.get_combined_minimum_size().y))
 	var orders := 0.0 if streamlined() else minf(order_scroll.get_child(0).get_combined_minimum_size().y, total - reserve)
 	order_scroll.custom_minimum_size = Vector2(372, orders)
@@ -1510,7 +1528,7 @@ func _update_hint() -> void:
 			hint_text.custom_minimum_size.x = available
 			hint_text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		hint_panel.reset_size()
-	hint_text.modulate = Color("ff9989") if main.build_error else MINT
+	hint_text.modulate = Color("ff9989") if main.build_error else (Color("ffbf60") if main.build_risk else MINT)
 	var cell: Vector2i = main.hover
 	var sz := Game.tool_size(main.tool, main.rot, main.s)
 	var pos: Vector2 = main.camera.unproject_position(main._view_origin() + Vector3(cell.x + sz.x * 0.5, 0, cell.y + sz.y * 0.5))
@@ -1521,10 +1539,12 @@ func _update_hint() -> void:
 		var prev: Vector2i = main.drag.plan.cells[-2]
 		if prev.y > cell.y:
 			y = pos.y - h - 54
-	if y + h > root.size.y - (100 if streamlined() else 164):
-		y = pos.y - h - 54
 	var right := root.size.x - 12 if streamlined() and not context_panel.visible else right_col.position.x
-	hint_panel.position = Vector2(clampf(pos.x - w * 0.5, 16, maxf(16, right - w - 10)), maxf(72, y))
+	var x := clampf(pos.x - w * 0.5, 16, maxf(16, right - w - 10))
+	var over_message := msg_box.visible and msg_box.get_child_count() > 0 and msg_box.get_rect().intersects(Rect2(x, y, w, h).grow(6))
+	if over_message or y + h > root.size.y - (100 if streamlined() else 164):
+		y = pos.y - h - 54
+	hint_panel.position = Vector2(x, maxf(72, y))
 
 # ---------- Gemensam ram för fabriksfönstren ----------
 
@@ -4396,6 +4416,11 @@ func focus_search() -> void:
 			lib_picker.search.grab_focus()
 			lib_picker.search.select_all()
 		return
+	if not window_visible() and port_search != null:
+		port_search.grab_focus()
+		port_search.select_all()
+		context_scroll.ensure_control_visible(port_search)
+		return
 	if not window_visible() and hall_picker != null and hall_picker.search.visible:
 		hall_picker.search.grab_focus()
 		hall_picker.search.select_all()
@@ -5645,6 +5670,10 @@ func refresh_context() -> void:
 		str(sel.id if sel else -1), str(sel.get("recipe", "") if sel else ""), kind, s.item_stamp(), str(s.bench.frame)]
 	if main.view == "bench":
 		key += "|servo%d" % ProbePlan.bench_servo(s)
+		if main.tool.kind == "machine":
+			key += "|%s:%s" % [main.tool.mtype, main.recipe]
+		elif main.tool.kind == "inport":
+			key += "|in:" + main.inport_item
 		if hall:
 			key += str(s.old_parts({"entities":s.bench.grid.entities}))
 			var check := [s.bench.grid.get_instance_id(), s.bench.grid.rev, s.bench.frame]
@@ -5732,13 +5761,19 @@ func refresh_context() -> void:
 	_inside_rows.clear()
 	_inside_status = null
 	var query := hall_picker.search.text if hall_picker != null and hall else ""
+	var port_query := ""
+	if port_search != null and sel != null and main.view == "bench" and port_search.get_meta("cell") == Vector2i(sel.x, sel.y):
+		port_query = port_search.text
+	elif main.view == "bench" and sel != null and sel.kind == "source" and sel.has("port_id"):
+		context_scroll.scroll_vertical = 0
+	port_search = null
 	hall_picker = null
 	for c in context_box.get_children():
 		context_box.remove_child(c)
 		c.queue_free()
 	name_edit = null
 	if main.view == "bench":
-		_context_bench(sel, query)
+		_context_bench(sel, query, port_query)
 	else:
 		_context_floor(sel)
 	context_panel.visible = context_box.get_child_count() > 0
@@ -5839,7 +5874,7 @@ func _item_options(only_raw := false) -> Array:
 			items.append([it, B.item_name(it)])
 	return items
 
-func _context_bench(sel, query: String) -> void:
+func _context_bench(sel, query: String, port_query: String) -> void:
 	var s = main.s
 	if s.phase == "bench":
 		context_box.add_child(_h(B.t("Workbench")))
@@ -5901,14 +5936,20 @@ func _context_bench(sel, query: String) -> void:
 		frow.add_child(_button("H−", func(): main.act("set_frame", [fr.x, fr.y - 1]), B.t("Lower frame")))
 		frow.add_child(_button("H+", func(): main.act("set_frame", [fr.x, fr.y + 1]), B.t("Taller frame")))
 		context_box.add_child(frow)
-		var prow := HBoxContainer.new()
-		var pl := Label.new()
-		pl.text = B.t("In port:")
-		prow.add_child(pl)
-		prow.add_child(_options(_item_options(), main.inport_item, func(v):
-			main.inport_item = v
-			main.set_tool({"kind": "inport"})))
-		context_box.add_child(prow)
+		var editing_input: bool = sel != null and sel.kind == "source" and sel.get("port_id", "") != ""
+		if not editing_input or main.tool.kind == "inport":
+			var prow := HBoxContainer.new()
+			var pl := Label.new()
+			pl.text = B.t("Next input") if editing_input else B.t("In port:")
+			prow.add_child(pl)
+			var pick := product_options(_item_options(), main.inport_item, 0, func(v):
+				main.inport_item = v
+				main.set_tool({"kind": "inport"}))
+			pick.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			prow.add_child(pick)
+			context_box.add_child(prow)
+		if editing_input:
+			_input_picker(sel, port_query)
 		if is_hall:
 			if not _suggested_inputs.is_empty():
 				var signature := hash(_suggested_inputs)
@@ -5925,7 +5966,7 @@ func _context_bench(sel, query: String) -> void:
 			hall_picker = HallPicker.new()
 			hall_picker.setup(self, query)
 			context_box.add_child(hall_picker)
-		else:
+		elif not editing_input:
 			context_box.add_child(_p(B.t("[color=#aaaaaa]Ports sit in the dark edge around the frame. The in port / out port tool places them; right-click removes. Click a port to change its item. The test run feeds the in ports without limit.[/color]")))
 	# recept för monteringsverktyget och filter för sorteraren
 	if main.tool.kind == "machine" and main.tool.mtype == "montering":
@@ -5940,8 +5981,75 @@ func _context_bench(sel, query: String) -> void:
 		_recipe_block(main.recipe)
 	if main.tool.kind == "sorter":
 		context_box.add_child(_sorter_row(null))
-	if sel != null:
+	if sel != null and port_search == null:
 		_selected_block(sel)
+
+func _input_picker(sel: Dictionary, query: String) -> void:
+	var cell := Vector2i(sel.x, sel.y)
+	var head := HBoxContainer.new()
+	var title := _h(B.t("In port"))
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	head.add_child(title)
+	head.add_child(_button(B.t("Make it an out port"), func(): main.act("place_port", [cell.x, cell.y, "out", null])))
+	head.add_child(_button(B.t("Remove"), func(): main.do_remove("bench", cell.x, cell.y)))
+	context_box.add_child(head)
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 6)
+	row.add_child(Models.icons._icon_rect(sel.item, 28))
+	var current := _small(B.item_name(sel.item))
+	current.add_theme_color_override("font_color", ACCENT)
+	current.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.add_child(current)
+	port_search = LineEdit.new()
+	port_search.name = "PortSearch"
+	port_search.set_meta("cell", cell)
+	port_search.custom_minimum_size.x = 174
+	port_search.add_theme_font_size_override("font_size", 14)
+	port_search.placeholder_text = B.t("Find item  ·  Ctrl+F")
+	port_search.clear_button_enabled = true
+	port_search.text = query
+	port_search.text_submitted.connect(func(_value): port_search.release_focus())
+	row.add_child(port_search)
+	context_box.add_child(row)
+	var grid := GridContainer.new()
+	grid.name = "PortItems"
+	grid.columns = 2
+	grid.add_theme_constant_override("h_separation", 6)
+	grid.add_theme_constant_override("v_separation", 4)
+	context_box.add_child(grid)
+	var group := ButtonGroup.new()
+	for option in _item_options():
+		var item: String = option[0]
+		var btn := _button(option[1], func():
+			port_search.release_focus()
+			main.inport_item = item
+			if item != sel.item:
+				main.act("place_port", [cell.x, cell.y, "in", item]), option[1])
+		btn.name = "PortItem_" + item
+		btn.icon = item_icon(item)
+		btn.expand_icon = true
+		btn.add_theme_constant_override("icon_max_width", 32)
+		btn.add_theme_constant_override("h_separation", 7)
+		btn.add_theme_font_size_override("font_size", 14)
+		btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		btn.custom_minimum_size.y = 44
+		btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		btn.clip_text = true
+		btn.toggle_mode = true
+		btn.button_group = group
+		btn.button_pressed = item == sel.item
+		grid.add_child(btn)
+	var empty := _grey(B.t("No matching items."))
+	context_box.add_child(empty)
+	var filter := func(text: String):
+		var q := text.strip_edges().to_lower()
+		empty.visible = true
+		for button in grid.get_children():
+			button.visible = q.is_empty() or q in button.text.to_lower()
+			if button.visible:
+				empty.visible = false
+	port_search.text_changed.connect(filter)
+	filter.call(query)
 
 func _sorter_row(sel) -> HBoxContainer:
 	var r := HBoxContainer.new()
@@ -6063,38 +6171,12 @@ func _selected_block(sel: Dictionary) -> void:
 				return
 			if s.phase != "floor" or main.view != "bench" or sel.get("port_id", "") == "":
 				return
-			var is_in: bool = sel.kind == "source"
-			context_box.add_child(_h(B.t("Selected: ") + (B.t("In port") if is_in else B.t("Out port"))))
+			context_box.add_child(_h(B.t("Selected: ") + B.t("Out port")))
 			var px: int = sel.x
 			var py: int = sel.y
-			if is_in:
-				context_box.add_child(_p(B.t("Click the item that should come in here.")))
-				var g := GridContainer.new()
-				g.columns = 8
-				for it in B.ITEMS:
-					if not s.item_catalog().has(it):
-						continue
-					var b := Button.new()
-					b.icon = item_icon(it)
-					b.expand_icon = true
-					b.custom_minimum_size = Vector2(38, 38)
-					b.tooltip_text = B.item_name(it)
-					b.focus_mode = Control.FOCUS_NONE
-					b.toggle_mode = true
-					b.button_pressed = it == sel.item
-					var item: String = it
-					b.pressed.connect(func():
-						main.play("click", -14.0)
-						main.inport_item = item
-						main.act("place_port", [px, py, "in", item]))
-					g.add_child(b)
-				context_box.add_child(g)
 			var prow := HBoxContainer.new()
-			if is_in:
-				prow.add_child(_button(B.t("Make it an out port"), func(): main.act("place_port", [px, py, "out", null])))
-			else:
-				prow.add_child(_button(B.t("Make it an in port"), func(): main.act("place_port", [px, py, "in", main.inport_item]),
-					B.t("Receives ") + B.item_name(main.inport_item).to_lower()))
+			prow.add_child(_button(B.t("Make it an in port"), func(): main.act("place_port", [px, py, "in", main.inport_item]),
+				B.t("Receives ") + B.item_name(main.inport_item).to_lower()))
 			prow.add_child(_button(B.t("Remove"), func(): main.do_remove("bench", px, py)))
 			context_box.add_child(prow)
 		"instance":
@@ -6487,7 +6569,7 @@ func _lager_block(sel: Dictionary) -> void:
 		var supply := _top(B.t("Distribution"), "distribution", func(): show_distribution(true, sel.id), B.t("Manage needs and deliveries"))
 		supply.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		links.add_child(supply)
-		var connect_btn := _button(B.t("Create transport link"),func(): show_distribution(true, sel.id, true))
+		var connect_btn := transport_link_button(func(): show_distribution(true, sel.id, true))
 		connect_btn.name = "CreateLink"
 		links.add_child(connect_btn)
 		lb.add_child(links)
@@ -7288,7 +7370,7 @@ func _context_carrier() -> void:
 		box.add_child(_p(B.t("[color=#ffd27a]The storage it is going to has been demolished. Place a storage on the same tile or record the route again.[/color]")))
 	if cb.has("truck"):
 		if cb.state == "blocked":
-			box.add_child(_p(B.t("Clear the road or park the truck and drive around the obstacle.")))
+			box.add_child(_p(B.t("Looking for a clear detour. If the stop is blocked, clear the road or park the truck and drive it yourself.")))
 		if line != null:
 			box.add_child(_p(FreightPanel.title(line) + "\n" + s.route_text(line.route)))
 		if is_same(cb.owner, s.garage):

@@ -5,6 +5,7 @@ const B = preload("res://scripts/sim/balance.gd")
 const Grid = preload("res://scripts/sim/grid.gd")
 const Freight = preload("res://scripts/sim/freight.gd")
 const Walk = preload("res://scripts/sim/robot_path.gd")
+const Road = preload("res://scripts/sim/road.gd")
 const MAX_FLEET := 12
 const MAX_STOPS := 12
 const RANGE_PER_CELL := 600.0
@@ -22,6 +23,7 @@ static func state_text(v: Dictionary) -> String:
 		"return": return B.t("Returning home")
 		"turn": return B.t("Turning")
 		"blocked": return B.t("Route blocked")
+		"detour": return B.t("Taking a detour")
 		"battery": return B.t("Needs a charged battery at home")
 		"charging": return B.t("Charging")
 		"lost": return B.t("Storage removed")
@@ -297,15 +299,23 @@ static func _arrive(s, v: Dictionary) -> void:
 		v.state = "loading"
 	v.pause = B.TPS
 
+static func sweep_trees(s, v: Dictionary, next: Vector2) -> void:
+	var forward := Vector2(-sin(v.dir),-cos(v.dir))
+	var half_length := B.BOX_HALF_LENGTH if v.kind == "box" else (1.55 if v.kind == "van" else 1.1)
+	s._hit_trees(next + forward*(half_length-0.25),forward,0.38,0.7 if v.kind == "moped" else 1.0,forward,true)
+
 static func tick(s) -> void:
 	for v in s.couriers:
 		if v.pause > 0:
 			v.pause -= 1
 			continue
+		if v.has("detour"):
+			Road.advance(s, v, VEHICLES[v.kind].speed)
+			continue
 		if v.has("turn"):
 			var pose := Freight.turn_pose(v.turn,v.turn.tick+1)
 			if not s._box_clear(Vector2(pose.x,pose.y),pose.z,-1):
-				v.state = "blocked"
+				Road.blocked(s, v)
 				continue
 			v.state = "turn"
 			v.pos = Vector2(pose.x,pose.y)
@@ -340,12 +350,10 @@ static func tick(s) -> void:
 		if v.kind == "air":
 			v.power = maxf(0.0, v.power - v.pos.distance_to(next))
 		elif Vector2i(next.floor()) != Vector2i(v.pos.floor()) and not clear(s, next, v.kind):
-			v.state = "blocked"
+			Road.blocked(s, v)
 			continue
 		if v.kind != "air":
-			var forward := Vector2(-sin(v.dir),-cos(v.dir))
-			var half_length := 2.8 if v.kind == "box" else (1.55 if v.kind == "van" else 1.1)
-			s._hit_trees(next + forward*(half_length-0.25),forward,0.38,0.7 if v.kind == "moped" else 1.0,forward,true)
+			sweep_trees(s, v, next)
 		v.pos = next
 		v.state = "return" if v.to == v.home else "out"
 		if v.pos == target:
