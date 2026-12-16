@@ -56,6 +56,13 @@ Vanliga spel sparas automatiskt var tionde sekund och när fönstret stängs. Fi
 - **J** visar tid och meddelande bredvid varandra. Välj *Varningar* för att filtrera. **H** eller **F1** visar kortkommandon efter aktivitet.
 - Under **Esc → Ladda spel** och **Spara spel** växer listan så länge det finns plats. Håll pekaren över ett förkortat namn för att läsa hela namnet.
 
+## Vad fattas?
+
+- Vid [fordonsköp](screenshots/fordonsmaterial.png) visar **Saknas** hur mycket mer du behöver av varje vara. Med 21 stål till en skåplastbil som kostar 30 behöver du skaffa 9 till. Låt rutan stå öppen så uppdateras den vid leverans.
+- När du placerar ett bygge eller drar band och rör räknar spelet av ryggsäcken och lager inom räckhåll. Vid köp av en bärare under körning räknas också lasten. Välj **Spara linje** om du vill skaffa fordonet senare.
+- Vid [handtillverkning](screenshots/handtillverkning-material.png) visar **Q** vad som fattas i ryggsäcken för en omgång till efter de redan köade. För ett lärlingsbygge behöver materialet finnas i lager.
+- Om en kort skylt visar **+2** saknas ytterligare två sorters material. Håll pekaren över forskningsknappen eller öppna uppgraderingen för att läsa hela listan.
+
 ## Från garaget till månen
 
 [Genomspelningen](GENOMSPELNING.md) följer alla 18 beställningar från en ny värld till tio plåtar på månen och fortsatt byggande på jorden. Där finns även provresultat och instruktioner för att köra om kampanjen.

@@ -131,6 +131,7 @@ func _init() -> void:
 	_overflow_tests()
 	_lager_filter_tests()
 	_workshop_tests()
+	_material_tests()
 	_lang_tests()
 	Shapes.free_templates()
 	print("%d ok, %d fel" % [passed, failed])
@@ -247,6 +248,64 @@ func _discovery_tests() -> void:
 	check("en alternativ ritning visas först när den är upplåst", not s.recipe_known("trad_folie") and s.recipe_known("folie"))
 	s.unlocks.append("recipe:trad_folie")
 	check("upplåst ritning visas", s.recipe_known("trad_folie") and Hud.machine_about("dragverk", s).contains("folie"))
+
+func _material_tests() -> void:
+	print("materialbesked vid delbetalning")
+	var s = Demo.floor_phase(false)
+	s.unlocks.append_array(["bil", "lager", "lastbil", "robot", "barare"])
+	s.player = Vector2(20.5, 30.5)
+	var near = s.world.add(Grid.make_sink(20, 33, 0, "depot"))
+	near.inv = {"plat":17, "stal":3, "motor":1}
+	var far = s.world.add(Grid.make_sink(40, 33, 0, "depot"))
+	far.inv = B.BOX_COST.duplicate()
+	s.store = {"plat":13, "trad":7, "motor":1}
+	var original := [s.store, near.inv, far.inv].duplicate(true)
+	check("bil räknar in närmaste lager och utelämnar täckt plåt", s.buy_car() == "Saknas just nu   Motor × 4  ·  Tråd × 13")
+	check("lärling anger enbart tråden som fattas", s.buy_robot(21, 30) == B.missing_text({"trad":3}))
+	check("skåplastbil visar varje brist", s.buy_box_truck(1) == B.missing_text({"plat":50, "stal":27, "motor":10}))
+	check("inget debiteras när bygget nekas", [s.store, near.inv, far.inv] == original and s.beds.is_empty() and s.robots.is_empty())
+	B.set_lang("en")
+	check("bilens feltext på engelska", s.buy_car() == "Still needed   Motor × 4  ·  Wire × 13")
+	B.set_lang("sv")
+	s.place_car(Vector2(21.5, 30.5))
+	check("flak visar återstående mängder", s.buy_truck() == B.missing_text({"plat":10, "stal":7, "motor":2}))
+	s.store = B.TRUCK_COST.duplicate()
+	check("med rätt material kan bygget slutföras", s.buy_truck() == null and s.has_truck())
+	s.bed().inv = {"plat":13, "stal":5, "motor":3}
+	check("parkeringen bidrar inte till en bärare", s._carrier_error() == B.missing_text({"plat":13, "stal":7, "motor":5}))
+	s.in_car = true
+	check("bäraren använder även flaket när spelaren kör", s._carrier_error() == B.missing_text({"stal":2, "motor":2}))
+	s.bed().inv = B.CARRIER_COST.duplicate()
+	check("ingen varning när allt finns", s._carrier_error() == "" and B.missing_text({}) == "")
+	s.in_car = false
+	s.store = {"plat":2, "trad":2}
+	near.inv = {"plat":1, "trad":8}
+	check("lagerbygge visar mellanskillnaden", s.build("floor", {"kind":"lager"}, 22, 32, 0) == B.missing_text({"plat":3}))
+	var mid: String = s.library[0].id
+	var cost: Dictionary = s.tool_cost({"kind":"copy", "module_id":mid})
+	s.store = cost.duplicate()
+	s.store.plat -= 3
+	check("container får rätt belopp från samma kostnad som kortet", s.place_copy(mid, 40, 40, 0, false) == B.missing_text({"plat":2}))
+	s.free_copies = 1
+	check("ingen brist på fri kopia", s.place_copy(mid, 40, 40, 0, false) == null)
+	s.unlocks.append("recipe:motor")
+	s.store = {"trad":1}
+	check("handförädling räknar inte material i lagret", s.hand_supply("motor").missing == {"plat":1, "trad":2} and s.queue_craft("motor") == "Saknas i ryggsäcken · 1 plåt, 2 tråd")
+	s.store = {"plat":1, "trad":4}
+	check("bara nästa omgång saknar delar", s.queue_craft("motor") == "" and s.hand_supply("motor").missing == {"plat":1, "trad":2})
+	s.store.trad = 1
+	s._tick_craft()
+	check("om kön tappar material anges bristen för första omgången", s.craft.is_empty() and s.messages.back().text.contains("2 tråd"))
+	var g = Game.new_game()
+	g.phase = "floor"
+	g.store = {"plat":7}
+	g.start_research("bro")
+	g.deliver_research("bro")
+	g._tick_research()
+	check("levererat och använt räknas av vid tom ryggsäck", g.workshop_gaps() == {"plat":33} and g.deliver_research("bro") == "Saknas i ryggsäcken · 33 plåt")
+	g.store.plat = 33
+	g.deliver_research("bro")
+	check("full hylla begär inte nya delar", g.workshop_gaps().is_empty() and g.deliver_research("bro") == B.t("All parts delivered"))
 
 func _workshop_tests() -> void:
 	var s = Game.new_game()
@@ -1659,7 +1718,7 @@ func _game_tests() -> void:
 	var oc: int = s.order_count
 	check("ryggsäcken visar tre möjliga omgångar plåt", s.hand_supply("plat").batches == 3)
 	check("handförädling kräver malm", s.queue_craft("plat") == "" and s.queue_craft("plat") != "")
-	check("ryggsäcken räknar av kön och visar råvaran som fattas", s.hand_supply("plat") == {"batches": 0, "short": "metall"})
+	check("ryggsäcken räknar av kön och visar råvaran som fattas", s.hand_supply("plat") == {"batches": 0, "missing": {"metall": 1}})
 	s.queue_craft("trad")
 	ticks(s, 40 * 5 + 5)
 	check("handförädling i golvfasen: 3 metall -> 3 plåt, 2 koppar -> 4 tråd",
@@ -3413,7 +3472,7 @@ func _plan_tests(s) -> void:
 	check("varje planerad bandruta matar nästa", ok)
 	check("förhandsvisning flyttar inget och drar inga varor", s.world.rev == rev and store == s.store)
 	s.store.plat = 1
-	check("kontrollerar pris för hela draget", Planner.plan(s, "floor", belt, a, b, 1).error != "")
+	check("visar bara det som fattas till hela draget", Planner.plan(s, "floor", belt, a, b, 1).error == B.missing_text({"plat":6}))
 	s.store = store
 	check("planeringen kan inte bygga utanför räckvidd", Planner.plan(s, "floor", belt, a, a + Vector2i(0, 40), 2).error != "")
 	s.world.remove(obs.id)

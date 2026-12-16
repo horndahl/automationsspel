@@ -233,7 +233,7 @@ func _update_inside(e: Dictionary) -> void:
 			color = Color("ff947f")
 		"starve":
 			color = Color("ffbf58")
-			state = B.t("Waiting for materials")
+			state = B.t("Starting…")
 			if f.reason in B.ITEMS:
 				state = B.t("Waiting for %s") % B.item_name(f.reason).to_lower()
 				var gap: Dictionary = main.s.world.input_gap(e, f.reason, main.s)
@@ -994,8 +994,19 @@ func vehicle_icon(bed) -> Texture2D:
 		return Models.icons.model_icon("fleet_flatbed", "", 137.0, 96, _flatbed_icon_model)
 	return Models.icons.model_icon("map_car", "car", 145.0, 76)
 
+## Räkna vid pekning. Spelaren kan ha flyttat sig eller fått en leverans sedan knappen skapades.
+func payment_tip(btn: Button, cost: Dictionary, tool := {}) -> void:
+	var base := btn.tooltip_text
+	btn.mouse_entered.connect(func():
+		if btn.disabled:
+			return
+		var planned: bool = not tool.is_empty() and main.is_remote() and main.can_plan_remote(tool)
+		var gap: Dictionary = missing_of(cost, main.s.stock_totals()) if planned else main.s.payment_missing(cost)
+		btn.tooltip_text = base if gap.is_empty() else base + "\n" + B.missing_text(gap))
+
 func box_truck_button() -> Button:
 	var btn := _button(B.t("Build box truck"), request_box_truck, B.t("Build a separate box truck for %s. It carries %d stacks and takes wider turns.") % [Game.cost_text(B.BOX_COST), B.BOX_SLOTS])
+	payment_tip(btn, B.BOX_COST)
 	btn.icon = Models.icons.box_truck_icon()
 	btn.add_theme_constant_override("icon_max_width", 28)
 	btn.add_theme_constant_override("h_separation", 6)
@@ -1024,11 +1035,33 @@ func request_flatbed(no: int) -> void:
 		_vehicle_offer("flatbed", no)
 
 var _offer: HBoxContainer
+var _offer_rows := {}
+
+func _refresh_offer() -> void:
+	var ready := true
+	for it in _offer_rows:
+		var row: Dictionary = _offer_rows[it]
+		var count: int = main.s.have(it)
+		var gap: int = maxi(0, row.cost - count)
+		row.have.text = str(count)
+		row.gap.text = str(gap) if gap > 0 else "–"
+		row.gap.modulate = Color("ffac73") if gap > 0 else MUTED
+		if gap > 0:
+			ready = false
+	confirm.get_ok_button().disabled = not ready
+
+func _price_cell(grid: GridContainer, caption: String, heading := false) -> Label:
+	var cell := _small(caption)
+	cell.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	cell.custom_minimum_size.x = 64
+	if heading:
+		cell.modulate = MUTED
+	grid.add_child(cell)
+	return cell
 
 ## Samma modell, material och fordonsnummer i köpdialogen och på kartan.
 func _vehicle_offer(kind: String, target := 0) -> void:
-	var s = main.s
-	var no: int = s.cars.size() + 1
+	var no: int = main.s.cars.size() + 1
 	var box := kind in ["box", "line"]
 	var cost: Dictionary = B.BOX_COST if box else B.TRUCK_COST if kind == "flatbed" else B.CAR_COST
 	var title := (B.t("Box truck %d") if box else B.t("Car %d")) % no
@@ -1060,17 +1093,22 @@ func _vehicle_offer(kind: String, target := 0) -> void:
 	_offer.add_child(col)
 	col.add_child(_h(title))
 	col.add_child(_grey(detail))
-	var prices := HBoxContainer.new()
-	prices.add_theme_constant_override("separation", 10)
+	var prices := GridContainer.new()
+	prices.columns = 5
+	prices.add_theme_constant_override("h_separation", 10)
+	prices.add_theme_constant_override("v_separation", 4)
 	col.add_child(prices)
+	prices.add_child(Control.new())
+	prices.add_child(_grey(B.t("Item"), 90))
+	for heading in [B.t("Costs"), B.t("Available"), B.t("Missing")]:
+		_price_cell(prices, heading, true)
+	_offer_rows.clear()
 	for it in cost:
-		var price := HBoxContainer.new()
-		prices.add_child(price)
-		price.add_child(Models.icons._icon_rect(it, 23))
-		var label := _small("%s %d" % [B.item_name(it), cost[it]])
-		if s.have(it) < cost[it]:
-			label.modulate = Color("ff9474")
-		price.add_child(label)
+		prices.add_child(Models.icons._icon_rect(it, 23))
+		prices.add_child(_small(B.item_name(it)))
+		_price_cell(prices, str(cost[it]))
+		_offer_rows[it] = {"cost":cost[it], "have":_price_cell(prices, ""), "gap":_price_cell(prices, "")}
+	_refresh_offer()
 	confirm.title = B.t("Vehicles")
 	confirm.dialog_text = ""
 	confirm.reset_size()
@@ -1845,6 +1883,7 @@ var _confirm_cb := Callable()
 func ask(text: String, ok_text: String, cb: Callable) -> void:
 	if _offer:
 		_offer.hide()
+	confirm.get_ok_button().disabled = false
 	confirm.title = B.t("Confirm")
 	confirm.dialog_text = text
 	confirm.ok_button_text = ok_text
@@ -2268,6 +2307,7 @@ func _build_bag() -> void:
 		var title := HBoxContainer.new()
 		title.add_child(_small(B.item_name(r0)))
 		var ql := _small("")
+		ql.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		ql.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 		ql.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		title.add_child(ql)
@@ -2374,7 +2414,8 @@ func _update_bag() -> void:
 		var available: int = supply.batches
 		var ui: Dictionary = bag_craft[k]
 		var missing := available <= 0
-		var hint: String = B.t("Needs %s") % B.item_name(supply.short).to_lower() if missing else ui.tip
+		var parts := B.cost_label(supply.missing) if missing else ""
+		var hint: String = B.t("Missing from backpack · %s") % parts if missing else ui.tip
 		for btn in [ui.five, ui.all]:
 			btn.disabled = missing
 			btn.tooltip_text = hint
@@ -2382,10 +2423,10 @@ func _update_bag() -> void:
 		if q > 0:
 			ui.label.text = B.t("%d left") % (q * int(B.RECIPES[k].count))
 		elif missing:
-			ui.label.text = hint
+			ui.label.text = B.t("Needs %s") % parts
 		else:
 			ui.label.text = B.t("One batch available") if available == 1 else B.t("%d batches available") % available
-		ui.label.modulate = MINT if q > 0 else MUTED
+		ui.label.modulate = MINT if q > 0 else Color("ffc478") if missing else MUTED
 		ui.stop.disabled = q <= 0
 		ui.stop.mouse_default_cursor_shape = Control.CURSOR_ARROW if q <= 0 else Control.CURSOR_POINTING_HAND
 		ui.bar.visible = q > 0
@@ -2839,7 +2880,7 @@ func _update_workshop(s) -> void:
 			var need: int = s.workshop_missing(it)
 			if need <= 0:
 				continue
-			gaps.append("%s %d" % [dot(it), need])
+			gaps.append("%s %s × %d" % [dot(it), B.item_name(it), need])
 			var n := mini(need, int(s.store.get(it, 0)))
 			if n > 0:
 				giving.append("%s × %d" % [B.item_name(it), n])
@@ -2859,7 +2900,7 @@ func _update_workshop(s) -> void:
 			detail += "   ·   " + why
 		elif not near and hand > 0:
 			detail += "   ·   " + B.t("In backpack · %d") % hand
-		workshop_deliver.tooltip_text = ", ".join(giving) if hand > 0 else (detail if gaps.is_empty() else B.t("No matching parts in your backpack."))
+		workshop_deliver.tooltip_text = ", ".join(giving) if hand > 0 else s.workshop_delivery_hint()
 	elif not extra.is_empty():
 		detail = B.t("Surplus at the garage") + "   " + ", ".join(extra)
 	var message := line + "\n" + detail
@@ -2877,14 +2918,14 @@ var research_btn: Button
 var _research_btn_t := 0.0
 
 ## Texten på knappen i menyraden: vad som forskas nu, hur långt det har kommit och hur många som står i kö.
-func _research_short() -> String:
+func _research_short(gaps := {}) -> String:
 	var s = main.s
 	var r = B.research_def(s.research_active)
 	if r == null:
 		return B.t("Research")
 	var t := B.t("Research: %s %d %%") % [B.t(r.name), int(s.research_progress() * 100.0)]
-	if s.research_waiting():
-		t += B.t(" (waiting for items)")
+	if not gaps.is_empty():
+		t += "  ·  " + B.missing_short(gaps)
 	if not s.research_queue.is_empty():
 		t += B.t(" · %d queued") % s.research_queue.size()
 	return t
@@ -2894,12 +2935,16 @@ func _update_research_btn(dt: float) -> void:
 	if _research_btn_t > 0.0 or research_btn == null or not is_instance_valid(research_btn):
 		return
 	_research_btn_t = 0.3
-	var t := _research_short()
+	var gaps: Dictionary = main.s.workshop_gaps() if main.s.research_waiting() else {}
+	var t := _research_short(gaps)
+	var tip := t
+	if gaps.size() > 1:
+		tip += "\n" + B.missing_text(gaps)
+	research_btn.tooltip_text = tip + "\n" + B.t("F · Invention workshop, research tree and queue")
 	if research_btn.get_meta("caption") != t or robots_btn.visible != main.s.has_unlock("robot") or distribution_btn.visible != main.s.has_unlock("barare") or expedition_btn.visible != main.s.expedition_open():
 		research_btn.set_meta("caption", t)
-		research_btn.tooltip_text = t + "\n" + B.t("F · Invention workshop, research tree and queue")
 		_fit_top()
-		research_btn.add_theme_color_override("font_color", Color(1.0, 0.75, 0.45) if main.s.research_waiting() else Color(0.6, 0.85, 1.0) if main.s.research_active != "" else Color(0.88, 0.88, 0.88))
+		research_btn.add_theme_color_override("font_color", Color(1.0, 0.75, 0.45) if not gaps.is_empty() else Color(0.6, 0.85, 1.0) if main.s.research_active != "" else Color(0.88, 0.88, 0.88))
 
 func _update_research() -> void:
 	var s = main.s
@@ -5304,6 +5349,7 @@ func _fluid_menu() -> void:
 			continue
 		var d: Dictionary = B.FLUID_PARTS[k]
 		var b := _button(B.t(d.name), func(): main.set_tool(t), fluid_about(k) + "\n" + B.t("Costs: %s") % B.cost_label(d.cost))
+		payment_tip(b, d.cost, t)
 		b.icon = Models.icons.tool_icon(t)
 		b.toggle_mode = true
 		b.button_pressed = k == vt
@@ -5400,7 +5446,7 @@ func _update_tool_costs(dt: float) -> void:
 			for it in r.cost:
 				if not have.has(it):
 					have[it] = s.have(it)
-		var miss := missing_of(r.cost, stock if planned else have)
+		var miss := missing_of(r.cost, stock if planned else have) if s._pays_on(main.view) else {}
 		for it in r.labels:
 			var col := Color("ff8576") if miss.has(it) else Color(1, 1, 1, 0.9)
 			var l: Label = r.labels[it]
@@ -5658,6 +5704,8 @@ func refresh_context() -> void:
 			if pick.get_popup().visible:
 				return
 	if key == context_key:
+		if _route_need != null:
+			update_carrier_need(_route_need)
 		if hall_picker != null:
 			hall_picker.select_tool(main.tool)
 		if not _box_ui.is_empty():
@@ -5673,6 +5721,7 @@ func refresh_context() -> void:
 			_update_inside(sel)
 		return
 	context_key = key
+	_route_need = null
 	_hub_ui.clear()
 	_wish_ui.clear()
 	_box_ui.clear()
@@ -7112,6 +7161,20 @@ func _templates_block() -> void:
 		else:
 			context_box.add_child(_p(B.t("[color=#aaaaaa]The apprentices fetch the material from the nearest storage that has it. Right-click on a build site removes it.[/color]")))
 
+var _route_need: Label
+
+func carrier_need() -> Label:
+	var label := _small("")
+	label.add_theme_color_override("font_color", Color("ffc478"))
+	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	update_carrier_need(label)
+	return label
+
+func update_carrier_need(label: Label) -> void:
+	var gap: Dictionary = main.s.payment_missing(B.CARRIER_COST)
+	label.visible = not gap.is_empty()
+	label.text = "" if gap.is_empty() else B.t("Carrier") + "  ·  " + B.missing_text(gap)
+
 ## Från lastbilen: spela in en rutt åt en bärare. Under inspelningen syns stoppen och knapparna Klar och Avbryt.
 func _route_block() -> void:
 	var s = main.s
@@ -7129,6 +7192,8 @@ func _route_block() -> void:
 		var row := HBoxContainer.new()
 		var record := _cta(B.t("Record route") if box else B.t("Record a route for a carrier"), func(): main.start_route(),
 			truck_tip if box else B.t("Drive the route once yourself, and the carrier then drives it again and again. The carrier costs %s and carries %d stacks. You have %d of %d.") % [B.cost_label(B.CARRIER_COST), B.CARRIER_SLOTS, s.carriers.size(), B.CARRIER_MAX], box)
+		if not box:
+			payment_tip(record, B.CARRIER_COST)
 		record.name = "RecordRoute"
 		row.add_child(record)
 		if box and not s.lines.is_empty():
@@ -7172,6 +7237,9 @@ func _route_block() -> void:
 				else:
 					context_box.add_child(_p("[color=#ffd27a]" + issue + "[/color]"))
 			var build := _cta(B.t("Build carrier") if box else B.t("Done: build carrier"), func(): main.finish_route(), B.t("Costs %s. The carrier starts driving the route at once.") % B.cost_label(B.CARRIER_COST), not box)
+			_route_need = carrier_need()
+			context_box.add_child(_route_need)
+			payment_tip(build, B.CARRIER_COST)
 			build.name = "BuildRouteCarrier"
 			row.add_child(build)
 		var save := _cta(B.t("Save line"), main.finish_route.bind(true), B.t("Keep the recording without buying a vehicle. Assign one in Lines whenever you like."), full)
@@ -7215,7 +7283,7 @@ func _context_carrier() -> void:
 	head.add_child(_button(B.t("Follow"), func(): main.follow_carrier(id)))
 	head.add_child(_button(B.t("Lines"), func(): show_lines(cb.line)))
 	box.add_child(head)
-	box.add_child(_p(B.t("%s · carrying %d of %d") % [B.t(main.CARRIER_STATE.get(cb.state, "")).capitalize(), s.carrier_load(cb), Game.Freight.slots(cb) * B.STACK]))
+	box.add_child(_p(B.t("%s · carrying %d of %d") % [main.carrier_status(cb).capitalize(), s.carrier_load(cb), Game.Freight.slots(cb) * B.STACK]))
 	if cb.state == "lost":
 		box.add_child(_p(B.t("[color=#ffd27a]The storage it is going to has been demolished. Place a storage on the same tile or record the route again.[/color]")))
 	if cb.has("truck"):
@@ -7398,6 +7466,8 @@ func update(dt: float) -> void:
 		page_tabs[distribution_panel].visible = main.s.has_unlock("barare")
 		page_tabs[rob_panel].visible = main.s.has_unlock("robot") or robots_visible()
 	t_acc = 0.0
+	if confirm.visible and _offer and _offer.visible:
+		_refresh_offer()
 	_update_texts()
 	main._pf("h:texts")
 	if log_visible():
@@ -7758,10 +7828,14 @@ func _inspect() -> String:
 			return B.t("[b]Drill[/b] on %s %s\n%d/min · %d%% working\n%d ore left under the drill (lasts about %d min)%s") % [
 				dot(e.item), B.item_name(e.item), drate, int(e.util * 100), left, int(left / drate), _power_text(e)]
 		"machine":
-			var st: String = {"work": B.t("working"), "starve": B.t("waiting for ") + B.item_name(e.missing).to_lower() if e.missing != null else B.t("waiting"), "block": B.t("the output is full"), "idle": B.t("no recipe")}.get(e.status, e.status)
+			var st: String = {"work": B.t("working"), "starve": B.t("waiting"), "block": B.t("the output is full"), "idle": B.t("no recipe")}.get(e.status, e.status)
 			var r = B.RECIPES.get(e.recipe) if e.recipe != null else null
 			var rtxt := ""
 			if r != null:
+				if e.status == "starve":
+					var missing := missing_of(r.inputs, e.inbuf)
+					if not missing.is_empty():
+						st = B.t("Needs %s") % B.cost_label(missing)
 				var ins := []
 				for it in r.inputs:
 					ins.append("%d %s" % [r.inputs[it], B.item_name(it).to_lower()])
@@ -7798,6 +7872,9 @@ func _inspect() -> String:
 				var project = B.research_def(s.research_active)
 				if project != null:
 					t += B.t(project.name) + "\n" + _paid_text(project) + "\n"
+					var gaps: Dictionary = s.workshop_gaps()
+					if not gaps.is_empty():
+						t += B.missing_text(gaps) + "\n"
 				return t + B.t("Click for research. Bring parts here or connect a belt. E opens the drawing board.")
 			return B.t("[b]The workbench[/b]\nPress E when you stand at it.")
 		"instance":
@@ -7806,6 +7883,8 @@ func _inspect() -> String:
 			if main.view == "floor" and main.insyn.has(e.id) and main.selected_id == e.id:
 				return ""
 			var lines := ["[b]%s[/b] v%d" % [B.tname(m.name), e.version]]
+			if e.flow.status == "starve" and e.flow.reason in B.ITEMS:
+				lines.append("[color=#ffc478]%s[/color]" % (B.t("Waiting for %s") % B.item_name(e.flow.reason).to_lower()))
 			for o in v.card.outputs:
 				lines.append(B.t("out %s %s %.1f/min") % [dot(o.item), B.item_name(o.item), o.rate])
 			for i in v.card.inputs:
@@ -7815,7 +7894,7 @@ func _inspect() -> String:
 				var info: Dictionary = s.upgrade_status(e)
 				lines.append("[color=#ffb454]→ v%d  ·  %s[/color]" % [info.target, UpgradePanel.status_name(info.state)])
 				if not info.missing.is_empty():
-					lines.append(B.t("Still needed") + "   " + Game.cost_text(info.missing))
+					lines.append(B.missing_text(info.missing))
 			return "\n".join(lines) + _power_text(e)
 		"vatska":
 			return "" if main.selected_id == e.id and main.tool.kind == "select" else _fluid_text(e)

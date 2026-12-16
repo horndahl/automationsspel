@@ -231,5 +231,5 @@ static func plan(s, view: String, t: Dictionary, start: Vector2i, end: Vector2i,
 		if sites and cells.size() > B.SITE_MAX - s.sites.size():
 			result.error = B.t("The route needs %d build sites. Space left for %d.") % [cells.size(), B.SITE_MAX - s.sites.size()]
 		elif not sites and not s.can_pay(result.cost):
-			result.error = B.t("The backpack doesn't have enough (%s).") % B.cost_label(result.cost)
+			result.error = B.missing_text(s.payment_missing(result.cost))
 	return result

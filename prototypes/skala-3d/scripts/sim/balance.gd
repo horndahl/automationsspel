@@ -689,6 +689,25 @@ static func item_name(it) -> String:
 static func item_color(it) -> Color:
 	return ITEM_INFO[it].color if it != null and ITEM_INFO.has(it) else Color.WHITE
 
+## Visar bara det som återstår. En tom lista ska inte ge någon varning.
+static func missing_text(missing: Dictionary) -> String:
+	if missing.is_empty():
+		return ""
+	var items := []
+	for it in missing:
+		items.append("%s × %d" % [item_name(it), missing[it]])
+	return t("Still needed") + "   " + "  ·  ".join(items)
+
+## Korta skyltar och listor har plats för en vara. Detaljerna visar hela listan.
+static func missing_short(missing: Dictionary) -> String:
+	if missing.is_empty():
+		return ""
+	var it: String = missing.keys()[0]
+	var caption := t("Missing %d %s") % [missing[it], item_name(it).to_lower()]
+	if missing.size() > 1:
+		caption += " +%d" % (missing.size() - 1)
+	return caption
+
 static func cost_label(c: Dictionary) -> String:
 	var parts := []
 	for it in c:

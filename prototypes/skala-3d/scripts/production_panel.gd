@@ -198,6 +198,7 @@ func _setup_detail() -> void:
 	rule.custom_minimum_size.y = 1
 	box.add_child(rule)
 	_state = _label("", 16)
+	_state.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	box.add_child(_state)
 	_hint = _label("", 14, MUTED)
 	_hint.custom_minimum_size.y = 56
@@ -401,7 +402,7 @@ func _show_detail(row: Report.Row) -> void:
 		if not row.source.is_empty() and row.source.kind == "instance" and row.source.flow.status == "starve":
 			_hint.text = B.t("%s  ·  Waiting for %s.") % [row.title, B.item_name(row.source.flow.reason).to_lower()]
 	elif row.waiting > 0:
-		_state.text = B.t("Waiting for input")
+		_state.text = B.t("Waiting for %s") % row.title.to_lower()
 		if row.waiting > 1:
 			_state.text += "  ×%d" % row.waiting
 		if row.net > 0 and not total:

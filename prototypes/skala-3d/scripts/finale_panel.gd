@@ -333,7 +333,7 @@ func refresh() -> void:
 			primary.text = B.t("Launch for the Moon")
 	elif stopped:
 		title.text = B.t("Supply stopped")
-		status.text = B.t("A needs metal") if not f.built else B.t("B needs metal")
+		status.text = f.supply_hint()
 		detail.text = B.t("Check the drill and the connection to the press. Retry with shorter belts. Your cargo is safe.")
 		primary.text = B.t("Back to the test pad")
 	elif not landed:

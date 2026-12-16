@@ -168,12 +168,14 @@ func setup(owner_hud) -> void:
 			hud.main.switch_car(_board_no), "", true)
 	right.add_child(board)
 	fit = hud._button(B.t("Build flatbed"), func(): hud.request_flatbed(_board_no), B.t("Costs: %s") % Game.cost_text(B.TRUCK_COST))
+	hud.payment_tip(fit, B.TRUCK_COST)
 	fit.name = "FitFlatbed"
 	fit.icon = hud.vehicle_icon({})
 	fit.add_theme_constant_override("icon_max_width", 32)
 	fit.add_theme_font_size_override("font_size", 14)
 	right.add_child(fit)
 	buy = hud._button(B.t("Build car"), hud.request_vehicle, B.t("Costs: %s") % Game.cost_text(B.CAR_COST))
+	hud.payment_tip(buy, B.CAR_COST)
 	buy.icon = hud.vehicle_icon(null)
 	buy.add_theme_constant_override("icon_max_width", 28)
 	buy.add_theme_font_size_override("font_size", 14)
@@ -484,7 +486,7 @@ func update_vehicles(s) -> void:
 		row.status.text = B.t("Driving") if s.in_car and s.car_no == no else distance
 		var auto = s.auto_truck(no)
 		if auto != null:
-			row.status.text = B.t("Line %d") % auto.line + " · " + B.t(hud.main.CARRIER_STATE.get(auto.state, ""))
+			row.status.text = B.t("Line %d") % auto.line + " · " + hud.main.carrier_status(auto)
 			bed = {"box": true, "inv": auto.carry}
 		row.cargo.text = "%d/%d" % [Grid.inv_slots(bed), Game.cargo_slots(bed)] if bed != null else ""
 		var tip := [B.t("Locate %s on the map") % label.to_lower(), "%d, %d" % [floori(car.x), floori(car.y)]]

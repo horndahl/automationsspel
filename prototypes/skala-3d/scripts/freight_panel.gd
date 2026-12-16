@@ -15,6 +15,7 @@ var line: Dictionary
 var members: Array
 var canvas := Control.new()
 var rate: Label
+var carrier_need: Label
 var stops := []
 var vehicles := []
 var stop_points := []
@@ -200,7 +201,12 @@ func setup(ui, entry: Dictionary) -> void:
 	if not s.has_unlock("lastbil"):
 		truck.disabled = true
 		truck.tooltip_text = B.t("Research Freight vehicles first (F).")
+	hud.payment_tip(buy, B.CARRIER_COST)
+	hud.payment_tip(truck, B.BOX_COST)
 	left.add_child(vehicles_row)
+	if not buy.disabled:
+		carrier_need = hud.carrier_need()
+		left.add_child(carrier_need)
 	var command := _row()
 	var change: Button = hud._cta(B.t("Record again"), func(): hud.main.record_line(line.id),
 		B.t("Drive the new route in a flatbed or box truck. Carriers switch at the next stop and keep their cargo."))
@@ -356,6 +362,8 @@ func _process(dt: float) -> void:
 
 func _refresh() -> void:
 	var s = hud.main.s
+	if carrier_need != null:
+		hud.update_carrier_need(carrier_need)
 	rate.text = B.t("%d/min unloaded") % F.rate(line, s.tick_n)
 	for stop in stops:
 		var st: Dictionary = stop.st
@@ -385,7 +393,7 @@ func _refresh() -> void:
 		var c: Dictionary = rec.c
 		var to := F.arrival(s, c)
 		var waiting: bool = c.state in F.WAIT
-		var state := B.t(hud.main.CARRIER_STATE.get(c.state, ""))
+		var state: String = hud.main.carrier_status(c)
 		rec.state.text = B.t("Switch at stop") if c.get("pending", false) else state.left(1).to_upper() + state.substr(1)
 		rec.state.add_theme_color_override("font_color", GOLD if waiting else MINT)
 		rec.image.visible = not c.carry.is_empty()

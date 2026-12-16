@@ -645,7 +645,7 @@ func _preview() -> void:
 		status.text = B.t("%d tiles each way · %d items per load") % [ceili(length),D.VEHICLES[kind].slots*B.STACK]
 		start.disabled = not missing.is_empty()
 	if not missing.is_empty() and not busy:
-		status.text += "\n" + D.missing_text(missing)
+		status.text += "\n" + B.missing_text(missing)
 	start.tooltip_text = status.text if start.disabled else ""
 
 func _start() -> void:

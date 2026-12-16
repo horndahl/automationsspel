@@ -1423,13 +1423,10 @@ func animate(dt: float, frac: float) -> void:
 						elif info.state == "retry":
 							note = B.t("Ready to retry")
 						elif info.state == "material":
-							var it: String = info.missing.keys()[0]
-							note = B.t("Missing %d %s") % [info.missing[it], B.item_name(it).to_lower()]
-							if info.missing.size() > 1:
-								note += " +%d" % (info.missing.size() - 1)
+							note = B.missing_short(info.missing)
 						txt += " → v%d · %s" % [info.target, note]
 					elif not is_world:
-						txt += " · " + {"work": B.t("working"), "starve": B.t("waiting for ") + B.item_name(e.flow.reason).to_lower(), "block": B.t("output full"), "noel": B.t("no power")}.get(st, st)
+						txt += " · " + {"work": B.t("working"), "starve": B.t("waiting for %s") % B.item_name(e.flow.reason).to_lower() if e.flow.reason in B.ITEMS else B.t("Starting…"), "block": B.t("output full"), "noel": B.t("no power")}.get(st, st)
 					if lbl.text != txt:
 						lbl.text = txt
 				var body: Node3D = p.inner

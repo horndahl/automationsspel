@@ -369,8 +369,10 @@ func _refresh_list() -> void:
 		if first < 0:
 			first = e.id
 		row.coords.text = "(%d, %d)    ·    %s" % [e.x, e.y, _versions(e, info)]
-		if row.status.text != status_name(state):
-			row.status.text = status_name(state)
+		var caption := B.missing_short(info.missing) if state == "material" else status_name(state)
+		row.button.tooltip_text = B.missing_text(info.missing)
+		if row.status.text != caption:
+			row.status.text = caption
 			row.status.add_theme_color_override("font_color", _color(state))
 	for id in rows.keys():
 		if not seen.has(id):

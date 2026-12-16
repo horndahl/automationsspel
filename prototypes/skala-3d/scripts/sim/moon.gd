@@ -158,6 +158,9 @@ func plates(index: int) -> int:
 func finished() -> bool:
 	return built > 0 and plates(1) >= GOAL
 
+func supply_hint() -> String:
+	return B.t("A needs metal") if not built else B.t("B needs metal")
+
 func stalled() -> bool:
 	return idle >= STALL
 

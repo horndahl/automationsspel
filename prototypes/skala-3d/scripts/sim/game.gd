@@ -676,6 +676,22 @@ func _workshop_left(it: String) -> int:
 func workshop_missing(it: String) -> int:
 	return maxi(0, _workshop_left(it) - int(workshop.get(it, 0)))
 
+func workshop_gaps() -> Dictionary:
+	var gaps := {}
+	var r = B.research_def(research_active)
+	if r != null:
+		for it in r.cost:
+			var n := workshop_missing(it)
+			if n > 0:
+				gaps[it] = n
+	return gaps
+
+func workshop_delivery_hint() -> String:
+	var gaps := workshop_gaps()
+	if gaps.is_empty():
+		return B.t("All parts delivered")
+	return B.t("Missing from backpack · %s") % B.cost_label(gaps)
+
 func workshop_spare(it: String) -> int:
 	return maxi(0, int(workshop.get(it, 0)) - _workshop_left(it))
 
@@ -693,7 +709,7 @@ func deliver_research(id: String) -> String:
 	if not near_workbench():
 		return B.t("Walk up to the invention workshop in the garage.")
 	if workshop_hand() <= 0:
-		return B.t("No matching parts in your backpack.")
+		return workshop_delivery_hint()
 	for it in B.research_def(id).cost:
 		var n := mini(workshop_missing(it), int(store.get(it, 0)))
 		if n > 0:
@@ -870,7 +886,7 @@ static func cost_text(c: Dictionary) -> String:
 		parts.append("%d %s" % [c[it], B.item_name(it).to_lower()])
 	return ", ".join(parts)
 
-## Bygger bilen av varor ur ryggsäcken och ställer den bredvid gubben. null om det gick.
+## Bygger bilen och ställer den bredvid gubben. null om det gick.
 func build_car():
 	if in_car:
 		return B.t("Get out of the car to build (G).")
@@ -952,16 +968,15 @@ static func _box_distance(c: Dictionary, p: Vector2) -> float:
 	var axis := Vector2(sin(c.dir), cos(c.dir))
 	return (rel - axis * clampf(rel.dot(axis), -1.8, 1.8)).length()
 
-## Betalar bilen ur ryggsäcken. I nätspel är ryggsäcken gemensam, så det här är ett kommando;
-## bilen själv ställs ut hos den som köpte den (place_car).
+## Nätspelare delar ryggsäck. Bilköpet är ett kommando och bilen placeras hos köparen (place_car).
 func buy_car():
 	if in_car:
 		return B.t("Get out of the car to build (G).")
 	if not has_unlock("bil"):
 		return B.t("Research the Car first (F).")
-	if not can_pay(B.CAR_COST):
-		return B.t("The car costs %s. That is not in the backpack.") % cost_text(B.CAR_COST)
-	pay(B.CAR_COST)
+	var payment := try_pay(B.CAR_COST)
+	if payment != "":
+		return payment
 	log_event("car_built")
 	return null
 
@@ -1473,14 +1488,17 @@ func mine(c: Vector2i):
 func hand_supply(recipe: String) -> Dictionary:
 	var r: Dictionary = B.RECIPES[recipe]
 	var have := 999999
-	var short := ""
+	var queued := int(craft.get(recipe, 0))
+	var missing := {}
 	for it in r.inputs:
-		var k := int(store.get(it, 0)) / int(r.inputs[it])
-		if k < have:
-			have = k
-			short = it
-	have -= int(craft.get(recipe, 0))
-	return {"batches": maxi(0, have), "short": short}
+		var count := int(store.get(it, 0))
+		var per_batch := int(r.inputs[it])
+		have = mini(have, count / per_batch)
+		# Knapparna lägger till upp till fem eller max. Visa vad en till omgång kräver.
+		var gap := (queued + 1) * per_batch - count
+		if gap > 0:
+			missing[it] = gap
+	return {"batches": maxi(0, have - queued), "missing": missing}
 
 func queue_craft(recipe: String, n := 5) -> String:
 	if not HAND_RECIPES.has(recipe):
@@ -1490,8 +1508,10 @@ func queue_craft(recipe: String, n := 5) -> String:
 	var supply := hand_supply(recipe)
 	var have: int = supply.batches
 	if have < 1:
-		var short: String = supply.short
-		return B.t("The backpack has too little %s.%s") % [B.item_name(short).to_lower(), B.t(" Mine ore first.") if short in B.RAW else ""]
+		var message := B.t("Missing from backpack · %s") % B.cost_label(supply.missing)
+		if supply.missing.keys().any(func(it): return it in B.RAW):
+			message += "." + B.t(" Mine ore first.")
+		return message
 	craft[recipe] = int(craft.get(recipe, 0)) + mini(n, have)
 	return ""
 
@@ -1531,6 +1551,8 @@ func _tick_craft() -> void:
 		if int(store.get(it, 0)) < int(r.inputs[it]):
 			craft.erase(rec)
 			craft_prog = 0
+			var missing := payment_missing(r.inputs, true)
+			say(B.t("Cannot craft %s · missing from backpack · %s") % [B.item_name(r.output).to_lower(), B.cost_label(missing)])
 			return
 	if bag_room(r.output) < int(r.count):
 		craft.erase(rec)
@@ -1674,7 +1696,7 @@ func _tick_flight() -> void:
 		return
 	flight.advance()
 	if flight.stalled():
-		say(B.t("Construction stopped. Check the supplies in Expedition (O)."))
+		say(B.t("Construction stopped · %s (O)") % flight.supply_hint())
 	elif flight.finished():
 		if not flight.lunar:
 			say(B.t("Trial passed. Open Expedition (O) to launch when ready."))
@@ -2079,6 +2101,14 @@ func can_pay(c: Dictionary) -> bool:
 		if c[it] > 0 and have(it) < c[it]:
 			return false
 	return true
+
+## Köp och byggen ska visa samma brist som stoppade betalningen.
+func try_pay(cost: Dictionary) -> String:
+	var gap := payment_missing(cost)
+	if not gap.is_empty():
+		return B.missing_text(gap)
+	pay(cost)
+	return ""
 
 ## Betalar ur ryggsäcken först, sedan ur lager inom räckhåll, sist ur flaket.
 func pay(c: Dictionary) -> void:
@@ -3830,9 +3860,9 @@ func buy_robot(x: int, y: int):
 		return B.t("Too far away – go closer.")
 	if robots.size() >= B.ROBOT_MAX:
 		return B.t("You can have at most %d apprentices.") % B.ROBOT_MAX
-	if not can_pay(B.ROBOT_COST):
-		return B.t("The backpack doesn't have enough (%s).") % B.cost_label(B.ROBOT_COST)
-	pay(B.ROBOT_COST)
+	var payment := try_pay(B.ROBOT_COST)
+	if payment != "":
+		return payment
 	robots.append({"id": next_robot_id, "x": x + 0.5, "y": y + 0.5, "chore": "", "step": 0, "prog": 0, "n": 0, "tc": null, "state": "idle", "carry": {}})
 	next_robot_id += 1
 	log_event("robot_built")
@@ -4133,9 +4163,9 @@ func _pay_box_truck(no: int):
 	var key = bed_key(cmd_from if cmd_car_no > 0 else garage, no)
 	if no < 1 or beds.has(key):
 		return B.t("This vehicle already has a cargo space.")
-	if not can_pay(B.BOX_COST):
-		return B.t("The box truck costs %s.") % cost_text(B.BOX_COST)
-	pay(B.BOX_COST)
+	var payment := try_pay(B.BOX_COST)
+	if payment != "":
+		return payment
 	beds[key] = {"inv": {}, "box": true}
 	log_event("box_truck_built")
 	return null
@@ -4148,9 +4178,9 @@ func buy_truck():
 		return B.t("This vehicle already has a cargo space.")
 	if has_truck():
 		return B.t("The car already has a flatbed.")
-	if not can_pay(B.TRUCK_COST):
-		return B.t("The flatbed costs %s. That is not in the backpack.") % cost_text(B.TRUCK_COST)
-	pay(B.TRUCK_COST)
+	var payment := try_pay(B.TRUCK_COST)
+	if payment != "":
+		return payment
 	beds[_current_bed_key()] = {"inv": {}}
 	log_event("truck_built")
 	return null
@@ -4327,9 +4357,7 @@ func _carrier_error() -> String:
 		return B.t("Research the Carrier first (F).")
 	if carriers.size() >= B.CARRIER_MAX:
 		return B.t("At most %d vehicles can run automatically.") % B.CARRIER_MAX
-	if not can_pay(B.CARRIER_COST):
-		return B.t("The carrier costs %s. That is not in the backpack.") % cost_text(B.CARRIER_COST)
-	return ""
+	return B.missing_text(payment_missing(B.CARRIER_COST))
 
 func _build_carrier(entry: Dictionary) -> void:
 	pay(B.CARRIER_COST)
@@ -5435,9 +5463,9 @@ func build(view: String, t: Dictionary, x: int, y: int, rot: int, check_reach :=
 			return B.t("Your character is in the way.")
 	var cost := Grid.entity_cost(e)
 	if _pays_on(view):
-		if not can_pay(cost):
-			return B.t("The backpack doesn't have enough (%s).") % B.cost_label(cost)
-		pay(cost)
+		var payment := try_pay(cost)
+		if payment != "":
+			return payment
 	if under != null:
 		if _pays_on(view):
 			refund(Grid.entity_cost(under))
@@ -5933,9 +5961,9 @@ func place_copy(module_id: String, x: int, y: int, rot: int, check_reach := true
 		return B.t("Your character is in the way.")
 	var free := free_copies > 0
 	if not free:
-		if not can_pay(v.card.cost):
-			return B.t("The backpack doesn't have enough (%s).") % B.cost_label(v.card.cost)
-		pay(v.card.cost)
+		var payment := try_pay(v.card.cost)
+		if payment != "":
+			return payment
 	else:
 		free_copies -= 1
 	world.add(e)

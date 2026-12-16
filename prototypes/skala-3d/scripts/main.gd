@@ -982,8 +982,20 @@ func carrier_key() -> String:
 		k += "|%s|%d|%d|%s|%d" % [cb.state, hash(cb.carry), cb.line, cb.get("pending", false), s.lines.size()]
 	return k
 
-const CARRIER_STATE := {"turning": "turning around", "blocked": "road blocked", "go": "driving", "load": "loading", "unload": "unloading", "wait_load": "waiting for items", "wait_full": "waiting, the storage is full",
+const CARRIER_STATE := {"turning": "turning around", "blocked": "road blocked", "go": "driving", "load": "loading", "unload": "unloading", "wait_load": "waiting for any item", "wait_full": "waiting, the storage is full",
 	"lost": "can't find the storage", "idle": "has no route", "wait_goal": "target reached", "wait_filter": "check terminal filter", "wait_reserve": "stock reserved"}
+
+## Terminalen kan begränsa ett stopp för "allt" till en enda vara.
+func carrier_status(c: Dictionary) -> String:
+	if c.state == "wait_load" and not c.route.is_empty():
+		var stop: Dictionary = c.route[c.step]
+		if stop.k == "load":
+			var depot = s._depot_at(stop.c.x, stop.c.y)
+			if depot != null and depot.has("terminal"):
+				return B.t("waiting for %s") % B.item_name(depot.terminal.item).to_lower()
+			if not stop.items.is_empty():
+				return B.t("waiting for %s") % Game._items_text(stop.items)
+	return B.t(CARRIER_STATE.get(c.state, ""))
 
 func _update_carriers(dt: float) -> void:
 	_route_sample()
@@ -1049,7 +1061,7 @@ func _update_carriers(dt: float) -> void:
 			var mood := "sad" if c.state in ["lost", "wait_filter", "wait_full"] else ("happy" if busy or Game.carrier_load(c) > 0 else "idle")
 			Carrier.animate(n, Time.get_ticks_msec() / 1000.0 + id * 0.7, dt, {"speed": speed, "busy": busy, "mood": mood})
 		var tag: Label3D = n.get_node("Tag")
-		var txt := Game.Freight.vehicle_name(c) + " · " + B.t(CARRIER_STATE.get(c.state, ""))
+		var txt := Game.Freight.vehicle_name(c) + " · " + carrier_status(c)
 		if Game.carrier_load(c) > 0 and not hud.compact:
 			txt += B.t(" · carrying %d") % Game.carrier_load(c)
 		if tag.text != txt:
@@ -1289,7 +1301,10 @@ func _update_robots(dt: float) -> void:
 		if teach != null and int(teach.robot) == id:
 			txt = B.t("Apprentice %d · watching") % id
 		elif (id == selected_robot and not working) or s.robots.size() == 1:
-			txt += "  " + B.t(ROBOT_STATE.get(r.state, ""))
+			if r.state == "nomat" and r.has("shortage"):
+				txt += "  " + B.missing_short(r.shortage.items)
+			else:
+				txt += "  " + B.t(ROBOT_STATE.get(r.state, ""))
 		elif Game.robot_stuck(r):
 			txt += " !"
 		if tag.text != txt:
@@ -3854,9 +3869,8 @@ func _pipe_preview(e: Dictionary, links: Array) -> void:
 	if issue != "":
 		build_error = true
 		build_hint = issue
-	elif not s.can_pay(s.tool_cost(tool)):
-		build_error = true
-		build_hint = B.t("You are missing: %s") % B.cost_label(Hud.missing_of(s.tool_cost(tool), _available_cost()))
+	elif build_error:
+		return # behåll materialbeskedet från placeringskontrollen
 	elif e.get("vt") == "rorbro" and not links.any(func(l): return l.span):
 		build_hint = B.t("Place the other bridge two tiles away")
 	elif e.get("vt") == "ventil" and links.size() < 2:
@@ -3872,12 +3886,6 @@ func _pipe_preview(e: Dictionary, links: Array) -> void:
 		build_hint = B.t("Connections: %d") % links.size()
 		for fk in fluids:
 			build_hint += "  ·  " + B.fluid_name(fk)
-
-func _available_cost() -> Dictionary:
-	var have := {}
-	for item in s.tool_cost(tool):
-		have[item] = s.have(item)
-	return have
 
 func _show_inlet(e) -> bool:
 	return view == "floor" and e != null and ((e.kind == "sink" and e.role == "depot") or (e.kind == "workbench" and s.research_open()))
@@ -4028,7 +4036,13 @@ func _update_ghost() -> void:
 			build_error = false
 			build_hint = B.t("Drag from here to extend the pipe")
 	else:
-		valid = _would_build(hover)
+		valid = _fits_at(hover)
+		if valid and s._pays_on(view):
+			var cost: Dictionary = s.tool_cost(tool)
+			if not s.can_pay(cost):
+				valid = false
+				build_error = true
+				build_hint = B.missing_text(s.payment_missing(cost))
 	if tool.kind == "belt" and valid and not remote_site:
 		var step: Vector2i = Planner.STEP[direction]
 		var dest = g.at(hover.x + step.x, hover.y + step.y)
@@ -4099,7 +4113,7 @@ func _update_ghost() -> void:
 		ghost_arrow.position = ap + fwd * (half + 0.4) + Vector3(0, 0.3, 0)
 	ghost_arrow.rotation.y = GridView.rot_y(r)
 
-func _would_build(c: Vector2i) -> bool:
+func _fits_at(c: Vector2i) -> bool:
 	var t := tool
 	var sz := Game.tool_size(t, rot, s)
 	if t.kind in ["inport", "outport"]:
@@ -4128,8 +4142,7 @@ func _would_build(c: Vector2i) -> bool:
 					any = true
 		if not any:
 			return false
-	var pays: bool = view == "floor" or s.phase == "bench"
-	return not pays or s.can_pay(s.tool_cost(t))
+	return true
 
 static func _make_circle_ring(radius: float, col: Color, thick := 0.34, segs := 96) -> MeshInstance3D:
 	var st := SurfaceTool.new()
@@ -5607,6 +5620,14 @@ func _test_full_route() -> void:
 	s.car.y = s.player.y
 	act("truck_unload", [38, 43, "", 0])
 	var recording := route_steps()
+	var waiting := {"state":"wait_load", "route":recording, "step":0}
+	_st("lastningsstoppet visar vilken vara fordonet väntar på", carrier_status(waiting) == B.t("waiting for %s") % B.item_name("stal").to_lower())
+	var stock: Dictionary = s.store
+	s.store = {"plat": 26, "motor": 5}
+	hud.refresh_context()
+	_st("en obetald bärare visar varje brist och linjen kan sparas", hud._route_need != null and hud._route_need.visible
+		and hud._route_need.text.contains(B.missing_text({"plat":4, "motor":1})) and hud.context_box.find_child("SaveRoute", true, false) != null)
+	s.store = stock
 	s.buy_carrier(recording)
 	for i in B.CARRIER_MAX - 1:
 		s.buy_for_line(1)
@@ -6884,7 +6905,21 @@ func _selftest(f: int) -> void:
 				_st("skåplastbilen har en separat byggknapp", mp.buy_box.visible and not mp.buy_box.disabled)
 				s.player = Vector2(26.5, 33.5)
 				var plate: int = s.store.plat
+				s.store.plat = 4
+				set_tool({"kind":"lager"})
+				hover = Vector2i(25, 30)
+				_update_ghost()
+				_st("på byggplatsen syns bara det som saknas", build_error and build_hint == B.missing_text({"plat":2}))
+				set_tool({"kind":"select"})
+				s.store.plat = B.BOX_COST.plat - 7
+				mp.buy_box.mouse_entered.emit()
+				_st("fordonsknappen visar bara återstående plåt", mp.buy_box.tooltip_text.ends_with(B.missing_text({"plat":7})))
 				mp.buy_box.pressed.emit()
+				_st("köpet visar saldo och brist innan man bekräftar", hud.confirm.get_ok_button().disabled and hud._offer_rows.plat.gap.text == "7"
+					and hud._offer_rows.plat.have.text == str(s.store.plat) and hud._offer_rows.motor.gap.text == "–")
+				s.store.plat = plate
+				hud._refresh_offer()
+				_st("leverans öppnar köpknappen i samma fönster", not hud.confirm.get_ok_button().disabled and hud._offer_rows.plat.gap.text == "–")
 				_st("inköpet visar fordon och kostnad före betalning", hud.confirm.visible and hud._offer.visible and s.store.plat == plate)
 				hud.confirm.hide()
 				hud.confirm.confirmed.emit()

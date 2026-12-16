@@ -347,7 +347,7 @@ func _act() -> void:
 
 func _supply_text(s, it: String, carrier) -> String:
 	if carrier != null:
-		var state := B.t(hud.main.CARRIER_STATE.get(carrier.state, ""))
+		var state: String = hud.main.carrier_status(carrier)
 		if carrier.state == "go":
 			var next := Freight.arrival(s, carrier)
 			if not next.is_empty() and next.st.k == "unload" and carrier.carry.get(it, 0) > 0:
