@@ -563,7 +563,7 @@ const RESEARCH := [
 	{"id": "lastbil", "name": "Freight vehicles", "icon": "model:car", "cost": {"motor": 30, "stal": 20}, "needs": "bil2",
 		"text": "Fit a flatbed to a car for 8 stacks or build a separate box truck for 24. Load at storages from the driver's seat. With Storage, also unlocks the warehouse.", "fx": {}, "unlocks": ["lastbil"]},
 	{"id": "barare", "name": "The Carrier", "icon": "tool:robot", "cost": {"motor": 40, "stal": 30}, "needs": "lastbil",
-		"text": "Record a route in a flatbed or box truck. Send a carrier with 4 stacks or let your box truck repeat it with 24.", "fx": {}, "unlocks": ["barare"]},
+		"text": "Record a route for a carrier (4 stacks) or a box truck (24). Build a supply van in Backpack (Q) to collect supplies for you.", "fx": {}, "unlocks": ["barare"]},
 	{"id": "robot", "name": "Apprentice", "icon": "tool:robot", "cost": {"plat": 40, "motor": 10},
 		"text": "New helper: the apprentice. Show it a chore by hand, and it repeats it until you say otherwise.", "fx": {},
 		"unlocks": ["robot"]},

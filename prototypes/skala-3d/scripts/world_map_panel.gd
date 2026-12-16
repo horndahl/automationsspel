@@ -24,6 +24,8 @@ var vehicles := {}
 var fleet_title: Label
 var buy: Button
 var buy_box: Button
+var pack_button: Button
+var pack_row := {}
 var fit: Button
 var no_vehicles: Label
 var board: Button
@@ -182,6 +184,10 @@ func setup(owner_hud) -> void:
 	right.add_child(buy)
 	buy_box = hud.box_truck_button()
 	right.add_child(buy_box)
+	pack_button = hud.pack_button()
+	pack_button.text = B.t("Build supply van")
+	pack_button.add_theme_font_size_override("font_size",14)
+	right.add_child(pack_button)
 	middle.resized.connect(_fit_sides)
 	stock_side.visibility_changed.connect(_fit_sides)
 	fleet_side.visibility_changed.connect(_fit_sides)
@@ -423,7 +429,7 @@ func update_stock(s, totals: Dictionary) -> void:
 		stock_info.tooltip_text = "\n".join(places)
 
 func _vehicle_row(no: int) -> Dictionary:
-	var b: Button = hud._button("", func(): hud.focus_vehicle(no))
+	var b: Button = hud._button("", hud.show_pack if no == 0 else hud.focus_vehicle.bind(no))
 	b.custom_minimum_size.y = 60
 	var col: VBoxContainer = hud._column(2)
 	b.add_child(col)
@@ -458,12 +464,14 @@ func _vehicle_row(no: int) -> Dictionary:
 
 func update_vehicles(s) -> void:
 	var unlocked: bool = s.has_unlock("lastbil")
-	fleet_side.visible = not s.cars.is_empty() or s.has_unlock("bil") or unlocked
-	no_vehicles.visible = s.cars.is_empty()
+	var van = s.pack_van()
+	var count: int = s.cars.size() + int(van != null)
+	fleet_side.visible = count > 0 or s.has_unlock("bil") or unlocked
+	no_vehicles.visible = count == 0
 	if unlocked != _box_unlocked:
 		_box_unlocked = unlocked
 		_fit_sides()
-	fleet_title.text = "%s   %d" % [B.t("Vehicles").to_upper(), s.cars.size()]
+	fleet_title.text = "%s   %d" % [B.t("Vehicles").to_upper(), count]
 	for no in vehicles.keys():
 		if no > s.cars.size():
 			vehicles[no].btn.queue_free()
@@ -509,6 +517,21 @@ func update_vehicles(s) -> void:
 	buy.disabled = hud.main.car_pending
 	buy_box.visible = buy.visible and unlocked
 	buy_box.disabled = buy.disabled
+	pack_button.visible = floor_view and s.has_unlock("barare") and van == null
+	if van != null:
+		if pack_row.is_empty():
+			pack_row = _vehicle_row(0)
+			pack_row.icon.texture = hud.pack_icon()
+			pack_row.title.text = B.t("Supply van")
+			pack_row.title.modulate = Game.PackVan.COLOR
+			pack_row.btn.add_theme_stylebox_override("normal", _normal_style)
+		garage.move_child(pack_row.btn,-1)
+		pack_row.btn.show()
+		pack_row.status.text = Game.PackVan.state_text(van)
+		pack_row.cargo.text = "%d/%d" % [Grid.inv_slots({"inv":van.carry}),Game.PackVan.SLOTS]
+		pack_row.btn.tooltip_text = B.t("Standing needs") + " · Q\n" + B.t("%d tiles away") % roundi(van.pos.distance_to(s.player))
+	elif not pack_row.is_empty():
+		pack_row.btn.hide()
 
 func draw_vehicles(at: Callable, inside: Rect2, dr: Rect2) -> void:
 	var map: TextureRect = hud.map_rect

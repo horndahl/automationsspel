@@ -320,6 +320,8 @@ func _ready() -> void:
 		start_route()
 	if args.get("demo", "") == "distribution":
 		follow_courier(1)
+	if args.get("demo", "") == "packbil":
+		follow_pack()
 	if args.get("demo", "") == "barare" and not s.carriers.is_empty():
 		selected_carrier = int(s.carriers[0].id) # för skärmbilder: bäraren är vald och rutten syns
 	if args.get("demo", "") in ["bank", "stal"] or args.has("ritbord"):
@@ -866,8 +868,11 @@ func record_line(id: int) -> void:
 	route_rec.line = id
 	hud.refresh_context()
 
+func follow_pack() -> void:
+	follow_courier(0)
+
 func follow_courier(id: int) -> void:
-	var v = Game.Distribution.vehicle(s,id)
+	var v = s.pack_van() if id == 0 else Game.Distribution.vehicle(s,id)
 	if v == null:
 		return
 	hud.close_window()
@@ -879,7 +884,10 @@ func follow_courier(id: int) -> void:
 	selected_carrier = -1
 	selected_robot = -1
 	focus_issue({"kind":"distribution","id":"d%d" % id,"x":v.pos.x,"y":v.pos.y})
-	issue_focus.courier = id
+	if id == 0:
+		issue_focus.pack = true
+	else:
+		issue_focus.courier = id
 
 func follow_carrier(id: int) -> void:
 	var c = s.carrier_by_id(id)
@@ -1493,6 +1501,14 @@ func _done(c: Dictionary, r) -> void:
 					hud.push_message(B.t("Demolished. Ctrl+Z puts back what you last demolished."))
 			undo_pending.erase(uk)
 	match c.op:
+		"buy_pack_van", "pack_need", "pack_command", "pack_take":
+			if own:
+				err(msg)
+				if msg == null and c.op == "buy_pack_van":
+					play("build", -6)
+				if hud.pack_page.is_visible_in_tree():
+					hud.pack_page.refresh(true)
+			hud.context_key = ""
 		"distribution_link", "distribution_remove", "supply_rule":
 			if own:
 				err(msg)
@@ -2046,7 +2062,7 @@ func _build_decor() -> void:
 		trees.append(Vector2(x, y))
 	# inga träd på vägen eller på uppskjutningsplatsen
 	var pad := Vector2(RESEARCH_PAD.x, RESEARCH_PAD.z)
-	trees = trees.filter(func(v): return not (v.x > 55.0 and absf(v.y - ROAD_Z) < 5.0) and v.distance_squared_to(pad) > 81.0 and not Rect2(56, 2, 13, 11).has_point(v))
+	trees = trees.filter(func(v): return not (v.x > 55.0 and absf(v.y - ROAD_Z) < 5.0) and v.distance_squared_to(pad) > 81.0 and not Rect2(56, ROAD_Z, 20, 13).has_point(v) and not Rect2(56, 2, 13, 11).has_point(v))
 	# var tredje träd i skogen är en björk
 	var birches := []
 	var pines := []
@@ -2139,24 +2155,63 @@ func _build_props() -> void:
 	road.material_override = asphalt
 	road.position = Vector3((x0 + x1) / 2.0, 0.02, road_z)
 	add_child(road)
+	# Vändyta söder om infarten. Kantlinjer och lyktor följer den nya ytterkanten.
+	var apron_start := float(B.WORLD_X1) + 0.45
+	var apron_end := 75.0
+	var apron := MeshInstance3D.new()
+	var am := BoxMesh.new()
+	am.size = Vector3(apron_end - apron_start, 0.04, 5.0)
+	apron.mesh = am
+	apron.material_override = asphalt
+	apron.position = Vector3((apron_start + apron_end) / 2.0, 0.02, road_z + 5.0)
+	add_child(apron)
+	var paint := MultiMesh.new()
+	paint.transform_format = MultiMesh.TRANSFORM_3D
+	var stripe := BoxMesh.new()
+	stripe.size = Vector3(1.0, 0.012, 0.12)
+	stripe.material = white
+	paint.mesh = stripe
+	var lines := []
 	for side in [-1.0, 1.0]:
-		var el := MeshInstance3D.new()
-		var em := BoxMesh.new()
-		em.size = Vector3(x1 - x0, 0.045, 0.12)
-		el.mesh = em
-		el.material_override = white
-		el.position = Vector3((x0 + x1) / 2.0, 0.022, road_z + side * 2.3)
-		add_child(el)
+		var start: float = x0 if side < 0 else apron_end
+		lines.append([start, x1, road_z + side * 2.3])
+		lines.append([x0, TURN_X + 1.5, road_z + side * 1.25])
+	lines.append([apron_start, apron_end, road_z + 7.3])
+	paint.instance_count = lines.size()
+	for i in lines.size():
+		var line: Array = lines[i]
+		var basis := Basis.from_scale(Vector3(line[1] - line[0], 1, 1))
+		paint.set_instance_transform(i, Transform3D(basis, Vector3((line[0] + line[1]) * 0.5, 0.045, line[2])))
+	var stripes := MultiMeshInstance3D.new()
+	stripes.multimesh = paint
+	add_child(stripes)
+	# Färdriktning vid infarten, i vändfickan och på väg ut.
+	var arrows := MultiMesh.new()
+	arrows.transform_format = MultiMesh.TRANSFORM_3D
+	arrows.mesh = stripe
+	var signs := [[Vector2(73.0,road_z - 0.78),0.31],[Vector2(61.5,road_z + 5.2),0.0],[Vector2(71.0,road_z + 1.1),PI]]
+	arrows.instance_count = 3 * signs.size()
+	for i in signs.size():
+		var p: Vector2 = signs[i][0]
+		var base := Transform3D(Basis(Vector3.UP,signs[i][1]), Vector3(p.x,0.046,p.y))
+		arrows.set_instance_transform(i*3,base.scaled_local(Vector3(1.38,1,1.65)))
+		for j in 2:
+			var side := 2*j-1
+			var tip := Transform3D(Basis(Vector3.UP,-0.66*side),Vector3(-0.49,0,side*0.21))
+			arrows.set_instance_transform(i*3+j+1,base * tip.scaled_local(Vector3(0.74,1,1.65)))
+	var markings := MultiMeshInstance3D.new()
+	markings.multimesh = arrows
+	add_child(markings)
 	var dash := MultiMesh.new()
 	dash.transform_format = MultiMesh.TRANSFORM_3D
 	var dm := BoxMesh.new()
 	dm.size = Vector3(1.3, 0.045, 0.14)
 	dm.material = yellow
 	dash.mesh = dm
-	var nd := int((x1 - x0) / 3.0)
+	var nd := int((x1 - apron_end) / 3.0)
 	dash.instance_count = nd
 	for i in nd:
-		dash.set_instance_transform(i, Transform3D(Basis(), Vector3(x0 + 1.5 + i * 3.0, 0.023, road_z)))
+		dash.set_instance_transform(i, Transform3D(Basis(), Vector3(apron_end + 1.5 + i * 3.0, 0.023, road_z)))
 	var dmi := MultiMeshInstance3D.new()
 	dmi.multimesh = dash
 	add_child(dmi)
@@ -2164,19 +2219,19 @@ func _build_props() -> void:
 	for i in 6:
 		var lx := 58.0 + i * 7.0
 		_prop("lamp_post", Vector3(lx, 0, road_z - 3.0), -PI / 2)
-		_prop("lamp_post", Vector3(lx + 3.5, 0, road_z + 3.0), PI / 2)
+		_prop("lamp_post", Vector3(lx + 3.5, 0, road_z + (8.0 if lx + 3.5 < apron_end else 3.0)), PI / 2)
 	# gods och en truck vid lastkajen, utanför den byggbara världen
 	var ex: float = B.WORLD_X1 + 1.0
-	_prop("forklift", Vector3(ex + 1.2, 0, road_z + 4.6), -0.6)
+	_prop("forklift", Vector3(ex + 1.2, 0, road_z + 9.6), -0.6)
 	_prop("pallet", Vector3(ex + 0.4, 0, road_z - 4.4), 0.1)
 	_prop("pallet", Vector3(ex + 1.8, 0, road_z - 4.6), -0.3)
 	_prop("crate", Vector3(ex + 3.2, 0, road_z - 4.3), 0.4)
 	_prop("crate", Vector3(ex + 3.3, 0.6, road_z - 4.3), 0.9, 0.8)
 	_prop("crate", Vector3(ex + 4.1, 0, road_z - 4.9), -0.2)
-	_prop("barrel", Vector3(ex + 0.5, 0, road_z + 5.6))
-	_prop("barrel", Vector3(ex + 1.2, 0, road_z + 6.0))
-	_prop("barrel", Vector3(ex + 3.0, 0, road_z + 4.4))
-	_prop("shelf", Vector3(ex + 3.4, 0, road_z + 6.2))
+	_prop("barrel", Vector3(ex + 0.5, 0, road_z + 10.6))
+	_prop("barrel", Vector3(ex + 1.2, 0, road_z + 11.0))
+	_prop("barrel", Vector3(ex + 3.0, 0, road_z + 9.4))
+	_prop("shelf", Vector3(ex + 3.4, 0, road_z + 11.2))
 	# staket längs östra kanten, med öppning för vägen
 	var fence := MultiMesh.new()
 	fence.transform_format = MultiMesh.TRANSFORM_3D
@@ -2409,11 +2464,39 @@ func launch_rocket() -> void:
 		return
 	rocket_state = {"phase": "countdown", "t": 0.0}
 
-func _move_dock_truck(distance: float) -> void:
-	var roll := (truck.position.x - truck_home.x - distance) / DOCK_WHEEL_RADIUS
+## Den ankommande bilen kör framåt, lämnar körfältet på vändytan och
+## stannar med bakgaveln mot porten. Endast sista raksträckan är backning.
+const TURN_X := 60.9
+const TURN_RADIUS := 2.6
+const INBOUND_TIME := 4.0
+const TURN_TIME := 2.2
+const SHIFT_TIME := 0.35
+const REVERSE_TIME := 2.4
+
+func _dock_pose(pos: Vector3, yaw_to: float, backing := false) -> void:
+	var roll := truck.position.distance_to(pos) / DOCK_WHEEL_RADIUS
 	for axle in truck_axles:
-		axle.rotate_x(roll)
-	truck.position = truck_home + Vector3.RIGHT * distance
+		axle.rotate_x(roll if backing else -roll)
+	truck.position = pos
+	truck.rotation.y = yaw_to
+
+func _dock_arrival(t: float) -> void:
+	if t < INBOUND_TIME:
+		var left := INBOUND_TIME - t
+		var distance := 3.7 * left + 2.5 * left * left
+		var across := 2.0 * TURN_RADIUS + 1.1
+		var u := clampf(distance / 14.0, 0.0, 1.0)
+		var z := ROAD_Z + 2.0 * TURN_RADIUS - across * smoothstep(0.0, 1.0, u)
+		var slope := across * 6.0 * u * (1.0 - u) / 14.0
+		_dock_pose(Vector3(TURN_X + distance, truck_home.y, z), PI / 2 + atan(slope))
+	elif t < INBOUND_TIME + TURN_TIME:
+		var u := (t - INBOUND_TIME) / TURN_TIME
+		var angle := PI * (u + u * u * (1.0 - u))
+		var pos := Vector3(TURN_X - sin(angle) * TURN_RADIUS, truck_home.y, ROAD_Z + TURN_RADIUS * (1.0 + cos(angle)))
+		_dock_pose(pos, PI / 2 - angle)
+	else:
+		var k := smoothstep(0.0, REVERSE_TIME, t - INBOUND_TIME - TURN_TIME - SHIFT_TIME)
+		_dock_pose(Vector3(lerpf(TURN_X, truck_home.x, k), truck_home.y, ROAD_Z), -PI / 2, true)
 
 func _animate_landmarks(dt: float) -> void:
 	if s.expedition_open() and (s.flight == null or not s.flight.lunar):
@@ -2476,23 +2559,25 @@ func _animate_landmarks(dt: float) -> void:
 				ts.t = 0.0
 				audio.play_at("truck", truck.position, -2.0)
 		"leaving":
-			_move_dock_truck(ts.t * ts.t * 2.5)
-			if ts.t > 4.0:
+			var distance: float = ts.t * ts.t * 2.5
+			var u := clampf(distance / 10.0, 0.0, 1.0)
+			var pos := truck_home + Vector3(distance, 0, 1.1 * smoothstep(0.0, 1.0, u))
+			_dock_pose(pos, -PI / 2 - atan(0.66 * u * (1.0 - u)))
+			if distance >= 60.0:
 				ts.phase = "away"
 				ts.t = 0.0
 				truck.visible = false
 		"away":
-			if ts.t > 3.0:
+			if ts.t > 1.0:
 				ts.phase = "arriving"
 				ts.t = 0.0
-				_move_dock_truck(30.0)
+				_dock_arrival(0.0)
 				truck.visible = true
 		"arriving":
-			var k: float = clampf(1.0 - ts.t / 3.0, 0.0, 1.0)
-			_move_dock_truck(30.0 * k * k)
-			if ts.t > 3.0:
-				truck.position = truck_home
+			_dock_arrival(ts.t)
+			if ts.t >= INBOUND_TIME + TURN_TIME + SHIFT_TIME + REVERSE_TIME:
 				ts.phase = "parked"
+				ts.t = 0.0
 
 # ---------- bänkens bord ----------
 
@@ -3450,6 +3535,9 @@ func play(nm: String, db := -6.0) -> void:
 func _handle_events() -> void:
 	for ev in s.events:
 		match ev.kind:
+			"van_arrived":
+				if is_same(ev.owner, s.garage):
+					hud.push_message(B.t("Supply van here! Click it or open Backpack → Supply van (Q)."))
 			"robot_mined":
 				var rc: Vector2i = ev.cell
 				_spawn_particles(Vector3(rc.x + 0.5, 0.35, rc.y + 0.5), B.item_color(ev.item), 5)
@@ -4069,6 +4157,10 @@ func _update_ghost() -> void:
 				valid = false
 				build_error = true
 				build_hint = B.missing_text(s.payment_missing(cost))
+	if view == "floor" and valid and not remote_site and _blocks_road(tool) and s.covers_pack(hover.x,hover.y,sz.x,sz.y):
+		valid = false
+		build_error = true
+		build_hint = B.t("The supply van is in the way. Call it from a clear spot.")
 	if tool.kind == "belt" and valid and not remote_site:
 		var step: Vector2i = Planner.STEP[direction]
 		var dest = g.at(hover.x + step.x, hover.y + step.y)
@@ -4431,8 +4523,8 @@ func _update_camera(dt: float) -> void:
 					stop_watch()
 				else:
 					issue_focus.pos = Vector3(c.x, 0, c.y)
-			if issue_focus.has("courier"):
-				var v = Game.Distribution.vehicle(s,issue_focus.courier)
+			if issue_focus.has("pack") or issue_focus.has("courier"):
+				var v = s.pack_van() if issue_focus.has("pack") else Game.Distribution.vehicle(s,issue_focus.courier)
 				if v == null:
 					stop_watch()
 				else:
@@ -5047,6 +5139,12 @@ func left_press(c: Vector2i) -> void:
 					hud.show_expedition(true)
 					return
 				if e == null or e.kind != "sink":
+					var pack = s.pack_van()
+					if pack != null:
+						var offset: Vector2 = (Vector2(c) + Vector2(0.5,0.5) - pack.pos).rotated(pack.dir)
+						if absf(offset.x) < 0.91 and absf(offset.y) < 1.4:
+							hud.show_pack()
+							return
 					for v in s.couriers:
 						var p: Vector2 = v.pos
 						var hit := Vector2(c) + Vector2(0.5,0.5)
@@ -5838,6 +5936,85 @@ func _test_dock_receipts() -> void:
 	_st("ett tömt lager försvinner från förslaget även mellan uppdateringar", hud.window_visible() and page.stock_id < 0 and page.action.text != B.t("Show storage"))
 	hud.close_window()
 	hover = null
+
+func _test_pack_van() -> void:
+	adopt(Demo.freight_yard())
+	s.leave_car(Vector2(50.5,35.5))
+	s.discoveries.plat = true
+	s.world.at(38,30).inv = {"plat":62}
+	s.world.at(38,43).inv = {}
+	hud.show_bag(true)
+	hud.pack_toggle.pressed.emit()
+	var page = hud.pack_page
+	_st("Q öppnar packbilen med synlig byggkostnad", page.is_visible_in_tree() and page.purchase.visible and not page.buy.disabled and page.cost_rows.size() == Game.PackVan.COST.size())
+	page.buy.pressed.emit()
+	var v = s.pack_van()
+	_st("fordonet byggs i packvyn", v != null and page.needs.visible and page.empty.visible)
+	if v == null:
+		return
+	for i in page.picker.item_count:
+		if page.picker.get_item_text(i) == B.item_name("plat"):
+			page.picker.item_selected.emit(i)
+			break
+	_st("varuvalet ger ett stående behov", v.want.get("plat") == B.STACK and page.rows.has("plat"))
+	if not page.rows.has("plat"):
+		return
+	var row: Dictionary = page.rows.plat
+	row.plus.pressed.emit()
+	_st("ändra antal med bibehållen rad", row.field == page.rows.plat.field and v.want.plat == B.STACK * 2 and row.gap.text == str(B.STACK * 2))
+	row.field.text = "35"
+	row.field.focus_exited.emit()
+	page.pause.pressed.emit()
+	_st("exakt mål och paus", v.want.plat == 35 and v.paused)
+	page.pause.pressed.emit()
+	for i in 240:
+		s.tick()
+		if v.state == "ready":
+			break
+	page.refresh(true)
+	_st("packbilen visar lasten i bilen", row.stock.text == "35" and not row.take.disabled and page.title.text == Game.PackVan.state_text(v))
+	s.store.plat = 0
+	row.take.pressed.emit()
+	_st("en bunt lämnar resten i bilen", s.store.plat == 20 and v.carry.plat == 15 and row.gap.text == "20")
+	page.take.pressed.emit()
+	_st("Ta allt behåller behovet", s.store.plat == 35 and v.carry.is_empty() and v.want.plat == 35)
+	page.summon.pressed.emit()
+	follow_pack()
+	_update_camera(0.1)
+	_st("kameran följer packbilen", v.called and issue_focus.has("pack") and not hud.window_visible())
+	stop_watch()
+	left_press(Vector2i(v.pos.floor()))
+	_st("klick på bilen öppnar dess behov", page.is_visible_in_tree() and page.needs.visible)
+	hud.bag_toggle.pressed.emit()
+	_st("tillbaka till ryggsäcken", hud.bag_body.visible and not page.visible)
+	hud.close_window()
+	hud.show_map(true)
+	hud.map_panel.update_vehicles(s)
+	hud.map_panel.pack_row.btn.pressed.emit()
+	_st("kartans knapp leder till samma packbil", page.is_visible_in_tree())
+	hud.close_window()
+
+func _test_dock_turn() -> void:
+	_dock_arrival(0)
+	var forward := true
+	var safe := true
+	var reverse := 0.0
+	for i in range(1,181):
+		var t := i / 20.0
+		var prev := truck.position
+		_dock_arrival(t)
+		var step := truck.position - prev
+		var facing_at := -truck.transform.basis.z
+		if t <= INBOUND_TIME + TURN_TIME:
+			forward = forward and step.dot(facing_at) >= -0.001
+		else:
+			reverse += step.length()
+		for x in [-1.0,1.0]:
+			for z in [-2.25,2.1]:
+				var corner := truck.transform * Vector3(x,0,z)
+				safe = safe and (absf(corner.z - ROAD_Z) <= ROAD_HALF_WIDTH or (corner.x > B.WORLD_X1 + 0.4 and corner.x < 75 and corner.z < ROAD_Z + 7.5))
+	_st("kajbilen anländer med hytten först och vänder på asfalt", forward and safe)
+	_st("kort backning efter vändning ställer bakgaveln mot lastkajen", reverse < 5 and reverse > 0 and truck.position.is_equal_approx(truck_home) and is_equal_approx(truck.rotation.y,-PI/2))
 
 func _test_board_and_road() -> void:
 	adopt(Demo.freight_yard())
@@ -7171,6 +7348,8 @@ func _selftest(f: int) -> void:
 			_test_distribution()
 			_test_belt_pickup()
 			_test_board_and_road()
+			_test_pack_van()
+			_test_dock_turn()
 			for l in selftest_log:
 				print("SJÄLVTEST ", l)
 			print("SJÄLVTEST klart: %d fel" % selftest_log.filter(func(x): return x.begins_with("FEL")).size())

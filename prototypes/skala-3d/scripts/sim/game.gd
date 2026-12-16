@@ -8,6 +8,7 @@ const RobotPath = preload("res://scripts/sim/robot_path.gd")
 const Production = preload("res://scripts/sim/production.gd")
 const Freight = preload("res://scripts/sim/freight.gd")
 const Road = preload("res://scripts/sim/road.gd")
+const PackVan = preload("res://scripts/sim/pack_van.gd")
 const Distribution = preload("res://scripts/sim/distribution.gd")
 const Moon = preload("res://scripts/sim/moon.gd")
 const SealPlan = preload("res://scripts/sim/seal_plan.gd")
@@ -71,6 +72,8 @@ var robots := [] # lärlingar: {id, x, y, chore, step, prog, n, tc, state}
 var chores := [] # sysslor: {id, name, steps: [{k, c, p, n, it}]}. Flera lärlingar kan dela en syssla.
 var next_robot_id := 1
 var couriers := []
+var pack_vans := {} # spelare/garage → en personlig packbil
+var pack_driver := PackVan.new()
 var next_courier := 1
 var carriers := [] # bärare: {id, x, y, route: [{k, p, c, items}], step, prog, state, carry}
 var next_carrier_id := 1
@@ -1304,6 +1307,13 @@ func _deposit_to_relay(items: Dictionary, rel: Dictionary, from: Vector2, skip_i
 		local[i]["inv"] = sim[i].inv
 	return true
 
+func covers_pack(x: int, y: int, w: int, h: int) -> bool:
+	for owner in pack_vans:
+		var v: Dictionary = pack_vans[owner]
+		if Rect2i(x,y,w,h).grow(1).has_point(Vector2i(v.pos.floor())):
+			return true
+	return false
+
 func covers_player(x: int, y: int, w: int, h: int) -> bool:
 	var r := B.PLAYER_R
 	return player.x + r > x and player.x - r < x + w and player.y + r > y and player.y - r < y + h
@@ -2173,6 +2183,8 @@ func upgrade_space(e: Dictionary, v: Dictionary) -> Dictionary:
 	# Den gamla ytan är redan upptagen av kopian. Sök bara när den växer.
 	if sz.x <= e.w and sz.y <= e.h:
 		return {"size": sz, "error": ""}
+	if covers_pack(e.x,e.y,sz.x,sz.y):
+		return {"size":sz, "error":B.t("The supply van is in the way. Call it from a clear spot.")}
 	var terrain := ground_error(e.x, e.y, sz.x, sz.y)
 	if terrain != "":
 		return {"size": sz, "error": terrain}
@@ -2335,6 +2347,10 @@ const CMD_ARGS := {
 	"open_module": [TYPE_STRING],
 	"rename_module": [TYPE_STRING, TYPE_STRING],
 	"buy_car": [],
+	"buy_pack_van": [],
+	"pack_need": [TYPE_STRING, TYPE_INT],
+	"pack_command": [TYPE_STRING],
+	"pack_take": [TYPE_STRING, TYPE_INT],
 	"buy_box_truck": [TYPE_INT],
 	"buy_robot": [TYPE_INT, TYPE_INT],
 	"scrap_robot": [TYPE_INT],
@@ -2390,6 +2406,10 @@ static func valid_cmd(c) -> bool:
 		if ty == TYPE_STRING and a[i].length() > 40:
 			return false
 	match c.op:
+		"buy_pack_van": return c.pos.is_finite() and B.in_world(floori(c.pos.x), floori(c.pos.y))
+		"pack_need": return a[0] in B.ITEMS and a[1] >= 0 and a[1] <= PackVan.SLOTS * B.STACK
+		"pack_command": return a[0] in ["pause", "auto", "call"]
+		"pack_take": return c.pos.is_finite() and (a[0] == "" or a[0] in B.ITEMS) and a[1] in [0, B.STACK]
 		"run_over": return c.car and a[1].is_finite() and a[1].length_squared() <= 1.01 and B.in_world(a[0].x, a[0].y)
 		"flight_control": return a[0] in ["launch", "return", "pause", "speed"]
 		"build": return a[0] in VIEWS and a[4] >= 0 and a[4] <= 3 and _valid_tool(a[1])
@@ -2480,6 +2500,8 @@ static func _valid_tool(t: Dictionary) -> bool:
 ## Det av spelet som ska vara lika på alla datorer. Gubbarna, bilarna, loggen och meddelandena hör inte dit.
 func net_state() -> Dictionary:
 	var d := _net_state()
+	if not pack_vans.is_empty():
+		d["pack_vans"] = pack_vans
 	if flight != null:
 		d["flight"] = flight.data()
 	if not first_landing.is_empty():
@@ -3593,6 +3615,34 @@ func lager_filter(x: int, y: int, item: String):
 			r.erase("seek")
 	return null
 
+func pack_van():
+	return pack_vans.get(cmd_from if cmd_from != null else garage)
+
+func buy_pack_van():
+	return PackVan.build(self, cmd_from if cmd_from != null else garage)
+
+func pack_need(item: String, n: int):
+	var v = pack_van()
+	return PackVan.set_need(v, item, n) if v != null else B.t("Build a supply van first.")
+
+func pack_command(action: String):
+	var v = pack_van()
+	if v == null:
+		return B.t("Build a supply van first.")
+	PackVan.command(v, action)
+	return null
+
+func pack_take(item: String, n: int):
+	var v = pack_van()
+	return PackVan.take(self, v, item, n) if v != null else B.t("Build a supply van first.")
+
+## Värden uppdaterar mötesplatsen i samma steg för alla spelare.
+func pack_track(online: bool) -> void:
+	var v = pack_van()
+	if v != null:
+		v.online = online
+		v.meet = player
+
 func distribution_link(home: int, dest: int, kind: String, vehicle_id: int, path: PackedVector2Array):
 	return Distribution.connect_stores(self, home, dest, kind, vehicle_id, path)
 
@@ -3643,6 +3693,10 @@ func haul_spare(e: Dictionary, item: String, except = null) -> int:
 	var reserve: int = e.terminal.reserve if e.has("terminal") and e.terminal.item == item else 0
 	var out: int = int(e.get("inv", {}).get(item, 0)) - maxi(int(e.get("want", {}).get(item, 0)), reserve)
 	out -= Distribution.reserved(self, e, item)
+	for owner in pack_vans:
+		var v: Dictionary = pack_vans[owner]
+		if v.to == e.id and not is_same(v, except):
+			out -= int(v.booking.get(item, 0))
 	var at := Vector2i(e.x, e.y)
 	for r in robots:
 		var h = r.get("haul")
@@ -5204,7 +5258,7 @@ func _tick_builder(r: Dictionary, spd: float, quick: int) -> bool:
 	if not RobotPath.walk(self, r, stand, Vector2i(q.x, q.y), spd, "tobuild", size):
 		return true
 	r.state = "build"
-	if not net_mode and solid and covers_player(int(q.x), int(q.y), int(q.w), int(q.h)):
+	if solid and (covers_pack(q.x,q.y,q.w,q.h) or (not net_mode and covers_player(q.x,q.y,q.w,q.h))):
 		return true # väntar tills gubben har gått ur vägen
 	r.prog = int(r.prog) + 1
 	if int(r.prog) < B.ROBOT_BUILD_TICKS / quick:
@@ -5251,6 +5305,8 @@ func tick() -> void:
 	_tick_craft()
 	if not couriers.is_empty():
 		Distribution.tick(self)
+	if not pack_vans.is_empty():
+		pack_driver.tick(self)
 	_tick_robots()
 	_tick_carriers()
 	if tick_n % 10 == 0:
@@ -5474,6 +5530,8 @@ func build(view: String, t: Dictionary, x: int, y: int, rot: int, check_reach :=
 	if view == "floor":
 		if check_reach and not in_reach(e.x, e.y, e.w, e.h):
 			return B.t("Too far away – go closer.")
+		if not pack_vans.is_empty() and RobotPath._solid(self,e) and covers_pack(e.x,e.y,e.w,e.h):
+			return B.t("The supply van is in the way. Call it from a clear spot.")
 		if SOLID.has(e.kind) and covers_player(e.x, e.y, e.w, e.h):
 			return B.t("Your character is in the way.")
 	var cost := Grid.entity_cost(e)
@@ -5972,6 +6030,8 @@ func place_copy(module_id: String, x: int, y: int, rot: int, check_reach := true
 		return B.t("Occupied.")
 	if check_reach and not in_reach(e.x, e.y, e.w, e.h):
 		return B.t("Too far away – go closer.")
+	if covers_pack(e.x,e.y,e.w,e.h):
+		return B.t("The supply van is in the way. Call it from a clear spot.")
 	if covers_player(e.x, e.y, e.w, e.h):
 		return B.t("Your character is in the way.")
 	var free := free_copies > 0
@@ -6050,7 +6110,7 @@ func bench_has_content() -> bool:
 
 const FIELDS := ["first_landing", "tick_n", "play_ms", "phase", "store", "unlocks", "order_idx", "order_count", "flow_hold", "payload", "flow_buckets",
 	"flow_cur", "side_idx", "side_count", "side_hold", "ice_idx", "ice_count", "ice_hold", "ore_used", "discoveries", "research_done", "research_active", "research_paid", "research_queue", "workshop", "workshop_haul", "library", "next_module_id", "player", "cars", "car_no", "in_car", "mined_total", "free_copies", "records", "log", "last_action_ms", "messages", "craft", "craft_prog", "crew", "tree", "robots", "chores", "next_robot_id", "next_chore_id",
-	"templates", "next_template_id", "sites", "next_site_id", "beds", "carriers", "next_carrier_id", "lines", "couriers", "next_courier", "felled", "chop_hits"]
+	"templates", "next_template_id", "sites", "next_site_id", "beds", "carriers", "next_carrier_id", "lines", "couriers", "next_courier", "pack_vans", "felled", "chop_hits"]
 
 func to_text() -> String:
 	return var_to_str(to_dict())

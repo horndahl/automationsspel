@@ -689,6 +689,27 @@ static func distribution():
 	s.messages.clear()
 	return s
 
+## Två stopp. Verkstaden behåller sin reserv. Södra depån har bara
+## en del av motorerna så att det går att prova en delleverans.
+static func supply_van():
+	var s = freight_yard()
+	s.leave_car(Vector2(49.5, 23.5))
+	var first = s.world.at(38,30)
+	first.inv = {"plat":124, "stal":80, "motor":4}
+	first.want = {"plat":40}
+	s.world.at(38,43).inv = {"plat":160, "motor":12, "kretskort":36}
+	s.buy_pack_van()
+	s.store = {"plat":24, "motor":2, "trad":40}
+	for item in ["plat","stal","motor","kretskort","trad"]:
+		s.discoveries[item] = true
+	s.pack_need("plat",100)
+	s.pack_need("motor",20)
+	s.pack_need("stal",30)
+	s.pack_need("kretskort",10)
+	s.events.clear()
+	s.messages.clear()
+	return s
+
 static func build(name: String):
 	match name:
 		"sond":
@@ -697,6 +718,8 @@ static func build(name: String):
 			return freight_yard()
 		"distribution":
 			return distribution()
+		"packbil":
+			return supply_van()
 		"lastrutt":
 			var yard = freight_yard()
 			yard.truck_unload(38, 30, "", 0)

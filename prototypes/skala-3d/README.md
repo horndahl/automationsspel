@@ -27,6 +27,7 @@ Spelets regel: **en färdig fabrik blir en maskin.** Det du bygger i arbetsbänk
 | `Prova-skaplastbil.cmd` | startar vid Verkstaden med en skåplastbil och en flakbil. Autosparning är avstängd. |
 | `Prova-lastrutt.cmd` | börjar spela in en [rutt för skåplastbilen](#automatisk-rutt-med-skåplastbilen) vid Verkstaden. Autosparning är avstängd. |
 | `Prova-sondlinjen.cmd` | öppnar [sondlinjen](#från-kretskort-till-sondmoduler) med en servolinje att förbättra. Autosparning är avstängd. |
+| `Prova-packbil.cmd` | följ packbilen från två lager hem till dig. Prova uttag med **Q → Packbil**. Autosparning är avstängd. |
 | `Prova-distribution.cmd` | följ Solviks flakmoped, distributionsbil, skåplastbil och lastdrönare mellan sex lager. Autosparning är avstängd. |
 | `Prova-lagerbehov.cmd` | visar lärlingarnas räckvidd med två lager på var sin sida om gränsen. Autosparning är avstängd. |
 | `Prova-centrallager.cmd` | visar en blå ingång för tråd, två utgångar för motorer och plåt samt en bärare som levererar stål. Autosparning är avstängd. |
@@ -138,6 +139,18 @@ Klicka på ett lager eller centrallager och ställ in [**Lärlingar lämnar**](s
 Filtret gäller när lärlingar letar efter ledigt utrymme, utför en visad syssla eller hämtar material till ett behov. Vid en visad avlämning kan de lämna resten i ett annat lager inom 15 rutor. Finns inget lämpligt lager behåller de lasten. Under **Behov** ser du om filtret hindrar lärlingarna från att fylla på en vara.
 
 Lärlingarna kan fortfarande hämta varor. Band, fordon och det du lägger in själv fungerar som tidigare. **Terminal** styr bärare och självkörande lastbilar på rutter.
+
+## Packbil med stående behov
+
+Efter **Bäraren** kan du bygga en egen [packbil](screenshots/packbil-vid-spelaren.png) från **Q → Packbil** eller kartan. Kliv ur bilen och lämna en ledig yta på 3 × 3 rutor bredvid dig. Varje spelare kan ha en packbil med tolv platser för buntar om högst 20.
+
+1. Välj **Lägg till behov** och ange hur mycket som ska ligga i bilen. Skriv ett antal eller justera en bunt i taget med plus och minus. Med 35 plåt i bilen och målet 100 hämtar föraren 65. Det du har i ryggsäcken påverkar inte målet.
+2. Föraren besöker lager och centrallager, lämnar deras reserver och kör till dig även om en vara saknas. Klicka på bilen eller välj **Q → Packbil** för att se [lasten, bristen och målen](screenshots/packbil.png). Med **Följ** följer kameran bilen. **Kom hit** avbryter hämtningen och kallar in bilen direkt.
+3. Ta en bunt eller välj **Ta allt** när bilen är framme. Det som inte ryms ligger kvar. Bilen fyller på igen så länge behovet finns. Välj **Pausa** för att låta den stå kvar eller **×** för att ta bort ett mål och behålla lasten.
+
+I [Prova-packbil.cmd](Prova-packbil.cmd) har Verkstaden och Södra depån tillsammans 16 av de 20 motorer du vill ha. Fyll på fyra motorer i ett lager för att se föraren hämta resten.
+
+Leveransbilen vid lastkajen kör in med hytten först. Den svänger runt på den [asfalterade vändplatsen](screenshots/kajens-vandplats.png) och backar den sista biten mot porten.
 
 ## Distribution mellan lager
 

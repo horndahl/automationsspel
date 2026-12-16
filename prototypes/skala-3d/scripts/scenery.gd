@@ -72,7 +72,7 @@ static func biome(x: int, y: int) -> String:
 	return Game.biome(x, y)
 
 static func _bare(g, x: int, y: int, grow: int) -> bool:
-	return g.ore.has(Vector2i(x, y)) or B.GARAGE.grow(grow).has_point(Vector2i(x, y)) or (x >= 50 - grow and y >= 14 - grow and y < 22 + grow)
+	return g.ore.has(Vector2i(x, y)) or B.GARAGE.grow(grow).has_point(Vector2i(x, y)) or (x >= 50 - grow and y >= 14 - grow and y < 22 + grow) or (x >= B.WORLD_X1 and y >= 22 and y < 26 + grow)
 
 func _in_range(cx: int, cy: int) -> bool:
 	var x0 := cx * CHUNK

@@ -133,6 +133,7 @@ func _init() -> void:
 	_workshop_tests()
 	_material_tests()
 	_recipe_board_tests()
+	_pack_van_tests()
 	_road_tests()
 	_lang_tests()
 	Shapes.free_templates()
@@ -279,6 +280,119 @@ func _recipe_board_tests() -> void:
 	view.sync()
 	check("automatisk omställning visar också rätt skylt", press.recipe == "folie" and ":folie:" in view.nodes[press.id].get_meta("key"))
 	view.free()
+
+func _pack_van_tests() -> void:
+	print("packbil med stående behov")
+	var s = Demo.freight_yard()
+	var a = s.world.at(38,30)
+	var b = s.world.at(38,43)
+	a.inv = {"plat": 70}
+	a.want = {"plat": 15}
+	a.terminal = {"item":"plat", "reserve":30}
+	b.inv = {"plat":30, "motor":8}
+	var old = s.to_dict()
+	old.erase("pack_vans")
+	check("äldre sparning får en tom fordonslista", Game.from_dict(old).pack_vans.is_empty())
+	check("kliv ur för att bygga", s.buy_pack_van() != null and s.pack_van() == null)
+	s.leave_car(Vector2(50.5,35.5))
+	s.store = Game.PackVan.COST.duplicate()
+	check("en packbil per spelare", s.buy_pack_van() == null and s.buy_pack_van() != null)
+	var v = s.pack_van()
+	if v == null:
+		return
+	check("bara riktiga varor, heltalsmål och egna kommandon", Game.valid_cmd(cmd("pack_need",["plat",60],s.player)) and not Game.valid_cmd(cmd("pack_need",["?",1],s.player)) and not Game.valid_cmd(cmd("pack_command",["hack"],s.player)) and not Game.valid_cmd(cmd("pack_track",[true],s.player)))
+	check("stående mål ryms och en halv bunt tar en plats", s.pack_need("plat",60) == null and s.pack_need("motor",8) == null and s.pack_need("stal",161) != null and v.want == {"plat":60, "motor":8})
+	s.store.plat = 80
+	s.tick()
+	check("lasten bokas utan att tas på distans", v.to == a.id and v.booking == {"plat":40} and a.inv.plat == 70 and s.haul_spare(a,"plat") == 0 and v.carry.is_empty(), v)
+	s.pack_command("pause")
+	check("paus frigör bokningen", s.haul_spare(a,"plat") == 40 and v.path.is_empty())
+	s.pack_command("auto")
+	s.tick()
+	var saved = Game.from_bytes(s.to_bytes())
+	var safe := true
+	var loaded := false
+	var moved := false
+	for i in 550:
+		if not moved and v.state == "return":
+			moved = true
+			check("inget uttag på distans", s.pack_take("",0) != null)
+			s.player = Vector2(26.5,36.5)
+			saved.player = s.player
+		s.tick()
+		saved.tick()
+		safe = safe and Game.PackVan.clear(s, v.pos)
+		loaded = loaded or (v.carry.get("plat") == 40 and v.to == b.id)
+		if v.state == "ready":
+			break
+	check("två fysiska stopp lämnar lagrets egen reserv", loaded and safe and a.inv.plat == 30 and b.inv == {"plat":10} and v.carry == {"plat":60, "motor":8}, [v,a.inv,b.inv])
+	check("följer spelaren och lämnar ryggsäcken i fred", moved and v.state == "ready" and Game.PackVan.nearby(s,v) and s.store.plat == 80, v)
+	check("samma körning efter laddning mitt på vägen", saved.pack_van() == v and saved.checksum() == s.checksum())
+	check("ta en bunt och behåll mål", s.pack_take("plat",B.STACK) == null and s.store.plat == 100 and v.carry.plat == 40 and v.want.plat == 60)
+	ticks(s,420)
+	check("kommer tillbaka med det som fanns", v.state == "ready" and v.carry.plat == 50 and b.inv.is_empty() and Game.PackVan.gap(v,"plat") == 10, v)
+	s.store.plat = B.BAG_CAP - 5
+	check("överflöd ligger kvar på flaket", s.pack_take("",0) == null and s.store.plat == B.BAG_CAP and v.carry == {"plat":45} and s.pack_take("",0) != null)
+	s.store.plat = 0
+	s.pack_take("",0)
+	var wait_at = v.pos
+	ticks(s,70)
+	check("ingen tomkörning utan överskott", v.pos == wait_at and v.state == "missing" and v.carry.is_empty(), v)
+	b.inv = {"plat":20}
+	ticks(s,30)
+	check("upptäcker påfyllning utan nytt kommando", v.to == b.id)
+	b.want = {"plat":20}
+	ticks(s,240)
+	check("ny reserv under färd respekteras", b.inv.plat == 20 and v.carry.is_empty() and v.state == "missing")
+	s.pack_need("plat",0)
+	s.pack_command("call")
+	ticks(s,240)
+	check("kan kallas in tom och väntar vid spelaren", v.called and v.state == "ready" and Game.PackVan.nearby(s,v) and not v.want.has("plat"))
+	s.pack_command("auto")
+	var box = s.world.add({"kind":"sink","role":"depot","x":32,"y":35,"w":2,"h":2,"inv":{}})
+	var route = s.pack_driver.route(s,Vector2(26.5,36.5),Vector2(44.5,36.5))
+	check("planerar runt lager med luft för karossen", box != null and route.size() > 1 and Array(route).any(func(p): return absf(p.y - 36.5) >= 2.0), route)
+	s.net_mode = true
+	s.exec_cmd({"op":"pack_track","a":[false],"pos":s.player,"garage":0,"from":1})
+	var at = v.pos
+	b.inv.motor = 3
+	ticks(s,32)
+	check("frånkopplad förare bokar inget", v.pos == at and v.booking.is_empty() and not v.online)
+	# Vid ett instängt mål ska andra lager fortfarande kunna hjälpa.
+	var trapped = Demo.freight_yard()
+	for i in [20,36]:
+		trapped.world.add({"kind":"sink","role":"depot","x":i,"y":12,"w":1,"h":16})
+		trapped.world.add({"kind":"sink","role":"depot","x":20,"y":i-8,"w":16,"h":1})
+	check("ingen väg genom ett helt inbyggt område", trapped.pack_driver.route(trapped,Vector2(50.5,35.5),Vector2(27,20)).is_empty())
+	var demo = Demo.build("packbil")
+	var van = demo.pack_van()
+	check("provbilen är byggd på fri mark", van != null and demo._clear_of_cars(van.pos,0,2.4))
+	var at_van := Vector2i(van.pos.floor())
+	check("går inte att bygga in en parkerad packbil", demo.build("floor",{"kind":"lager"},at_van.x,at_van.y,0,false) == B.t("The supply van is in the way. Call it from a clear spot."))
+	ticks(demo,420)
+	check("demots två stopp ger rätt last och visar bristen", van.state == "ready" and van.carry == {"plat":100,"motor":16,"kretskort":10,"stal":30} and demo.world.at(38,30).inv.plat == 40, van)
+	var online = Demo.supply_van()
+	online.net_mode = true
+	online.store = Game.PackVan.COST.duplicate()
+	var request := cmd("buy_pack_van",[],Vector2(33.5,26.5),7)
+	request.garage = "Signe"
+	online.exec_cmd(request)
+	request.op = "pack_need"
+	request.a = ["plat",60]
+	online.exec_cmd(request)
+	var peer = Game.from_bytes(online.to_bytes())
+	peer.net_mode = true
+	peer.garage = "Signe"
+	peer.player = Vector2(32.5,23.5)
+	var sync := {"op":"pack_track","garage":"Signe","from":7,"a":[true],"pos":peer.player}
+	online.exec_cmd(sync)
+	peer.exec_cmd(sync)
+	ticks(online,1)
+	ticks(peer,1)
+	check("första packbilen reserverar bara lagrets överskott", online.pack_van().booking.plat == 84 and online.pack_vans["Signe"].to != online.pack_van().to)
+	ticks(online,420)
+	ticks(peer,420)
+	check("två spelares packbilar hämtar sina egna mål i samma värld", peer.pack_van().carry == {"plat":60} and online.pack_van().carry.plat == 100 and peer.checksum() == online.checksum())
 
 func _road_tests() -> void:
 	print("trånga passager och nya hinder")

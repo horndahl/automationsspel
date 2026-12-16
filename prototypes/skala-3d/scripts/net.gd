@@ -80,7 +80,7 @@ static func clean_name(nm: String, fallback := "Guest") -> String:
 ## Reglernas version: båda måste köra samma regler, annars går världarna isär.
 static func version() -> int:
 	var t := ""
-	for f in ["balance", "game", "grid", "seal_plan", "exploration", "freight", "distribution", "robot_path"]:
+	for f in ["balance", "game", "grid", "seal_plan", "exploration", "freight", "distribution", "robot_path", "pack_van"]:
 		t += FileAccess.get_file_as_string("res://scripts/sim/%s.gd" % f).replace("\r", "")
 	return (t + FileAccess.get_sha256(Game.TERRAIN_PATH)).hash()
 
@@ -210,6 +210,16 @@ func _on_peer_gone(id: int) -> void:
 
 ## Kommandona som ska köras före nästa steg.
 func take_cmds() -> Array:
+	var s = main.s
+	if not s.pack_vans.is_empty() and s.tick_n % 6 == 0:
+		for owner in s.pack_vans:
+			var v: Dictionary = s.pack_vans[owner]
+			var id = 1 if is_same(owner, 0) else peers.find_key(owner)
+			var online: bool = id == 1 or (id != null and remote.has(id))
+			var at: Vector2 = s.player if id == 1 else (remote[id].pos if online else v.meet)
+			if v.online != online or (online and at.distance_to(v.meet) >= 0.5):
+				pending.append({"op":"pack_track", "a":[online], "pos":at, "garage":owner,
+					"from":id if online else 1, "car":false})
 	var c := pending
 	pending = []
 	return c

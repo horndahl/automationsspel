@@ -2225,6 +2225,11 @@ func measure_progress(value: float) -> void:
 
 const Models = preload("res://scripts/models.gd")
 var bag_panel: PanelContainer
+var bag_body: VBoxContainer
+var bag_tabs: HBoxContainer
+var bag_toggle: Button
+var pack_toggle: Button
+var pack_page := preload("res://scripts/pack_panel.gd").new()
 var bag_slots := {} # vara -> {"panel", "count", "tip"}
 var bag_items: ScrollContainer
 var bag_groups := [] # {"label", "grid", "items"}: gruppens rubrik och rutnät, för att dölja tomma grupper
@@ -2250,10 +2255,35 @@ var bag_empty: RichTextLabel
 var bag_summary: Label
 var bag_recipes: GridContainer
 
+func pack_icon() -> Texture2D:
+	return Models.icons.model_icon("supply_pack", "", 138.0, 144, main.deliveries.preview.bind("pack"))
+
+func pack_button() -> Button:
+	var btn := _button(B.t("Supply van"),show_pack,B.t("Standing needs") + " · Q")
+	btn.icon = pack_icon()
+	btn.add_theme_constant_override("icon_max_width", 30)
+	return btn
+
 func _build_bag() -> void:
 	bag_panel = PanelContainer.new()
+	var outer := _column(10)
+	bag_panel.add_child(outer)
+	bag_tabs = HBoxContainer.new()
+	outer.add_child(bag_tabs)
+	bag_toggle = _button(B.t("Backpack"),show_bag.bind(true))
+	bag_toggle.icon = ui_icon("vaska")
+	bag_toggle.add_theme_constant_override("icon_max_width", 22)
+	pack_toggle = pack_button()
+	for btn in [bag_toggle,pack_toggle]:
+		btn.toggle_mode = true
+		bag_tabs.add_child(btn)
+	outer.add_child(pack_page)
+	pack_page.setup(self)
+	pack_page.hide()
 	var vb := _column(10)
-	bag_panel.add_child(vb)
+	vb.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	bag_body = vb
+	outer.add_child(vb)
 	var cols := HBoxContainer.new()
 	cols.add_theme_constant_override("separation", 20)
 	cols.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -2380,9 +2410,20 @@ func show_production(v: bool) -> void:
 	if v:
 		production_panel.refresh(true)
 
+func show_pack() -> void:
+	if not main.s.has_unlock("barare"):
+		return
+	_set_window(bag_panel,true)
+	bag_body.hide()
+	pack_page.show()
+	pack_page.refresh(true)
+	_update_bag()
+
 func show_bag(v: bool) -> void:
 	_set_window(bag_panel, v)
 	if v:
+		pack_page.hide()
+		bag_body.show()
 		_update_bag()
 
 func bag_visible() -> bool:
@@ -2390,6 +2431,12 @@ func bag_visible() -> bool:
 
 func _update_bag() -> void:
 	var s = main.s
+	bag_tabs.visible = s.has_unlock("barare")
+	bag_toggle.set_pressed_no_signal(bag_body.visible)
+	pack_toggle.set_pressed_no_signal(pack_page.visible)
+	if pack_page.visible:
+		pack_page.refresh()
+		return
 	var count := 0
 	for it in bag_slots:
 		var n: int = int(s.store.get(it, 0))
@@ -3611,6 +3658,11 @@ func _draw_minimap() -> void:
 		c.draw_line(pts[0], pts[1], ACCENT, 2, true)
 	if _mini_haul:
 		_draw_haul_area(c, bounds, _mini_view, true)
+	var pack = main.s.pack_van()
+	if pack != null and _mini_view.has_point(pack.pos):
+		var pos: Vector2 = (pack.pos - origin) * step
+		c.draw_circle(pos, 4.5, INK)
+		c.draw_circle(pos, 3.1, Game.PackVan.COLOR)
 	for v in main.s.couriers:
 		if _mini_view.has_point(v.pos):
 			var p: Vector2 = (v.pos - origin) * step
@@ -3760,6 +3812,12 @@ func _on_map_input(ev: InputEvent) -> void:
 	for id in map_panel.hub_marks:
 		if ev.position.distance_to(map_panel.hub_marks[id]) < 15:
 			map_panel.focus_hub(id)
+			return
+	var pack = s.pack_van()
+	if pack != null and Rect2(reg).has_point(pack.pos):
+		var point: Vector2 = dr.position + (pack.pos - Vector2(reg.position)) / Vector2(reg.size) * dr.size
+		if point.distance_to(ev.position) <= 13.0:
+			show_pack()
 			return
 	for key in _freight_marks:
 		if ev.position.distance_to(_freight_marks[key]) <= 11.0:
@@ -4229,6 +4287,18 @@ func _draw_map_icons() -> void:
 		return dr.position + (w - Vector2(reg.position)) / Vector2(reg.size) * dr.size
 	var inside := Rect2(Vector2(reg.position), Vector2(reg.size))
 	_draw_freight(at, inside)
+	var pack = s.pack_van()
+	if pack != null:
+		var path := PackedVector2Array([at.call(pack.pos)])
+		for i in range(pack.way,pack.path.size()):
+			path.append(at.call(pack.path[i]))
+		if path.size() > 1:
+			map_rect.draw_polyline(path, Game.PackVan.COLOR, 2.4, true)
+		if inside.has_point(pack.pos):
+			var point: Vector2 = at.call(pack.pos)
+			map_rect.draw_circle(point, 13, INK)
+			map_rect.draw_arc(point, 13.0, 0, TAU, 22, Game.PackVan.COLOR, 1.7, true)
+			map_rect.draw_texture_rect(pack_icon(),Rect2(point-Vector2(12,12),Vector2(24,24)),false)
 	for v in s.couriers:
 		var col := Color(Game.Distribution.VEHICLES[v.kind].color)
 		for leg in v.legs:

@@ -5,6 +5,7 @@ const S = preload("res://scripts/shapes.gd")
 const Truck = preload("res://scripts/box_truck.gd")
 const Models = preload("res://scripts/models.gd")
 const B = preload("res://scripts/sim/balance.gd")
+const PackVan = preload("res://scripts/sim/pack_van.gd")
 const D = preload("res://scripts/sim/distribution.gd")
 const Grid = preload("res://scripts/sim/grid.gd")
 static var cache := {}
@@ -76,7 +77,8 @@ func _driver(n: Node3D, y: float, z: float, bike: bool) -> void:
 	_bar(bot,ink,Vector3(-0.385,0.21,-0.42),Vector3(0.385,0.21,-0.42),0.031)
 	_bar(bot,chrome,Vector3(0,0.22,-0.42),Vector3(0,-0.14,-0.52),0.045)
 
-func _road(n: Node3D, bike: bool) -> void:
+func _road(n: Node3D, bike: bool, pack := false) -> void:
+	var paint := S._mat(Color("238667"),0,0.42,0.13) if pack else orange
 	var w := 1.14 if bike else 1.48
 	var z := -0.58 if bike else 0.69
 	var d := 0.97 if bike else 1.31
@@ -88,38 +90,38 @@ func _road(n: Node3D, bike: bool) -> void:
 	# Fälgar och flak med lås, reflexer och en ram för paketen.
 	for side in [-1.0,1.0]:
 		var x: float = side*w*0.485
-		_box(n,orange,0.078,0.36,d,x,y+0.18,z)
+		_box(n,paint,0.078,0.36,d,x,y+0.18,z)
 		_box(n,chrome,0.09,0.048,d+0.06,x,y+0.37,z)
 		for j in [-1,1]:
 			_box(n,dark,0.10,0.4,0.046,x,y+0.17,z+j*(d*0.5-0.085))
 			_box(n,white,0.024,0.22,0.069,x+side*0.047,y+0.2,z+j*0.087,Vector3(0.55,0,0))
-		_box(n,orange,w,0.36,0.052,0,y+0.185,z+side*d*0.5)
+		_box(n,paint,w,0.36,0.052,0,y+0.185,z+side*d*0.5)
 		_box(n,ink,0.259,0.22,0.12,side*w*0.338,y+0.165,nose)
 		_box(n,light,0.19,0.146,0.132,side*w*0.338,y+0.165,nose-0.014)
 		_box(n,red,0.188,0.084,0.042,side*w*0.32,y-0.077,z+d/2+0.027)
 	_box(n,chrome,w+0.09,0.095,0.11,0,0.355,nose)
 	if bike:
-		_box(n,orange,0.43,0.19,0.62,0,0.576,0.696)
+		_box(n,paint,0.43,0.19,0.62,0,0.576,0.696)
 		_box(n,dark,0.41,0.108,0.455,0,0.724,0.651)
 		for side in [-1,1]:
 			_bar(n,chrome,Vector3(0.16*side,0.324,0.855),Vector3(0.16*side,0.58,0.43),0.032)
 		_driver(n,0.79,0.653,true)
 	else:
-		Truck._shell(n,orange,1.53,1.49,-0.77,0.51,0.963,0.088,0.032)
+		Truck._shell(n,paint,1.53,1.49,-0.77,0.51,0.963,0.088,0.032)
 		_box(n,dark,1.33,0.09,1.13,0,0.974,-0.63)
 		_driver(n,1.025,-0.619,false)
 		_box(n,white,1.51,0.96,0.078,0,1.404,-0.076)
 		# Öppet panoramatak så att föraren syns även i den vanliga kameravinkeln.
 		Truck._shell(n,white,1.57,0.31,-0.144,1.97,2.068,0.07)
-		Truck._shell(n,orange,1.53,0.29,-0.144,2.065,2.138,0.06,0.03)
-		_box(n,orange,1.51,0.074,0.112,0,2.03,-1.27)
+		Truck._shell(n,paint,1.53,0.29,-0.144,2.065,2.138,0.06,0.03)
+		_box(n,paint,1.51,0.074,0.112,0,2.03,-1.27)
 		_box(n,ink,0.68,0.39,0.08,0,0.656,-1.511)
 		for h in [0.55,0.65,0.75]:
 			_box(n,chrome,0.619,0.024,0.04,0,h,-1.561)
 		for k in [-1.0,1.0]:
 			_bar(n,white,Vector3(k*0.69,0.91,-1.369),Vector3(k*0.675,1.989,-1.24),0.066)
 			_box(n,white,0.117,0.09,1.26,k*0.672,2.022,-0.68)
-			_bar(n,orange,Vector3(k*0.672,2.103,-1.275),Vector3(k*0.672,2.103,-0.13),0.058)
+			_bar(n,paint,Vector3(k*0.672,2.103,-1.275),Vector3(k*0.672,2.103,-0.13),0.058)
 			_box(n,dark,0.257,0.153,0.165,k*0.493,2.113,-1.259)
 			_box(n,light,0.19,0.092,0.054,k*0.493,2.113,-1.36)
 			_box(n,dark,0.136,0.265,0.098,k*0.847,1.345,-1.316)
@@ -127,9 +129,24 @@ func _road(n: Node3D, bike: bool) -> void:
 			_box(n,white,0.070,0.376,1.23,k*0.711,1.079,-0.706)
 			_box(n,dark,0.038,0.05,0.171,k*0.754,1.148,-0.311)
 			_box(n,white,0.062,0.086,0.131,k*0.732,0.65,-0.286)
-			_box(n,orange,0.15,0.117,0.184,k*0.31,0.407,-1.597)
+			_box(n,paint,0.15,0.117,0.184,k*0.31,0.407,-1.597)
 			for axle in [-0.907,0.881]:
 				_box(n,dark,0.29,0.074,0.711,k*0.717,0.689,axle)
+		if pack:
+			# Egen takbåge, varningsljus och högre låsbara flaklämmar.
+			_box(n,dark,1.52,0.11,0.19,0,2.185,-0.146)
+			for k in [-1,1]:
+				_box(n,amber,0.28,0.113,0.149,k*0.534,2.291,-0.146)
+				_box(n,white,0.10,0.039,0.19,k*0.534,2.361,-0.146)
+				_box(n,paint,0.17,0.74,1.23,k*0.742,1.065,0.704)
+				_box(n,white,0.184,0.065,1.251,k*0.742,1.41,0.704)
+				_box(n,ink,0.183,0.36,0.62,k*0.748,1.071,0.706)
+				for j in [-1,1]:
+					_box(n,amber,0.19,0.247,0.057,k*0.751,1.08,0.706+j*0.115)
+			_box(n,paint,1.51,0.49,0.08,0,1.181,1.349)
+			_box(n,white,1.56,0.063,0.082,0,1.408,1.35)
+			_box(n,ink,0.37,0.13,0.04,0,1.268,1.403)
+			_box(n,amber,0.24,0.05,0.046,0,1.269,1.413)
 
 func _drone(n: Node3D) -> void:
 	Truck._shell(n,orange,0.84,1.08,0,0.79,1.045,0.115,0.045)
@@ -208,7 +225,7 @@ func mesh(key: String) -> Mesh:
 	if not cache.has(key):
 		var n := Node3D.new()
 		match key:
-			"moped","van": _road(n,key == "moped")
+			"moped","van","pack": _road(n,key == "moped", key == "pack")
 			"air": _drone(n)
 			"wheel": _tire(n)
 			"blade":
@@ -256,9 +273,12 @@ func _build(parent, v: Dictionary) -> Dictionary:
 					entry.wheels.append(_add(n,"wheel",Vector3(k*0.753,0.32,0.881)))
 			if bike:
 				entry.wheels.append(_add(n,"wheel",Vector3(0,0.32,0.855)))
+	if v.kind == "pack":
+		n.scale = Vector3(0.78,0.86,0.78)
+		entry.owner = v.get("owner", 0)
 	var tag := Label3D.new()
 	tag.name = "Tag"
-	tag.position = Vector3(0,{"box":3.55,"van":2.76,"moped":2.3,"air":1.81}[v.kind],0)
+	tag.position = Vector3(0,{"box":3.55,"van":2.76,"pack":2.96,"moped":2.3,"air":1.81}[v.kind],0)
 	tag.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	tag.fixed_size = true
 	tag.pixel_size = 0.00052
@@ -284,18 +304,23 @@ var docks := {} # Lagrets id -> platta, delad även om flera drönare har samma 
 
 func update(main, dt: float) -> void:
 	var s = main.s
-	if s.couriers.is_empty() and nodes.is_empty() and docks.is_empty():
+	if s.couriers.is_empty() and s.pack_vans.is_empty() and nodes.is_empty() and docks.is_empty():
 		return
 	var active := {}
 	for id in nodes.keys():
-		var v = D.vehicle(s,id)
+		var v = s.pack_vans.get(nodes[id].owner) if id is String else D.vehicle(s,id)
 		if v == null or nodes[id].kind != v.kind:
 			nodes[id].n.queue_free()
 			nodes.erase(id)
-	for v in s.couriers:
-		if not nodes.has(v.id):
-			nodes[v.id] = _build(main,v)
-		var en: Dictionary = nodes[v.id]
+	var vehicles: Array = s.couriers
+	if not s.pack_vans.is_empty():
+		vehicles = vehicles + s.pack_vans.values()
+	for v in vehicles:
+		var pack: bool = v.kind == "pack"
+		var key = "pack:" + var_to_str(v.owner) if pack else v.id
+		if not nodes.has(key):
+			nodes[key] = _build(main,v)
+		var en: Dictionary = nodes[key]
 		var n: Node3D = en.n
 		var height := flight_height(v)
 		if v.kind == "air":
@@ -325,9 +350,9 @@ func update(main, dt: float) -> void:
 		for i in en.packages.size():
 			en.packages[i].visible = qty > i*B.STACK
 		var tag: Label3D = en.tag
-		tag.visible = main.zoom < 1.3 or main.issue_focus.get("courier",-1) == v.id
+		tag.visible = main.zoom < 1.3 or (main.issue_focus.has("pack") if pack else main.issue_focus.get("courier",-1) == v.id)
 		if tag.visible:
-			var txt := "%s %d · %s" % [D.label(v.kind),v.id,D.state_text(v)]
+			var txt := B.t("Supply van") + " · " + PackVan.state_text(v) if pack else "%s %d · %s" % [D.label(v.kind),v.id,D.state_text(v)]
 			if qty:
 				txt += " · %d" % qty
 			if tag.text != txt:
