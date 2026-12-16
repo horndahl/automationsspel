@@ -73,38 +73,53 @@ static func _help_label(caption: String, tip: String, px := 14, expand := true) 
 	label.tooltip_text = tip
 	return label
 
-## Samma filter och saldon på kartan och direkt i lagerpanelen.
-static func terminal_editor(ui, e: Dictionary) -> VBoxContainer:
-	var col: VBoxContainer = ui._column(6)
-	var rule: Dictionary = e.get("terminal", {"item": "", "goal": 0, "reserve": 0})
+## De två filtren använder samma varulista och hjälp, men styr olika flöden.
+static func _filter_row(ui, caption: String, tip: String, current: String, cb: Callable, apprentices := false) -> HBoxContainer:
 	var row := _row()
-	var tip := B.t("Terminal rules apply to this storage on every route.")
-	tip += "\n" + B.t("Choose what carriers and automatic trucks may collect and deliver.")
-	tip += "\n" + B.t("All items removes the filter, target and reserve.")
-	tip += "\n\n" + B.t("Belts, apprentices and manual transfers are unaffected.")
 	var title := _row(6)
-	title.name = "TerminalHelp"
+	title.name = "ApprenticeHelp" if apprentices else "TerminalHelp"
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	title.tooltip_text = tip
 	title.mouse_default_cursor_shape = Control.CURSOR_HELP
-	title.add_child(_help_label(B.t("Terminal"), tip, 15, false))
+	title.add_child(_help_label(caption, tip, 15, false))
 	var badge := _text("?", 13, LIGHT)
 	badge.add_theme_stylebox_override("normal", ui._flat(Color("2a4259"), Color("54748e"), 5, 1))
 	badge.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	title.add_child(badge)
 	row.add_child(title)
 	var items := [["", B.t("All items")]]
+	if apprentices:
+		items.append(["off", B.t("No items")])
 	var available: Dictionary = ui.main.s.item_catalog()
 	for group in B.ITEM_GROUPS:
 		for it in group[1]:
 			if available.has(it):
 				items.append([it, B.item_name(it)])
-	var select: OptionButton = ui.product_options(items, rule.item, 1, func(v):
-		ui.main.act("set_terminal", [e.x, e.y, v, 0, 0]))
+	var select: OptionButton = ui.product_options(items, current, 2 if apprentices else 1, cb)
+	select.name = "ApprenticeFilter" if apprentices else "TerminalFilter"
 	select.custom_minimum_size.x = 179
-	select.tooltip_text = tip + "\n" + B.t("Changing the item resets the target and reserve.")
+	select.tooltip_text = tip
+	if not apprentices:
+		select.tooltip_text += "\n" + B.t("Changing the item resets the target and reserve.")
 	row.add_child(select)
-	col.add_child(row)
+	return row
+
+static func apprentice_editor(ui, e: Dictionary) -> HBoxContainer:
+	var tip := B.t("Choose what apprentices may drop off here, including chores and requests.")
+	tip += "\n" + B.t("They can still collect any item. Belts, vehicles and manual transfers are unaffected.")
+	return _filter_row(ui, B.t("Apprentices drop off"), tip, e.get("drop_filter", ""), func(v):
+		ui.main.act("lager_filter", [e.x, e.y, v]), true)
+
+## Samma filter och saldon på kartan och direkt i lagerpanelen.
+static func terminal_editor(ui, e: Dictionary) -> VBoxContainer:
+	var col: VBoxContainer = ui._column(6)
+	var rule: Dictionary = e.get("terminal", {"item": "", "goal": 0, "reserve": 0})
+	var tip := B.t("Terminal rules apply to this storage on every route.")
+	tip += "\n" + B.t("Choose what carriers and automatic trucks may collect and deliver.")
+	tip += "\n" + B.t("All items removes the filter, target and reserve.")
+	tip += "\n\n" + B.t("Belts, apprentices and manual transfers are unaffected.")
+	col.add_child(_filter_row(ui, B.t("Terminal"), tip, rule.item, func(v):
+		ui.main.act("set_terminal", [e.x, e.y, v, 0, 0])))
 	if rule.item == "":
 		return col
 	var limits := _row()

@@ -2113,9 +2113,12 @@ func refund(c: Dictionary) -> void:
 ## Vågen har ingen egen spelare. I nätspel är bara ryggsäcken gemensam,
 ## så olika avstånd till spelarnas lager får inte avgöra vilket steg som betalas.
 func upgrade_missing(cost: Dictionary) -> Dictionary:
+	return payment_missing(cost, net_mode)
+
+func payment_missing(cost: Dictionary, backpack_only := false) -> Dictionary:
 	var gap := {}
 	for it in cost:
-		var n: int = cost[it] - (int(store.get(it, 0)) if net_mode else have(it))
+		var n: int = cost[it] - (int(store.get(it, 0)) if backpack_only else have(it))
 		if n > 0:
 			gap[it] = n
 	return gap
@@ -2235,6 +2238,7 @@ const CMD_ARGS := {
 	"lager_put": [TYPE_INT, TYPE_INT, TYPE_STRING, TYPE_INT],
 	"lager_want": [TYPE_INT, TYPE_INT, TYPE_STRING, TYPE_INT],
 	"lager_rate": [TYPE_INT, TYPE_INT, TYPE_INT],
+	"lager_filter": [TYPE_INT, TYPE_INT, TYPE_STRING],
 	"hub_output": [TYPE_INT, TYPE_INT, TYPE_INT, TYPE_STRING, TYPE_INT],
 	"hub_name": [TYPE_INT, TYPE_INT, TYPE_STRING],
 	"tend": [TYPE_INT, TYPE_INT],
@@ -2374,6 +2378,7 @@ static func valid_cmd(c) -> bool:
 		"hub_output": return _valid_output(a[2], a[3], a[4])
 		"lager_take", "lager_put", "truck_load", "truck_unload": return (a[2] == "" or a[2] in B.ITEMS) and a[3] >= 0
 		"lager_rate": return a[2] in B.DEPOT_RATES
+		"lager_filter": return _valid_lager_filter(a[2])
 		"lager_want": return a[2] in B.ITEMS and a[3] >= -1 and a[3] <= B.HUB_CAP
 		"truck_take", "truck_put": return (a[0] == "" or a[0] in B.ITEMS) and a[1] >= 0
 	return true
@@ -3368,16 +3373,32 @@ func _robot_target(r: Dictionary, ch: Dictionary, st: Dictionary) -> bool:
 func _robot_full(r: Dictionary) -> void:
 	r.tc = null
 	r.erase("route")
-	r.state = "nolager"
 	if r.get("seek", 0) > tick_n:
 		return
-	var dep = _nearest_depot(Vector2(r.x, r.y), r.carry.keys()[0])
-	if dep == null:
-		r["seek"] = tick_n + B.TPS
-	else:
-		r["dump"] = Vector2i(dep.x, dep.y)
-		r.prog = 0
-		r.state = "dump"
+	_seek_drop(r, Vector2(r.x, r.y))
+
+## En blandad last kan behöva delas upp, till exempel ved och skott.
+## Pröva även nästa vara om den första saknar ett tillåtet lager.
+func _seek_drop(r: Dictionary, origin: Vector2, nearby := false) -> void:
+	r.erase("route")
+	r.prog = 0
+	if r.get("seek", 0) > tick_n:
+		return
+	for it in r.carry:
+		var dep = _nearest_depot(origin, it, B.OVERFLOW_RANGE if nearby else INF)
+		if dep != null:
+			r["dump"] = Vector2i(dep.x, dep.y)
+			r.state = "dump"
+			return
+	r["seek"] = tick_n + B.TPS
+	if not nearby:
+		r.state = "nolager"
+		if not depots().is_empty() and not depots().any(func(e): return _accepts_cargo(e, r.carry)):
+			r.state = "filtered"
+
+static func _accepts_cargo(e: Dictionary, cargo: Dictionary) -> bool:
+	var rule: String = e.get("drop_filter", "")
+	return rule == "" or cargo.has(rule)
 
 ## Lärlingens steg vid ett träd: fäller det visade trädet, eller närmaste som står kvar, och bär ved och skott.
 ## När famnen är full går den till närmaste lager, precis som när den bryter malm.
@@ -3501,7 +3522,33 @@ func lager_rate(x: int, y: int, per_min: int):
 		e.erase("rate_rest")
 	return null
 
-## Sätter hur mycket av en vara lagret vill ha. `n` under noll tar bort önskemålet. null om det gick.
+## Bara lärlingarnas inleveranser. Terminalen, band och manuella flyttar har egna regler.
+static func _valid_lager_filter(item: String) -> bool:
+	return item == "" or item == "off" or item in B.ITEMS
+
+static func accepts_drop(e: Dictionary, item: String) -> bool:
+	var rule: String = e.get("drop_filter", "")
+	return rule == "" or rule == item
+
+func lager_filter(x: int, y: int, item: String):
+	var e = _depot_at(x, y)
+	if e == null:
+		return B.t("That is not a storage.")
+	if not _valid_lager_filter(item):
+		return B.t("Invalid apprentice filter.")
+	if item == "":
+		e.erase("drop_filter")
+	else:
+		e.drop_filter = item
+	# Släpp bokningen direkt så att t.ex. en distributionsbil kan ta behovet.
+	for r in robots:
+		var h = r.get("haul")
+		if h != null and h.to == Vector2i(e.x, e.y) and not accepts_drop(e, h.it):
+			_finish_haul(r, _depot_at(h.from.x, h.from.y))
+		if r.state in ["filtered", "nolager", "wait"]:
+			r.erase("seek")
+	return null
+
 func distribution_link(home: int, dest: int, kind: String, vehicle_id: int, path: PackedVector2Array):
 	return Distribution.connect_stores(self, home, dest, kind, vehicle_id, path)
 
@@ -3519,6 +3566,7 @@ func supply_rule(id: int, rule: String, key: String, active: bool):
 		e[rule].append(key)
 	return null
 
+## Ett negativt antal tar bort önskemålet.
 func lager_want(x: int, y: int, item: String, n: int):
 	var e = _depot_at(x, y)
 	if e == null:
@@ -3618,6 +3666,8 @@ func haul_status(e: Dictionary, item: String) -> Dictionary:
 			why = "full"
 		elif not Distribution.enabled(e, "walk"):
 			why = "vehicles_only"
+		elif not accepts_drop(e, item):
+			why = "filtered"
 		else:
 			var nearest := INF
 			for source in depots():
@@ -3654,6 +3704,8 @@ func _find_haul(r: Dictionary):
 			continue
 		var dp := Grid.storage_center(d)
 		for it in want:
+			if not accepts_drop(d, it):
+				continue
 			var bias := -1000.0 if Distribution.priority(d, it) else 0.0
 			var short := haul_short(d, it)
 			if short <= 0:
@@ -3686,9 +3738,8 @@ func _tick_hauler(r: Dictionary, spd: float, quick: int) -> bool:
 		r.prog = 0
 	var src = _depot_at(h.from.x, h.from.y)
 	var dst = workbench() if h.to == B.WORKBENCH_POS else _depot_at(h.to.x, h.to.y)
-	if dst == null or (not h.got and src == null):
-		r["haul"] = null # lagret är rivet: det lärlingen bär lämnas i närmaste lager
-		r.erase("route")
+	if dst == null or (not h.got and src == null) or not accepts_drop(dst, h.it):
+		_finish_haul(r, src)
 		return false
 	var e: Dictionary = dst if h.got else src
 	var cen := Grid.storage_center(e)
@@ -3720,21 +3771,29 @@ func _tick_hauler(r: Dictionary, spd: float, quick: int) -> bool:
 		r.carry[h.it] = int(r.carry[h.it]) - k
 		if int(r.carry[h.it]) <= 0:
 			r.carry.erase(h.it)
-	if carried(r) > 0 and src != null and Grid.inv_room(src, h.it) > 0:
+	_finish_haul(r, src)
+	return true
+
+## Lägg tillbaka en rest vid källan om den tar emot varan. Annars söker
+## lärlingen ett nytt lager med lasten kvar när den blir ledig.
+func _finish_haul(r: Dictionary, src) -> void:
+	var h: Dictionary = r.haul
+	if h.got and carried(r) > 0 and src != null and accepts_drop(src, h.it) and Grid.inv_room(src, h.it) > 0:
 		r["dump"] = h.from
 	r["haul"] = null
-	return true
+	r.prog = 0
+	r.erase("route")
 
 ## Föredra lager som har minst en öppen sida. Om alla är inbyggda
 ## visas det närmaste så att spelaren ser var en väg behöver öppnas.
-func _nearest_depot(from: Vector2, item := ""):
+func _nearest_depot(from: Vector2, item: String, distance_limit := INF):
 	var best = null
 	var closed = null
 	var bd := INF
 	for e in depots():
-		if Grid.inv_room(e, item) > 0 if item != "" else Grid.inv_slots(e) < Grid.storage_slots(e):
+		if accepts_drop(e, item) and Grid.inv_room(e, item) > 0:
 			var d := from.distance_squared_to(Grid.storage_center(e))
-			if d < bd:
+			if d <= distance_limit * distance_limit and d < bd:
 				if not RobotPath.open_side(self, Vector2i(e.x, e.y), Vector2i(e.w, e.h)):
 					if closed == null or d < from.distance_squared_to(Grid.storage_center(closed)):
 						closed = e
@@ -3906,6 +3965,15 @@ func _robot_ore_ok(c: Vector2i, it) -> bool:
 func _robot_unload(r: Dictionary, c: Vector2i, stand: Vector2, spd: float, quick: int) -> bool:
 	if carried(r) <= 0:
 		return true
+	var e = world.at(c.x, c.y)
+	var depot: bool = e != null and e.kind == "sink" and e.role == "depot"
+	# Filtret kan ha ändrats mitt i en promenad. En visad avlämning får
+	# samma lokala reservlager som när lagret är fullt.
+	if depot and not _accepts_cargo(e, r.carry):
+		var taught: bool = r.get("dump") == null
+		r.state = "filtered"
+		_seek_drop(r, Grid.storage_center(e) if taught else Vector2(r.x, r.y), taught)
+		return false
 	if not RobotPath.walk(self, r, stand, c, spd, "dump"):
 		return false
 	r.prog = int(r.prog) + 1
@@ -3913,9 +3981,10 @@ func _robot_unload(r: Dictionary, c: Vector2i, stand: Vector2, spd: float, quick
 	if int(r.prog) < B.ROBOT_ACT_TICKS / quick:
 		return false
 	r.prog = 0
-	var e = world.at(c.x, c.y)
-	if e != null and e.kind == "sink" and e.role == "depot":
+	if depot:
 		for it in r.carry.keys():
+			if not accepts_drop(e, it):
+				continue
 			var k := mini(int(r.carry[it]), Grid.inv_room(e, it))
 			if k > 0:
 				Grid.inv_add(e, it, k)
@@ -3923,17 +3992,8 @@ func _robot_unload(r: Dictionary, c: Vector2i, stand: Vector2, spd: float, quick
 			if int(r.carry[it]) <= 0:
 				r.carry.erase(it)
 		if carried(r) > 0:
-			# fullt: ett annat lager i närheten som har plats går lika bra. Finns inget väntar den här.
-			r.state = "wait"
-			if r.get("seek", 0) <= tick_n:
-				r["seek"] = tick_n + 20
-				var here := Vector2(r.x, r.y)
-				var alt = _nearest_depot(here, r.carry.keys()[0])
-				if alt != null and not is_same(alt, e) and here.distance_to(Grid.storage_center(alt)) <= B.OVERFLOW_RANGE:
-					r["dump"] = Vector2i(alt.x, alt.y)
-					r.erase("route")
-					r.prog = 0
-					r.state = "dump"
+			r.state = "wait" if _accepts_cargo(e, r.carry) else "filtered"
+			_seek_drop(r, Vector2(r.x, r.y), true)
 			return false
 	elif e != null and e.kind == "vatska" and B.FLUID_PARTS[e.vt].get("machine", false):
 		_fluid_load(e, r.carry)
@@ -3949,7 +4009,7 @@ func _robot_unload(r: Dictionary, c: Vector2i, stand: Vector2, spd: float, quick
 	return true
 
 static func robot_stuck(r: Dictionary) -> bool:
-	return r.state in ["empty", "nolager", "nomat", "notree", "no_path", "wait"]
+	return r.state in ["empty", "nolager", "filtered", "nomat", "notree", "no_path", "wait"]
 
 func _tick_robots() -> void:
 	if robots.is_empty():
@@ -5978,6 +6038,7 @@ func to_dict() -> Dictionary:
 		d[f] = get(f)
 	d.bench = {"frame": bench.frame, "grid": bench.grid.to_data(), "ports": bench.ports, "editing": bench.editing, "name": bench.name, "level": bench_level()}
 	d.world = world.to_data()
+	d.production = production.data()
 	exploration.update(self)
 	d.exploration = exploration.data()
 	if flight != null:
@@ -5996,6 +6057,7 @@ static func from_dict(d):
 			s.set(f, d[f])
 	s.bench = {"frame": d.bench.frame, "grid": Grid.from_data(d.bench.grid), "ports": d.bench.ports, "editing": d.bench.editing, "name": d.bench.name, "level": int(d.bench.get("level", 1))}
 	s.world = Grid.from_data(d.world)
+	s.production.restore(d.get("production", {}), s.tick_n > 0)
 	if not d.get("building_rotation", false):
 		# Äldre ritningar sparade verktygets riktning även för fasta modeller.
 		# Behåll deras läge och särskilt fraktionatorns gamla 3 × 2 rutor.

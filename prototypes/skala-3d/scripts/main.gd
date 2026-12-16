@@ -1216,6 +1216,7 @@ func robot_key() -> String:
 		+ "|" + ",".join(s.robots.map(func(r): return r.chore)) + "|" + carrier_key()
 
 const ROBOT_STATE := {"idle": "waiting for a chore", "walk": "walking", "mine": "mining", "coal": "refuelling", "empty": "can't find any ore", "chop": "chopping", "notree": "can't find any trees", "feed": "dropping off", "wait": "waiting, it is full", "tend": "tending the bed", "grow": "waiting for the trees", "dump": "carrying to the storage", "haul": "carrying between storages", "nolager": "is full and can't find a storage",
+	"filtered": "blocked by the apprentice filter",
 	"fetch": "fetching material", "tobuild": "carrying to the build", "build": "building", "nomat": "Waiting for building materials", "occupied": "All build sites are taken", "no_path": "path blocked"}
 
 func _update_robots(dt: float) -> void:
@@ -1503,7 +1504,7 @@ func _done(c: Dictionary, r) -> void:
 					play("click", -10.0)
 					if teach != null:
 						_teach_coal(c.a[0], c.a[1])
-		"lager_want", "lager_rate", "hub_output", "hub_name", "set_terminal":
+		"lager_want", "lager_rate", "lager_filter", "hub_output", "hub_name", "set_terminal":
 			if c.op == "set_terminal":
 				hud.terminal_updated()
 			if own:
@@ -5880,6 +5881,21 @@ func _test_distribution() -> void:
 		open.pressed.emit()
 		var p = hud.delivery_page
 		_st("kartvalet börjar vid rätt lager och visar fyra fordon", p != null and p.editing and p.home == a.id and p.find_child("Type_air",true,false) != null)
+		var bag: Dictionary = s.store
+		var stock: Dictionary = a.inv
+		s.store = {"plat":20, "motor":2}
+		a.inv = {"plat":3}
+		p.find_child("Type_moped",true,false).pressed.emit()
+		p.dest = s.world.at(48,44).id
+		p.path = s.couriers[1].legs[0].path
+		p._preview()
+		_st("flakmopeden visar saldon, alla brister och räknar närlager", p.costs.plat.text == "23/22" and p.costs.motor.text == "2/4" and p.start.disabled and p.status.text.contains(B.item_name("motor") + " × 2") and p.status.text.contains(B.item_name("kretskort") + " × 1"))
+		s.store.motor = 4
+		s.store.kretskort = 1
+		p._update_values()
+		_st("byggknappen öppnas direkt när rätt material finns", not p.start.disabled and p.costs.motor.text == "4/4" and p.costs.kretskort.text == "1/1")
+		s.store = bag
+		a.inv = stock
 		hud.page_shortcut(KEY_T)
 		hud.page_shortcut(KEY_U)
 		_st("sidbyte bevarar en påbörjad förbindelse", hud.open_window() == "distribution" and hud.delivery_page == p and p.home == a.id and p.editing)
@@ -6423,6 +6439,13 @@ func _selftest(f: int) -> void:
 				_key(shortcut)
 				var panel = hud.production_panel
 				_st("T öppnar produktionsöversikten med uppmätta varor", panel.visible and panel._rows.has("koppar") and panel._rows.has("motor"))
+				panel._periods[2].pressed.emit()
+				_st("tio minuter visar uppmätt takt", panel.period == 600 and panel.report.elapsed == 156 and panel._result.text.ends_with("/min"))
+				panel._periods[3].pressed.emit()
+				panel._rows.motor.button.pressed.emit()
+				_st("totalt visar antal och ackumulerad kurva", panel.period == 0 and panel.report.rows.motor.rates == s.production.totals().motor and panel._result.text.ends_with(B.t(" units")) and panel._chart.values[-1].x == panel.report.rows.motor.rates.x)
+				panel._rows.rasav.button.pressed.emit()
+				_st("totala vätskor visas i liter", panel._result.text.ends_with(" L") and panel._scope.text.contains(B.t("Total since the start")))
 				panel._periods[1].pressed.emit()
 				panel._filters[1].pressed.emit()
 				_st("bristfiltret hittar ett lokalt stopp även under fem minuter", panel.period == 300 and panel.report.elapsed == 156 and panel._rows.has("koppar") and not panel._rows.has("vatten"))
@@ -6738,6 +6761,10 @@ func _selftest(f: int) -> void:
 				_st("behov markerar 60 rutor från centrallagrets mitt", haul_ring != null and haul_ring.visible and haul_center() == Vector2(42,30) and hud._mini_region().size.y > 2 * B.HAUL_RANGE)
 				_st("genväg från lagrets rubrik till behov", hud.context_box.find_child("JumpToWishes", true, false) != null)
 				_st("ett centrallager visar alla fem varuslag som summor", hud._hub_ui.cells.size() == 5 and hud._hub_ui.bar.max_value == 100)
+				var filter = hud.context_box.find_child("ApprenticeFilter", true, false)
+				filter.item_selected.emit(1)
+				_st("centrallagret kan stänga enbart lärlingarnas inleveranser", depot.get("drop_filter") == "off" and depot.terminal.item == "stal" and depot.lanes[0].item == "motor")
+				hud.context_box.find_child("ApprenticeFilter", true, false).item_selected.emit(0)
 				var first = hud.context_box.find_child("Gate0", true, false)
 				Grid.inv_add(depot, "plat", 1)
 				hud.refresh_context()
@@ -6940,6 +6967,14 @@ func _selftest(f: int) -> void:
 				_st("lagerpanelen har samma kompakta varulista och behåller stålfiltret", storage_pick.text == B.item_name("stal") and storage_pick.get_popup().get_theme_constant("icon_max_width") == 22 and storage_pick.get_item_icon(0) == null)
 				var limits = info.get_parent().get_parent().get_child(1)
 				_st("terminalens rubrik, mål och reserv förklaras vid hovring", info.get_child(0).get_combined_minimum_size().x > 40 and info.get_child(0).tooltip_text == info.tooltip_text and info.get_parent().get_child(1).tooltip_text.begins_with(info.tooltip_text) and limits.get_child(0).tooltip_text.contains("100") and limits.get_child(1).tooltip_text == limits.get_child(0).tooltip_text and limits.get_child(2).tooltip_text.contains("40") and limits.get_child(2).tooltip_text == limits.get_child(3).tooltip_text)
+				var drop: OptionButton = panel.find_child("ApprenticeFilter", true, false)
+				_st("lärlingarnas varulista är öppen från början och har egen hjälp", drop.text == B.t("All items") and drop.tooltip_text != storage_pick.tooltip_text and drop.get_item_icon(1) == null)
+				for i in range(2, drop.item_count):
+					if drop.get_item_text(i) == B.item_name("plat"):
+						drop.item_selected.emit(i)
+						break
+				var storage = s.world.at(38, 43)
+				_st("lärlingsfiltret sparar varan och lämnar terminalens värden i fred", storage.get("drop_filter") == "plat" and storage.terminal == {"item": "stal", "goal": 100, "reserve": 20} and panel.find_child("ApprenticeFilter", true, false).text == B.item_name("plat"))
 		412:
 			if not saving:
 				hud.close_window()

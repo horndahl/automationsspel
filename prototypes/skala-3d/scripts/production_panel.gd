@@ -8,6 +8,8 @@ const TEXT := Color("edf6ff")
 const MUTED := Color("a9c1d5")
 const RED := Color("ff9381")
 const WIDTHS := [0, 92, 86, 87, 68]
+const Production = preload("res://scripts/sim/production.gd")
+const PERIODS := [60, 300, Production.HISTORY, Production.TOTAL]
 
 var hud
 var report := Report.new()
@@ -99,8 +101,8 @@ func setup(owner_hud) -> void:
 	var spacer := Control.new()
 	spacer.custom_minimum_size.x = 12
 	bar.add_child(spacer)
-	for duration in [60, 300]:
-		var btn := _tab("%d min" % (duration / 60), func():
+	for duration in PERIODS:
+		var btn := _tab(B.t("Total") if duration == Production.TOTAL else "%d min" % (duration / 60), func():
 			period = duration
 			refresh(true))
 		_periods.append(btn)
@@ -115,7 +117,7 @@ func setup(owner_hud) -> void:
 	table_head.add_theme_constant_override("separation", 0)
 	left.add_child(table_head)
 	var titles := [B.t("Item"), B.t("Produced"), B.t("Consumed"), B.t("Delivered"), B.t("Net")]
-	var tips := [B.t("Sort by item"), B.t("Extracted or made per minute"), B.t("Ingredients and fuel used per minute"), B.t("Sold at the dock per minute"), B.t("Produced minus consumed and delivered")]
+	var tips := [B.t("Sort by item"), B.t("Extracted or made"), B.t("Ingredients and fuel used"), B.t("Sold at the dock"), B.t("Produced minus consumed and delivered")]
 	for i in titles.size():
 		var b: Button = hud._button(titles[i], func():
 			_descending = not _descending if _sort == i else i > 0
@@ -157,7 +159,7 @@ func setup(owner_hud) -> void:
 	_scope = _label("", 13, MUTED)
 	_scope.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_scope.mouse_filter = Control.MOUSE_FILTER_PASS
-	_scope.tooltip_text = B.t("Counts actual work, harvesting, crafting, fuels and sales. Transfers, construction costs and test runs are excluded. History starts when you load a game.")
+	_scope.tooltip_text = B.t("Counts actual work, harvesting, crafting, fuels and sales. Transfers, construction costs and test runs are excluded. Minute views restart on load. Totals are saved with the factory.")
 	body.add_child(_scope)
 
 func _setup_detail() -> void:
@@ -268,8 +270,8 @@ func _render() -> void:
 	_filters[1].add_theme_color_override("font_color", RED if n_bad > 0 else TEXT)
 	for i in _filters.size():
 		_filters[i].set_pressed_no_signal(i == filter)
-	_periods[0].set_pressed_no_signal(period == 60)
-	_periods[1].set_pressed_no_signal(period == 300)
+	for i in PERIODS.size():
+		_periods[i].set_pressed_no_signal(period == PERIODS[i])
 	for i in _heads.size():
 		var b: Button = _heads[i]
 		b.text = b.get_meta("name") + ((" ↓" if _descending else " ↑") if _sort == i else "")
@@ -304,7 +306,10 @@ func _render() -> void:
 		_update_row(row)
 	if not selected.is_empty():
 		_show_detail(report.rows[selected])
-	_scope.text = B.t("Per minute  ·  items or litres  ·  %d s measured  ·  Net = produced − consumed − delivered") % report.elapsed
+	var span := B.t("Per minute")
+	if period == Production.TOTAL:
+		span = B.t("Total since the update") if hud.main.s.production.partial else B.t("Total since the start")
+	_scope.text = B.t("%s  ·  items or litres  ·  %s measured  ·  Net = produced − consumed − delivered") % [span, Report.duration(report.elapsed)]
 
 func _create_row(row: Report.Row) -> Dictionary:
 	var key := row.item
@@ -365,7 +370,10 @@ func _update_row(row: Report.Row) -> void:
 	for i in 4:
 		var value: float = _value(row, i + 1)
 		var field: Label = ui.fields[i]
-		field.text = Report.number(value, i == 3)
+		var exact := Report.number(value, i == 3)
+		field.text = Report.compact(value, i == 3) if exact.length() > (7 if i == 3 else 9) else exact
+		if period == Production.TOTAL:
+			ui.button.tooltip_text += "\n%s  %s" % [_heads[i + 1].get_meta("name"), exact]
 		var tone := TEXT if absf(value) >= 0.005 else Color("7795ab")
 		if i == 3 and row.net != 0:
 			tone = RED if row.net < 0 else Chart.MADE
@@ -376,10 +384,16 @@ func _show_detail(row: Report.Row) -> void:
 	_title.text = row.title
 	_stock.text = B.t("In pipes and tanks  ·  %d L") % row.stock if row.liquid else B.t("In storage  ·  %d") % row.stock
 	_stock.tooltip_text = "" if row.liquid else B.t("Storage buildings only. Items on belts, in machines or in your backpack are excluded.")
-	_result.text = Report.number(row.net, true) + (" L/min" if row.liquid else B.t(" units/min"))
+	var meter = hud.main.s.production
+	var total := period == Production.TOTAL
+	var units := " L" if row.liquid else B.t(" units")
+	_result.text = Report.number(row.net, true) + units + ("" if total else "/min")
 	_result.add_theme_color_override("font_color", RED if row.net < 0 else (Chart.MADE if row.net > 0 else TEXT))
 	_summary.text = B.t("Net")
-	_chart.update_series(hud.main.s.production.trend(row.item, period), report.elapsed)
+	if total:
+		_chart.update_series(meter.cumulative(row.item), report.elapsed, meter.stride)
+	else:
+		_chart.update_series(meter.trend(row.item, period), report.elapsed)
 	_state.add_theme_color_override("font_color", RED if row.shortage() else Chart.MADE)
 	if row.dock_wait:
 		_state.text = B.t("Loading paused")
@@ -390,7 +404,7 @@ func _show_detail(row: Report.Row) -> void:
 		_state.text = B.t("Waiting for input")
 		if row.waiting > 1:
 			_state.text += "  ×%d" % row.waiting
-		if row.net > 0:
+		if row.net > 0 and not total:
 			_hint.text = B.t("The factory has a surplus, but a machine is waiting. Check the connection.")
 		else:
 			_hint.text = B.t("A machine is missing this input. Check the supply and the route to the machine.")
@@ -412,6 +426,9 @@ func _show_detail(row: Report.Row) -> void:
 				_hint.text = B.t("Supply the workbench with %s.") % row.title.to_lower()
 			if not machine.is_empty():
 				_hint.text = "%s  ·  %d, %d\n%s" % [machine.left(25), e.x, e.y, _hint.text]
+	elif total and row.net != 0:
+		_state.text = B.t("Total since the update") if meter.partial else B.t("Total since the start")
+		_hint.text = B.t("The curves show cumulative quantities. Choose a minute view to see current rates.")
 	elif row.net < 0:
 		_state.text = B.t("Deficit")
 		_hint.text = B.t("More is used or sold than is produced. Check the supply before the buffers run out.")

@@ -20,6 +20,7 @@ var assign := 0
 var editing := false
 var recording := 0
 var manifest_labels := []
+var costs := {}
 var via := PackedVector2Array()
 var path := PackedVector2Array()
 var worker: Thread
@@ -316,7 +317,7 @@ func _key() -> int:
 	var e = D.depot(s, home)
 	return hash([s.item_stamp(), s.depots().map(func(d): return [d.id,d.get("title","")]),
 		s.couriers.map(func(v): return [v.id,v.legs.size()]),
-		[e.get("want",{}), e.get("urgent",[]), e.get("disabled_supply",[])] if e != null else null])
+		[e.get("want",{}), e.get("urgent",[]), e.get("disabled_supply",[]), e.get("drop_filter","")] if e != null else null])
 
 func _pick_menu(items: Array, current, cb: Callable) -> OptionButton:
 	var menu: OptionButton = hud._options(items,current,cb)
@@ -328,6 +329,7 @@ func _pick_menu(items: Array, current, cb: Callable) -> OptionButton:
 func _rebuild() -> void:
 	amounts.clear()
 	manifest_labels.clear()
+	costs.clear()
 	statuses.clear()
 	start = null
 	status = null
@@ -449,6 +451,7 @@ func _needs(e: Dictionary) -> void:
 			btn.tooltip_text = B.t("Research Cargo drones first (F).")
 		modes.add_child(btn)
 	body.add_child(modes)
+	body.add_child(hud.FreightPanel.apprentice_editor(hud, e))
 
 func _edit(id: int) -> void:
 	assign = id
@@ -548,7 +551,27 @@ func _editor() -> void:
 		grid.add_child(b)
 	body.add_child(grid)
 	if assign == 0:
-		body.add_child(hud._p(B.t("Costs") + "   " + hud.cost_bb(D.VEHICLES[kind].cost)))
+		var bill := HFlowContainer.new()
+		bill.add_theme_constant_override("h_separation", 14)
+		var heading: Label = hud._small(B.t("Available / cost"))
+		heading.modulate = BLUE
+		heading.size_flags_vertical = SIZE_SHRINK_CENTER
+		bill.add_child(heading)
+		for it in D.VEHICLES[kind].cost:
+			var entry := HBoxContainer.new()
+			var icon := TextureRect.new()
+			icon.custom_minimum_size = Vector2(20, 20)
+			icon.texture = hud.item_icon(it)
+			icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+			icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+			entry.add_child(icon)
+			entry.add_child(hud._small(B.item_name(it)))
+			var count: Label = hud._small("")
+			costs[it] = count
+			entry.add_child(count)
+			bill.add_child(entry)
+		body.add_child(bill)
+		body.add_child(_note(B.t("Uses your backpack, storage within reach and the truck bed while driving.")))
 	if kind == "air":
 		body.add_child(_note(B.t("The home dock swaps one charged battery for an empty one per 600 tiles. A charger refills the batteries.")))
 	else:
@@ -597,6 +620,12 @@ func _preview() -> void:
 	if not is_instance_valid(start):
 		return
 	start.disabled = true
+	var cost: Dictionary = D.VEHICLES[kind].cost
+	var missing: Dictionary = s.payment_missing(cost) if assign == 0 else {}
+	for it in costs:
+		var count: Label = costs[it]
+		count.text = "%d/%d" % [s.have(it), cost[it]]
+		count.modulate = Color("ff987c") if missing.has(it) else Color("94d999")
 	if busy:
 		status.text = B.t("Starting…")
 	elif dest == 0:
@@ -609,14 +638,15 @@ func _preview() -> void:
 		status.text = B.t("Choose another stop or start a new vehicle.")
 	elif path.is_empty() or not D.valid_path(kind,path):
 		status.text = B.t("No clear route. Move a waypoint or try a smaller vehicle.")
-	elif assign == 0 and not s.can_pay(D.VEHICLES[kind].cost):
-		status.text = B.t("Missing materials for %s.") % D.label(kind)
 	else:
 		var length := 0.0
 		for i in range(1,path.size()):
 			length += path[i-1].distance_to(path[i])
 		status.text = B.t("%d tiles each way · %d items per load") % [ceili(length),D.VEHICLES[kind].slots*B.STACK]
-		start.disabled = false
+		start.disabled = not missing.is_empty()
+	if not missing.is_empty() and not busy:
+		status.text += "\n" + D.missing_text(missing)
+	start.tooltip_text = status.text if start.disabled else ""
 
 func _start() -> void:
 	if start.disabled or busy:
@@ -655,6 +685,8 @@ func _update_values() -> void:
 		var stock: int = e.get("inv",{}).get(it,0)
 		var enough: bool = stock + hs.amount >= e.want[it]
 		var tip := B.t("Target reached") if stock >= e.want[it] else (B.t("Booked for delivery") if enough else B.t("Still needed: %d") % (e.want[it]-stock-hs.amount))
+		if hs.why == "filtered":
+			tip += "\n" + B.t("The apprentice filter blocks this item.")
 		for v in s.couriers:
 			var n: int = v.carry.get(it,0) if v.to == home else 0
 			if v.home == home:

@@ -1816,7 +1816,7 @@ func _build_help() -> void:
 		["Tab", B.t("Drawing board after the first sealing")],
 		["I", B.t("Look inside a container")],
 		["V", B.t("Trace a container or pipe network")],
-		["T", B.t("Production, use and deliveries per minute")],
+		["T", B.t("Production, use and deliveries over time")],
 		["U", B.t("Distribution between storages")],
 		["O", B.t("Earth's final order")],
 		["F2", B.t("Toggle compact interface")],
@@ -4066,6 +4066,8 @@ func _update_map() -> void:
 static func haul_status_text(hs: Dictionary) -> String:
 	if hs.why == "vehicle":
 		return "[color=#8fe08f]" + B.t("%d booked or on the way · %d by vehicle") % [hs.amount,hs.vehicles] + "[/color]"
+	if hs.why == "filtered":
+		return "[color=#ffb347]" + B.t("The apprentice filter blocks this item.") + "[/color]"
 	if hs.why == "vehicles_only":
 		return "[color=#ffb347]" + B.t("Apprentices off. Check the distribution links.") + "[/color]"
 	if int(hs.coming) > 0:
@@ -5622,6 +5624,7 @@ func refresh_context() -> void:
 	if sel != null and sel.kind == "sink" and sel.get("role", "") == "depot":
 		key += "|ports%s|%d|%d|%d|%d" % [GridView.inlets(main.world_view.nodes.get(sel.id)), s.depots().size(), s.order_idx, s.side_idx, s.ice_idx]
 		key += "|%d|%d|%d|%d" % [0 if sel.has("hub") else hash(sel.get("inv", {})), hash(s.store), sel.get("per_min", 0), hash(sel.get("terminal", {}))]
+		key += "|" + sel.get("drop_filter", "")
 		for it in sel.get("want", {}):
 			key += "|" + str(s.haul_status(sel, it))
 	if sel != null and sel.kind == "sorter":
@@ -5642,17 +5645,18 @@ func refresh_context() -> void:
 	key += "|%d|%s" % [flow_id, streamlined()]
 	if sel != null and sel.kind == "instance" and main.view == "floor":
 		key += "|%d|%s|%s" % [sel.version, sel.stale, main.insyn.has(sel.id)]
-	if not _wish_ui.is_empty() and _wish_ui.depot.id == main.selected_id:
+	var same_storage: bool = not _wish_ui.is_empty() and _wish_ui.depot.id == main.selected_id
+	if same_storage:
 		_update_wishes(s)
 	if not _hub_ui.is_empty():
 		_update_hub_totals()
-		# En inleverans får inte stänga en öppen varu- eller taktmeny.
-		if key != context_key and main.selected_id == _hub_ui.depot.id:
-			if _hub_ui.has("editor") and _hub_ui.editor.visible:
+		if main.selected_id == _hub_ui.depot.id and _hub_ui.has("editor") and _hub_ui.editor.visible:
+			return
+	# En inleverans får inte stänga en öppen meny, inte heller i ett vanligt lager.
+	if key != context_key and same_storage:
+		for pick in context_box.find_children("*", "OptionButton", true, false):
+			if pick.get_popup().visible:
 				return
-			for pick in context_box.find_children("*", "OptionButton", true, false):
-				if pick.get_popup().visible:
-					return
 	if key == context_key:
 		if hall_picker != null:
 			hall_picker.select_tool(main.tool)
@@ -6250,6 +6254,7 @@ func _hub_stock(parent: Container, depot: Dictionary, truck: bool) -> void:
 	var bar := _stock_bar(B.HUB_SLOTS)
 	parent.add_child(bar)
 	if not truck:
+		parent.add_child(FreightPanel.apprentice_editor(self, depot))
 		_hub_lanes(parent, depot)
 	var note := _grey(B.t("Click an item to move one stack."))
 	parent.add_child(note)
@@ -6447,6 +6452,7 @@ func _lager_block(sel: Dictionary) -> void:
 		head.add_child(title)
 		head.add_child(_wish_shortcut())
 		lb.add_child(head)
+		lb.add_child(FreightPanel.apprentice_editor(self, sel))
 		lb.add_child(_grey(B.t("Click a stack to take it.")))
 		var g := _slot_grid()
 		# bara så många rader som behövs (minst två), så att önskemålen får plats under
@@ -6690,6 +6696,7 @@ static func robot_hint(r: Dictionary) -> String:
 		"empty": return B.t("Show a new ore patch of the same kind.")
 		"notree": return B.t("Show another grove or wait for a free tree.")
 		"nolager": return B.t("Make space in a storage or build another one.")
+		"filtered": return B.t("Allow the cargo under Apprentices drop off in a nearby storage.")
 		"nomat": return B.t("Put these items in storage. Apprentices cannot use your backpack.")
 		"wait": return B.t("Free up space at the drop-off point.")
 	return ""

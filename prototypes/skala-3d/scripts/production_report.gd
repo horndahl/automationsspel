@@ -2,6 +2,7 @@ extends RefCounted
 ## Avläsning för översikten. Inga ändringar i fabriken och inga sökningar längs banden.
 const B = preload("res://scripts/sim/balance.gd")
 const Grid = preload("res://scripts/sim/grid.gd")
+const Production = preload("res://scripts/sim/production.gd")
 
 class Row:
 	var item: String
@@ -42,8 +43,9 @@ func _row(it: String) -> Row:
 
 func read(s, period: int) -> void:
 	rows.clear()
-	elapsed = mini(s.production.seconds, period)
-	var rates: Dictionary = s.production.rates(period)
+	var total := period == Production.TOTAL
+	elapsed = s.production.total_seconds if total else mini(s.production.seconds, period)
+	var rates: Dictionary = s.production.totals() if total else s.production.rates(period)
 	for it in rates:
 		var r := _row(it)
 		r.rates = rates[it]
@@ -119,6 +121,20 @@ static func stalled_source(s, item: String) -> Dictionary:
 				if e != null and e.item == item:
 					return e
 	return {}
+
+static func duration(seconds: int) -> String:
+	if seconds >= 3600:
+		return "%d h %02d min" % [seconds / 3600, seconds / 60 % 60]
+	if seconds >= 60:
+		return "%d min %02d s" % [seconds / 60, seconds % 60] if seconds % 60 else "%d min" % (seconds / 60)
+	return "%d s" % seconds
+
+static func compact(v: float, signed := false) -> String:
+	if absf(v) >= 1000000.0:
+		return number(snappedf(v / 1000000.0, 0.1), signed) + "M"
+	if absf(v) >= 1000.0:
+		return number(snappedf(v / 1000.0, 0.1), signed) + "k"
+	return number(v, signed)
 
 static func number(v: float, signed := false) -> String:
 	if absf(v) < 0.005:

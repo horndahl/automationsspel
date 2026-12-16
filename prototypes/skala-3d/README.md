@@ -114,7 +114,17 @@ På en öppen rutt gör skåplastbilen en [trepunktsvändning](screenshots/lastb
 
 Har du redan en skåplastbil kan du starta den på linjen när du står på den inspelade vägen. Parkera skåplastbilarna före en ny inspelning av samma linje. Bilen behöver fri väg för hela skåpet. Om du bygger i vägen väntar den tills hindret är borta.
 
+## Välj vad lärlingar får lämna
+
+Klicka på ett lager eller centrallager och ställ in [**Lärlingar lämnar**](screenshots/lagerfilter.png). Välj en vara, **Inga varor** eller **Alla varor**. Alla varor är förvalt även i äldre sparfiler. Välj till exempel **Kretskort** för att hindra lärlingar från att lämna kristaller. Klicka på befintliga kristallbuntar för att ta dem till ryggsäcken.
+
+Filtret gäller när lärlingar letar efter ledigt utrymme, utför en visad syssla eller hämtar material till ett behov. Vid en visad avlämning kan de lämna resten i ett annat lager inom 15 rutor. Finns inget lämpligt lager behåller de lasten. Under **Behov** ser du om filtret hindrar lärlingarna från att fylla på en vara.
+
+Lärlingarna kan fortfarande hämta varor. Band, fordon och det du lägger in själv fungerar som tidigare. **Terminal** styr bärare och självkörande lastbilar på rutter.
+
 ## Distribution mellan lager
+
+Välj **Skapa förbindelse** och ett nytt fordon. [Tillgängligt / kostnad](screenshots/distribution-material.png) visar hur mycket du har i ryggsäcken, i lager inom räckhåll och på flaket om du kör. **Saknas just nu** visar vilka varor du behöver och hur många som fattas. Knappen **Bygg och starta** blir aktiv när både material och körväg är klara.
 
 När du har forskat fram **Bäraren** hittar du **Distribution** bredvid **Produktion** i toppraden och under **Översikt** i sidomenyn. På smala skärmar visas en ikon med tre hopkopplade paket. Tryck **U** för att öppna eller stänga sidan. Du kan växla till en annan sida och komma tillbaka till samma lager, kartläge och påbörjade förbindelse. Klickar du på ett distributionsfordon i världen öppnas dess hemmalager.
 
@@ -288,13 +298,15 @@ I demot kör en bärare hela sträckan till lagret vid **52, 23**. Den åker så
 
 ## Hitta brister i produktionen
 
-Tryck **T** eller välj stapeldiagrammet för att öppna [produktionsöversikten](screenshots/produktion.png). Läs av stycken eller liter per spelminut. Växla mellan **1 min** och **5 min**, klicka på en rubrik för att sortera och använd **Ctrl+F** för att söka. Välj en rad och håll musen över diagrammet för att jämföra produktionen med förbrukning och leveranser. Mellanslag pausar fabriken.
+Tryck **T** eller välj stapeldiagrammet för att öppna [produktionsöversikten](screenshots/produktion.png). Läs av stycken eller liter per spelminut. Växla mellan **1 min**, **5 min** och **10 min**, klicka på en rubrik för att sortera och använd **Ctrl+F** för att söka. Välj en rad och håll musen över diagrammet för att jämföra produktionen med förbrukning och leveranser. Mellanslag pausar fabriken.
+
+[**Totalt**](screenshots/produktion-totalt.png) visar summorna sedan fabriken startade. De två kurvorna visar hur mycket fabriken har producerat och hur mycket den har förbrukat och levererat sammanlagt. Totalsummorna och kurvorna sparas med fabriken. För äldre sparfiler börjar mätningen vid första laddningen efter uppdateringen.
 
 **Netto = producerat − förbrukat − levererat.** Ett rött minustal betyder att det går åt mer än fabriken producerar. Ett utropstecken visar att en maskin väntar på råvaran. Det kan hända även när fabriken som helhet har ett överskott. **Brist** samlar båda fallen.
 
 Prova med `Prova-produktion.cmd`. Välj **Koppar** och **Visa stopp**. Kameran visar [den saknade bandrutan](screenshots/produktion-stopp.png) vid **37, 22** och spelaren står kvar. Tryck **2** och klicka på pilen för att laga bandet. När kopparn når motorlinjen försvinner utropstecknet. Nettot kan ligga kvar på minus en stund eftersom det gäller hela den valda perioden.
 
-Mätningen omfattar utvinning, skörd, tillverkning, råvaror, bränsle och försäljning vid lastkajen. Förseglade kopior och hallar räknas vid ytterportarna utifrån hur länge de faktiskt arbetar. Transporter, byggkostnader, forskning och provkörningar ingår inte. **I lager** avser lagerbyggnader. För vätskor visas mängden i rör och tankar. Historiken börjar om när spelet laddas och snittet bygger på de hela spelsekunder som hunnit mätas.
+Mätningen omfattar utvinning, skörd, tillverkning, råvaror, bränsle och försäljning vid lastkajen. Förseglade kopior och hallar räknas vid ytterportarna utifrån hur länge de faktiskt arbetar. Transporter, byggkostnader, forskning och provkörningar ingår inte. **I lager** avser lagerbyggnader. För vätskor visas mängden i rör och tankar. Minutvyerna börjar om när du laddar spelet och visar snittet för de hela spelsekunder som hunnit mätas.
 
 ## Följ en motorlinje och laga bandet
 
@@ -780,7 +792,7 @@ scripts/upgrade_panel.gd uppdateringar per kopia, versioner och material
 scripts/sim/seal_plan.gd provkörning av ritningar och berörda hallar
 scripts/sim/grid.gd      rutnätssimulering, geometri, mätning vid försegling, bandböjar
 scripts/sim/robot_path.gd lärlingarnas gångvägar, hinder och ståplatser
-scripts/sim/production.gd fem minuters lokal historik för varor och vätskor
+scripts/sim/production.gd tio minuters lokal historik och sparade totaler för varor och vätskor
 scripts/production_report.gd takter, lager och maskiner som väntar på råvaror
 scripts/apprentice_panel.gd lärlingarnas fasta rader, sökning och filter
 scripts/world_map_panel.gd kartans ikonförklaring, lager och bilpark

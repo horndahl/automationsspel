@@ -129,6 +129,7 @@ func _init() -> void:
 	_save_line_tests()
 	_skordare_tests()
 	_overflow_tests()
+	_lager_filter_tests()
 	_workshop_tests()
 	_lang_tests()
 	Shapes.free_templates()
@@ -5068,8 +5069,28 @@ func _production_tests() -> void:
 	check("en och fem minuter avläser varsin period även efter varvning", meter.rates(60).motor.is_equal_approx(Vector3(120, 60, 60)) and rates.motor.is_equal_approx(Vector3(24, 12, 12)) and rates.metall.x == 0 and rates.metall.y > 0, rates)
 	var series := meter.trend("motor", 300)
 	check("diagrammet summerar förbrukning och försäljning i rätt tidsordning", series.size() == 12 and series[0] == Vector2.ZERO and series[9].is_equal_approx(Vector2(48, 48)) and series[11].is_equal_approx(Vector2(120, 120)), series)
+	meter.made("motor", 10)
+	ticks(meter, 300 * B.TPS)
+	check("tio minuter behåller äldre aktivitet när fem minuter gått", meter.rates(600).motor.is_equal_approx(Vector3(13, 6, 6)) and meter.rates(300).motor.x == 2 and meter.rates(60).is_empty())
+	check("totalen räknar mängder över hela spelet", meter.totals().motor == Vector3(130, 60, 60) and is_equal_approx(meter.totals().metall.x, 3.0))
+	var curve := meter.cumulative("motor")
+	check("totalkurvan går från noll till de senaste summorna även efter komprimering", curve.size() <= Production.MAX_POINTS + 2 and curve[0] == Vector2.ZERO and curve[-1] == Vector2(130,120) and curve[1].x == 0)
 	var report := Report.new()
 	var s = Game.new_game()
+	s.production = meter
+	meter.worked(1, card)
+	meter.made("vatten", 6)
+	meter.tick()
+	var saved = Game.from_text(s.to_text())
+	ticks(saved.production, B.TPS - 1)
+	report.read(saved, Production.TOTAL)
+	check("totalt följer sparningen inklusive arbete och vätska i ofullständig sekund", report.elapsed == 602 and report.rows.vatten.rates.x == 6 and report.rows.motor.net == 10 and is_equal_approx(report.rows.plat.rates.x,0.055) and saved.production.cumulative("motor")[-1] == curve[-1])
+	var legacy := s.snapshot()
+	legacy.erase("production")
+	legacy.tick_n = 900
+	var old = Game.from_dict(legacy)
+	check("äldre fabrik markerar när mätningen börjar", old.production.partial and old.production.total_seconds == 0 and old.production.totals().is_empty())
+	s = Game.new_game()
 	var src: Dictionary = s.world.add(Grid.make_sink(8, 33, 1, "depot"))
 	s.world.add(Grid.make_belt(9, 33, 1))
 	var dst: Dictionary = s.world.add(Grid.make_sink(10, 33, 0, "depot"))
@@ -5089,7 +5110,7 @@ func _production_tests() -> void:
 	check("lokal kopparbrist syns trots överskott i fabriken", copper.net > 0 and copper.shortage() and copper.waiting == 1 and is_same(copper.target, s.world.at(38, 19)))
 	check("stoppets orsak går att följa till precis rätt bandruta", s.world.input_gap(copper.target, "koppar", s).get("cell") == Vector2i(37, 22))
 	var copy = Game.from_bytes(s.to_bytes())
-	check("mätserien börjar om vid laddning utan att påverka kontrollsumman", copy.production.seconds == 0 and copy.production.rates(300).is_empty() and copy.checksum() == s.checksum())
+	check("lokala takter börjar om men totalsummorna följer fabriken utan att påverka kontrollsumman", copy.production.seconds == 0 and copy.production.rates(300).is_empty() and copy.production.totals() == s.production.totals() and copy.checksum() == s.checksum())
 	ticks(copy, 80)
 	ticks(s, 80)
 	check("olika långa mätserier påverkar inte nätverkets simulering", copy.checksum() == s.checksum() and s.production.seconds == 64 and copy.production.seconds == 4)
@@ -5579,6 +5600,56 @@ func _skordare_tests() -> void:
 	check("verktygstexten säger vad den gör", Hud.fluid_about("skordare").contains("inom 4 rutor"), Hud.fluid_about("skordare"))
 
 ## Andreas 2026-12-11: lärlingar stod och väntade vid ett fullt lager fast det fanns lager med plats bredvid.
+func _lager_filter_tests() -> void:
+	print("lärlingarnas avlämningsfilter")
+	var s = Game.new_game()
+	s.phase = "floor"
+	s.unlocks.append_array(["lager", "robot", "barare"])
+	s.store = {"plat":20, "motor":4, "trad":20, "kristall":3}
+	s.buy_robot(13, 17)
+	var r: Dictionary = s.robots[0]
+	var a = s.world.add(Grid.make_sink(15, 17, 0, "depot"))
+	var b = s.world.add(Grid.make_sink(21, 16, 0, "depot"))
+	a.inv = {"kristall":2, "kretskort":3}
+	s.set_terminal(a.x, a.y, "kristall", 60, 0)
+	var cmd := {"op":"lager_filter", "a":[15,17,"kretskort"], "pos":Vector2.ZERO, "car":false}
+	check("lager utan filter accepterar allt, oavsett terminal", s.accepts_drop(a,"kretskort") and s.accepts_drop(a,"kristall"))
+	check("giltigt nätkommando och separat filter", Game.valid_cmd(cmd) and s.exec_cmd(cmd) == null and a.terminal.item == "kristall" and a.inv.kristall == 2)
+	cmd.a[2] = "skrot"
+	check("fel filter eller mål nekas", not Game.valid_cmd(cmd) and s.lager_filter(15,17,"skrot") != null and s.lager_filter(18,18,"off") != null and a.drop_filter == "kretskort")
+	s.player = Vector2(15,18)
+	check("handlastning och band får lämna kristall", s.lager_put(15,17,"kristall",1) == null and s.world.offer(s,15,17,"kristall",1) and a.inv.kristall == 4)
+	r.carry = {"kristall":7,"kretskort":4}
+	s.lager_filter(21,16,"off")
+	ticks(s,200)
+	check("även andra varan i famnen kan lämnas medan resten väntar", a.inv == {"kristall":4,"kretskort":7} and r.carry == {"kristall":7} and r.state == "filtered" and Game.robot_stuck(r), r)
+	var copy = Game.from_bytes(s.to_bytes())
+	check("båda filter sparas och ingår i synkroniseringen", s.checksum() == copy.checksum() and copy.world.at(15,17).drop_filter == "kretskort" and copy.world.at(21,16).drop_filter == "off")
+	s.lager_filter(21,16,"kristall")
+	ticks(s,300)
+	check("rätt lager får lasten när filtret ändras", b.inv.get("kristall") == 7 and a.inv.kristall == 4 and r.carry.is_empty(),r)
+	s.lager_want(a.x,a.y,"kristall",10)
+	ticks(s,60)
+	check("filtrerat behov visar orsaken och är tillgängligt för fordon", s.haul_status(a,"kristall").why == "filtered" and r.get("haul") == null and s.haul_short(a,"kristall") == 6)
+	s.lager_filter(a.x,a.y,"")
+	for i in 200:
+		s.tick()
+		if r.carry.get("kristall",0) > 0:
+			break
+	check("återställt filter ger en hämtning", not a.has("drop_filter") and r.carry.get("kristall") == 6)
+	s.lager_filter(a.x,a.y,"kretskort")
+	check("byte under leverans frigör bokningen direkt", s.haul_incoming(a,"kristall") == 0 and s.haul_short(a,"kristall") == 6)
+	ticks(s,300)
+	check("lasten återlämnas utan svinn", r.carry.is_empty() and b.inv.kristall == 7 and a.inv.kristall == 4)
+	s.teach_robot(r.id,[{"k":"feed","c":Vector2i(15,17),"p":Vector2(15.5,18.5)}])
+	r.carry = {"kristall":2}
+	ticks(s,230)
+	check("även en visad syssla väljer ett tillåtet lager i närheten", b.inv.kristall == 9 and a.inv.kristall == 4 and r.carry.is_empty())
+	s.lager_filter(b.x,b.y,"off")
+	r.carry = {"kristall":1}
+	ticks(s,35)
+	check("en visad syssla väntar med varan kvar om inget lager tar emot den", r.state == "filtered" and r.carry == {"kristall":1})
+
 func _overflow_tests() -> void:
 	print("fullt lager: lärlingen går till ett annat")
 	var s = Demo.build("odling")

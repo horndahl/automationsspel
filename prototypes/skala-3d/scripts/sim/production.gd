@@ -1,8 +1,16 @@
 extends RefCounted
-## Lokala mätvärden, utanför spelregler, sparning och nätverkets kontrollsumma.
+## Mätvärden utanför spelregler och nätverkets kontrollsumma. Takter är lokala,
+## totalsummorna och en glesare kurva följer med fabriken när den sparas.
 ## Varje sekund sparas en vektor per vara: tillverkat, förbrukat, levererat till kund.
 const B = preload("res://scripts/sim/balance.gd")
-const HISTORY := 300
+const HISTORY := 600
+const TOTAL := 0
+const MAX_POINTS := 48
+var total_seconds := 0
+var partial := false
+var stride := 1
+var _history := []
+var _totals := {}
 var seconds := 0
 var _ticks := 0
 var _now := {}
@@ -36,21 +44,77 @@ func _flush_card(card: Dictionary, steps: int) -> void:
 	for port in card.outputs:
 		made(port.item, port.rate * minutes)
 
+func _flush_work() -> void:
+	for id in _steps:
+		_flush_card(_cards[id], _steps[id])
+	_steps.clear()
+	_cards.clear()
+
 func tick() -> void:
 	_ticks += 1
 	if _ticks < B.TPS:
 		return
 	_ticks = 0
-	for id in _steps:
-		_flush_card(_cards[id], _steps[id])
-	_steps.clear()
-	_cards.clear()
+	_flush_work()
+	# Summera i dubbel precision även när en container ger bråkdelar per sekund.
+	for it in _now:
+		if not _totals.has(it):
+			_totals[it] = PackedFloat64Array([0.0, 0.0, 0.0])
+		var amount: Vector3 = _now[it]
+		var sum: PackedFloat64Array = _totals[it]
+		for i in 3:
+			sum[i] += amount[i]
+	total_seconds += 1
+	if total_seconds % stride == 0:
+		_history.append(totals())
+		if _history.size() >= MAX_POINTS:
+			# Behåll varannan mätpunkt. Hela speltiden ryms även efter många timmar.
+			_history = _history.slice(1, _history.size(), 2)
+			stride *= 2
 	if _samples.size() < HISTORY:
 		_samples.append(_now)
 	else:
 		_samples[seconds % HISTORY] = _now
 	_now = {}
 	seconds += 1
+
+func totals() -> Dictionary:
+	var result := {}
+	for it in _totals:
+		var v: PackedFloat64Array = _totals[it]
+		result[it] = Vector3(snappedf(v[0], 0.001), snappedf(v[1], 0.001), snappedf(v[2], 0.001))
+	return result
+
+func cumulative(item: String) -> PackedVector2Array:
+	var points := PackedVector2Array()
+	if total_seconds == 0:
+		return points
+	points.append(Vector2.ZERO)
+	for sample in _history:
+		var v: Vector3 = sample.get(item, Vector3.ZERO)
+		points.append(Vector2(v.x, v.y + v.z))
+	if total_seconds % stride != 0:
+		var v: Vector3 = totals().get(item, Vector3.ZERO)
+		points.append(Vector2(v.x, v.y + v.z))
+	return points
+
+## Även den påbörjade sekunden följer med, utan att spara referenser till kort.
+func data() -> Dictionary:
+	_flush_work()
+	return {"seconds": total_seconds, "partial": partial, "totals": _totals, "history": _history,
+		"stride": stride, "ticks": _ticks, "now": _now}
+
+func restore(saved: Dictionary, played: bool) -> void:
+	if saved.is_empty():
+		partial = played
+		return
+	total_seconds = saved.seconds
+	partial = saved.partial
+	_totals = saved.totals
+	_history = saved.history
+	stride = saved.stride
+	_ticks = saved.ticks
+	_now = saved.now
 
 ## Takter per minut för den uppmätta delen av perioden. Räkna bara vid avläsning.
 func rates(period: int) -> Dictionary:

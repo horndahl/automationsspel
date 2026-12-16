@@ -29,6 +29,12 @@ static func state_text(v: Dictionary) -> String:
 		"loading": return B.t("Loading")
 	return B.t("Waiting for demand")
 
+static func missing_text(missing: Dictionary) -> String:
+	var items := []
+	for it in missing:
+		items.append("%s × %d" % [B.item_name(it), missing[it]])
+	return B.t("Still needed") + "   " + "  ·  ".join(items)
+
 static func label(kind: String) -> String:
 	return B.t("Apprentices") if kind == "walk" else B.t(VEHICLES[kind].label)
 
@@ -142,8 +148,9 @@ static func connect_stores(s, home: int, dest: int, kind: String, id: int, path:
 		if s.couriers.size() >= MAX_FLEET:
 			return B.t("All %d distribution vehicles are in use.") % MAX_FLEET
 		var cost: Dictionary = VEHICLES[kind].cost
-		if not s.can_pay(cost):
-			return B.t("Missing materials for %s.") % label(kind)
+		var missing: Dictionary = s.payment_missing(cost)
+		if not missing.is_empty():
+			return missing_text(missing)
 		s.pay(cost)
 		v = {"id":s.next_courier, "kind":kind, "home":home, "to":0, "legs":[], "index":-1, "way":0,
 			"pos":path[0], "dir":_heading(path[1] - path[0]), "state":"idle", "carry":{}, "booking":{},
