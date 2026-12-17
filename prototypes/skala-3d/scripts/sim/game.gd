@@ -2164,6 +2164,24 @@ func pay(c: Dictionary) -> void:
 func refund(c: Dictionary) -> void:
 	store = Grid.add_cost(store, c)
 
+## Återlämning får gå över ryggsäckens tak precis som byggdelarna.
+## Byggpriset är aldrig en leverans till den pågående ordern.
+func _recover(cargo: Dictionary, bench_pickup := false, notify := false) -> void:
+	if cargo.is_empty():
+		return
+	var overflow := false
+	for it in cargo:
+		if cargo[it] > 0:
+			discoveries[it] = true
+			overflow = overflow or cargo[it] > bag_room(it)
+			if bench_pickup:
+				_count_bench_pickup(it, cargo[it])
+	refund(cargo)
+	if overflow:
+		say(B.t("Returned to your backpack above the normal limit · %s") % B.cost_label(cargo))
+	elif notify:
+		say(B.t("Returned to backpack") + " · " + B.cost_label(cargo))
+
 ## Vågen har ingen egen spelare. I nätspel är bara ryggsäcken gemensam,
 ## så olika avstånd till spelarnas lager får inte avgöra vilket steg som betalas.
 func upgrade_missing(cost: Dictionary) -> Dictionary:
@@ -2254,13 +2272,15 @@ func _tick_wave() -> void:
 
 func _upgrade(inst: Dictionary, target: int, sz: Vector2i) -> void:
 	var old_size := Vector2i(inst.w, inst.h)
+	var moved := Grid.transfer_flow(inst.flow, get_version(inst.module_id, inst.version).card, get_version(inst.module_id, target).card)
 	inst.version = target
 	inst.w = sz.x
 	inst.h = sz.y
 	inst.pending = null
 	inst.stale = false
 	inst.flash = 40
-	inst.flow = Grid.empty_flow()
+	inst.flow = moved.flow
+	_recover(moved.cargo, false, true)
 	world.instance_changed(inst, old_size)
 	log_event("upgrade", {"module": inst.module_id, "version": target, "id": inst.id})
 
@@ -2320,6 +2340,7 @@ const CMD_ARGS := {
 	"save_line": [TYPE_ARRAY],
 	"distribution_link": [TYPE_INT, TYPE_INT, TYPE_STRING, TYPE_INT, TYPE_PACKED_VECTOR2_ARRAY],
 	"distribution_remove": [TYPE_INT, TYPE_INT],
+	"reroute": [TYPE_STRING, TYPE_INT],
 	"supply_rule": [TYPE_INT, TYPE_STRING, TYPE_STRING, TYPE_BOOL],
 	"dispatch_truck": [TYPE_ARRAY, TYPE_INT, TYPE_FLOAT],
 	"park_truck": [TYPE_INT],
@@ -2408,7 +2429,7 @@ static func valid_cmd(c) -> bool:
 	match c.op:
 		"buy_pack_van": return c.pos.is_finite() and B.in_world(floori(c.pos.x), floori(c.pos.y))
 		"pack_need": return a[0] in B.ITEMS and a[1] >= 0 and a[1] <= PackVan.SLOTS * B.STACK
-		"pack_command": return a[0] in ["pause", "auto", "call"]
+		"pack_command": return a[0] in ["pause", "auto", "call", "reroute"]
 		"pack_take": return c.pos.is_finite() and (a[0] == "" or a[0] in B.ITEMS) and a[1] in [0, B.STACK]
 		"run_over": return c.car and a[1].is_finite() and a[1].length_squared() <= 1.01 and B.in_world(a[0].x, a[0].y)
 		"flight_control": return a[0] in ["launch", "return", "pause", "speed"]
@@ -2431,6 +2452,7 @@ static func valid_cmd(c) -> bool:
 		"buy_carrier", "save_line": return _valid_route(a[0])
 		"distribution_link": return a[0] > 0 and a[1] > 0 and a[0] != a[1] and a[3] >= 0 and Distribution.valid_path(a[2], a[4])
 		"distribution_remove": return a[0] > 0 and a[1] >= 0
+		"reroute": return a[0] in ["courier","line"] and a[1] > 0
 		"supply_rule": return (a[1] == "urgent" and a[2] in B.ITEMS) or (a[1] == "disabled_supply" and a[2] in Distribution.MODES)
 		"dispatch_truck":
 			if not c.car or not c.pos.is_finite() or not is_finite(a[2]):
@@ -3629,6 +3651,8 @@ func pack_command(action: String):
 	var v = pack_van()
 	if v == null:
 		return B.t("Build a supply van first.")
+	if action == "reroute":
+		return pack_driver.recalculate(self, v)
 	PackVan.command(v, action)
 	return null
 
@@ -3645,6 +3669,16 @@ func pack_track(online: bool) -> void:
 
 func distribution_link(home: int, dest: int, kind: String, vehicle_id: int, path: PackedVector2Array):
 	return Distribution.connect_stores(self, home, dest, kind, vehicle_id, path)
+
+## Bara typen och fordonsnumret skickas över nätet. Planera på samma
+## simulationstick hos alla spelare, även om kartan varit öppen en stund.
+func reroute(fleet: String, id: int):
+	var v = carrier_by_id(id) if fleet == "line" else Distribution.vehicle(self, id)
+	if v == null or (fleet == "line" and not v.has("truck")):
+		return B.t("The vehicle is no longer driving to this stop.")
+	if fleet == "line" and not is_same(v.owner, cmd_from if cmd_car_no > 0 else garage):
+		return B.t("Only the owner can reroute this truck.")
+	return Road.reroute(self, v, preload("res://scripts/delivery_path.gd").new())
 
 func distribution_remove(id: int, stop: int):
 	return Distribution.remove(self, id, stop)
@@ -5571,6 +5605,9 @@ func restore_belt(view: String, x: int, y: int, rot: int):
 		belt.prog = lane.prog
 	if _pays_on(view):
 		pay(Grid.cost_diff(Grid.entity_cost(belt), Grid.entity_cost(bridge)))
+		var crossing = bridge.lanes[1 - rot % 2]
+		if crossing != null:
+			_recover({crossing.item:1}, view == "bench")
 	grid.remove(bridge.id)
 	grid.add(belt)
 	log_event("remove", {"view": view, "kind": "bridge"})
@@ -5581,6 +5618,7 @@ func undo_free_copy(view: String, x: int, y: int):
 	var e = world.at(x, y)
 	if view != "floor" or e == null or e.kind != "instance" or not in_reach(e.x, e.y, e.w, e.h):
 		return B.t("The building has changed or is out of reach.")
+	_recover(Grid.contents(e, self))
 	world.remove(e.id)
 	free_copies += 1
 	log_event("copy_removed", {"module": e.module_id, "version": e.version})
@@ -5606,30 +5644,10 @@ func remove_at(view: String, x: int, y: int, check_reach := true):
 		if view == "bench" and e.get("port_id", "") != "" and phase == "floor":
 			return remove_port(e.port_id)
 		return B.t("It can't be demolished.")
-	# Bevara emballage även under pågående laddning och vid fjärrivning.
-	var cargo := {}
-	if e.get("ptype") == "batteribank":
-		cargo = e.get("out", {}).duplicate()
-		if e.fuel > 0:
-			cargo["laddat"] = int(e.fuel)
-		if e.burn > 0:
-			cargo["batteri"] = int(cargo.get("batteri", 0)) + 1
-	elif e.get("vt") in ["laddare", "raffinaderi"]:
-		cargo = Grid.add_cost(e.buf, e.out)
-		if e.prog >= 0:
-			cargo = Grid.add_cost(cargo, B.FLUID_PARTS[e.vt].solid)
-	# Fjärr-rivning via fältrelä: återbetalningen går in i utpostens lager, aldrig till ryggsäcken.
+	var cargo := Grid.contents(e, self) if _pays_on(view) else {}
+	# Fjärrivning är atomisk. Både byggdelar och last måste få plats i utposten.
 	if remote_rel != null:
-		var back := {}
-		if e.kind == "sink" and e.role == "depot":
-			back = Grid.add_cost(Grid.entity_cost(e), e.get("inv", {}))
-		elif e.kind == "source" and e.role == "feeder":
-			back = Grid.add_cost(Grid.entity_cost(e), {e.item: int(e.stock)})
-		elif e.kind == "instance":
-			var vr = get_version(e.module_id, e.version)
-			back = vr.card.cost if vr != null else {}
-		else:
-			back = Grid.entity_cost(e)
+		var back := Grid.entity_cost(e, self)
 		var ecen := Vector2(e.x + e.w / 2.0, e.y + e.h / 2.0)
 		var skip := int(e.id) if (e.kind == "sink" and e.role == "depot") else -1
 		if not _deposit_to_relay(Grid.add_cost(back, cargo), remote_rel, ecen, skip):
@@ -5642,25 +5660,14 @@ func remove_at(view: String, x: int, y: int, check_reach := true):
 		else:
 			log_event("remove", {"view": view, "kind": e.kind})
 		return null
-	if e.kind == "sink" and e.role == "depot":
-		store = Grid.add_cost(store, e.get("inv", {})) # det som låg i lagret hamnar i ryggsäcken
-	if e.kind == "source" and e.role == "feeder":
-		store[e.item] = int(store.get(e.item, 0)) + int(e.stock) # det som låg i mataren kommer tillbaka
-		refund(Grid.entity_cost(e))
-		grid.remove(e.id)
-		log_event("remove", {"view": view, "kind": "matare"})
-		return null
-	if e.kind == "instance":
-		var v = get_version(e.module_id, e.version)
-		if view == "floor": # på ritbordet kostar containrarna ingenting, så de ger inget tillbaka
-			refund(v.card.cost if v != null else {})
-		grid.remove(e.id)
-		log_event("copy_removed", {"module": e.module_id, "version": e.version})
-		return null
 	if _pays_on(view):
-		refund(Grid.add_cost(Grid.entity_cost(e), cargo))
+		refund(Grid.entity_cost(e, self))
+		_recover(cargo, view == "bench")
 	grid.remove(e.id)
-	log_event("remove", {"view": view, "kind": e.kind})
+	if e.kind == "instance":
+		log_event("copy_removed", {"module": e.module_id, "version": e.version})
+	else:
+		log_event("remove", {"view": view, "kind": "matare" if e.kind == "source" else e.kind})
 	return null
 
 func set_recipe(id: int, recipe: String) -> void:
@@ -5669,6 +5676,8 @@ func set_recipe(id: int, recipe: String) -> void:
 		return
 	if not has_unlock("recipe:" + recipe):
 		return
+	if phase == "bench" and e.recipe != recipe:
+		_recover(Grid.contents(e), true, true)
 	bench.grid.change_recipe(e, recipe)
 	log_event("recipe", {"recipe": recipe})
 
@@ -5754,6 +5763,8 @@ func place_port(x: int, y: int, dir: String, item):
 	return null
 
 func remove_port(id: String):
+	if phase != "floor":
+		return B.t("Ports can only be moved once the floor is open.")
 	bench.ports = bench.ports.filter(func(p): return Grid.port_id(p) != id)
 	sync_bench_ports()
 	log_event("port", {"act": "remove"})
@@ -5888,6 +5899,8 @@ func seal(name := "", job = null) -> Dictionary:
 		job = start.job
 		job.run()
 	if job.error != "":
+		if phase == "bench" and not job.next.is_empty() and job.next.card.outputs.is_empty() and not bench.grid.output_gap("motor", bench.frame).is_empty():
+			return {"error": B.t("No motors reached Stores in the test. Connect the assembler to Stores with a belt, then seal again.")}
 		return {"error": B.t(job.error)}
 	if job.stamp != SealPlan.signature(self):
 		return {"error": B.t("The design or research changed. Seal again to run a new test.")}
@@ -5902,6 +5915,10 @@ func seal(name := "", job = null) -> Dictionary:
 	var first := phase == "bench"
 	log_event("seal", {"module": id, "first": first})
 	if first:
+		var cargo := {}
+		for part in b.grid.entities:
+			cargo = Grid.add_cost(cargo, Grid.contents(part, self))
+		_recover(cargo, true, true)
 		phase = "floor"
 		free_copies = 1
 		say(B.t("Place your first container and feed it by belt from the drills. The garage now houses the invention workshop (F). Open the drawing board with Tab."))
@@ -6055,6 +6072,8 @@ func _clear_bench() -> void:
 			g.remove(e.id)
 
 func new_design() -> void:
+	if phase != "floor":
+		return
 	_clear_bench()
 	bench.frame = Vector2i(B.BENCH_W, B.BENCH_H)
 	bench.ports = B.DEFAULT_PORTS.duplicate(true)

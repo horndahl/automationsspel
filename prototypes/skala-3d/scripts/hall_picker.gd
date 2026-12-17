@@ -58,13 +58,7 @@ func _build(hud, entries: Array, query: String) -> void:
 	counter = hud._group_label("")
 	head.add_child(counter)
 	if not _library:
-		var help := Label.new()
-		help.text = "?"
-		help.add_theme_font_size_override("font_size", 13)
-		help.add_theme_stylebox_override("normal", hud._flat(Color("2a4259"), Color("54748e"), 5, 1))
-		help.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-		help.mouse_filter = Control.MOUSE_FILTER_PASS
-		help.tooltip_text = B.t("Pick a container here or in the toolbar. Its cost is included when you build the hall.\nUse the port tools on the edge and connect the ports with belts.\nClick a port to change its item. Right-click to remove it. Test inputs are unlimited.")
+		var help: Button = hud.help_card.badge(B.t("Containers"), B.t("Pick a container here or in the toolbar. Its cost is included when you build the hall.\nUse the port tools on the edge and connect the ports with belts.\nClick a port to change its item. Right-click to remove it. Test inputs are unlimited."), "HallPicker")
 		head.add_child(help)
 	search.name = "LibrarySearch" if _library else "HallSearch"
 	search.size_flags_horizontal = Control.SIZE_EXPAND_FILL

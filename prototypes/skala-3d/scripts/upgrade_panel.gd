@@ -150,6 +150,7 @@ func preview(pv: Dictionary) -> void:
 	bill.add_child(_balance)
 	_update_balance()
 	_text(bill, _sources(), BLUE, 14)
+	_text(bill, B.t("Matching ports keep their contents. Whole items with no matching port return to your backpack, even if full."), BLUE, 14)
 	if skipped:
 		_text(bill, B.t("One copy stays on its version and is excluded from the total.") if skipped == 1 else B.t("%d copies stay on their version and are excluded from the total.") % skipped, RED)
 	_text(right, B.t("Update all publishes the design. Each copy pays when ready. Other copies keep working while they wait."), BLUE, 14)

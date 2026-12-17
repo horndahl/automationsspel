@@ -39,6 +39,8 @@ var _fit_all := true
 var hover := 0
 var amounts := {}
 var statuses := {}
+var selected_vehicle := 0
+var recalculate := {}
 var status: Label
 var start: Button
 var hints: Label
@@ -65,7 +67,9 @@ func setup(ui, id: int, link: bool) -> void:
 	map.clip_contents = true
 	map.custom_minimum_size = Vector2(260, 214)
 	map.resized.connect(func():
-		if _fit_all:
+		if selected_vehicle != 0 and not _fit_all:
+			refresh_route(selected_vehicle)
+		elif _fit_all:
 			_fit()
 		else:
 			map.queue_redraw())
@@ -103,6 +107,35 @@ func _note(text: String, color := BLUE) -> Label:
 	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	l.add_theme_color_override("font_color", color)
 	return l
+
+func focus_vehicle(id: int) -> void:
+	var v = D.vehicle(s, id)
+	if v == null or editing:
+		return
+	selected_vehicle = id
+	home = v.home
+	body.get_parent().scroll_vertical = 0
+	_rebuild()
+	refresh_route(id)
+
+func refresh_route(id: int) -> void:
+	var v = D.vehicle(s, id)
+	if v == null or editing:
+		return
+	_fit_all = false
+	var bounds := Rect2(v.pos, Vector2.ZERO)
+	for leg in v.legs:
+		if v.to != 0 and v.index >= 0 and leg.id != v.legs[v.index].id:
+			continue
+		for point in leg.path:
+			bounds = bounds.expand(point)
+	if v.has("detour"):
+		for point in D.Road.remaining(v):
+			bounds = bounds.expand(point)
+	centre = bounds.get_center()
+	span = _fit_span(bounds.size)
+	refresh_time = 0
+	map.queue_redraw()
 
 func _fit() -> void:
 	_fit_all = true
@@ -155,6 +188,11 @@ func _input_map(ev: InputEvent) -> void:
 	if ev.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
 		_zoom(0.72 if ev.button_index == MOUSE_BUTTON_WHEEL_UP else 1.0 / 0.72, ev.position)
 	elif ev.button_index == MOUSE_BUTTON_LEFT:
+		if not editing:
+			for car in s.couriers:
+				if _pixel(car.pos).distance_to(ev.position) < 10:
+					focus_vehicle(car.id)
+					return
 		var id := _near(ev.position)
 		if not editing and id > 0:
 			_home(id)
@@ -202,7 +240,9 @@ func _draw_map() -> void:
 		map.draw_texture_rect(hud.map_cover(s), region, false)
 	for v in s.couriers:
 		var col := Color(D.VEHICLES[v.kind].color)
-		if v.home != home:
+		if selected_vehicle and v.id != selected_vehicle:
+			col.a = 0.19
+		elif v.home != home:
 			col.a = 0.45
 		var zone := PackedVector2Array()
 		for leg in v.legs:
@@ -240,6 +280,8 @@ func _draw_map() -> void:
 		var p := _pixel(v.pos)
 		var dir := Vector2(-sin(v.dir), -cos(v.dir))
 		var side := dir.orthogonal()
+		if selected_vehicle == v.id or v.state == "blocked":
+			map.draw_circle(p, 12, Color("ff7764") if v.state == "blocked" else GOLD, false, 2.5, true)
 		map.draw_circle(p, 8, INK)
 		map.draw_colored_polygon(PackedVector2Array([p+dir*7,p-dir*5+side*5,p-dir*5-side*5]),Color(D.VEHICLES[v.kind].color))
 	var e = D.depot(s, hover)
@@ -248,6 +290,7 @@ func _draw_map() -> void:
 		_tag(p + Vector2(0,-22 if p.y>44 else 36), D.title(e), Color.WHITE, 15)
 
 func _home(id: int) -> void:
+	selected_vehicle = 0
 	home = id
 	_exit_editor()
 
@@ -333,6 +376,9 @@ func _rebuild() -> void:
 	manifest_labels.clear()
 	costs.clear()
 	statuses.clear()
+	recalculate.clear()
+	if selected_vehicle and D.vehicle(s, selected_vehicle) == null:
+		selected_vehicle = 0
 	start = null
 	status = null
 	for child in body.get_children():
@@ -368,6 +414,9 @@ func _rebuild() -> void:
 			hud.show_freight_stop(Vector2i(e.x,e.y))))
 	if editing:
 		_editor()
+	elif selected_vehicle:
+		_fleet()
+		_needs(D.depot(s,home))
 	else:
 		_needs(D.depot(s,home))
 		_fleet()
@@ -456,6 +505,7 @@ func _needs(e: Dictionary) -> void:
 	body.add_child(hud.FreightPanel.apprentice_editor(hud, e))
 
 func _edit(id: int) -> void:
+	selected_vehicle = 0
 	assign = id
 	recording = 0
 	editing = true
@@ -469,11 +519,16 @@ func _edit(id: int) -> void:
 
 func _fleet() -> void:
 	body.add_child(hud._group_label(B.t("Vehicles here · %d/%d in the world") % [s.couriers.size(), D.MAX_FLEET]))
-	for vehicle in s.couriers:
+	var vehicles: Array = s.couriers.duplicate()
+	var lead = D.vehicle(s, selected_vehicle)
+	if lead != null:
+		vehicles.erase(lead)
+		vehicles.push_front(lead)
+	for vehicle in vehicles:
 		var v: Dictionary = vehicle
 		if D.depot(s,v.home) != null and v.home != home and not v.legs.any(func(leg): return leg.id == home):
 			continue
-		var card: PanelContainer = hud._surface(INK,10,7)
+		var card: PanelContainer = hud._surface(INK,10,7, GOLD if v.id == selected_vehicle else hud.EDGE)
 		var box: VBoxContainer = hud._column(4)
 		card.add_child(box)
 		body.add_child(card)
@@ -494,6 +549,10 @@ func _fleet() -> void:
 		var info := _note("",Color.WHITE)
 		statuses[v.id] = info
 		box.add_child(info)
+		if v.kind != "air":
+			var button: Button = hud.reroute_button("courier", v.id)
+			recalculate[v.id] = button
+			box.add_child(button)
 		var stops := HFlowContainer.new()
 		stops.add_child(hud._small(D.title(D.depot(s,v.home)) + "  ↔ "))
 		for leg in v.legs:
@@ -700,6 +759,8 @@ func _update_values() -> void:
 		amounts[it][1].modulate = MINT if enough else (GOLD if hs.amount else Color("ff8470"))
 		amounts[it][1].tooltip_text = tip
 	for v in s.couriers:
+		if recalculate.has(v.id):
+			recalculate[v.id].visible = v.to != 0 and v.state != "lost"
 		if statuses.has(v.id):
 			var parts := [D.state_text(v)]
 			if v.to > 0:

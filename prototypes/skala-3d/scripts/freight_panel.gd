@@ -75,7 +75,7 @@ static func _help_label(caption: String, tip: String, px := 14, expand := true) 
 	return label
 
 ## De två filtren använder samma varulista och hjälp, men styr olika flöden.
-static func _filter_row(ui, caption: String, tip: String, current: String, cb: Callable, apprentices := false) -> HBoxContainer:
+static func _filter_row(ui, caption: String, tip: String, depot_id: int, current: String, cb: Callable, apprentices := false) -> HBoxContainer:
 	var row := _row()
 	var title := _row(6)
 	title.name = "ApprenticeHelp" if apprentices else "TerminalHelp"
@@ -83,10 +83,7 @@ static func _filter_row(ui, caption: String, tip: String, current: String, cb: C
 	title.tooltip_text = tip
 	title.mouse_default_cursor_shape = Control.CURSOR_HELP
 	title.add_child(_help_label(caption, tip, 15, false))
-	var badge := _text("?", 13, LIGHT)
-	badge.add_theme_stylebox_override("normal", ui._flat(Color("2a4259"), Color("54748e"), 5, 1))
-	badge.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	title.add_child(badge)
+	title.add_child(ui.help_card.badge(caption, tip, "%s:%d" % [title.name, depot_id]))
 	row.add_child(title)
 	var items := [["", B.t("All items")]]
 	if apprentices:
@@ -108,7 +105,7 @@ static func _filter_row(ui, caption: String, tip: String, current: String, cb: C
 static func apprentice_editor(ui, e: Dictionary) -> HBoxContainer:
 	var tip := B.t("Choose what apprentices may drop off here, including chores and requests.")
 	tip += "\n" + B.t("They can still collect any item. Belts, vehicles and manual transfers are unaffected.")
-	return _filter_row(ui, B.t("Apprentices drop off"), tip, e.get("drop_filter", ""), func(v):
+	return _filter_row(ui, B.t("Apprentices drop off"), tip, e.id, e.get("drop_filter", ""), func(v):
 		ui.main.act("lager_filter", [e.x, e.y, v]), true)
 
 ## Samma filter och saldon på kartan och direkt i lagerpanelen.
@@ -119,7 +116,7 @@ static func terminal_editor(ui, e: Dictionary) -> VBoxContainer:
 	tip += "\n" + B.t("Choose what carriers and automatic trucks may collect and deliver.")
 	tip += "\n" + B.t("All items removes the filter, target and reserve.")
 	tip += "\n\n" + B.t("Belts, apprentices and manual transfers are unaffected.")
-	col.add_child(_filter_row(ui, B.t("Terminal"), tip, rule.item, func(v):
+	col.add_child(_filter_row(ui, B.t("Terminal"), tip, e.id, rule.item, func(v):
 		ui.main.act("set_terminal", [e.x, e.y, v, 0, 0])))
 	if rule.item == "":
 		return col
@@ -146,11 +143,17 @@ static func terminal_editor(ui, e: Dictionary) -> VBoxContainer:
 	col.add_child(limits)
 	return col
 
-func setup(ui, entry: Dictionary) -> void:
+var selected_vehicle := 0
+func setup(ui, entry: Dictionary, selected := 0) -> void:
+	selected_vehicle = selected
 	hud = ui
 	line = entry
 	var s = hud.main.s
 	members = s.line_members(line.id)
+	var lead = s.carrier_by_id(selected)
+	if lead != null and lead in members:
+		members.erase(lead)
+		members.push_front(lead)
 	add_theme_constant_override("separation", 16)
 	size_flags_vertical = Control.SIZE_EXPAND_FILL
 	var left: VBoxContainer = hud._column(10)
@@ -275,7 +278,7 @@ func _offer_transfer(box: Control) -> void:
 
 func _vehicle(box: Control, c: Dictionary) -> void:
 	var panel := PanelContainer.new()
-	panel.add_theme_stylebox_override("panel", hud._flat(Color("1d3448"), Color("345169"), 11, 9))
+	panel.add_theme_stylebox_override("panel", hud._flat(Color("1d3448"), GOLD if c.id == selected_vehicle else Color("345169"), 11, 9))
 	var col: VBoxContainer = hud._column(4)
 	panel.add_child(col)
 	var row := _row()
@@ -293,12 +296,18 @@ func _vehicle(box: Control, c: Dictionary) -> void:
 	var eta := _text("", 14)
 	bottom.add_child(eta)
 	col.add_child(bottom)
+	var recalc: Button
 	if not c.has("truck"):
 		row.add_child(hud.scrap_carrier_button(id))
 	elif is_same(c.owner, hud.main.s.garage):
-		col.add_child(hud.park_truck_button(id))
+		var actions := _row()
+		recalc = hud.reroute_button("line", id)
+		recalc.size_flags_horizontal = SIZE_EXPAND_FILL
+		actions.add_child(recalc)
+		actions.add_child(hud.park_truck_button(id))
+		col.add_child(actions)
 	box.add_child(panel)
-	vehicles.append({"c": c, "state": state, "load_text": load_text, "image": image, "eta": eta})
+	vehicles.append({"c": c, "recalc": recalc, "state": state, "load_text": load_text, "image": image, "eta": eta})
 
 func _stop(box: Control, st: Dictionary) -> void:
 	var i := stops.size()
@@ -391,6 +400,8 @@ func _refresh() -> void:
 		stop.stock.add_theme_color_override("font_color", col)
 	for rec in vehicles:
 		var c: Dictionary = rec.c
+		if rec.recalc != null:
+			rec.recalc.visible = c.state in ["blocked","detour","go","turning"]
 		var to := F.arrival(s, c)
 		var waiting: bool = c.state in F.WAIT
 		var state: String = hud.main.carrier_status(c)
@@ -555,6 +566,8 @@ func _draw_network() -> void:
 				p.y = pt.y + (32 if pt.y > size.y * 0.5 else -32)
 				break
 		v.point = p
+		if v.c.id == selected_vehicle or v.c.state == "blocked":
+			canvas.draw_circle(p, 17.0, Color("ff7764") if v.c.state == "blocked" else GOLD, false, 2.5, true)
 		var d := PackedVector2Array([p + Vector2.UP * 12, p + Vector2.RIGHT * 12, p + Vector2.DOWN * 12, p + Vector2.LEFT * 12])
 		canvas.draw_colored_polygon(d, GOLD if v.c.has("truck") else LIGHT)
 		d.append(d[0])

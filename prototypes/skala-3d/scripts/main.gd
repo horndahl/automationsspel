@@ -177,6 +177,9 @@ var ghost_bad: StandardMaterial3D
 var hover_box: MeshInstance3D
 var insyn := {} # inst_id -> InstanceView
 var hud
+const ToolRows = preload("res://scripts/tool_rows.gd")
+var tool_rows := ToolRows.new()
+var _tool_save: Timer
 var sounds := {}
 var sound_players := []
 var last_step_sound := 0.0
@@ -233,6 +236,11 @@ func _ready() -> void:
 		B.set_lang(args.lang) # för skärmbilder och prov: --lang=sv eller --lang=en, sparas inte
 	saving = not (args.has("demo") or args.has("selftest") or args.has("shot") or args.has("load") or args.has("host") or args.has("join"))
 	if saving and not args.has("save"):
+		tool_rows.read_file()
+		_tool_save = Timer.new()
+		_tool_save.one_shot = true
+		_tool_save.timeout.connect(_save_tool_rows)
+		add_child(_tool_save)
 		advisor_on = read_advisor(ADVISOR_CFG)
 		var map_cfg := ConfigFile.new()
 		if map_cfg.load(MINI_CFG) == OK:
@@ -487,7 +495,13 @@ func _save_join() -> void:
 		save_thread.wait_to_finish()
 		save_thread = null
 
+## Skriv inte till disk för varje steg när spelaren rullar förbi flera rader.
+func _save_tool_rows() -> void:
+	if _tool_save != null and tool_rows.dirty and tool_rows.write_file() != OK and is_instance_valid(hud):
+		hud.push_message(B.t("Could not save your tool rows."))
+
 func _exit_tree() -> void:
+	_save_tool_rows()
 	_cancel_seal()
 	if _trailer_template:
 		_trailer_template.free()
@@ -1504,10 +1518,21 @@ func _done(c: Dictionary, r) -> void:
 		"buy_pack_van", "pack_need", "pack_command", "pack_take":
 			if own:
 				err(msg)
+				if msg == null and c.op == "pack_command" and c.a[0] == "reroute":
+					hud.push_message(B.t("New route ready. Cargo and stops kept."))
 				if msg == null and c.op == "buy_pack_van":
 					play("build", -6)
 				if hud.pack_page.is_visible_in_tree():
 					hud.pack_page.refresh(true)
+			hud.context_key = ""
+		"reroute":
+			if own:
+				if msg == null:
+					hud.push_message(B.t("New route ready. Cargo and stops kept."))
+					if c.a[0] == "courier" and is_instance_valid(hud.delivery_page):
+						hud.delivery_page.refresh_route(c.a[1])
+				else:
+					err(msg)
 			hud.context_key = ""
 		"distribution_link", "distribution_remove", "supply_rule":
 			if own:
@@ -4869,6 +4894,9 @@ func cancel_pointer() -> void:
 ## När musen släpps över en panel får världen ingen _unhandled_input.
 ## Avsluta draget här så att marken inte byggs eller rivs när musen kommer tillbaka.
 func _input(ev: InputEvent) -> void:
+	if hud != null and preview == null and hud.tool_picker != null and hud.tool_picker.intercept(ev):
+		get_viewport().set_input_as_handled()
+		return
 	if preview != null and ev is InputEventKey and ev.pressed and not ev.echo and ev.keycode == KEY_ESCAPE:
 		get_viewport().set_input_as_handled()
 		resolve_preview("cancel")
@@ -4928,9 +4956,7 @@ func _key(ev: InputEventKey) -> void:
 		return
 	if (k >= KEY_1 and k <= KEY_9) or k == KEY_0:
 		var i: int = 9 if k == KEY_0 else k - KEY_1
-		var pal: Array = hud.palette()
-		if i < pal.size():
-			set_tool(pal[i].tool)
+		hud.tool_picker.activate(i)
 		return
 	if k in [KEY_Z, KEY_Y] and ev.ctrl_pressed:
 		if drag == null:
@@ -4986,17 +5012,24 @@ func _key(ev: InputEventKey) -> void:
 
 func _mouse_button(ev: InputEventMouseButton) -> void:
 	match ev.button_index:
-		MOUSE_BUTTON_WHEEL_UP:
-			if ev.pressed:
+		MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN:
+			if not ev.pressed:
+				return
+			if ev.shift_pressed:
+				if drag == null and not _typing():
+					hud.tool_picker.step(-1 if ev.button_index == MOUSE_BUTTON_WHEEL_UP else 1)
+			elif ev.button_index == MOUSE_BUTTON_WHEEL_UP:
 				zoom_target = clamp(zoom_target * 0.9, 0.35, 3.6)
-		MOUSE_BUTTON_WHEEL_DOWN:
-			if ev.pressed:
+			else:
 				zoom_target = clamp(zoom_target * 1.1, 0.35, 3.6)
 		MOUSE_BUTTON_MIDDLE:
 			mid_drag = ev.pressed
 		MOUSE_BUTTON_LEFT:
 			mouse_down = ev.pressed
 			if ev.pressed:
+				if _pick_road_vehicle():
+					mouse_down = false
+					return
 				var c = _cell_under_mouse(true)
 				if c != null:
 					if ev.ctrl_pressed and Planner.supports(tool) and not tool.get("site", false):
@@ -5078,6 +5111,49 @@ func _fill_hatch(hatch: Dictionary) -> void:
 		err(B.t("The backpack has no %s. Mine ore in the world first.") % B.item_name(hatch.item).to_lower())
 	act("load_hatch", [hatch.x, hatch.y])
 
+## Lastbilens tak kan ligga flera rutor från mittpunkten på marken i
+## kameravyn. Skär strålen mot karossen innan bandet under bilen prövas.
+func _pick_road_vehicle() -> bool:
+	if view != "floor" or tool.kind != "select" or teach != null or route_rec != null:
+		return false
+	var mp := get_viewport().get_mouse_position()
+	var o := camera.project_ray_origin(mp) - _view_origin()
+	var ray := camera.project_ray_normal(mp)
+	var picked = null
+	var nearest := INF
+	var candidates: Array = s.couriers + s.carriers
+	var pack = s.pack_van()
+	if pack != null:
+		candidates.append(pack)
+	for v in candidates:
+		var box: bool = v.has("truck") or v.get("kind") == "box"
+		if not box and (not v.has("pos") or v.kind == "air"):
+			continue
+		var point := Vector2(v.x, v.y) if v.has("truck") else Vector2(v.pos)
+		var rot := Basis(Vector3.UP, -v.dir)
+		var size := Vector3(2 * B.BOX_HALF_WIDTH, 2.85, 2 * B.BOX_HALF_LENGTH) if box else Vector3(1.7, 1.65, 2.55)
+		var bounds := AABB(Vector3(-size.x * 0.5, 0, -size.z * 0.5), size)
+		var start := rot * (o - Vector3(point.x, 0.0, point.y))
+		var hit = bounds.intersects_ray(start, rot * ray)
+		if hit != null and start.distance_squared_to(hit) < nearest:
+			nearest = start.distance_squared_to(hit)
+			picked = v
+	if picked == null:
+		return false
+	selected_robot = -1
+	selected_carrier = -1
+	selected_id = -1
+	if picked.has("truck"):
+		selected_carrier = picked.id
+		hud.refresh_context()
+		if picked.state in ["blocked", "detour"]:
+			hud.show_lines(picked.line, picked.id)
+	elif picked.kind == "pack":
+		hud.show_pack()
+	else:
+		hud.show_distribution(true, picked.home, false, picked.id)
+	return true
+
 func left_press(c: Vector2i) -> void:
 	undo_gesture += 1
 	var t := tool
@@ -5150,7 +5226,7 @@ func left_press(c: Vector2i) -> void:
 						var hit := Vector2(c) + Vector2(0.5,0.5)
 						var d := (hit - p).rotated(v.dir)
 						if absf(d.x) < 1.05 and absf(d.y) < (2.8 if v.kind == "box" else 1.35):
-							hud.show_distribution(true, v.home)
+							hud.show_distribution(true, v.home, false, v.id)
 							return
 				for cb in s.carriers:
 					var at := Vector2(c.x + 0.5, c.y + 0.5)
@@ -5158,6 +5234,8 @@ func left_press(c: Vector2i) -> void:
 						selected_carrier = int(cb.id)
 						selected_id = -1
 						hud.refresh_context()
+						if cb.has("truck") and cb.state in ["blocked", "detour"]:
+							hud.show_lines(cb.line, cb.id)
 						return
 				for rb in s.robots:
 					if floori(rb.x) == c.x and floori(rb.y) == c.y:
@@ -5608,11 +5686,11 @@ func _process(dt: float) -> void:
 		save_timer = 0.0
 		_save_async()
 	if args.has("klicka") and frame_n == 30:
-		# för skärmbilder och kontroll: tryck på verktygsknappen vars namn börjar så här, t.ex. --klicka=Skördare
-		for tb in hud.tools_box.get_children():
-			if tb is Button and tb.tooltip_text.begins_with(str(args.klicka)):
-				tb.pressed.emit()
-				print("KLICK: ", tb.tooltip_text.get_slice("\n", 0), " -> verktyg ", tool)
+		# Sök i hela katalogen även om genvägen ligger på en annan rad.
+		for p in hud.palette():
+			if p.label.begins_with(str(args.klicka)):
+				set_tool(p.tool)
+				print("KLICK: ", p.label, " -> verktyg ", tool)
 				break
 	if args.get("demo") == "insyn" and frame_n == 5:
 		toggle_insyn(s.world.at(38, 19))
@@ -5782,9 +5860,14 @@ func _test_tool_unlocks() -> void:
 	factory.unlocks.erase("bridge")
 	factory.unlocks.erase("lager")
 	adopt(factory)
-	var slots: Array = hud.palette().map(func(p): return p.tool.kind)
-	var depot := slots.find("lager")
-	var bridge := slots.find("bridge")
+	var picker = hud.tool_picker
+	var slots: Array = picker.slots.map(func(p): return p.id)
+	var depot := slots.find("@store")
+	var bridge := slots.find("@belt")
+	_st("tre byggrader, tio fasta platser med band och fördelning", slots.size() == 10 and picker.slots[bridge].options.size() == 2 and picker.slots[2].id == "@split")
+	picker._toggle_group(bridge)
+	_st("bron visas låst i bandgruppen", picker.list.get_child(1).disabled)
+	picker.hide()
 	_st("lager är låst före forskningen", hud.tools_box.get_child(depot).disabled)
 	hud.show_research(true)
 	s.start_research("bro")
@@ -5806,7 +5889,7 @@ func _test_tool_unlocks() -> void:
 	for i in 200:
 		s.tick()
 	hud.update(0.01)
-	_st("bandbro öppnas direkt medan lager forskas fram", not hud.tools_box.get_child(bridge).disabled and hud.tools_box.get_child(depot).disabled and s.research_active == "lager")
+	_st("bandbro öppnas direkt medan lager forskas fram", s.tool_unlocked(picker.slots[bridge].options[1].tool) and hud.tools_box.get_child(depot).disabled and s.research_active == "lager")
 	_st("leveransraden följer nästa projekt", hud.workshop_project == "lager" and not hud.workshop_deliver.disabled)
 	hud.workshop_deliver.pressed.emit()
 	for i in 150:
@@ -5821,7 +5904,31 @@ func _test_tool_unlocks() -> void:
 	_st("lager kan väljas direkt efter forskningen", tool.kind == "lager")
 	s.unlocks.append("lastbil")
 	hud.update(0.01)
-	_st("centrallager läggs till utan att valt verktyg ändras", hud.tools_box.get_child_count() == slots.size() + 1 and hud.tools_box.get_child(depot + 1).text.contains(B.t("Warehouse")) and tool.kind == "lager")
+	_st("centrallager finns i lagergruppen utan att något flyttas", picker.slots.map(func(p): return p.id) == slots and picker.slots[depot].options.any(func(p): return p.tool.kind == "central") and tool.kind == "lager")
+	picker.activate(1)
+	picker.activate(1)
+	_st("samma tangent öppnar bandgruppen", picker.visible and not picker.editing and not picker.list.get_child(1).disabled)
+	picker.list.get_child(1).pressed.emit()
+	_st("gruppen minns bandbro", tool.kind == "bridge" and not picker.visible and picker.slots[1].choice.tool.kind == "bridge")
+	var wheel := InputEventMouseButton.new()
+	wheel.button_index = MOUSE_BUTTON_WHEEL_DOWN
+	wheel.pressed = true
+	wheel.shift_pressed = true
+	var before_zoom := zoom_target
+	_unhandled_input(wheel)
+	_st("skift och hjul byter rad utan zoom eller verktygsbyte", tool_rows.index("floor") == 1 and zoom_target == before_zoom and tool.kind == "bridge")
+	hud.show_research(true)
+	_unhandled_input(wheel)
+	_st("forskningen behåller sitt hjul", tool_rows.index("floor") == 1 and zoom_target == before_zoom)
+	hud.show_research(false)
+	picker.open_editor(1,1)
+	picker.assign("lager")
+	picker.activate(1)
+	_st("egen genväg på rad två", tool.kind == "lager" and tool_rows.rows.floor[0][1] == "@belt" and tool_rows.rows.hall[1][1] == "belt")
+	picker.open_editor(1)
+	picker._reset()
+	picker.step(2)
+	_st("återställ plats och växla förbi sista raden", tool_rows.rows.floor[1][1] == "belt" and tool_rows.index("floor") == 0)
 	adopt(Game.new_game())
 	s.order_count = s.current_order().amount
 	s._tick_orders()
@@ -6843,11 +6950,13 @@ func _selftest(f: int) -> void:
 				transport.events.clear()
 				adopt(transport)
 				var refine := {"kind": "vatska", "vt": "raffinaderi"}
+				hud.tool_picker.switch_to(2)
 				var button = hud.tools_box.get_node("RefineryTool")
 				_st("raffinaderiet har en egen ikon och fullständigt namn", button.icon != null and button.tooltip_text.begins_with(B.t("Aluminium refinery")))
 				button.pressed.emit()
 				_st("raffinaderiet ersätter inte rörverktyget", tool == refine and fluid_part != "raffinaderi" and hud.tools_box.get_node("RefineryTool").button_pressed)
 				set_tool({"kind": "vatska", "vt": "ror"})
+				hud.tool_picker.switch_to(0)
 				_st("även rörmenyn har kvar raffinaderiet", hud.context_box.find_children("*", "Button", true, false).any(func(b): return b.text == B.t("Aluminium refinery")))
 				toggle_bench(true)
 				var draft = s.bench.grid
@@ -7254,6 +7363,17 @@ func _selftest(f: int) -> void:
 				_st("lagerpanelen har samma kompakta varulista och behåller stålfiltret", storage_pick.text == B.item_name("stal") and storage_pick.get_popup().get_theme_constant("icon_max_width") == 22 and storage_pick.get_item_icon(0) == null)
 				var limits = info.get_parent().get_parent().get_child(1)
 				_st("terminalens rubrik, mål och reserv förklaras vid hovring", info.get_child(0).get_combined_minimum_size().x > 40 and info.get_child(0).tooltip_text == info.tooltip_text and info.get_parent().get_child(1).tooltip_text.begins_with(info.tooltip_text) and limits.get_child(0).tooltip_text.contains("100") and limits.get_child(1).tooltip_text == limits.get_child(0).tooltip_text and limits.get_child(2).tooltip_text.contains("40") and limits.get_child(2).tooltip_text == limits.get_child(3).tooltip_text)
+				var badge: Button = panel.find_child("ApprenticeHelp", true, false).get_node("HelpButton")
+				badge.mouse_entered.emit()
+				_st("frågetecknet visar lärlingsfiltret direkt", hud.help_card.visible and hud.help_card.heading.text == B.t("Apprentices drop off") and not hud.help_card.body.text.is_empty())
+				badge.pressed.emit()
+				badge.mouse_exited.emit()
+				_st("klick håller hjälpen kvar", hud.help_card.visible and hud.help_card.pinned)
+				badge.pressed.emit()
+				_st("nytt klick stänger hjälpen", not hud.help_card.visible)
+				info.get_node("HelpButton").pressed.emit()
+				_st("terminalen får sin egen förklaring", hud.help_card.visible and hud.help_card.body.text == info.tooltip_text)
+				hud.help_card.dismiss()
 				var drop: OptionButton = panel.find_child("ApprenticeFilter", true, false)
 				_st("lärlingarnas varulista är öppen från början och har egen hjälp", drop.text == B.t("All items") and drop.tooltip_text != storage_pick.tooltip_text and drop.get_item_icon(1) == null)
 				for i in range(2, drop.item_count):

@@ -12,13 +12,13 @@ static func _pos(v: Dictionary) -> Vector2:
 
 ## Gå framåt på just det ben som körs. Hoppa aldrig över ett lager, inte
 ## heller på öppna linjers retur. Långa raksträckor behöver bara en lokal sökning.
-static func _goal(v: Dictionary) -> Dictionary:
+static func _goal(v: Dictionary, distance := LOOK_AHEAD) -> Dictionary:
 	var line := v.has("truck")
 	var back: bool = v.get("back", false) if line else v.to == v.home
 	var i: int = v.step if line else v.way
 	var points = v.route if line else v.legs[v.index].path
 	var prev := _pos(v)
-	var left := LOOK_AHEAD
+	var left := distance
 	for n in points.size():
 		var p: Vector2 = points[i].p if line else points[i]
 		var d := p - prev
@@ -101,8 +101,10 @@ static func blocked(s, v: Dictionary) -> void:
 		return
 	var radius: int = s.Distribution.VEHICLES["box" if v.has("truck") else v.kind].radius
 	var path := _path(s, v, goal, radius)
-	if path.is_empty():
-		return
+	if not path.is_empty():
+		_start(v, goal, path)
+
+static func _start(v: Dictionary, goal: Dictionary, path: PackedVector2Array) -> void:
 	v.erase("turn")
 	v.erase("retry_turn")
 	v.erase("waiting")
@@ -112,6 +114,44 @@ static func blocked(s, v: Dictionary) -> void:
 	else:
 		v.way = goal.i
 	v.state = "detour"
+
+## Spelarens vägval får söka ända till nästa stopp. För distributionen
+## byts även den sparade sträckan i båda riktningarna. Ändra ingenting
+## förrän både sträckan och anslutningen från fordonet är körbara.
+static func reroute(s, v: Dictionary, planner):
+	var line := v.has("truck")
+	var kind: String = "box" if line else v.kind
+	var goal := {}
+	var replacement := PackedVector2Array()
+	var no_path := B.t("No clear route. Make room around the vehicle and its stop, then try again.")
+	if line:
+		if v.route.is_empty() or v.state not in ["blocked", "detour", "go", "turning"]:
+			return B.t("The vehicle is no longer driving to this stop.")
+		goal = _goal(v, INF)
+		if goal.is_empty() or not s._box_clear(goal.p, goal.dir, -1):
+			return B.t("The recorded stop is blocked. Clear the space at the stop or record it again.")
+	else:
+		if kind == "air" or v.to == 0 or v.index < 0 or v.index >= v.legs.size():
+			return B.t("The vehicle is no longer driving to this stop.")
+		var home = s.Distribution.depot(s, v.home)
+		var dest = s.Distribution.depot(s, v.legs[v.index].id)
+		if home == null or dest == null:
+			return B.t("A storage on the route has been removed.")
+		var job: Dictionary = planner.snapshot(s, home, dest, kind, v)
+		replacement = planner.plan(job)
+		if not s.Distribution.valid_path(kind, replacement):
+			return no_path
+		var back: bool = v.to == v.home
+		var i := 0 if back else replacement.size() - 1
+		var d := replacement[i] - replacement[1 if back else i - 1]
+		goal = {"p":replacement[i], "dir":atan2(-d.x,-d.y), "i":i}
+	var path: PackedVector2Array = planner.join_route(s, v, goal, kind)
+	if path.is_empty():
+		return no_path
+	if not line:
+		v.legs[v.index].path = replacement
+	_start(v, goal, path)
+	return null
 
 ## Kontrollera nästa steg även på en omväg. Ett nytt bygge kan ha hunnit dit.
 static func advance(s, v: Dictionary, speed: float) -> void:

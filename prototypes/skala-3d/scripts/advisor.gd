@@ -2,6 +2,7 @@ extends PanelContainer
 ## Lokala råd i orderpanelen. Läser samma uppgifter som forskningen och
 ## lastkajen. Knapparna öppnar en vy, de betalar eller bygger aldrig något.
 const B = preload("res://scripts/sim/balance.gd")
+const Grid = preload("res://scripts/sim/grid.gd")
 const ProbePlan = preload("res://scripts/probe_plan.gd")
 
 var hud
@@ -92,6 +93,15 @@ func _open() -> void:
 		"Workbench":
 			if main.view != "bench" and main.s.near_workbench():
 				main.toggle_bench()
+		"Show stop":
+			if main.view != "bench" and main.s.near_workbench():
+				main.toggle_bench()
+			if main.view == "bench":
+				var gap: Dictionary = main.s.bench.grid.output_gap("motor", main.s.bench.frame)
+				if gap.has("cell"):
+					main.rot = gap.rot
+					main.set_tool({"kind":"belt"})
+					hud.flow_overlay.show_bench_gap(gap)
 		"Library":
 			hud.lib_tab = "container"
 			hud.show_library(true)
@@ -108,7 +118,7 @@ func refresh() -> void:
 	var s = main.s
 	# Högst två avläsningar i sekunden vid normal fart, även med många lager.
 	var key := [s.get_instance_id(), s.tick_n / (B.TPS / 2), main.view, s.phase, s.order_idx,
-		s.research_active, s.free_copies, s.bench.editing, s.bench.level]
+		s.research_active, s.free_copies, s.bench.editing, s.bench.level, s.order_count, s.bench.grid.rev]
 	if key != _stamp:
 		_stamp = key
 		var next := suggest(s, main.view)
@@ -174,6 +184,9 @@ static func suggest(s, view: String) -> Dictionary:
 static func _garage(s, view: String) -> Dictionary:
 	var at_bench := view == "bench"
 	if s.has_unlock("floor"):
+		if not s.bench.grid.output_gap("motor", s.bench.frame).is_empty():
+			var link := "Show stop" if at_bench or s.near_workbench() else "Map"
+			return _tip(B.t("%d motors complete. Connect the assembler to Stores with a belt before sealing.") % B.ORDERS[2].amount, link)
 		if at_bench:
 			return _tip(B.t("Select Seal the bench to turn the whole line into a container. Your first copy is free."))
 		return _tip(B.t("Open the workbench in the garage (E). Choose Seal the bench to make your first container."), "Workbench" if s.near_workbench() else "Map")
@@ -185,15 +198,21 @@ static func _garage(s, view: String) -> Dictionary:
 	var metal: bool = o.item == "plat"
 	var ore := "metall" if metal else "koppar"
 	var stock := 0
+	var finished := 0
 	for e in s.bench.grid.entities:
-		if e.kind == "source" and e.item == ore:
-			stock += int(e.stock)
+		var goods := Grid.contents(e)
+		stock += int(goods.get(ore, 0))
+		finished += int(goods.get(o.item, 0))
 	var batch: int = B.RECIPES[o.item].count
-	var needed := ceili((o.amount - s.order_count) / float(batch))
-	if not at_bench and stock == 0 and s.store.get(ore, 0) < needed and s.order_count == 0:
-		if metal:
-			return _tip(B.t("Hold the left mouse button on metal ore to mine 10 metal. The map highlights the deposits."), "Map", ore)
-		return _tip(B.t("Mine 15 copper for 30 wire. Take it back to the workbench in the garage."), "Map", ore)
+	# Färdiga varor i ryggsäcken ingår redan i order_count.
+	var remaining := ceili((o.amount - s.order_count - finished) / float(batch))
+	var needed := remaining - stock - int(s.store.get(ore, 0))
+	if needed > 0:
+		if needed == ceili(o.amount / float(batch)) and not at_bench:
+			if metal:
+				return _tip(B.t("Hold the left mouse button on metal ore to mine 10 metal. The map highlights the deposits."), "Map", ore)
+			return _tip(B.t("Mine 15 copper for 30 wire. Take it back to the workbench in the garage."), "Map", ore)
+		return _tip(B.t("Mine %d more %s. Load the hatch at the workbench in the garage.") % [needed, B.item_name(ore).to_lower()], "Map", ore)
 	if not at_bench:
 		return _tip(B.t("Take your ore to the garage. Press E beside the workbench to open it."), "Workbench" if s.near_workbench() else "Map")
 	if metal:

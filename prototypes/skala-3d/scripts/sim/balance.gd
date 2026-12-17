@@ -562,7 +562,7 @@ const RESEARCH := [
 		"text": "The car does 22 tiles a second instead of 16.", "fx": {"car_speed": 22.0}},
 	{"id": "lastbil", "name": "Freight vehicles", "icon": "model:car", "cost": {"motor": 30, "stal": 20}, "needs": "bil2",
 		"text": "Fit a flatbed to a car for 8 stacks or build a separate box truck for 24. Load at storages from the driver's seat. With Storage, also unlocks the warehouse.", "fx": {}, "unlocks": ["lastbil"]},
-	{"id": "barare", "name": "The Carrier", "icon": "tool:robot", "cost": {"motor": 40, "stal": 30}, "needs": "lastbil",
+	{"id": "barare", "name": "Carrier + van", "icon": "vehicle:pack", "cost": {"motor": 40, "stal": 30}, "needs": "lastbil",
 		"text": "Record a route for a carrier (4 stacks) or a box truck (24). Build a supply van in Backpack (Q) to collect supplies for you.", "fx": {}, "unlocks": ["barare"]},
 	{"id": "robot", "name": "Apprentice", "icon": "tool:robot", "cost": {"plat": 40, "motor": 10},
 		"text": "New helper: the apprentice. Show it a chore by hand, and it repeats it until you say otherwise.", "fx": {},
@@ -680,7 +680,7 @@ const UNLOCK_NAMES := {
 	"belt": "Belt", "drill": "Drill", "montering": "Assembler", "splitter": "Splitter", "floor": "Sealing",
 	"ugn": "Furnace", "sorter": "Sorter", "bridge": "Belt bridge", "el": "Power supply",
 	"bil": "The Car", "lager": "Storage", "kolkraft": "Coal plant", "robot": "Apprentice",
-	"kristall": "Crystal", "slipverk": "Grinder", "matare": "Feeder", "sol": "Solar panel", "hall": "The Hall", "mall": "Blueprint stamp", "rela": "Field relay", "odling": "Planter bed", "skordare": "Harvester", "vatska": "Liquids", "fraktion": "Fractionation", "biokraft": "Bio plant", "plantskola": "Nursery", "savskott": "Sapling", "lastbil": "Freight vehicles", "barare": "The Carrier", "lastdronare": "Cargo drones", "slutmontering": "Final assembly", "frostviken": "Frostviken",
+	"kristall": "Crystal", "slipverk": "Grinder", "matare": "Feeder", "sol": "Solar panel", "hall": "The Hall", "mall": "Blueprint stamp", "rela": "Field relay", "odling": "Planter bed", "skordare": "Harvester", "vatska": "Liquids", "fraktion": "Fractionation", "biokraft": "Bio plant", "plantskola": "Nursery", "savskott": "Sapling", "lastbil": "Freight vehicles", "barare": "Carrier + van", "lastdronare": "Cargo drones", "slutmontering": "Final assembly", "frostviken": "Frostviken",
 }
 
 static func item_name(it) -> String:

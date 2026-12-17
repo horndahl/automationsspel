@@ -494,6 +494,89 @@ static func make_workbench(x: int, y: int, w: int, h: int) -> Dictionary:
 static func empty_flow() -> Dictionary:
 	return {"inbuf": {}, "outacc": {}, "util": 0.0, "status": "starve", "reason": "startar"}
 
+## Flödesmodellen lagrar delar av en vara. Matcha sida och vara, helst
+## samma port, och flytta även decimalerna. Bara hela varor får tas ut.
+static func transfer_flow(old: Dictionary, card: Dictionary, target := {}) -> Dictionary:
+	var flow := empty_flow()
+	var spare := {}
+	for side in ["inputs", "outputs"]:
+		var buf := "inbuf" if side == "inputs" else "outacc"
+		for p in card[side]:
+			var suffix: String = "" if side == "inputs" else "|" + p.item
+			var n: float = old[buf].get(p.port + suffix, 0.0)
+			if n <= 0:
+				continue
+			var dest := ""
+			for q in target.get(side, []):
+				if p.item == q.item and (dest == "" or q.port == p.port):
+					dest = q.port
+			if dest != "":
+				var key := dest + suffix
+				flow[buf][key] = flow[buf].get(key, 0.0) + n
+			else:
+				spare[p.item] = spare.get(p.item, 0.0) + n
+	var cargo := {}
+	for it in spare:
+		var whole := floori(spare[it] + FLOW_EPS)
+		if whole > 0:
+			cargo[it] = whole
+	return {"flow":flow, "cargo":cargo}
+
+## Fysiskt innehåll separat från byggpriset. Påbörjade jobb har redan
+## dragit sina råvaror, men har ännu inte skapat någon färdig produkt.
+static func contents(e: Dictionary, ctx = null) -> Dictionary:
+	var cargo := {}
+	match e.kind:
+		"belt", "splitter", "sorter":
+			if e.item != null:
+				cargo[e.item] = 1
+		"bridge":
+			for lane in e.lanes:
+				if lane != null:
+					cargo[lane.item] = cargo.get(lane.item, 0) + 1
+		"source":
+			if e.role in ["hatch","feeder"] and e.stock >= 1:
+				cargo[e.item] = int(e.stock)
+		"sink":
+			if e.role == "depot":
+				cargo = e.get("inv", {}).duplicate()
+		"machine":
+			for it in e.inbuf:
+				if e.inbuf[it] > 0:
+					cargo[it] = int(e.inbuf[it])
+			if e.recipe != null:
+				var r: Dictionary = B.RECIPES[e.recipe]
+				if e.prog >= 0:
+					cargo = add_cost(cargo, r.inputs)
+				if e.out > 0:
+					cargo[r.output] = cargo.get(r.output, 0) + int(e.out)
+		"instance":
+			if ctx != null:
+				var v = ctx.get_version(e.module_id, e.version)
+				if v != null:
+					cargo = transfer_flow(e.flow, v.card).cargo
+		"drill":
+			if e.out > 0 and e.item != null:
+				cargo[e.item] = int(e.out)
+		"power":
+			if e.ptype == "batteribank":
+				cargo = e.get("out", {}).duplicate()
+				if e.fuel > 0:
+					cargo["laddat"] = int(e.fuel)
+				if e.burn > 0:
+					cargo["batteri"] = int(cargo.get("batteri", 0)) + 1
+			elif e.ptype in B.BURNERS:
+				if e.fuel > 0:
+					cargo["kol"] = int(e.fuel)
+				if e.get("wood", 0) > 0:
+					cargo["ved"] = int(e.wood)
+		"vatska":
+			if e.has("buf"):
+				cargo = add_cost(e.buf, e.out)
+				if e.prog >= 0:
+					cargo = add_cost(cargo, fluid_recipe(e).get("solid", {}))
+	return cargo
+
 static func make_instance(module_id: String, version: int, x: int, y: int, rot: int, frame: Vector2i) -> Dictionary:
 	var b := box_size(frame)
 	var s := rotated_size(b.x, b.y, rot)
@@ -581,6 +664,46 @@ static func machine_output_cell(m: Dictionary) -> Vector2i:
 		1: return Vector2i(m.x + m.w, m.y + (m.h - 1 if far else 0))
 		2: return Vector2i(m.x + (m.w - 1 if far else 0), m.y + m.h)
 	return Vector2i(m.x - 1, m.y + (m.h - 1 if far else 0))
+
+## Följ även fulla band på arbetsbänken enligt riktningarna i offer.
+## Alla maskiner som gör varan startar sökningen. En fungerande gren räcker.
+func output_gap(item: String, frame: Vector2i) -> Dictionary:
+	var queue := []
+	for e in entities:
+		if e.kind == "machine" and e.recipe != null and B.RECIPES[e.recipe].output == item:
+			queue.append([machine_output_cell(e), e.rot])
+	var seen := {}
+	var first := {}
+	var i := 0
+	while i < queue.size():
+		var cell: Vector2i = queue[i][0]
+		var d: int = queue[i][1]
+		i += 1
+		var key := Vector3i(cell.x, cell.y, d)
+		if seen.has(key):
+			continue
+		seen[key] = true
+		var e = at(cell.x, cell.y)
+		if e == null or (e.kind == "belt" and d == opposite(e.rot)):
+			if first.is_empty() and Rect2i(Vector2i.ZERO, frame).has_point(cell):
+				first = {"cell":cell, "rot":d}
+			continue
+		var dirs := []
+		match e.kind:
+			"sink":
+				if e.get("port_id", "") != "":
+					return {}
+			"belt": dirs = [e.rot]
+			"bridge": dirs = [d]
+			"splitter":
+				if d == e.rot:
+					dirs = [d, left(d), right(d)]
+			"sorter":
+				if d == e.rot:
+					dirs = [left(d) if e.filter == item else d]
+		for out in dirs:
+			queue.append([cell + Vector2i(DX[out], DY[out]), out])
+	return first
 
 static func instance_ports(inst: Dictionary, ctx) -> Array:
 	var v = ctx.get_version(inst.module_id, inst.version) if ctx != null else null

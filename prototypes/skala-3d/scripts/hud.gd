@@ -404,6 +404,8 @@ var context_box: VBoxContainer
 var context_panel: PanelContainer
 var inspector: RichTextLabel
 var inspector_panel: PanelContainer
+const ToolPicker = preload("res://scripts/tool_picker.gd")
+var tool_picker: ToolPicker
 var tools_box: HBoxContainer
 var tools_panel: Control
 var tools_info: Label
@@ -429,6 +431,7 @@ var messages := [] # {"text", "until", "error"}
 var t_acc := 0.0
 var context_key := ""
 var sound_panel: PanelContainer
+var help_card := preload("res://scripts/help_card.gd").new()
 
 func _ready() -> void:
 	root = Control.new()
@@ -436,6 +439,7 @@ func _ready() -> void:
 	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.theme = make_theme()
 	add_child(root)
+	help_card.setup(self)
 	routing = RoutingOverlay.new()
 	routing.main = main
 	routing.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -1428,9 +1432,14 @@ func _build_tools() -> void:
 	p.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	p.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	var vb := VBoxContainer.new()
+	var strip := HBoxContainer.new()
+	strip.add_theme_constant_override("separation", 8)
+	tool_picker = ToolPicker.new()
+	strip.add_child(tool_picker.setup(self))
 	tools_box = HBoxContainer.new()
 	tools_box.add_theme_constant_override("separation", 5)
-	vb.add_child(tools_box)
+	strip.add_child(tools_box)
+	vb.add_child(strip)
 	tools_info = Label.new()
 	tools_info.add_theme_font_size_override("font_size", 13)
 	tools_info.add_theme_color_override("font_color", Color(1, 1, 1, 0.65))
@@ -1447,6 +1456,7 @@ func _build_tools() -> void:
 	p.add_child(vb)
 	root.add_child(p)
 	p.minimum_size_changed.connect(_place_tools, CONNECT_DEFERRED)
+	root.add_child(tool_picker)
 
 func _build_messages() -> void:
 	msg_box = VBoxContainer.new()
@@ -1759,6 +1769,7 @@ func _set_window(panel: Control, v: bool) -> void:
 	if menu_visible():
 		show_menu(false)
 	if panel != active_page:
+		tool_picker.hide()
 		get_viewport().gui_release_focus()
 		main.cancel_pointer()
 		if active_page != null:
@@ -1864,7 +1875,9 @@ func _build_help() -> void:
 		["Z / X", B.t("Turn the camera or drag with the middle button")],
 		["N", B.t("Face north")], ["G", B.t("Get in or out of the car")]])
 	_help_section(left, B.t("Build and edit"), [
-		["1 – 9, 0", B.t("Select a tool")], ["R / Shift+R", B.t("Rotate clockwise or back")],
+		["1 – 9, 0", B.t("Select a tool. Press again to open its group.")],
+		[B.t("Shift+wheel"), B.t("Switch tool rows. Right-click a slot to customise it.")],
+		["R / Shift+R", B.t("Rotate clockwise or back")],
 		[B.t("Right click"), B.t("Demolish. Hold and drag for a row.")], ["Ctrl+Z / Y", B.t("Undo or redo a local build or demolition")],
 		["C", B.t("Copy the tool and direction under the pointer")],
 		[B.t("Ctrl+drag"), B.t("Plan a belt or pipe around obstacles. Esc cancels.")],
@@ -1946,6 +1959,8 @@ func menu_visible() -> bool:
 
 func show_menu(v: bool, page := "") -> void:
 	menu_layer.visible = v
+	if v:
+		tool_picker.hide()
 	get_viewport().gui_release_focus()
 	if v:
 		close_window()
@@ -2412,6 +2427,8 @@ func show_production(v: bool) -> void:
 
 func show_pack() -> void:
 	if not main.s.has_unlock("barare"):
+		if main.s.research_open():
+			_focus_research("barare")
 		return
 	_set_window(bag_panel,true)
 	bag_body.hide()
@@ -2431,7 +2448,10 @@ func bag_visible() -> bool:
 
 func _update_bag() -> void:
 	var s = main.s
-	bag_tabs.visible = s.has_unlock("barare")
+	var unlocked: bool = s.has_unlock("barare")
+	bag_tabs.visible = unlocked or s.research_open()
+	pack_toggle.text = B.t("Supply van") if unlocked else B.t("Supply van  ·  Research")
+	pack_toggle.tooltip_text = B.t("Standing needs") + " · Q" if unlocked else B.t("Show Carrier + van in the research tree.")
 	bag_toggle.set_pressed_no_signal(bag_body.visible)
 	pack_toggle.set_pressed_no_signal(pack_page.visible)
 	if pack_page.visible:
@@ -2619,7 +2639,7 @@ var delivery_page: DeliveryPanel
 
 ## Behåll vald depå, kartläge och en påbörjad förbindelse vid sidbyte.
 ## En direktlänk från ett lager eller fordon ska däremot visa just det lagret.
-func show_distribution(v: bool, depot := 0, link := false) -> void:
+func show_distribution(v: bool, depot := 0, link := false, vehicle := 0) -> void:
 	if v and not main.s.has_unlock("barare"):
 		return
 	if v and (delivery_page == null or depot > 0):
@@ -2627,6 +2647,8 @@ func show_distribution(v: bool, depot := 0, link := false) -> void:
 		delivery_page = DeliveryPanel.new()
 		distribution_panel.add_child(delivery_page)
 		delivery_page.setup(self, depot, link)
+		if vehicle > 0:
+			delivery_page.focus_vehicle(vehicle)
 	_set_window(distribution_panel, v)
 
 func _clear_distribution() -> void:
@@ -2641,7 +2663,10 @@ var line_page: FreightPanel
 var map_lines: Button
 var _freight_marks := {}
 
-func show_lines(id := 0) -> void:
+var line_focus := 0
+
+func show_lines(id := 0, vehicle := 0) -> void:
+	line_focus = vehicle
 	lib_tab = "linje"
 	if id > 0:
 		line_id = id
@@ -2777,7 +2802,7 @@ func _update_library() -> void:
 			line_id = entry.id
 		line_page = FreightPanel.new()
 		lib_box.add_child(line_page)
-		line_page.setup(self, entry)
+		line_page.setup(self, entry, line_focus)
 		return
 	var entries := library_entries(s, lib_tab)
 	if entries.is_empty():
@@ -3037,6 +3062,8 @@ func _update_research() -> void:
 		_update_workshop(s)
 
 func _research_icon(spec: String) -> Texture2D:
+	if spec == "vehicle:pack":
+		return pack_icon()
 	var p := spec.split(":")
 	match p[0]:
 		"item": return item_icon(p[1])
@@ -3762,14 +3789,7 @@ func _update_mini_content(dt: float) -> void:
 
 ## Var kartbilden faktiskt ritas i rutan: den håller formen, så det kan bli kanter runtom.
 func _map_draw_rect() -> Rect2:
-	var sz: Vector2 = map_rect.size
-	var tex := map_rect.texture
-	if tex == null or tex.get_width() <= 0 or tex.get_height() <= 0:
-		return Rect2(Vector2.ZERO, sz)
-	var ts := Vector2(tex.get_width(), tex.get_height())
-	var k: float = minf(sz.x / ts.x, sz.y / ts.y)
-	var ds: Vector2 = ts * k
-	return Rect2((sz - ds) / 2.0, ds)
+	return Rect2(Vector2.ZERO, map_rect.size)
 
 func _on_map_input(ev: InputEvent) -> void:
 	if not (ev is InputEventMouseButton and ev.pressed):
@@ -3807,8 +3827,18 @@ func _on_map_input(ev: InputEvent) -> void:
 	for no in map_panel.marks:
 		var marker: Vector2 = map_panel.marks[no]
 		if Rect2(marker - Vector2(14,11), Vector2(28,22)).has_point(ev.position):
-			focus_vehicle(no)
+			var truck = s.auto_truck(no)
+			if truck != null and truck.state in ["blocked", "detour"]:
+				show_lines(truck.line, truck.id)
+			else:
+				focus_vehicle(no)
 			return
+	for v in s.couriers:
+		if Rect2(reg).has_point(v.pos):
+			var p: Vector2 = dr.position + (v.pos - Vector2(reg.position)) / Vector2(reg.size) * dr.size
+			if p.distance_to(ev.position) <= 9:
+				show_distribution(true, v.home, false, v.id)
+				return
 	for id in map_panel.hub_marks:
 		if ev.position.distance_to(map_panel.hub_marks[id]) < 15:
 			map_panel.focus_hub(id)
@@ -3823,7 +3853,7 @@ func _on_map_input(ev: InputEvent) -> void:
 		if ev.position.distance_to(_freight_marks[key]) <= 11.0:
 			var c = s.carrier_by_id(key)
 			if c != null:
-				show_lines(c.line)
+				show_lines(c.line, c.id)
 				return
 	if s.relay_covering(wx, wy) != null or s.relay_dark_covering(wx, wy) != null:
 		main.play("click", -10.0)
@@ -3906,7 +3936,7 @@ var _building_layer: Image
 var _building_key := []
 var _world_map_key := []
 
-## Skog, äng, berg och sjöar över hela världen, två gånger två rutor i taget. Ändras aldrig.
+## Vegetationen följer skogens 4×4-rutor. Berg och strandlinjer följer terrängens exakta rutor.
 static func _map_land_image() -> Image:
 	var img := Image.create(B.WORLD_W, B.WORLD_H, false, Image.FORMAT_RGBA8)
 	img.fill(Color("385e51"))
@@ -3917,11 +3947,15 @@ static func _map_land_image() -> Image:
 			var bio: String = Scenery.biome(x0 + bx + 2, y0 + by + 2)
 			if bio != "":
 				img.fill_rect(Rect2i(bx, by, 4, 4), Color("234637") if bio == "skog" else Color("56775a"))
-	for by in range(0, B.WORLD_H, 2):
-		for bx in range(0, B.WORLD_W, 2):
-			var t: String = Game.terrain_at(x0 + bx, y0 + by)
-			if t != "":
-				img.fill_rect(Rect2i(bx, by, 2, 2), Color("77766e") if t == "berg" else Color("24618d"))
+	var baked := Game.terrain.size() == B.WORLD_W * B.WORLD_H
+	var rock := Color("77766e")
+	var lake := Color("24618d")
+	for y in B.WORLD_H:
+		var row := y * B.WORLD_W
+		for x in B.WORLD_W:
+			var t: int = Game.terrain[row + x] if baked else Game.GROUND.find(Game.terrain_at(x0 + x, y0 + y))
+			if t > 0:
+				img.set_pixel(x, y, rock if t == 1 else lake)
 	return img
 
 func _exit_tree() -> void:
@@ -4175,15 +4209,31 @@ func _update_map() -> void:
 		map_panel.update_stock(s, totals)
 	var region := map_region(s)
 	var locations: Array = [] if map_item == "" else map_panel.locations(s, map_item).map(func(d): return d.id)
-	var layer_key := [s.world.get_instance_id(), s.world.rev, region, rkey, s.troubles(), map_item, locations, s.exploration.revision]
+	map_panel.detail.visible = map_zoom
+	map_panel.aspect.ratio = float(region.size.x) / region.size.y
+	var layer_key := [s.world.get_instance_id(), region, s.exploration.revision]
+	var details := [s.world.rev, rkey, s.troubles(), map_item, locations]
+	if map_zoom:
+		map_panel.detail.update_plan(s, region, details)
+	else:
+		layer_key.append_array(details)
 	if layer_key != _world_map_key:
 		_world_map_key = layer_key
-		var img := _map_image(s, 1 if map_zoom else 3, map_item, region)
+		var img: Image
+		if map_zoom:
+			# Bara mark och upptäckta fyndigheter i texturen. Fabriken ritas
+			# i skärmens upplösning, oberoende av hur många rutor den visar.
+			img = _map_base.get_region(Rect2i(region.position - Vector2i(B.WORLD_X0, B.WORLD_Y0), region.size))
+			s.exploration.cover(img, region.position)
+			map_rect.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+		else:
+			img = _map_image(s, 3, map_item, region)
+			map_rect.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 		if map_rect.texture == null or map_rect.texture.get_size() != Vector2(img.get_size()):
 			map_rect.texture = ImageTexture.create_from_image(img)
 		else:
 			(map_rect.texture as ImageTexture).update(img)
-	map_rect.queue_redraw()
+	map_panel.marks_layer.queue_redraw()
 
 ## Om någon lärling är på väg till lagret med varan, och annars varför ingen kommer.
 static func haul_status_text(hs: Dictionary) -> String:
@@ -4252,7 +4302,7 @@ func _draw_freight(at: Callable, inside: Rect2) -> void:
 		return
 	var drawn := {}
 	for c in s.carriers:
-		if not map_zoom and not drawn.has(c.line):
+		if not drawn.has(c.line):
 			drawn[c.line] = true
 			var entry = s.line_by_id(c.line)
 			var pts := PackedVector2Array()
@@ -4260,8 +4310,9 @@ func _draw_freight(at: Callable, inside: Rect2) -> void:
 				pts.append(at.call(st.p))
 			if not Game.route_open(entry.route):
 				pts.append(pts[0])
-			map_rect.draw_polyline(pts, Color("0d192bd9"), 5.0, true)
-			map_rect.draw_polyline(pts, Color("6cf6dbcc"), 2.0, true)
+			if pts.size() >= 2:
+				map_panel.marks_layer.draw_polyline(pts, Color("0d192bd9"), 5.0, true)
+				map_panel.marks_layer.draw_polyline(pts, Color("6cf6dbcc"), 2.0, true)
 		if c.has("truck") and is_same(c.owner, s.garage):
 			continue # fordonskartan ritar redan den egna lastbilen med rätt nummer
 		var pos := Vector2(c.x, c.y)
@@ -4272,9 +4323,9 @@ func _draw_carrier_marks() -> void:
 	for id in _freight_marks:
 		var p: Vector2 = _freight_marks[id]
 		var ring := PackedVector2Array([p+Vector2(0,-11), p+Vector2(11,0), p+Vector2(0,11), p+Vector2(-11,0), p+Vector2(0,-11)])
-		map_rect.draw_colored_polygon(ring.slice(0, 4), Color("132130"))
-		map_rect.draw_polyline(ring, MINT, 1.8, true)
-		map_rect.draw_string(ThemeDB.fallback_font, p+Vector2(-10, 4), str(id), HORIZONTAL_ALIGNMENT_CENTER, 20, 12, Color.WHITE)
+		map_panel.marks_layer.draw_colored_polygon(ring.slice(0, 4), Color("132130"))
+		map_panel.marks_layer.draw_polyline(ring, MINT, 1.8, true)
+		map_panel.marks_layer.draw_string(ThemeDB.fallback_font, p+Vector2(-10, 4), str(id), HORIZONTAL_ALIGNMENT_CENTER, 20, 12, Color.WHITE)
 
 ## Ikonerna ovanpå kartbilden: vad varje malmfält är, och var den valda varan ligger i lagren.
 func _draw_map_icons() -> void:
@@ -4293,29 +4344,37 @@ func _draw_map_icons() -> void:
 		for i in range(pack.way,pack.path.size()):
 			path.append(at.call(pack.path[i]))
 		if path.size() > 1:
-			map_rect.draw_polyline(path, Game.PackVan.COLOR, 2.4, true)
+			map_panel.marks_layer.draw_polyline(path, Game.PackVan.COLOR, 2.4, true)
 		if inside.has_point(pack.pos):
 			var point: Vector2 = at.call(pack.pos)
-			map_rect.draw_circle(point, 13, INK)
-			map_rect.draw_arc(point, 13.0, 0, TAU, 22, Game.PackVan.COLOR, 1.7, true)
-			map_rect.draw_texture_rect(pack_icon(),Rect2(point-Vector2(12,12),Vector2(24,24)),false)
+			map_panel.marks_layer.draw_circle(point, 13, INK)
+			map_panel.marks_layer.draw_arc(point, 13.0, 0, TAU, 22, Game.PackVan.COLOR, 1.7, true)
+			map_panel.marks_layer.draw_texture_rect(pack_icon(),Rect2(point-Vector2(12,12),Vector2(24,24)),false)
 	for v in s.couriers:
 		var col := Color(Game.Distribution.VEHICLES[v.kind].color)
 		for leg in v.legs:
 			var points := PackedVector2Array()
 			for p in leg.path:
 				points.append(at.call(p))
-			map_rect.draw_polyline(points, Color(col, 0.8), 2.4, true)
+			if points.size() > 1:
+				map_panel.marks_layer.draw_polyline(points, Color(col, 0.8), 2.4, true)
+		if v.has("detour"):
+			var bypass := PackedVector2Array()
+			for pt in Game.Road.remaining(v):
+				bypass.append(at.call(pt))
+			map_panel.marks_layer.draw_polyline(bypass, ACCENT, 3.0, true)
 		if inside.has_point(v.pos):
-			map_rect.draw_circle(at.call(v.pos),5,INK)
-			map_rect.draw_circle(at.call(v.pos),3,col)
+			if v.state == "blocked":
+				map_panel.marks_layer.draw_circle(at.call(v.pos), 8, DANGER, true, -1, true)
+			map_panel.marks_layer.draw_circle(at.call(v.pos),5,INK)
+			map_panel.marks_layer.draw_circle(at.call(v.pos),3,col)
 	for f in map_fields(s):
 		if not inside.has_point(f.at) or (map_panel.ore != "" and f.item != map_panel.ore):
 			continue
 		var sz := 26.0 if map_zoom else 20.0
 		var p: Vector2 = at.call(f.at)
-		map_rect.draw_circle(p, sz * 0.62, Color(0.05, 0.06, 0.08, 0.6))
-		map_rect.draw_texture_rect(item_icon(f.item), Rect2(p - Vector2(sz, sz) / 2.0, Vector2(sz, sz)), false)
+		map_panel.marks_layer.draw_circle(p, sz * 0.62, Color(0.05, 0.06, 0.08, 0.6))
+		map_panel.marks_layer.draw_texture_rect(item_icon(f.item), Rect2(p - Vector2(sz, sz) / 2.0, Vector2(sz, sz)), false)
 	if map_item != "":
 		var tex := item_icon(map_item)
 		for d in map_panel.locations(s, map_item):
@@ -4323,11 +4382,11 @@ func _draw_map_icons() -> void:
 			if not inside.has_point(w):
 				continue
 			var p: Vector2 = at.call(w)
-			map_rect.draw_circle(p, 17.0, Color.WHITE)
-			map_rect.draw_circle(p, 15.0, Color(0.08, 0.09, 0.12))
-			map_rect.draw_texture_rect(tex, Rect2(p - Vector2(13, 13), Vector2(26, 26)), false)
+			map_panel.marks_layer.draw_circle(p, 17.0, Color.WHITE)
+			map_panel.marks_layer.draw_circle(p, 15.0, Color(0.08, 0.09, 0.12))
+			map_panel.marks_layer.draw_texture_rect(tex, Rect2(p - Vector2(13, 13), Vector2(26, 26)), false)
 
-	_draw_haul_area(map_rect, dr, Rect2(reg), false)
+	_draw_haul_area(map_panel.marks_layer, dr, Rect2(reg), false)
 	_draw_carrier_marks()
 	map_panel.draw_vehicles(at, inside, dr)
 	map_panel.draw_hubs(at, inside, dr)
@@ -5098,12 +5157,11 @@ func refresh_all() -> void:
 
 # ---------- verktygsrad ----------
 
+## Hela urvalet, även när en viss del saknar genväg på den aktiva raden.
 func palette() -> Array:
 	var s = main.s
 	var out := []
 	if main.view == "floor":
-		# Grupperad ordning: välj · band och sortering · borr · kraft · lager och mark · lärling,
-		# och sist de egna containrarna ur biblioteket, så att de inte blandas in bland husen.
 		out.append({"label": B.t("Select / mine"), "tool": {"kind": "select"}})
 		out.append({"label": B.t("Belt"), "tool": {"kind": "belt"}})
 		out.append({"label": B.t("Belt bridge"), "tool": {"kind": "bridge"}})
@@ -5123,23 +5181,16 @@ func palette() -> Array:
 			out.append({"label": B.t("Feeder"), "tool": {"kind": "matare"}})
 		if s.has_unlock("odling"):
 			out.append({"label": B.t("Planter bed"), "tool": {"kind": "odling"}})
-		if s.has_unlock("aluminium"):
-			out.append({"label": B.t("Aluminium refinery"), "tool": {"kind": "vatska", "vt": "raffinaderi"}})
-		if s.has_unlock("batteri"):
-			out.append({"label": B.t("Charger"), "tool": {"kind": "vatska", "vt": "laddare"}})
 		if s.has_unlock("batteribank"):
 			out.append({"label": B.t("Battery bank"), "tool": {"kind": "power", "ptype": "batteribank"}})
-		if s.has_unlock("skordare"):
-			out.append({"label": B.t("Harvester"), "tool": {"kind": "vatska", "vt": "skordare"}})
-		if s.has_unlock("vatska"):
-		# ett verktyg för alla vätskedelar; ▾ säger att ett klick öppnar menyn med alla delarna
-			out.append({"label": B.t(B.FLUID_PARTS[main.fluid_part].name) + " ▾", "tool": {"kind": "vatska", "vt": main.fluid_part}})
+		for vt in B.FLUID_PARTS:
+			var part := {"kind": "vatska", "vt": vt}
+			if s.tool_unlocked(part):
+				out.append({"label": B.t(B.FLUID_PARTS[vt].name), "tool": part})
 		if s.has_unlock("rela"):
 			out.append({"label": B.t("Field relay"), "tool": {"kind": "rela"}})
 		out.append({"label": B.t("Apprentice"), "tool": {"kind": "robot"}})
 		for m in s.library:
-			if out.size() >= 18:
-				break
 			out.append({"label": B.tname(m.name), "tool": {"kind": "copy", "module_id": m.id}})
 	elif s.bench_level() >= 2:
 		# en hall: band och containrar, inga maskiner
@@ -5149,8 +5200,6 @@ func palette() -> Array:
 		out.append({"label": B.t("Sorter"), "tool": {"kind": "sorter", "filter": main.sorter_filter}})
 		out.append({"label": B.t("Belt bridge"), "tool": {"kind": "bridge"}})
 		for m in s.library:
-			if out.size() >= 12:
-				break
 			if s.module_level(m.id) < s.bench_level():
 				out.append({"label": B.tname(m.name), "tool": {"kind": "copy", "module_id": m.id}})
 		if s.has_unlock("slutmontering"):
@@ -5186,8 +5235,7 @@ static func tool_opens_menu(t: Dictionary) -> bool:
 
 func _same_tool(a: Dictionary, b: Dictionary) -> bool:
 	if a.kind == "vatska" and b.kind == "vatska":
-		# rörknappen står för alla delar i menyn; en del med egen knapp är bara sig själv
-		return tool_opens_menu(a) == tool_opens_menu(b) and (tool_opens_menu(a) or a.vt == b.vt)
+		return a.vt == b.vt
 	return a.kind == b.kind and a.get("mtype", "") == b.get("mtype", "") and a.get("ptype", "") == b.get("ptype", "") and a.get("module_id", "") == b.get("module_id", "")
 
 var _tool_styles := {}
@@ -5209,9 +5257,7 @@ static func tool_about(t: Dictionary, s = null) -> String:
 		"rela": return B.t("Gives remote control within %d tiles when powered. Draws %d kW.") % [int(B.RELAY_RADIUS), B.RELAY_KW]
 		"odling": return B.t("Four saplings grow into sap trees here. Click to harvest and plant. Harvesting wears the soil.")
 		"vatska":
-			if not tool_opens_menu(t):
-				return fluid_about(t.vt)
-			return B.t("A click opens the menu with every pipe part: pipe, bridge, tank, pump and the machines.") + "\n" + fluid_about(str(t.get("vt", "ror")))
+			return fluid_about(t.vt)
 		"robot": return B.t("An apprentice that mines ore, refuels power plants or builds build sites for you.")
 		"copy": return B.t("A copy of the container in the library. Draws %d kW per machine in it.") % B.POWER_MACHINE_KW
 		"inport": return B.t("An item enters the box here.")
@@ -5555,6 +5601,7 @@ func _update_tool_costs(dt: float) -> void:
 # alltid refresh_all(), även om de två världarna har lika många upplåsningar.
 var _tool_unlock_count := -1
 var _tool_free_copy := false
+var _tool_library_count := -1
 
 func refresh_tools() -> void:
 	if tools_box == null:
@@ -5567,6 +5614,8 @@ func refresh_tools() -> void:
 			"hover_pressed": _flat(Color("695035"), Color("ffd692"), 2, 4),
 			"disabled": _flat(Color("172637"), Color("314357"), 2, 4),
 		}
+		for style in _tool_styles.values():
+			style.content_margin_top = 21
 	for c in tools_box.get_children():
 		tools_box.remove_child(c)
 		c.queue_free()
@@ -5576,11 +5625,15 @@ func refresh_tools() -> void:
 	var s = main.s
 	_tool_unlock_count = s.unlocks.size()
 	_tool_free_copy = s.free_copies > 0
-	var pal := palette()
+	_tool_library_count = s.library.size()
+	var slots := tool_picker.refresh(palette())
 	var mini := streamlined()
-	var slot := clampf(floorf((get_viewport().get_visible_rect().size.x - 80.0) / maxi(1, pal.size())) - 5, 68, 106)
-	for i in pal.size():
-		var p: Dictionary = pal[i]
+	var slot := 62 if mini else clampi(floori((root.size.x - 212.0) / 10.0), 88, 112)
+	for i in slots.size():
+		var p: Dictionary = slots[i].choice
+		if p.is_empty():
+			tools_box.add_child(tool_picker.empty_button(i, slot, mini))
+			continue
 		var unlocked: bool = s.tool_unlocked(p.tool)
 		var cost := ""
 		var cdict := {}
@@ -5596,24 +5649,19 @@ func refresh_tools() -> void:
 		var full_cost := cost
 		var b := Button.new()
 		b.focus_mode = Control.FOCUS_NONE
-		var key := "" if i >= 10 else str((i + 1) % 10)
+		var key := str((i + 1) % 10)
 		var title: String = p.label
 		if p.tool.get("vt") == "raffinaderi":
 			title = B.t("Refinery")
 			b.name = "RefineryTool"
-		if tool_opens_menu(p.tool) and title.length() * 7 > slot - 6:
-			title = B.t("Pipe") + " ▾"
 		b.text = "" if mini else "%s\n%s" % [title, " " if not cdict.is_empty() else (cost if unlocked else B.t("locked"))]
 		b.clip_text = true
 		b.disabled = not unlocked
 		b.toggle_mode = true
 		b.button_pressed = _same_tool(main.tool, p.tool)
 		b.add_theme_font_size_override("font_size", 12 if slot < 84 else 13)
-		# Låt en dyr maskin med fyra olika material ta lite mer plats än en vanlig del.
-		var extra := 28 if cdict.size() >= 4 else 0
-		if p.tool.get("vt") == "raffinaderi":
-			extra = maxi(0, 84 - int(slot))
-		b.custom_minimum_size = Vector2(58, 52) if mini else Vector2(slot + extra, 96)
+		b.custom_minimum_size = Vector2(slot, 56 if mini else 104)
+		b.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND if unlocked else Control.CURSOR_ARROW
 		if key != "":
 			var shortcut := Label.new()
 			shortcut.text = key
@@ -5652,16 +5700,9 @@ func refresh_tools() -> void:
 				labels[it] = cl
 			b.add_child(row)
 			_tool_rows.append({"button": b, "cost": cdict, "labels": labels, "tool": p.tool, "label": p.label})
-		for stn in _tool_styles: # smalare marginaler än andra knappar: tretton verktyg ska få plats på bredden
+		for stn in _tool_styles:
 			b.add_theme_stylebox_override(stn, _tool_styles[stn])
-		if p.tool.kind == "copy":
-			# egna containrar ur biblioteket: blå ram, så att de syns mot husen som spelet ger
-			b.add_theme_stylebox_override("normal", _flat(Color(0.35, 0.6, 1.0, 0.09), Color(0.5, 0.72, 1.0, 0.5), 3, 4))
-			b.add_theme_stylebox_override("hover", _flat(Color(0.35, 0.6, 1.0, 0.2), Color(0.6, 0.8, 1.0, 0.8), 3, 4))
-		if main.view == "bench" and p.tool.kind == "copy":
-			b.icon = HallPicker.product_icon(self, s.get_module(p.tool.module_id))
-		else:
-			b.icon = Models.icons.tool_icon(p.tool)
+		b.icon = tool_picker.icon(p.tool)
 		b.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		b.vertical_icon_alignment = VERTICAL_ALIGNMENT_TOP
 		b.expand_icon = true
@@ -5670,10 +5711,7 @@ func refresh_tools() -> void:
 			b.modulate = Color(0.84, 0.92, 1.0, 0.78)
 			b.add_theme_color_override("font_disabled_color", MUTED)
 		b.tooltip_text = tool_tip(p.label, tool_about(p.tool, main.s), full_cost if unlocked else "", {}, unlocked)
-		var t: Dictionary = p.tool
-		b.pressed.connect(func():
-			main.play("click", -14.0)
-			main.set_tool(t))
+		tool_picker.decorate(b, i, mini)
 		tools_box.add_child(b)
 	refresh_tool_hint()
 
@@ -7415,6 +7453,19 @@ func scrap_carrier_button(id: int) -> Button:
 	btn.name = "ScrapCarrier" + str(id)
 	return btn
 
+func reroute_button(fleet: String, id: int) -> Button:
+	var btn := _button(B.t("Recalculate route"), func():
+		if fleet == "pack":
+			main.act("pack_command", ["reroute"])
+		else:
+			main.act("reroute", [fleet, id]))
+	btn.name = "Recalculate"
+	btn.icon = ui_icon("transport_link")
+	btn.add_theme_constant_override("icon_max_width", 18)
+	btn.add_theme_color_override("icon_normal_color", ACCENT)
+	btn.tooltip_text = B.t("Find a new path from here to the next stop. Keep the recorded line and cargo.") if fleet == "line" else B.t("Find a clear route from here without unloading or changing the stops.")
+	return btn
+
 func park_truck_button(id: int) -> Button:
 	var btn := _button(B.t("Park truck"), func(): main.act("park_truck", [id]), B.t("Stop here and keep the cargo. You can reuse the line."))
 	btn.name = "ParkTruck"
@@ -7439,6 +7490,8 @@ func _context_carrier() -> void:
 	if cb.state == "lost":
 		box.add_child(_p(B.t("[color=#ffd27a]The storage it is going to has been demolished. Place a storage on the same tile or record the route again.[/color]")))
 	if cb.has("truck"):
+		if cb.state in ["blocked", "detour", "go", "turning"] and is_same(cb.owner, s.garage):
+			box.add_child(reroute_button("line", id))
 		if cb.state == "blocked":
 			box.add_child(_p(B.t("Looking for a clear detour. If the stop is blocked, clear the road or park the truck and drive it yourself.")))
 		if line != null:
@@ -7563,7 +7616,7 @@ func update(dt: float) -> void:
 		end_flow()
 	if streamlined() != _short_layout:
 		_refresh_layout()
-	elif _tool_unlock_count != main.s.unlocks.size() or _tool_free_copy != (main.s.free_copies > 0):
+	elif _tool_unlock_count != main.s.unlocks.size() or _tool_free_copy != (main.s.free_copies > 0) or _tool_library_count != main.s.library.size():
 		# Forskning och order kan bli klara utan att spelaren byter verktyg.
 		refresh_tools()
 	routing.refresh(flow_id)

@@ -1,5 +1,20 @@
 SKALA 3D – NYHETER
 ==================
+17 december 2026
+----------------
+- Peka på ? vid Lärlingar lämnar, Terminal eller hallens containrar.
+  Klicka för att hålla hjälpen öppen. Tryck Esc för att stänga.
+- Under F finns Bärare + packbil efter Godsfordon. Du kan också
+  gå direkt till projektet från ryggsäcken med Q.
+- Byt byggrad med Skift + mushjul eller knapparna 1, 2 och 3.
+  Högerklicka på en plats för att välja verktyg, grupp eller ritning.
+- Klicka på ett fastkört fordon och välj Beräkna ny väg. Lasten
+  ligger kvar. På närkartan stannar rutterna innanför ramen.
+- Vid rivning får du tillbaka både byggdelar och varor. Vid byte
+  av containerversion följer varorna med till motsvarande portar.
+- Rådgivaren räknar vad som finns på arbetsbänken. Om motorordern
+  är klar och utbandet saknas visar Visa stopp var du kan laga det.
+
 Version 2026-12-04. Det här har hänt sedan versionen från 27 november.
 
 Viktigt först

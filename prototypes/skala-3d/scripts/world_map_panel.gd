@@ -35,6 +35,10 @@ var coverage: Label
 var meter: ProgressBar
 var field_hint: Label
 var marks := {}
+var aspect := AspectRatioContainer.new()
+var clip := Control.new()
+var detail := preload("res://scripts/map_detail.gd").new()
+var marks_layer := Control.new()
 var car_icon: Texture2D
 var player_icon: Texture2D
 var _focus_style: StyleBoxFlat
@@ -135,18 +139,26 @@ func setup(owner_hud) -> void:
 	var frame: PanelContainer = hud._surface(Color("0b1927"), 1, 1, Color("30495e"))
 	frame.size_flags_horizontal = SIZE_EXPAND_FILL
 	middle.add_child(frame)
+	# Själva kartbilden begränsar alla ritlager, även i en bred eller hög ram.
+	aspect.custom_minimum_size = Vector2(260, 182)
+	aspect.ratio = float(B.WORLD_W) / B.WORLD_H
+	frame.add_child(aspect)
+	clip.clip_contents = true
+	aspect.add_child(clip)
 	var canvas := TextureRect.new()
 	hud.map_rect = canvas
-	canvas.custom_minimum_size = Vector2(260, 182)
-	canvas.size_flags_vertical = SIZE_EXPAND_FILL
 	canvas.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	canvas.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	canvas.stretch_mode = TextureRect.STRETCH_SCALE
 	canvas.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	canvas.mouse_filter = MOUSE_FILTER_STOP
 	canvas.mouse_default_cursor_shape = CURSOR_POINTING_HAND
 	canvas.gui_input.connect(hud._on_map_input)
-	canvas.draw.connect(hud._draw_map_icons)
-	frame.add_child(canvas)
+	detail.mouse_filter = MOUSE_FILTER_IGNORE
+	marks_layer.mouse_filter = MOUSE_FILTER_IGNORE
+	marks_layer.draw.connect(hud._draw_map_icons)
+	for layer in [canvas, detail, marks_layer]:
+		clip.add_child(layer)
+		layer.set_anchors_and_offsets_preset(PRESET_FULL_RECT)
 	fleet_side = _side(192)
 	middle.add_child(fleet_side)
 	var right: VBoxContainer = hud._column(7)
@@ -247,7 +259,7 @@ func highlight_ore(item: String) -> void:
 	for key in resources:
 		resources[key].set_pressed_no_signal(key == ore)
 	hud.map_t = 0.0
-	hud.map_rect.queue_redraw()
+	marks_layer.queue_redraw()
 
 func _legend(parent: Control) -> void:
 	var tray: PanelContainer = hud._surface(Color("0e2031"), 8, 6, Color("2a4155"))
@@ -363,7 +375,7 @@ func update_hubs(s):
 
 func draw_hubs(at: Callable, inside: Rect2, dr: Rect2) -> void:
 	hub_marks.clear()
-	var map: TextureRect = hud.map_rect
+	var map := marks_layer
 	var s = hud.main.s
 	if hud.map_item != "":
 		return
@@ -534,7 +546,7 @@ func update_vehicles(s) -> void:
 		pack_row.btn.hide()
 
 func draw_vehicles(at: Callable, inside: Rect2, dr: Rect2) -> void:
-	var map: TextureRect = hud.map_rect
+	var map := marks_layer
 	var s = hud.main.s
 	marks.clear()
 	var player: Vector2 = at.call(s.player)

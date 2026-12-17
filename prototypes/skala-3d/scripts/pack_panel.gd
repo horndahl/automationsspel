@@ -66,6 +66,7 @@ func _cell(grid) -> Label:
 	grid.add_child(label)
 	return label
 
+var recalc: Button
 func setup(ui) -> void:
 	hud = ui
 	size_flags_vertical = SIZE_EXPAND_FILL
@@ -114,6 +115,8 @@ func setup(ui) -> void:
 	follow.icon = hud.ui_icon("karta")
 	follow.add_theme_constant_override("icon_max_width",21)
 	controls.add_child(follow)
+	recalc = hud.reroute_button("pack", 0)
+	controls.add_child(recalc)
 
 	purchase = hud._column(14)
 	add_child(purchase)
@@ -279,6 +282,7 @@ func refresh(force := false) -> void:
 				row.field.text = str(goal)
 			row.minus.disabled = goal <= 1
 			row.plus.disabled = planned >= P.SLOTS
+	recalc.visible = not v.paused and v.state in ["blocked","fetch","return"]
 	title.text = P.state_text(v)
 	title.modulate = hud.ACCENT if v.state in ["blocked","missing"] else P.COLOR
 	info.text = B.t("%d tiles away") % roundi(s.player.distance_to(v.pos))

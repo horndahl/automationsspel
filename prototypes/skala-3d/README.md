@@ -9,6 +9,12 @@ Spelets regel: **en färdig fabrik blir en maskin.** Det du bygger i arbetsbänk
 
 ![Fabriken vid sjön med en rörbro över bandet och två markerade röranslutningar](screenshots/rorbro-bygg.png)
 
+## Egna byggrader
+
+- Klicka på **Band**, **Sortera** eller **El** över verktyget för att se gruppens innehåll. Klicka på verktygets bild för att använda det. Gruppen kommer ihåg ditt senaste val under spelet.
+- Högerklicka på en plats eller välj [**Anpassa**](screenshots/byggrad.png). Välj en grupp, ett verktyg eller en ritning. **Töm plats** ger en ledig genväg. **Återställ plats** ger ursprungsvalet. Plats 1 är alltid **Välj**.
+- Växla mellan tre rader med **Skift + mushjul** eller radknapparna till vänster. Siffertangenterna väljer fortfarande en plats på den aktiva raden. Världen, arbetsbänken och hallen har var sin uppsättning. Inställningarna sparas lokalt i vanliga spel.
+
 ## Starta
 
 | Fil | Gör |
@@ -141,6 +147,8 @@ Om det saknas utrymme för en omväg väntar föraren med lasten och försöker 
 
 ## Välj vad lärlingar får lämna
 
+Peka på **?** bredvid **Lärlingar lämnar** eller **Terminal** för att [se vad filtret styr](screenshots/lagerhjalp.png). Klicka på frågetecknet för att hålla hjälpen öppen medan saldot ändras. Stäng med ett nytt klick, ett klick utanför eller **Esc**. Hallens containerväljare har samma hjälp.
+
 Klicka på ett lager eller centrallager och ställ in [**Lärlingar lämnar**](screenshots/lagerfilter.png). Välj en vara, **Inga varor** eller **Alla varor**. Alla varor är förvalt även i äldre sparfiler. Välj till exempel **Kretskort** för att hindra lärlingar från att lämna kristaller. Klicka på befintliga kristallbuntar för att ta dem till ryggsäcken.
 
 Filtret gäller när lärlingar letar efter ledigt utrymme, utför en visad syssla eller hämtar material till ett behov. Vid en visad avlämning kan de lämna resten i ett annat lager inom 15 rutor. Finns inget lämpligt lager behåller de lasten. Under **Behov** ser du om filtret hindrar lärlingarna från att fylla på en vara.
@@ -149,7 +157,9 @@ Lärlingarna kan fortfarande hämta varor. Band, fordon och det du lägger in sj
 
 ## Packbil med stående behov
 
-Efter **Bäraren** kan du bygga en egen [packbil](screenshots/packbil-vid-spelaren.png) från **Q → Packbil** eller kartan. Kliv ur bilen och lämna en ledig yta på 3 × 3 rutor bredvid dig. Varje spelare kan ha en packbil med tolv platser för buntar om högst 20.
+Efter **Godsfordon** hittar du [**Bärare + packbil**](screenshots/packbil-forskning.png) i forskningsträdet (**F**). Projektet kräver 40 motorer och 30 stål. Genvägen **Q → Packbil · Forskning** öppnar rätt projekt. Har du redan forskat fram Bäraren är packbilen upplåst.
+
+För 48 plåt, 12 stål, 6 motorer och 2 kretskort kan du bygga en egen [packbil](screenshots/packbil-vid-spelaren.png) från **Q → Packbil** eller kartan. Kliv ur bilen och lämna en ledig yta på 3 × 3 rutor bredvid dig. Varje spelare kan ha en packbil med tolv platser för buntar om högst 20.
 
 1. Välj **Lägg till behov** och ange hur mycket som ska ligga i bilen. Skriv ett antal eller justera en bunt i taget med plus och minus. Med 35 plåt i bilen och målet 100 hämtar föraren 65. Det du har i ryggsäcken påverkar inte målet.
 2. Föraren besöker lager och centrallager, lämnar deras reserver och kör till dig även om en vara saknas. Klicka på bilen eller välj **Q → Packbil** för att se [lasten, bristen och målen](screenshots/packbil.png). Med **Följ** följer kameran bilen. **Kom hit** avbryter hämtningen och kallar in bilen direkt.
@@ -163,7 +173,7 @@ Leveransbilen vid lastkajen kör in med hytten först. Den svänger runt på den
 
 Välj [**Skapa förbindelse**](screenshots/skapa-forbindelse.png) och ett nytt fordon. [Tillgängligt / kostnad](screenshots/distribution-material.png) visar hur mycket du har i ryggsäcken, i lager inom räckhåll och på flaket om du kör. **Saknas just nu** visar vilka varor du behöver och hur många som fattas. Knappen **Bygg och starta** blir aktiv när både material och körväg är klara.
 
-När du har forskat fram **Bäraren** hittar du **Distribution** bredvid **Produktion** i toppraden och under **Översikt** i sidomenyn. På smala skärmar visas en ikon med tre hopkopplade paket. Tryck **U** för att öppna eller stänga sidan. Du kan växla till en annan sida och komma tillbaka till samma lager, kartläge och påbörjade förbindelse. Klickar du på ett distributionsfordon i världen öppnas dess hemmalager.
+När du har forskat fram **Bärare + packbil** hittar du **Distribution** bredvid **Produktion** i toppraden och under **Översikt** i sidomenyn. På smala skärmar visas en ikon med tre hopkopplade paket. Tryck **U** för att öppna eller stänga sidan. Du kan växla till en annan sida och komma tillbaka till samma lager, kartläge och påbörjade förbindelse. Klickar du på ett distributionsfordon i världen öppnas dess hemmalager.
 
 Kör [Prova-distribution.cmd](Prova/Prova-distribution.cmd) för att följa en [distributionsbil](screenshots/distributionsbil.png) med plåt på väg från Solvik. På hemvägen hämtar den ramar. Tryck **U**, välj **Solvik** och följ [trafiken på kartan](screenshots/distribution.png). Bilen betjänar två lager. Skåplastbilen kör tråd till Stålhamn och tar med sig stål tillbaka.
 
@@ -221,7 +231,13 @@ Varje centrallager har 100 platser, fem gånger så många som ett vanligt lager
 
 Lagren har egna saldon. Ställ till exempel ett lager vid gruvan och ett vid fabriken och låt en bärare köra mellan dem. Under **Terminal** styr du bärarnas målsaldo och reserv. Under **Ha i det här lagret** väljer du vad som ska finnas kvar. Lediga lärlingar hämtar inom 60 rutor och du kan koppla in fordon med **Distribution**. Använd snabbvalet för stora mängder och justera med en bunt i taget med **−** och **+**.
 
+## När ett fordon fastnar
+
+Klicka på fordonet med **Välj** och välj **Beräkna ny väg**. Fordonet behåller sin last och sina stopp. På en inspelad linje får bara den valda lastbilen en omväg till nästa stopp. Andra förare fortsätter på inspelningen. Vid distribution gäller den nya vägen även för kommande resor. En packbil med bokad last kan lägga om vägen till sitt lager. Om det saknas en fri väg behöver du ge fordonet eller stoppet mer plats.
+
 ## Utforska kartan
+
+Närbilden visar fabriken i skärmens upplösning. Följ band, rör, reläringar och fordonsleder ända fram till kartans kant.
 
 Tryck **M**. Vid garaget öppnas kartan i närbild. Välj **Hela världen** för att se [hur mycket du har utforskat](screenshots/karta-utforskad.png). Rutan **Utforskat** visar andelen av världen som du har kartlagt.
 
@@ -441,7 +457,11 @@ Starta [`Prova-ror.cmd`](Prova/Prova-ror.cmd) eller kör `spela.cmd -- --demo=ro
 - Dra ett band mot valfri sida så öppnas en [blå ingång](#dynamiska-lagerportar). **R** vrider lagrets framsida när du ställer ut det. Leder ett band rakt bort från framsidan lämnar lagret ut sina varor på det, sorterna i tur och ordning. Så blir ett lager en buffert mitt i en linje, eller platsen där lärlingarnas kristall kommer in på bandet.
 - River du lagret hamnar innehållet i ryggsäcken.
 
-**Ångra och gör om.** **Ctrl+Z** ångrar den senaste lokala placeringen, vridningen eller rivningen i enspelarläge. Ett sammanhängande drag räknas som ett steg. **Ctrl+Y** eller **Ctrl+Shift+Z** gör om det. Stå inom räckhåll och se till att du har plats och material. Produktionen fortsätter under tiden. Varor på rivna band återställs inte. När en bandbro ångras går bandet i den ursprungliga riktningen tillbaka med den vara som just då färdas på det.
+**Ångra och gör om.** **Ctrl+Z** ångrar den senaste lokala placeringen, vridningen eller rivningen i enspelarläge. Ett sammanhängande drag räknas som ett steg. **Ctrl+Y** eller **Ctrl+Shift+Z** gör om det. Stå inom räckhåll och se till att du har plats och material. Produktionen fortsätter under tiden. Vid lokal rivning går varorna till ryggsäcken även om den redan är full. När du ångrar en bandbro behåller det ursprungliga bandet sin last. Lasten från det korsande bandet hamnar i ryggsäcken. Vid fjärrivning måste både byggdelar och last rymmas i utpostens lager.
+
+**Från arbetsbänk till fabrik.** Rådgivaren räknar malm i ryggsäcken, i luckan och på väg genom maskinerna. Handplockade motorer räknas till ordern. Om utbandet har en lucka visar **Visa stopp** var du kan börja laga det. Försegling provkör linjen. Vid första förseglingen får du tillbaka kvarvarande varor i ryggsäcken. Varor från ritbordets provkörning går bara att använda där.
+
+Vid versionsbyte följer innehållet med till portar för samma vara även om porten har flyttats. Saknas en kompatibel port går hela varor tillbaka till ryggsäcken.
 
 Öppna **Biblioteket (B)** och välj [Containrar](screenshots/bibliotek-containrar.png) eller [Hallar](screenshots/bibliotek-hallar.png). Tryck **Ctrl+F** och skriv namnet eller varan som tillverkas. Välj en ruta för att se ritningen, vad den ger och behöver samt byggkostnaden. Gröna portar tar emot varor och orange portar skickar ut dem. När du byter flik ligger sökningen och valet kvar i varje flik.
 
@@ -577,7 +597,7 @@ Flakbilen håller bilens fart. Släpet svänger kring dragkroken och lasten syns
 
 ### Bäraren: en lastrobot som kör din rutt
 
-**Bäraren** hämtar och lämnar varor åt dig. Du kör rutten en gång själv, och sedan kör bäraren den om och om igen. Den låses upp med forskningsprojektet Bäraren (40 motorer, 30 stål, efter Godsfordon).
+**Bäraren** hämtar och lämnar varor åt dig. Du kör rutten en gång själv, och sedan kör bäraren den om och om igen. Den låses upp med forskningsprojektet **Bärare + packbil** (40 motorer, 30 stål, efter Godsfordon).
 
 1. Kliv i en flakbil eller skåplastbil med **G**. Välj **Spela in en rutt åt en bärare** i flakbilen eller **Spela in rutt** i skåplastbilen.
 2. Kör till ett lager och lasta på, kör till ett annat och lossa. Varje gång du lastar eller lossar blir det ett stopp, och vägen du kör däremellan blir bärarens väg. Trycker du Klar långt från det första lagret (mer än 6 rutor) kör bäraren samma väg tillbaka, utan att stanna vid stoppen på hemvägen. Kör du själv tillbaka till det första lagret innan du trycker Klar går rutten runt, och bäraren följer din hemväg.
@@ -626,7 +646,7 @@ Lärlingarna går runt byggnader, berg och vatten. De delar en karta för längr
 
 En lärling är en robot som upprepar en syssla du har visat den. Den forskas fram under Bilen i trädet (40 plåt, 10 motorer) och kostar sedan 10 plåt, 2 motorer och 10 tråd styck. Du kan ha upp till 24 lärlingar i fabriken.
 
-1. Välj verktyget **Lärling** (sist i verktygsraden) och klicka där den ska stå.
+1. Välj verktyget **Lärling** (plats 7 på första byggraden i världen från början) och klicka där den ska stå.
 2. Välj den med ett klick (verktyget *Välj*) och tryck **Visa en syssla** i panelen till höger.
 3. Gör arbetet själv: bryt malm, eller klicka på ett kolkraftverk för att fylla på det. Panelen visar stegen medan du gör dem.
 4. Tryck **Klar**. Lärlingen går dit du stod och gör samma sak i samma ordning, om och om igen.
@@ -717,9 +737,11 @@ Designen bakom står i `coordination/projects/automationsspel/design/foradlingss
 | Ctrl+Z / Ctrl+Y | ångra / göra om en lokal byggåtgärd i enspelarläge |
 | V | följa en vald containers produktion eller ett rörnät |
 | T | öppna eller stänga produktionsöversikten |
-| U | öppna eller stänga Distribution efter forskningen Bäraren |
+| U | öppna eller stänga Distribution efter forskningen Bärare + packbil |
 | F2 | växla mellan kompakt och fullständig spelvy |
-| 1–9, 0 | välja verktyg |
+| 1–9, 0 | välj verktyget på platsen. Tryck igen för att öppna dess grupp |
+| Skift + mushjul | byt byggrad |
+| Högerklick på en plats | ändra platsens genväg |
 | R / Shift+R | vrid vald byggnad eller markerad mall 90° medurs eller moturs före placering |
 | **Z / X**, mittenknappen | vrida kameran; **N** ställer norr uppåt |
 | Q | öppna eller stänga ryggsäcken |

@@ -774,7 +774,7 @@ func route(src: Vector2i, dst: Vector2i, it: String) -> void:
 	var stops := [{"k": "load", "p": s.player, "c": src, "items": [it]}]
 	var way := [Vector2(-526, -159), Vector2(-523, -147), Vector2(-515, -142), Vector2(-508, -139), Vector2(-485, -139),
 		Vector2(-414, -71), Vector2(-342, -36), Vector2(-171, -5), Vector2(-152, 13),
-		Vector2(-127, 18), Vector2(-28, 37), Vector2(-16, 49), Vector2(6, 51),
+		Vector2(-127, 18), Vector2(-28, 37), Vector2(-17, 55), Vector2(6, 53), # söder om den extra motorlinjen
 		Vector2(26, 44), Vector2(46, 45), Vector2(54, 39)] if it == "aluminium" else [
 		Vector2(10, -163), Vector2(10, -144), Vector2(19, -132), Vector2(48, -129), Vector2(53, -119), Vector2(52, -28), Vector2(54, 1)]
 	for p in way:

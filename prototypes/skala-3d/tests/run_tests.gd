@@ -101,6 +101,7 @@ func _init() -> void:
 	_bag_tests()
 	_lander_tests()
 	_advisor_tests()
+	_recovery_tests()
 	_expedition_tests()
 	_finale_tests()
 	_ice_tests()
@@ -134,6 +135,7 @@ func _init() -> void:
 	_material_tests()
 	_recipe_board_tests()
 	_pack_van_tests()
+	_toolbar_tests()
 	_road_tests()
 	_lang_tests()
 	Shapes.free_templates()
@@ -305,6 +307,7 @@ func _pack_van_tests() -> void:
 	s.store.plat = 80
 	s.tick()
 	check("lasten bokas utan att tas på distans", v.to == a.id and v.booking == {"plat":40} and a.inv.plat == 70 and s.haul_spare(a,"plat") == 0 and v.carry.is_empty(), v)
+	check("packbilen kan beräkna om utan att dubbelboka", s.pack_command("reroute") == null and v.to == a.id and v.booking == {"plat":40} and not v.path.is_empty() and s.haul_spare(a,"plat") == 0)
 	s.pack_command("pause")
 	check("paus frigör bokningen", s.haul_spare(a,"plat") == 40 and v.path.is_empty())
 	s.pack_command("auto")
@@ -394,6 +397,21 @@ func _pack_van_tests() -> void:
 	ticks(peer,420)
 	check("två spelares packbilar hämtar sina egna mål i samma värld", peer.pack_van().carry == {"plat":60} and online.pack_van().carry.plat == 100 and peer.checksum() == online.checksum())
 
+func _toolbar_tests() -> void:
+	var model := preload("res://scripts/tool_rows.gd")
+	var bar = model.new()
+	var path := "user://test_tool_rows_%d.cfg" % OS.get_process_id()
+	bar.switch("floor",-1)
+	bar.assign("floor",1,"@power")
+	bar.assign("floor",2,"")
+	bar.assign("floor",0,"drill")
+	bar.assign("hall",2,"copy:m1:Test")
+	check("spara personliga byggrader", bar.write_file(path) == OK)
+	var restored = model.new()
+	restored.read_file(path)
+	check("tre oberoende rader utan att tappa Välj", restored.index("floor") == 2 and restored.rows.floor[2].slice(0,3) == ["select","@power",""] and restored.rows.bench == model.DEFAULTS.bench and restored.rows.hall[0][2] == "copy:m1:Test" and restored.rows.floor[0] == model.DEFAULTS.floor[0])
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
+
 func _road_tests() -> void:
 	print("trånga passager och nya hinder")
 	var s = Demo.freight_yard()
@@ -433,6 +451,24 @@ func _road_tests() -> void:
 	s.world.at(38,30).inv = {}
 	s.world.at(38,43).inv = {}
 	s.world.add(Grid.make_drill(42,37,1,"metall"))
+	var manual = Game.from_bytes(s.to_bytes())
+	var truck: Dictionary = manual.carriers[0]
+	truck.state = "blocked"
+	var start := Vector2(truck.x, truck.y)
+	var cmd := {"op":"reroute", "a":["line", truck.id], "pos":manual.player, "car":false}
+	check("ny väg kräver fordonsgrupp och id", Game.valid_cmd(cmd) and not Game.valid_cmd({"op":"reroute","a":["other",1],"pos":manual.player,"car":false}))
+	var answer = manual.exec_cmd(cmd)
+	check("beräkna om från lastbilen utan att ändra linjen eller nästa stopp", answer == null and truck.has("detour") and truck.step == 2 and truck.route == copy and Vector2(truck.x,truck.y) == start and truck.carry == {"stal":75}, answer)
+	var resume = Game.from_bytes(manual.to_bytes())
+	for i in 300:
+		resume.tick_n += 1
+		resume._tick_carriers()
+		if resume.world.at(38,43).inv.get("stal",0) == 75:
+			break
+	check("den nya vägen går att köra och spara", resume.world.at(38,43).inv == {"stal":75} and resume.carriers[0].carry.is_empty())
+	manual.world.add(Grid.make_drill(42,44,1,"metall"))
+	var before := truck.duplicate(true)
+	check("om stoppet är blockerat lämnas planen orörd", manual.exec_cmd(cmd) is String and truck == before)
 	var seen := {}
 	var saved = null
 	var clear := true
@@ -466,6 +502,29 @@ func _road_tests() -> void:
 			continue
 		var v = s.couriers[0]
 		s.world.add(Grid.make_sink(44,37,0,"depot"))
+		var active = Game.from_bytes(s.to_bytes())
+		var car = active.couriers[0]
+		for i in 40:
+			active.tick_n += 1
+			Game.Distribution.tick(active)
+			if car.to > 0:
+				break
+		var stock: Dictionary = car.carry.duplicate()
+		var booking: Dictionary = car.booking.duplicate()
+		var old_pos: Vector2 = car.pos
+		var report = active.reroute("courier", car.id)
+		check(kind + " räknar om förbindelsen med lasten och returbokningen kvar", report == null and car.has("detour") and car.legs[0].path != path and car.pos == old_pos and car.carry == stock and car.booking == booking, report)
+		active = Game.from_bytes(active.to_bytes())
+		car = active.couriers[0]
+		var again := false
+		for i in 500:
+			active.tick_n += 1
+			Game.Distribution.tick(active)
+			if car.to == car.home and not again:
+				again = active.reroute("courier", car.id) == null
+			if car.trips == 1:
+				break
+		check(kind + " kör ny led ut och hem efter sparning", again and car.trips == 1 and active.world.at(38,43).inv == {"stal":40} and car.carry.is_empty(), [car.state,car.pos])
 		var detour := false
 		for i in 500:
 			s.tick_n += 1
@@ -3328,9 +3387,85 @@ func _finale_tests() -> void:
 			trial._tick_flight()
 		check("sex yttre band tar längre tid än två i omprov %d" % (row + 1), trial.flight.finished() and trial.flight.sim.tick_n > duration)
 
+func _recovery_tests() -> void:
+	print("Varor vid ombyggnad")
+	var s = Demo.bench_phase()
+	s.order_idx = 3
+	s.store.metall = B.BAG_CAP
+	var seal = s.seal()
+	check("första förseglingen tömmer luckorna till full ryggsäck", seal.has("module_id") and s.store.metall == B.BAG_CAP + 40 and s.store.koppar == 40)
+	s.open_module("m1")
+	var before: Dictionary = s.store.duplicate()
+	for i in 300:
+		s.tick()
+	var part = s.bench.grid.entities.filter(func(e): return e.kind == "machine")[0]
+	s.remove_at("bench", part.x, part.y)
+	check("provvaror och ritade maskiner ger ingen återbetalning", s.store == before)
+	s = Demo.floor_phase()
+	s.remove_at("floor",43,13,false)
+	for i in 1800:
+		s.tick()
+	var inst = s.world.at(38,12)
+	var original: Dictionary = inst.flow.duplicate(true)
+	s.open_module("m1")
+	before = s.store.duplicate()
+	var preview = s.seal("").preview
+	s.apply_reseal(preview, "update")
+	s._tick_wave()
+	check("uppdateringen bevarar påbörjade satser och färdiga motorer", inst.version == 2 and not original.outacc.is_empty() and original.inbuf == inst.flow.inbuf and original.outacc == inst.flow.outacc and s.store == before)
+	s = Game.from_bytes(s.to_bytes())
+	inst = s.world.at(38,12)
+	var cargo := Grid.contents(inst, s)
+	check("buffertar finns kvar vid omladdning", cargo == {"metall":3,"koppar":3,"motor":2}, cargo)
+	var moved := Grid.transfer_flow(inst.flow, s.get_version("m1",2).card, {"inputs":[{"port":"2:2","item":"metall"}],"outputs":[]})
+	check("flyttad port behåller bråkdelar och stängd port lämnar hela varor", moved.cargo == {"koppar":3,"motor":2} and moved.flow.inbuf["2:2"] == original.inbuf["3:1"])
+	s.player = Vector2(37.5,12.5)
+	check("ångrad frikopia lämnar bara lasten", s.undo_free_copy("floor",38,12) == null and s.store == Grid.add_cost(before,cargo))
+	s = Game.new_game()
+	s.player = Vector2(12.5,18.5)
+	s.world.add(Grid.make_bridge(16,18))
+	s.world.offer(s,16,18,"motor",1)
+	s.world.offer(s,16,18,"kol",2)
+	s.restore_belt("floor",16,18,1)
+	check("ångrad bro behåller rätt fil och lämnar korsande last", s.store.get("kol",0) == 1 and s.world.at(16,18).item == "motor")
+	s.remove_at("floor",16,18)
+	s.remove_at("floor",16,18)
+	check("rivet band lämnar en vara exakt en gång", s.store.get("motor",0) == 1 and s.order_count == 0)
+	var m = s.bench.grid.add(Grid.make_machine("montering",6,5,1,"motor"))
+	m.inbuf = {"plat":2}
+	m.prog = 1
+	m.out = 3
+	s.unlocks.append("recipe:kretskort")
+	before = s.store.duplicate()
+	s.set_recipe(m.id, "kretskort")
+	s.set_recipe(m.id, "kretskort")
+	check("receptbyte tar hand om insats, pågående jobb och resultat en gång", s.store == Grid.add_cost(before, {"plat":3,"trad":3,"motor":3}) and s.order_count == 3, s.store)
+
 func _advisor_tests() -> void:
 	print("Rådgivaren")
 	var s = Game.new_game()
+	s.order_count = 6
+	s.store = {"plat":6}
+	var press = s.bench.grid.entities.filter(func(e): return e.get("recipe") == "plat")[0]
+	check("fyra metall återstår efter sex plåtar", Advisor.suggest(s,"floor").text.contains("4"))
+	press.inbuf = {"metall":1}
+	press.prog = 1
+	check("två råvaror i pressen räknas", Advisor.suggest(s,"bench").text.contains("2"))
+	press.out = 1
+	s.store.metall = 1
+	check("färdig plåt och ryggsäcken täcker resten", Advisor.suggest(s,"floor").target != "metall")
+	s = Demo.build("motorfel")
+	var assembler = s.bench.grid.at(5,1)
+	for i in 5:
+		s.take_output(assembler.x,assembler.y)
+		for j in 600:
+			s.tick()
+	var gap: Dictionary = s.bench.grid.output_gap("motor",s.bench.frame)
+	check("handplock klarar ordern men pekar ut luckan före försegling", s.order_idx == 3 and Advisor.suggest(s,"bench").action == "Show stop" and gap.get("cell") == Vector2i(7,1), gap)
+	check("underkänd provkörning förklarar motorstoppet", s.seal().error.contains(B.t("Stores")))
+	Demo.line(s,[Vector2i(7,1),Vector2i(9,1),Vector2i(9,3),Vector2i(10,3)],"bench")
+	check("åtgärdad utgång går att försegla utan ny order", Advisor.suggest(s,"bench").action == "" and s.seal().has("module_id"))
+	s = Game.new_game()
 	s.store.metall = 1
 	check("fortsätt bryta när den första metallen inte räcker", Advisor.suggest(s, "floor").target == "metall")
 	s.store.metall = 10
@@ -4203,7 +4338,7 @@ func _carrier_tests() -> void:
 	var pb := Vector2(40.5, 31.5)
 	var route := [{"k": "load", "p": pa, "c": Vector2i(20, 33), "items": ["motor"]}, {"k": "go", "p": Vector2(30.5, 28.5)},
 		{"k": "unload", "p": pb, "c": Vector2i(40, 33), "items": []}]
-	check("bäraren kräver forskning", s.buy_carrier(route) == "Forska fram Bäraren först (F).")
+	check("bäraren kräver forskning", s.buy_carrier(route) == B.t("Research the Carrier first (F)."))
 	s.unlocks.append("barare")
 	check("en rutt utan stopp duger inte", s.buy_carrier([{"k": "go", "p": pa}]).begins_with("Rutten har inga stopp"))
 	check("en rutt som bara lastar duger inte", s.buy_carrier([route[0]]).begins_with("Rutten lossar aldrig"))
@@ -4476,9 +4611,16 @@ func _rela_tests() -> void:
 	check("lärlingen bygger raffinaderiet med anslutet rör ur lagret", built != null and built.get("vt") == "raffinaderi" and s.world.fluid_links(built).size() == 1 and s.sites.is_empty() and lg.inv.plat == before_ref - 11 and lg.inv.get("stal", 0) == 0 and lg.inv.get("motor", 0) == 0 and s.store == bag_before, [lg.inv, s.sites])
 	# fjärr-rivning lägger materialet i utpostens lager, aldrig i ryggsäcken
 	var plat_in_lg: int = int(lg.inv.get("plat", 0))
+	var stored: Dictionary = lg.inv
+	lg.inv = {"plat":B.LAGER_CAP - 1}
+	var cargo_belt = s.world.at(ix + 1, iy + 8)
+	cargo_belt.item = "motor"
+	check("fjärrivning kräver plats för lasten också", s.remove_at("floor", cargo_belt.x, cargo_belt.y) != null and s.world.at(cargo_belt.x, cargo_belt.y).item == "motor" and lg.inv == {"plat":B.LAGER_CAP - 1} and s.store == bag_before)
+	lg.inv = stored
+	var old_motors: int = lg.inv.get("motor",0)
 	check("fjärr-rivning lägger materialet i utpostens lager, inte i ryggsäcken",
 		s.remove_at("floor", ix + 1, iy + 8) == null and s.world.at(ix + 1, iy + 8) == null
-		and int(lg.inv.get("plat", 0)) == plat_in_lg + 1 and s.store == bag_before, [lg.inv, s.store == bag_before])
+		and int(lg.inv.get("plat", 0)) == plat_in_lg + 1 and lg.inv.get("motor",0) == old_motors + 1 and s.store == bag_before, [lg.inv, s.store == bag_before])
 	# utan ledigt lager vid utposten nekas fjärr-rivning
 	check("utan annat lager vid utposten kan sista lagret inte rivas på distans",
 		typeof(s.remove_at("floor", ix + 1, iy + 10)) == TYPE_STRING and s.world.at(ix + 1, iy + 10) != null)

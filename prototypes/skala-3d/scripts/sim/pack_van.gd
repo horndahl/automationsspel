@@ -306,6 +306,26 @@ static func _order(s, v: Dictionary, depot: Dictionary) -> Dictionary:
 			load[it] = int(load.get(it, 0)) + n
 	return order
 
+func recalculate(s, v: Dictionary):
+	if v.paused or v.state not in ["blocked", "fetch", "return"]:
+		return B.t("The vehicle is no longer driving to this stop.")
+	# Behåll en redan bokad hämtning och en eventuell inkallning.
+	var candidate := v.duplicate(true)
+	candidate.skipped.clear()
+	candidate.delay = 0
+	candidate.way = 0
+	if v.state == "blocked":
+		_next(s, candidate)
+	else:
+		var e = D.depot(s, v.to) if v.to != 0 else null
+		if e == null and v.to != 0:
+			return B.t("A storage on the route has been removed.")
+		candidate.path = route(s, v.pos, Grid.storage_center(e) if e != null else v.meet, e)
+	if candidate.path.is_empty() and candidate.state not in ["ready", "load"]:
+		return B.t("No clear route. Make room around the vehicle and its stop, then try again.")
+	v.merge(candidate, true)
+	return null
+
 func _next(s, v: Dictionary) -> void:
 	var short := false
 	var room := false

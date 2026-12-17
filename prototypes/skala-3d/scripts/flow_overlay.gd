@@ -24,8 +24,26 @@ var _detail := {}
 var _rev := -1
 var _apprentice := -1
 var _route_tick := -1
+var _bench_gap := {}
+
+func show_bench_gap(gap: Dictionary) -> void:
+	_bench_gap = {"cell":gap.cell, "rot":gap.rot, "focus":true, "item":"motor", "path":[],
+		"grid":main.s.bench.grid.get_instance_id(), "rev":main.s.bench.grid.rev}
+	queue_redraw()
 
 func refresh(dt: float) -> void:
+	if not _bench_gap.is_empty():
+		var grid = main.s.bench.grid
+		if main.view == "bench" and main.s.phase == "bench" and grid.get_instance_id() == _bench_gap.grid and grid.rev == _bench_gap.rev and main.tool.kind == "belt":
+			visible = not main.hud.window_visible() and not main.hud.menu_visible()
+			modulate.a = 1.0
+			if _screen != size or not _camera.is_equal_approx(main.camera.global_transform):
+				_camera = main.camera.global_transform
+				_screen = size
+				queue_redraw()
+			return
+		_bench_gap.clear()
+		queue_redraw()
 	var mode: String = main.world_view.alert_mode
 	var chosen: int = main.selected_robot if main.teach == null and main.chore_labels != "av" else -1
 	var show_now: bool = main.view == "floor" and main.hud.flow_id < 0 and main.preview == null and not main.hud.window_visible() and not main.hud.menu_visible() and (mode != "av" or chosen >= 0)
@@ -189,6 +207,9 @@ func _draw() -> void:
 	if main == null or not is_instance_valid(main.camera):
 		return
 	_used.clear()
+	if not _bench_gap.is_empty():
+		_draw_gap(_bench_gap)
+		return
 	if _apprentice >= 0:
 		_draw_route(main.s.robot_by_id(_apprentice))
 	for gap in _gaps:
@@ -313,6 +334,8 @@ func _draw_route(r) -> void:
 
 func _draw_gap(gap: Dictionary) -> void:
 	var center := Vector2(gap.cell) + Vector2(0.5, 0.5)
+	if gap.has("grid"):
+		center += Vector2(main.BENCH_ORIGIN.x, main.BENCH_ORIGIN.z)
 	if main.camera.is_position_behind(Vector3(center.x, 0.26, center.y)):
 		return
 	var pos := _ground(center)
@@ -338,4 +361,5 @@ func _draw_gap(gap: Dictionary) -> void:
 			var dot := _ground(Vector2(tile) + Vector2(0.5, 0.5))
 			draw_circle(dot, 4.0, Color("30261c"))
 			draw_circle(dot, 2.5, GOLD)
-		_badge(pos - Vector2(0, 30), "starve", gap.item, GOLD, B.t("Missing belt · %s") % B.item_name(gap.item).to_lower())
+		var lift := 82 if gap.has("grid") and pos.y > 168 else 30
+		_badge(pos - Vector2(0, lift), "starve", gap.item, GOLD, B.t("Missing belt · %s") % B.item_name(gap.item).to_lower())
