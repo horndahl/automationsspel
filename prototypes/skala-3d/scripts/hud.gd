@@ -5,6 +5,8 @@ const B = preload("res://scripts/sim/balance.gd")
 const IdeaPanel = preload("res://scripts/idea_panel.gd")
 const Ideas = preload("res://scripts/sim/apprentice_ideas.gd")
 const Trial = preload("res://scripts/sim/prototype.gd")
+const Field = preload("res://scripts/sim/fieldwork.gd")
+const FieldPanel = preload("res://scripts/field_panel.gd")
 const Grid = preload("res://scripts/sim/grid.gd")
 
 const MotorPlan = preload("res://scripts/motor_plan.gd")
@@ -2927,6 +2929,8 @@ var workshop_deliver: Button
 var workshop_collect: Button
 var workshop_auto: Button
 var workshop_project := ""
+var field_project: FieldPanel
+var field_vehicle: FieldPanel
 var trial_readout: RichTextLabel
 var trial_buttons := {}
 var trial_progress := {}
@@ -2934,7 +2938,7 @@ var _workshop_stamp := []
 
 func _open_trial(id: String) -> void:
 	var s = main.s
-	if not s.trials.has(id):
+	if not s.trials.has(id) or (id == "aluminium" and Field.active(s)):
 		return
 	close_window()
 	end_flow()
@@ -2955,10 +2959,20 @@ func _open_trial(id: String) -> void:
 		main.focus_issue({"kind":e.kind, "id":e.id, "x":p.x, "y":p.y})
 
 func _trial_line(s, id: String) -> String:
+	if id == "aluminium" and Field.active(s):
+		return B.t("Field research") + " · " + Field.short_text(s)
 	return B.t("Prototype") + " · " + B.t(B.research_def(id).name) + "  " + Trial.progress(id, s.trials[id])
 
 func _update_trials(s) -> void:
+	if field_project != null:
+		field_project.refresh(self)
 	for id in s.trials:
+		if id == "aluminium" and Field.active(s):
+			var n: int = s.fieldwork.samples
+			if trial_progress.get(id, -1) != n:
+				trial_progress[id] = n
+				trial_buttons[id].text = _trial_line(s, id)
+			continue
 		if trial_progress.get(id, -1) == s.trials[id].progress:
 			continue
 		trial_progress[id] = s.trials[id].progress
@@ -3046,7 +3060,7 @@ func _update_workshop(s) -> void:
 	var line := "[b][color=#80decd]%s[/color][/b]" % B.t("Invention workshop")
 	var detail := B.t("Start a project. Bring parts to the garage or feed them by belt.")
 	if r == null and not s.trials.is_empty():
-		detail = B.t("Test your prototype in the world. You can research other branches meanwhile.")
+		detail = B.t("The workshop can take on another project during the survey.") if Field.active(s) else B.t("Test your prototype in the world. You can research other branches meanwhile.")
 	if r != null:
 		line += "   ·   " + B.t(r.name)
 		var gaps := []
@@ -3132,6 +3146,8 @@ func _update_research() -> void:
 	var key := "%d|%s|%s|%s|%d|%s" % [s.get_instance_id(), str(s.research_done), s.research_active, s.phase, s.item_stamp(), str(s.research_queue)]
 	if not s.ideas.is_empty():
 		key += "|ideas%d" % s.ideas.hash()
+	if not s.trials.is_empty():
+		key += "|field:" + s.fieldwork.stage + str(s.in_car)
 	for id in s.trials:
 		key += "|%s:%d" % [id, s.trials[id].unit]
 	if key != research_key:
@@ -3299,12 +3315,14 @@ func _restore_tree(sc: ScrollContainer, old: Vector2i, start: Button) -> void:
 func _project_info(r: Dictionary, state: String) -> Dictionary:
 	var s = main.s
 	var parent: String = r.get("needs", "")
-	var can_queue: bool = parent != "" and (s.research_active == parent or parent in s.research_queue or s.trials.has(parent)) and (not r.has("when") or s.has_unlock(r.when))
+	var can_queue: bool = parent != "" and (s.research_active == parent or parent in s.research_queue or s.trials.has(parent)) and s.research_condition(r)
 	var ready: bool = state == "done" or (s.research_open() and (state != "locked" or can_queue))
 	var name := B.t(r.name)
 	var icon := _research_icon(r.icon)
 	var desc := B.t(r.text)
-	if ready and state != "done" and Trial.TOOLS.has(r.id):
+	if r.id == "aluminium" and state != "done" and s.fieldwork.stage != "legacy" and ready:
+		desc = Trial.goal(r.id) if state != "trial" or Field.active(s) else B.t("Place the prototype by a pipe. Connect 40 kW and collect 10 aluminium. The refinery stays in your factory.")
+	elif ready and state != "done" and r.id != "aluminium" and Trial.TOOLS.has(r.id):
 		desc = Trial.goal(r.id) + " " + desc
 	if state != "done" and ready and r.get("unlocks", []).any(func(u): return u.begins_with("recipe:")):
 		desc = B.t("The recipe and its ingredients will appear in Recipes (K) when research is complete.")
@@ -3314,6 +3332,10 @@ func _project_info(r: Dictionary, state: String) -> Dictionary:
 			icon = ui_icon("forskning")
 		if not s.research_open():
 			desc = B.t("Research opens when you have sealed your first container.")
+		elif r.id == "aluminium" and s.research_is_done(parent):
+			name = B.t(r.name)
+			icon = _research_icon(r.icon)
+			desc = s.research_block(r.id)
 		elif parent != "":
 			var previous = B.research_def(parent)
 			desc = B.t("Research %s first.") % B.t(previous.name)
@@ -3435,7 +3457,7 @@ func _rebuild_research() -> void:
 				sub = B.t("Done")
 				bg = Color(0.12, 0.26, 0.17)
 			"trial":
-				sub = B.t("Test · %s") % Trial.progress(r.id, s.trials[r.id])
+				sub = B.t("Field research") if r.id == "aluminium" and Field.active(s) else B.t("Test · %s") % Trial.progress(r.id, s.trials[r.id])
 				bg = Color("72441f")
 			"active":
 				sub = B.t("Researching now")
@@ -3486,6 +3508,7 @@ func _research_details() -> void:
 	_workshop_stamp.clear()
 	var s = main.s
 	research_displayed = research_sel
+	field_project = null
 	trial_readout = null
 	research_bar = null
 	research_paid_label = null
@@ -3520,16 +3543,27 @@ func _research_details() -> void:
 		idea_progress = IdeaPanel.detail(self, description, r.id, project.ready)
 		flow.add_child(description)
 		if not project.ready:
+			if r.id == "aluminium" and s.research_is_done(r.needs) and not s.has_unlock("lastbil"):
+				flow.add_child(_button(B.t("Show Freight vehicles"), func(): _focus_research("lastbil")))
 			research_box.add_child(det)
 			return
 		var dv := _column(6)
 		dv.custom_minimum_size.x = 370
 		flow.add_child(dv)
 		if st == "trial":
+			if r.id == "aluminium" and Field.active(s):
+				field_project = FieldPanel.new()
+				dv.add_child(field_project)
+				field_project.setup(self)
+				research_box.add_child(det)
+				return
 			var id: String = r.id
 			trial_readout = _rich(370)
 			dv.add_child(trial_readout)
 			var button := _cta(B.t("Place prototype · free") if s.trials[id].unit < 0 else B.t("Show prototype"), func(): _open_trial(id), Trial.goal(id), true)
+			if s.in_car and s.trials[id].unit < 0:
+				button.disabled = true
+				button.text = B.t("Get out of the car to build (G).")
 			button.name = "OpenPrototype"
 			dv.add_child(button)
 			research_box.add_child(det)
@@ -3852,6 +3886,9 @@ func _draw_minimap() -> void:
 			var marker := Rect2(at - Vector2(5, 5), Vector2(10, 10))
 			c.draw_rect(marker, INK)
 			c.draw_rect(marker.grow(-2), ACCENT)
+	if Field.active(s):
+		var target := Field.target(s)
+		FieldPanel.draw_marker(c, (target - origin) * step, (Field.FIELD_RADIUS if target == Field.SITE else Field.HOME_RADIUS) * step.x, bounds, false, true)
 	var dot: Vector2 = (s.player - origin) * step
 	if s.in_car:
 		var forward := Vector2(-sin(s.car.dir), -cos(s.car.dir))
@@ -4542,6 +4579,12 @@ func _draw_map_icons() -> void:
 	_draw_carrier_marks()
 	map_panel.draw_vehicles(at, inside, dr)
 	map_panel.draw_hubs(at, inside, dr)
+	var scale: float = dr.size.x / reg.size.x
+	if s.fieldwork.get("surveyed", false):
+		FieldPanel.draw_marker(map_panel.marks_layer, at.call(Field.SITE), Field.FIELD_RADIUS * scale, dr, true, false)
+	if Field.active(s):
+		var target := Field.target(s)
+		FieldPanel.draw_marker(map_panel.marks_layer, at.call(target), (Field.FIELD_RADIUS if target == Field.SITE else Field.HOME_RADIUS) * scale, dr, false, false)
 
 ## Läget i en odlingsbädd: träden och jorden.
 static func _bed_text(e: Dictionary) -> String:
@@ -4978,7 +5021,7 @@ func _rebuild_book() -> void:
 			"bauxit": sub.text = B.t("Look for the red field in the northwest (M). Four bauxite and 2 L of water yield one aluminium.") if catalog.get("aluminium", false) else B.t("Research Aluminium to process bauxite.")
 			"litium": sub.text = B.t("A small deposit lies south of home. The large mint green field is in the southwest (M).")
 			"aluminium":
-				sub.text = B.t("Choose Refinery on the bottom toolbar in the world. Feed it bauxite by belt and water by pipe.") if main.s.has_unlock("aluminium") else B.t("The refinery makes one ingot every 4 s from 4 bauxite and 2 L of water. Research Aluminium after Liquids.")
+				sub.text = B.t("Choose Refinery on the bottom toolbar in the world. Feed it bauxite by belt and water by pipe.") if main.s.has_unlock("aluminium") else B.t("Refining one ingot takes 4 bauxite, 2 L of water and 4 s. Research Liquids and Freight vehicles, then test Aluminium in the field.")
 			"laddat": sub.text = B.t("One charged battery powers a 60 kW outpost for 30 s. The bank only covers the shortfall after other generators.")
 			"kristall": sub.text = B.t("Mine by hand on a crystal field. Open the map with M.")
 			_: sub.text = B.t("Raw material. Mined by hand or with a drill. The fields show on the map (M).")
@@ -5507,6 +5550,8 @@ func _fluid_status(e: Dictionary, nets: Array) -> String:
 			var missing := []
 			for it in rc.solid:
 				var lack: int = int(rc.solid[it]) - int(e.buf.get(it, 0))
+				if e.get("prototype") == "aluminium":
+					lack -= s.fieldwork.ore
 				if lack > 0:
 					missing.append("%d %s" % [lack, B.item_name(it).to_lower()])
 			for f in rc.ins:
@@ -5551,6 +5596,8 @@ func _update_fluid_readout() -> void:
 	if d.get("machine", false) and not d.has("recipes"):
 		lines.append(fluid_recipe_text(rc))
 	for it in rc.get("solid", {}):
+		if e.get("prototype") == "aluminium" and main.s.fieldwork.ore > 0 and not e.buf.has(it):
+			continue
 		lines.append("%s %s   [b]%d[/b] / %d" % [dot(it), B.item_name(it), int(e.buf.get(it, 0)), int(rc.solid[it]) * 2])
 	for it in e.get("out", {}):
 		lines.append(B.t("%s Ready: %d %s") % [dot(it), int(e.out[it]), B.item_name(it).to_lower()])
@@ -5962,10 +6009,13 @@ func refresh_context() -> void:
 		key += "|trial:" + main.tool.prototype
 	if sel != null and sel.has("prototype"):
 		key += "|test:%s:%s" % [s.trials[sel.prototype], Trial.guidance(s, sel.prototype)]
+		if sel.prototype == "aluminium":
+			key += str(s.fieldwork.ore)
 	if kind == "stamp":
 		key += "|turn%d" % main.tool.get("turns", 0)
 	var driving: bool = s.in_car and s.has_truck() and main.view == "floor" and main.teach == null
 	if driving:
+		key += "|field:" + s.fieldwork.stage
 		var td = s.truck_depot()
 		var cargo: Dictionary = s.bed()
 		key += "|last%d|%d|%d|%d|%d" % [s.car_no, 0 if Game.is_box(cargo) else hash(cargo), hash(s.store), td.id if td != null else -1, hash(td.get("inv", {})) if td != null and not td.has("hub") else 0]
@@ -6014,6 +6064,8 @@ func refresh_context() -> void:
 			if pick.get_popup().visible:
 				return
 	if key == context_key:
+		if field_vehicle != null:
+			field_vehicle.refresh(self)
 		if _route_need != null:
 			update_carrier_need(_route_need)
 		if hall_picker != null:
@@ -6031,6 +6083,7 @@ func refresh_context() -> void:
 			_update_inside(sel)
 		return
 	context_key = key
+	field_vehicle = null
 	_route_need = null
 	_hub_ui.clear()
 	_wish_ui.clear()
@@ -7732,7 +7785,7 @@ func _trial_panel(e: Dictionary) -> void:
 	var bar := ProgressBar.new()
 	bar.show_percentage = false
 	bar.custom_minimum_size.y = 10
-	bar.max_value = 2 if id == "bro" else Trial.DRILL_GOAL
+	bar.max_value = 2 if id == "bro" else (Field.OUTPUT if id == "aluminium" else Trial.DRILL_GOAL)
 	bar.value = int(trial.progress != 0) if id == "bro" else trial.progress
 	panel.add_child(bar)
 	if id == "bro":
@@ -7743,6 +7796,8 @@ func _trial_panel(e: Dictionary) -> void:
 			axes.append(("[color=#a9e49b]✓ " if done else "[color=#ffbf76]○ ") + title + "[/color]")
 		panel.add_child(_p("      ".join(axes)))
 	panel.add_child(_p(Trial.guidance(s, id)))
+	if id == "aluminium":
+		panel.add_child(_p(B.t("Bauxite in sample rack · %d") % s.fieldwork.ore))
 	if id == "bro":
 		var send := _cta(B.t("Send test plates"), func(): main.act("send_test_plates", [e.id]), Trial.goal(id), true)
 		send.name = "SendTestPlates"
@@ -7764,15 +7819,21 @@ func _context_floor(sel) -> void:
 			panel.add_child(_p(Trial.guidance(s, project)))
 			panel.add_child(_grey(B.t("Click to place · Esc to cancel")))
 		return
-	if sel != null and sel.has("prototype") and main.tool.kind == "select":
-		_trial_panel(sel)
-		return
 	if flow_id >= 0 and sel != null and sel.id == flow_id:
 		_flow_panel(sel)
+		return
+	if sel != null and sel.has("prototype") and main.tool.kind == "select":
+		_trial_panel(sel)
+		if sel.get("vt") == "raffinaderi":
+			_selected_block(sel)
 		return
 	if sel != null and main.insyn.has(sel.id) and main.tool.kind == "select" and main.teach == null:
 		_inside_panel(sel)
 		return
+	if s.in_car and s.has_truck() and Field.active(s) and main.teach == null:
+		field_vehicle = FieldPanel.new()
+		context_box.add_child(field_vehicle)
+		field_vehicle.setup(self)
 	_route_block()
 	_context_carrier()
 	if sel != null and sel.kind == "instance" and main.tool.kind == "select" and main.teach == null:

@@ -1221,11 +1221,13 @@ static func _mark_mesh(drill: bool) -> Mesh:
 	return _mark_meshes[drill]
 
 func _new_mark(e: Dictionary) -> Dictionary:
-	var drill: bool = e.kind == "drill"
+	var large: bool = e.kind in ["drill", "vatska"]
 	var root := MeshInstance3D.new()
-	root.mesh = _mark_mesh(drill)
+	root.mesh = _mark_mesh(large)
+	if e.kind == "vatska":
+		root.scale = Vector3(1.54, 1.24, 1.54)
 	root.position = Vector3(e.x + e.w * 0.5, 0, e.y + e.h * 0.5)
-	var label := _label("", Vector3(0, 2.95 if drill else 1.64, 0), 39)
+	var label := _label("", Vector3(0, 2.95 if large else 1.64, 0), 39)
 	label.no_depth_test = true
 	label.modulate = Color("ffcd82")
 	label.visibility_range_end = 48.0

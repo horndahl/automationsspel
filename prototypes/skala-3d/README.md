@@ -41,6 +41,7 @@ Vanliga spel sparas automatiskt var tionde sekund och när fönstret stängs. Fi
 | [`Prova-verkstad.cmd`](Prova/Prova-verkstad.cmd) | öppnar [Uppfinnarverkstaden](#forskning) med Bilen på vridbordet och Ugn i kö |
 | [`Prova-prototyper.cmd`](Prova/Prova-prototyper.cmd) | [Prova Bandbro och Borr II](#prova-bandbro-och-borr-ii) med Lager i kö |
 | [`Prova-ideer.cmd`](Prova/Prova-ideer.cmd) | [Lärlingarnas idéer](#lärlingarnas-idéer) med två färdiga förslag och ett bygge som pågår |
+| [`Prova-faltforskning.cmd`](Prova/Prova-faltforskning.cmd) | [Fältforskning](#fältforskning) med provstationen vid bauxitfältet i nordväst |
 | [`Prova-bandbro.cmd`](Prova/Prova-bandbro.cmd) | visar två korsande band i närbild |
 | [`Prova-sortering.cmd`](Prova/Prova-sortering.cmd) | visar koppar och motorer på väg genom en sorterare och en delare |
 | [`Prova-insyn.cmd`](Prova/Prova-insyn.cmd) | öppnar två motorlinjer där den nedre saknar koppar |
@@ -346,7 +347,7 @@ Starta [**Prova-utpost.cmd**](Prova/Prova-utpost.cmd). Två borrar matar det rö
 
 Jämför [alla 35 varor, de åtta fyndighetstyperna och utpostens tre nya maskiner](screenshots/varor.png). Fyndigheten och det som rullar på bandet står ovanför varandra.
 
-1. Öppna **M** i din egen fabrik. Bauxit finns i nordväst. Forska på **Aluminium** efter **Vätskor**. Välj [**Raffinaderi** i verktygsraden på fabriksgolvet](screenshots/raffinaderi-verktyg.png) eller i rörmenyn. Du kan också trycka **K**, [söka på **raffinaderi** och välja **Placera raffinaderi**](screenshots/raffinaderi-recept.png). Före upplåsningen leder knappen till forskningen. Raffinaderiet behöver 3 × 3 rutor på marken och drar 40 kW. 4 bauxit och 2 L vatten blir en tacka på 4 s. Två vanliga borrar räcker för 15 tackor/min.
+1. Öppna **M** i din egen fabrik. Bauxit finns i nordväst. Gör [fältprovet för Aluminium](#fältforskning) efter **Vätskor** och **Godsfordon**. Välj [**Raffinaderi** i verktygsraden på fabriksgolvet](screenshots/raffinaderi-verktyg.png) eller i rörmenyn. Du kan också trycka **K**, [söka på **raffinaderi** och välja **Placera raffinaderi**](screenshots/raffinaderi-recept.png). Före upplåsningen leder knappen till forskningen. Raffinaderiet behöver 3 × 3 rutor på marken och drar 40 kW. 4 bauxit och 2 L vatten blir en tacka på 4 s. Två vanliga borrar räcker för 15 tackor/min.
 2. Leta efter små mängder mintgrönt litium i söder och ett stort fält i sydväst. Forska på **Batterilogistik**. 1 litium, 1 grafit och 1 koppar blir ett tomt batteri för hand eller i monteringen. **K** visar också [vilka maskiner som laddar och tömmer batteriet](screenshots/batterier.png).
 3. Anslut laddaren till ett elnät med 100 kW över. Efter 20 s kan batteriet ge högst 120 kW i 15 s. Ett underskott på 60 kW ger 30 s drift. Ta hand om tomma batterier med returband eller klicka på banken. Vid åtta tomma väntar den tills det finns plats.
 4. Skicka tackorna till ett lager vid kajen. Under **Band ut** kan du välja full fart, 1, 4, 6, 10, 12, 15, 30, 45 eller 60 varor/min. Varuikoner visar vilka takter som passar aktiva beställningar. Takten gäller sammanlagt för alla varor på utgående band. Ett fullt band gör att utmatningen väntar. Ett nytt lass ger ingen tillfällig rusning.
@@ -526,6 +527,22 @@ Välj **Starta projekt**. Överst i forskningsfönstret ser du vilka delar som s
 Om du **avbryter eller byter projekt** stannar materialet i verkstaden. Nästa projekt kan återanvända det. Övriga delar får du tillbaka med **Hämta överskott** vid garaget. Det som inte ryms i ryggsäcken ligger kvar. En äldre sparning behåller det aktiva projektet, inbetalda delar och kön.
 
 **Prova på en minut.** Starta [Prova-verkstad.cmd](Prova/Prova-verkstad.cmd). Plåten kommer redan på band. Tryck **F** och lämna 20 tråd från ryggsäcken. Slå på lärlingarna så hämtar de motorerna till Ugn när Bilen är klar. Du kan också låta dem hämta tråden från början.
+
+### Fältforskning
+
+**[Prova fältforskning](Prova/Prova-faltforskning.cmd)** utan autosparning. Du sitter i flakbilen vid bauxiten. Välj **Ta 20 borrprov**. Följ den orange markeringen hem. Vid garaget finns en vattentank, en vindsnurra och ett lager. Placera prototypen i luckan mellan tanken och lagret med utgången mot lagret.
+
+![Flakbilen tar borrprov med den mobila provstationen](screenshots/faltforskning.png)
+
+I din egen fabrik börjar resan i **Uppfinnarverkstaden**.
+
+1. Forska fram **Vätskor** och **Godsfordon**. Välj **Aluminium** i **F**. Lämna 30 stål, 15 motorer och 10 kretskort. Verkstaden kan ta nästa projekt medan du är ute.
+2. Kör en flakbil eller skåplastbil till garaget och välj **Montera provstation**. Den har en egen provlåda så du kan använda hela lastutrymmet.
+3. Följ pilen på minikartan eller den orange ringen på **M** till bauxiten i nordväst. Parkera vid fältet och välj **Ta 20 borrprov**. Stödbenen håller bilen stilla i fem sekunder. En grön bock markerar den undersökta platsen.
+4. Kör hem med samma fordon. Välj **Lämna prover**, kliv ur med **G** och välj **Aluminium → Placera prototyp gratis** i **F**. Om bilen sitter fast kan du välja **Ersätt station** i en annan lastbil vid garaget. Då behöver du ta nya prover.
+5. Ge raffinaderiet 40 kW och vatten. Du väljer själv plats. En full provlåda ger 40 bauxit, precis till de första tio tackorna. Om gruvan redan är utbruten kan du ändå ta borrprov. Fyll då på med bauxit från band eller ryggsäcken. Ta ut tackorna eller anslut ett lager så att utgången hålls fri.
+
+Efter tio tackor behåller du raffinaderiet och kan bygga fler. Du kan flytta prototypen under provet utan att förlora framsteg. En äldre sparning där Aluminium redan pågår eller står i kö behåller sina tidigare villkor.
 
 ### Lärlingarnas idéer
 

@@ -4,6 +4,7 @@ extends RefCounted
 const B = preload("res://scripts/sim/balance.gd")
 const Grid = preload("res://scripts/sim/grid.gd")
 const Trial = preload("res://scripts/sim/prototype.gd")
+const Field = preload("res://scripts/sim/fieldwork.gd")
 const Ideas = preload("res://scripts/sim/apprentice_ideas.gd")
 const Energy = preload("res://scripts/sim/energy.gd")
 const Game = preload("res://scripts/sim/game.gd")
@@ -96,6 +97,7 @@ var tree := 1 # forskningsträdets version; sparningar utan fältet är från f�
 var research_done := []
 var research_active := ""
 var trials := {} # projekt -> provexemplar i världen och dess framsteg
+var fieldwork := {"stage":"none"} # station, prover och undersökt fyndighet
 var ideas := {} # projekt -> lärlingens nummer och om rabatten valts
 var research_paid := {}
 var workshop := {} # mottagna delar i garaget som ännu inte använts
@@ -573,6 +575,9 @@ func research_is_done(id: String) -> bool:
 	var u: Array = r.get("unlocks", [])
 	return not u.is_empty() and u.all(func(x): return x in unlocks)
 
+func research_condition(r: Dictionary) -> bool:
+	return not r.has("when") or has_unlock(r.when) or (r.id == "aluminium" and fieldwork.stage == "legacy")
+
 func research_state(id: String) -> String:
 	if trials.has(id):
 		return "trial"
@@ -587,7 +592,7 @@ func research_state(id: String) -> String:
 		return "locked"
 	if r.has("needs") and not research_is_done(r.needs):
 		return "locked"
-	if r.has("when") and not has_unlock(r.when):
+	if not research_condition(r):
 		return "locked"
 	return "open"
 
@@ -629,7 +634,7 @@ func _research_ready(id: String) -> bool:
 		return false
 	if r.has("needs") and not research_is_done(r.needs):
 		return false
-	return not r.has("when") or has_unlock(r.when)
+	return research_condition(r)
 
 ## Ställer ett projekt sist i kön. Pågår inget börjar det direkt. Det som ligger ovanför i trädet
 ## måste vara klart, pågå eller stå tidigare i kön.
@@ -641,7 +646,7 @@ func queue_research(id: String) -> String:
 		return B.t("That project doesn't exist.")
 	if research_is_done(id) or trials.has(id) or research_active == id or id in research_queue:
 		return ""
-	if r.has("when") and not has_unlock(r.when):
+	if not research_condition(r):
 		return B.t(r.get("when_text", "Not unlocked yet."))
 	if r.has("needs") and not research_is_done(r.needs) and research_active != r.needs and not trials.has(r.needs) and not (r.needs in research_queue):
 		return B.t("Research %s first, or put it in the queue.") % B.t(B.research_def(r.needs).name)
@@ -688,10 +693,15 @@ func stop_research() -> void:
 	research_paid = {}
 	_research_next()
 
+func field_action(op: String) -> String:
+	return Field.perform(self, op)
+
 func apply_idea(id: String) -> String:
 	return Ideas.apply(self, id)
 
 func research_cost(id: String) -> Dictionary:
+	if id == "aluminium" and fieldwork.stage == "legacy":
+		return Field.OLD_COST
 	if ideas.has(id) and ideas[id].used:
 		return Ideas.price(id)
 	var r = B.research_def(id)
@@ -821,7 +831,7 @@ func _tick_research() -> void:
 		var id := research_active
 		research_active = ""
 		research_paid = {}
-		if Trial.TOOLS.has(id):
+		if Trial.TOOLS.has(id) and not (id == "aluminium" and fieldwork.stage == "legacy"):
 			Trial.issue(self, id)
 			_research_next() # andra grenar får arbeta medan provet pågår
 		else:
@@ -1038,6 +1048,9 @@ func place_car(p: Vector2) -> void:
 ## Bilen svänger bara när den rullar, och åt andra hållet när den backar.
 func drive_car(throttle: float, steer: float, dt: float) -> void:
 	if not in_car or car == null:
+		return
+	if fieldwork.stage == "sampling" and Field.mounted(self, _current_bed_key()):
+		car.v = 0.0
 		return
 	var v: float = car.get("v", 0.0)
 	var st: float = move_toward(car.get("steer", 0.0), clampf(steer, -1.0, 1.0), dt * B.CAR_STEER_RATE)
@@ -2346,6 +2359,7 @@ const CMD_ARGS := {
 	"queue_craft": [TYPE_STRING, TYPE_INT],
 	"clear_craft": [TYPE_STRING],
 	"start_research": [TYPE_STRING],
+	"field_action": [TYPE_STRING],
 	"apply_idea": [TYPE_STRING],
 	"stop_research": [],
 	"deliver_research": [TYPE_STRING],
@@ -2493,6 +2507,7 @@ static func valid_cmd(c) -> bool:
 		"set_site_rot": return a[2] >= 0 and a[2] <= 3
 		"set_rot": return a[0] in VIEWS and a[3] >= 0 and a[3] <= 3
 		"queue_craft": return a[1] > 0
+		"field_action": return a[0] in ["pickup", "sample", "deliver", "restart"] and c.pos.is_finite()
 		"apply_idea": return Ideas.GOALS.has(a[0])
 		"start_research", "queue_research", "unqueue_research", "deliver_research": return B.research_def(a[0]) != null
 		"set_recipe": return B.RECIPES.has(a[1])
@@ -2555,7 +2570,7 @@ static func _valid_route(steps: Array) -> bool:
 	return true
 
 static func _valid_tool(t: Dictionary) -> bool:
-	if t.has("prototype") and (typeof(t.prototype) != TYPE_STRING or not Trial.TOOLS.has(t.prototype) or Trial.TOOLS[t.prototype] != t.get("kind")):
+	if t.has("prototype") and (typeof(t.prototype) != TYPE_STRING or not Trial.matches(t)):
 		return false
 	if typeof(t.get("far_outlet", false)) != TYPE_BOOL:
 		return false
@@ -2593,7 +2608,7 @@ func net_state() -> Dictionary:
 func _net_state() -> Dictionary:
 	return {"tick": tick_n, "phase": phase, "store": store, "unlocks": unlocks, "power_kit": power_kit,
 		"orders": [order_idx, order_count, flow_hold, payload, side_idx, side_count, side_hold, ice_idx, ice_count, ice_hold],
-		"ore_used": ore_used, "research": [research_done, research_active, research_paid, workshop, workshop_haul, trials, ideas],
+		"ore_used": ore_used, "research": [research_done, research_active, research_paid, workshop, workshop_haul, trials, ideas, fieldwork],
 		"library": library.map(func(m): return [m.id, m.name, m.versions.size()]), "next_module": next_module_id,
 		"free_copies": free_copies, "craft": [craft, craft_prog], "robots": [robots, chores, next_robot_id, next_chore_id],
 		"flak": beds, "barare": [carriers, next_carrier_id, lines], "distribution": [couriers, next_courier],
@@ -3314,8 +3329,10 @@ func _tick_fluids() -> void:
 			_fluid_push(e)
 			if int(e.prog) < 0:
 				var ok := true
+				# Provlådan hör till stationen. Ta först ur den, sedan ur maskinens vanliga inlopp.
+				var sample := mini(4, fieldwork.ore) if e.get("prototype") == "aluminium" else 0
 				for it in rc.solid:
-					ok = ok and int(e.buf.get(it, 0)) >= int(rc.solid[it])
+					ok = ok and int(e.buf.get(it, 0)) + sample >= int(rc.solid[it])
 				for f in rc.ins:
 					ok = ok and _fluid_source(e, f, int(rc.ins[f])) != null
 				if not ok:
@@ -3323,7 +3340,10 @@ func _tick_fluids() -> void:
 					continue
 				for it in rc.solid:
 					production.used(it, rc.solid[it])
-					e.buf[it] = int(e.buf[it]) - int(rc.solid[it])
+					if sample > 0:
+						fieldwork.ore -= sample
+						e.sample_used = sample
+					e.buf[it] = int(e.buf.get(it, 0)) - int(rc.solid[it]) + sample
 					if int(e.buf[it]) <= 0:
 						e.buf.erase(it)
 				for f in rc.ins:
@@ -3360,6 +3380,9 @@ func _tick_fluids() -> void:
 					e.out[it] = int(e.out.get(it, 0)) + int(items[it])
 				e.prog = -1
 				e.made = int(e.made) + 1
+				if e.has("prototype"):
+					e.erase("sample_used")
+					Trial.record(self, e)
 				_fluid_push(e)
 	_fluid_store()
 
@@ -4697,6 +4720,8 @@ func buy_box_for_line(id: int, no: int):
 ## Skåplastbilen behåller sitt fordonsnummer. När den kör en linje finns
 ## lasten bara i linjens fordon, aldrig i två inventarier eller i ryggsäcken.
 func dispatch_truck(steps: Array, line_id: int, angle: float):
+	if Field.mounted(self, _current_bed_key()):
+		return B.t("Return the survey station to the garage before assigning this truck to a line.")
 	var b = bed()
 	if not in_car or not is_box(b) or b.has("driver_id"):
 		return B.t("Get in an available box truck first.")
@@ -5508,6 +5533,8 @@ func _tick_builder(r: Dictionary, spd: float, quick: int) -> bool:
 
 func tick() -> void:
 	tick_n += 1
+	if fieldwork.stage == "sampling":
+		Field.tick(self)
 	sync_locks()
 	_tick_power() # före världen, så att borrar och containrar vet hur mycket el de har
 	world.production = production
@@ -6352,7 +6379,7 @@ func bench_has_content() -> bool:
 # ---------- sparning ----------
 
 const FIELDS := ["first_landing", "first_motor_docked", "power_kit", "tick_n", "play_ms", "phase", "store", "unlocks", "order_idx", "order_count", "flow_hold", "payload", "flow_buckets",
-	"flow_cur", "side_idx", "side_count", "side_hold", "ice_idx", "ice_count", "ice_hold", "ore_used", "discoveries", "research_done", "trials", "ideas", "research_active", "research_paid", "research_queue", "workshop", "workshop_haul", "library", "next_module_id", "player", "cars", "car_no", "in_car", "mined_total", "free_copies", "records", "log", "last_action_ms", "messages", "craft", "craft_prog", "crew", "tree", "robots", "chores", "next_robot_id", "next_chore_id",
+	"flow_cur", "side_idx", "side_count", "side_hold", "ice_idx", "ice_count", "ice_hold", "ore_used", "discoveries", "research_done", "trials", "ideas", "fieldwork", "research_active", "research_paid", "research_queue", "workshop", "workshop_haul", "library", "next_module_id", "player", "cars", "car_no", "in_car", "mined_total", "free_copies", "records", "log", "last_action_ms", "messages", "craft", "craft_prog", "crew", "tree", "robots", "chores", "next_robot_id", "next_chore_id",
 	"templates", "next_template_id", "sites", "next_site_id", "beds", "carriers", "next_carrier_id", "lines", "couriers", "next_courier", "pack_vans", "felled", "chop_hits"]
 
 func to_text() -> String:
@@ -6403,6 +6430,9 @@ static func from_dict(d):
 			s.set(f, d[f])
 	s.bench = {"frame": d.bench.frame, "grid": Grid.from_data(d.bench.grid), "ports": d.bench.ports, "editing": d.bench.editing, "name": d.bench.name, "level": int(d.bench.get("level", 1))}
 	s.world = Grid.from_data(d.world)
+	# Redan påbörjade och köade aluminiumprojekt behåller sitt avtal.
+	if not d.has("fieldwork") and (s.research_active == "aluminium" or "aluminium" in s.research_queue or s.research_is_done("aluminium")):
+		s.fieldwork.stage = "legacy"
 	if not d.has("first_motor_docked"):
 		s.first_motor_docked = s.flow_buckets.has("motor") or s.flow_cur.has("motor")
 	if not d.has("power_kit") and s.has_unlock("floor"):

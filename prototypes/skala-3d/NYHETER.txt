@@ -2,6 +2,16 @@ SKALA 3D – NYHETER
 ==================
 18 december 2026
 ----------------
+- Forska på Aluminium med en mobil provstation. Efter Vätskor och
+  Godsfordon lämnar du 30 stål, 15 motorer och 10 kretskort till
+  Uppfinnarverkstaden. Hämta stationen vid garaget med flakbil
+  eller skåplastbil. Följ den orange ringen på kartan (M).
+- Ta 20 borrprov vid bauxiten i nordväst. Kör hem, lämna proverna
+  och kliv ur med G. Välj Aluminium i Forskning (F) och placera
+  prototypen. Ordna vatten och 40 kW. Efter tio tackor får du
+  behålla raffinaderiet och kan bygga fler.
+- Prova\Prova-faltforskning.cmd startar vid fältet utan autosparning.
+  Hemma finns en ledig plats mellan vattentanken och lagret.
 - Lärlingar får idéer av arbetet de gör. Öppna Lärlingar (L) och
   följ hur långt de har kommit. En gul glödlampa visar en färdig idé.
 - Klicka på idén och välj Använd idén i Forskning (F) för att spara

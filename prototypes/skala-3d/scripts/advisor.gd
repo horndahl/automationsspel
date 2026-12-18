@@ -144,6 +144,10 @@ static func suggest(s, view: String) -> Dictionary:
 		if s.bench.editing != null:
 			return _tip(B.t("Seal again to preview your changes. You can update the copies or keep a separate design."))
 		return _tip(B.t("Build a line from input to output. Seal it to add a reusable container to your library."))
+	if Trial.Field.active(s):
+		if s.in_car and s.has_truck():
+			return _tip(B.t("The sample rack feeds the test refinery. Set aside a 3×3 space near water and 40 kW of power."), "Research", "aluminium")
+		return _tip(Trial.Field.guidance(s), "Research", "aluminium")
 	for project in s.trials:
 		if s.trials[project].unit < 0:
 			return _tip(B.t("%s is ready to test. Place the prototype in your factory.") % B.t(B.research_def(project).name), "Research", project)

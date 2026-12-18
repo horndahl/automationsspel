@@ -8,6 +8,7 @@ const Game = preload("res://scripts/sim/game.gd")
 const Demo = preload("res://scripts/demo.gd")
 const Models = preload("res://scripts/models.gd")
 const BoxTruck = preload("res://scripts/box_truck.gd")
+const FieldRig = preload("res://scripts/field_rig.gd")
 const GridView = preload("res://scripts/grid_view.gd")
 const InstanceView = preload("res://scripts/instance_view.gd")
 const Scenery = preload("res://scripts/scenery.gd")
@@ -222,6 +223,7 @@ var dispatch_exit := Vector2.INF
 var pending_spot = null
 var parking := {} # bilnummer -> stillastående modell utan förare och lampor
 var _active_vehicle := 0
+var _station_bed = null
 var _fleet_size := 0
 var _trailer_template: Node3D
 
@@ -3145,6 +3147,8 @@ func update_parking(nodes: Dictionary, fleet: Array, current: int, owner) -> voi
 		n.position = Vector3(parked.x, 0, parked.y)
 		n.rotation.y = parked.dir
 		var trailer := _attached_bed(n, cargo)
+		if cargo != null:
+			FieldRig.sync(n if Game.is_box(cargo) else trailer, s, Game.bed_key(owner, no), Game.is_box(cargo))
 		if trailer == null:
 			continue
 		trailer.position = Vector3(0, 0, HITCH)
@@ -3172,7 +3176,10 @@ func _attached_bed(n: Node3D, cargo) -> Node3D:
 	return trailer
 
 func update_remote_trailer(r: Dictionary) -> void:
-	var trailer := _attached_bed(r.car_node, s.beds.get(r.bed_key))
+	var cargo = s.beds.get(r.bed_key)
+	var trailer := _attached_bed(r.car_node, cargo)
+	if cargo != null:
+		FieldRig.sync(r.car_node if Game.is_box(cargo) else trailer, s, r.bed_key, Game.is_box(cargo))
 	if trailer != null:
 		r.axle = _place_trailer(trailer, r.car_node, r.axle)
 
@@ -3235,7 +3242,8 @@ func _update_car(dt: float) -> void:
 			sl.light_color = Color("fff0d0")
 			car_node.add_child(sl)
 			car_lights.append(sl)
-	if _active_vehicle != s.car_no or _fleet_size != s.cars.size():
+	var moved_station := not is_same(_station_bed, s.fieldwork.get("bed"))
+	if _active_vehicle != s.car_no or _fleet_size != s.cars.size() or moved_station:
 		_active_vehicle = s.car_no
 		_fleet_size = s.cars.size()
 		car_last = Vector3(s.car.x, 0, s.car.y)
@@ -3244,6 +3252,9 @@ func _update_car(dt: float) -> void:
 		car_hint.text = (s.vehicle_name(s.car_no) + "  ·  " if _fleet_size > 1 or box else "") + B.t("G: get in")
 	car_node.visible = s.auto_truck(s.car_no) == null
 	_update_truck_bed()
+	if moved_station or _station_bed != null:
+		_station_bed = s.fieldwork.get("bed")
+		FieldRig.sync(car_node if box else truck_bed, s, Game.bed_key(s.garage, s.car_no), box)
 	if not car_node.visible:
 		player_node.visible = true
 		return
@@ -5951,6 +5962,40 @@ func _test_wind_map() -> void:
 	_update_ghost()
 	_st("vindkartan försvinner med verktyget", not wind_overlay.visible)
 
+func _test_fieldwork() -> void:
+	adopt(Demo.build("faltforskning"))
+	hud.refresh_context()
+	_st("provstationen är åtkomlig vid ratten", hud.field_vehicle != null and hud.field_vehicle.action.visible)
+	if hud.field_vehicle == null:
+		return
+	hud.field_vehicle.action.pressed.emit()
+	for i in 50:
+		s.tick()
+	hud._focus_research("aluminium")
+	hud.update(0.01)
+	_st("F visar borrningen och väntar med prototypen", hud.field_project != null and hud.field_project.meter.value == 10 and hud.research_detail.find_child("OpenPrototype", true, false) == null)
+	hud.close_window()
+	for i in 50:
+		s.tick()
+	s.player = B.PLAYER_START
+	s.car.x = s.player.x
+	s.car.y = s.player.y
+	hud.refresh_context()
+	hud.field_vehicle.action.pressed.emit()
+	hud._focus_research("aluminium")
+	hud.update(0.01)
+	var place = hud.research_detail.find_child("OpenPrototype", true, false)
+	_st("föraren får veta att man behöver kliva ur bilen", place != null and place.disabled and place.text.contains("(G)"))
+	hud.close_window()
+	switch_car()
+	hud._focus_research("aluminium")
+	hud.update(0.01)
+	place = hud.research_detail.find_child("OpenPrototype", true, false)
+	if place != null and not place.disabled:
+		place.pressed.emit()
+	_st("efter hemkomsten går det att välja raffinaderiet", tool.get("prototype") == "aluminium" and tool.get("vt") == "raffinaderi" and not hud.research_visible())
+	hud.close_window()
+
 func _test_apprentice_ideas() -> void:
 	adopt(Demo.build("ideer"))
 	hud.show_robots(true)
@@ -7651,6 +7696,7 @@ func _selftest(f: int) -> void:
 			_test_advisor()
 			_test_wind_map()
 			_test_tool_unlocks()
+			_test_fieldwork()
 			_test_apprentice_ideas()
 			_test_dock_receipts()
 			_test_distribution()

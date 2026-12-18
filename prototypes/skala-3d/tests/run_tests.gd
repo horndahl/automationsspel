@@ -136,6 +136,7 @@ func _init() -> void:
 	_workshop_tests()
 	_prototype_tests()
 	_idea_tests()
+	_field_tests()
 	_material_tests()
 	_recipe_board_tests()
 	_pack_van_tests()
@@ -5684,6 +5685,75 @@ func _fraktion_tests() -> void:
 	check("svenskan har namnen", B.fluid_name("tjarharts") == "Tjärharts" and B.fluid_name("naring") == "Näring" and B.t(B.FLUID_PARTS.ventil.name) == "Överflödesventil" and Hud.valve_mode_text(0) == "Överflöde: släpper fram det som ligger över 80 %" and Hud.valve_mode_text(2) == "Backventil: släpper fram allt")
 
 ## Kund för vätskorna: tappverket gör drivceller, och Frostviken beställer dem efter isen.
+## Från betald station till ett färdigt raffinaderi.
+func _field_tests() -> void:
+	var start = Demo.floor_phase()
+	start.player = B.PLAYER_START
+	start.unlocks.append_array(["vatska", "lastbil"])
+	start.store = {"stal":30, "motor":15, "kretskort":10}
+	var kit := Game.Trial.tool("aluminium")
+	check("verkstaden tar emot byggsatsen", start.start_research("aluminium") == "" and start.deliver_research("aluminium") == "")
+	ticks(start, 160)
+	check("en betald provstation väntar vid garaget", start.fieldwork.stage == "pickup" and start.research_state("aluminium") == "trial" and not start.has_unlock("aluminium"))
+	check("stationen kräver ett fordon och prov före bygge", start.field_action("pickup") != "" and not start.tool_unlocked(kit))
+	for box in [false, true]:
+		var s = Demo.field_research(box)
+		var cmd := {"op":"field_action", "a":["sample"], "pos":s.player, "car":true}
+		check("rätt lastfordon vid bauxiten", s.in_car and s.is_box(s.bed()) == box and s.fieldwork.stage == "out")
+		if box:
+			check("stationen kan inte skickas ut på linje", s.dispatch_truck([], 0, 0.0) == B.t("Return the survey station to the garage before assigning this truck to a line."))
+		var wrong := cmd.duplicate()
+		wrong.vehicle = 2
+		s.beds[Game.bed_key(s.garage, 2)] = {"inv":{}, "box":true}
+		check("rätt fordon måste vara på plats", s.exec_cmd(wrong) != "" and s.exec_cmd(cmd.merged({"pos":B.PLAYER_START}, true)) != "" and s.exec_cmd(cmd.merged({"car":false}, true)) != "")
+		check("ett tryck räcker och dubbelklick startar inte om", Game.valid_cmd(cmd) and s.exec_cmd(cmd) == "" and s.exec_cmd(cmd) != "")
+		var parked: Vector2 = s.player
+		s.drive_car(1.0, 0.0, 0.2)
+		ticks(s, 50)
+		check("stödbenen håller bilen på plats under provtagningen", s.player == parked and s.fieldwork.samples == 10 and s.fieldwork.ore == 20)
+		s = Game.from_text(s.to_text())
+		var peer = Game.from_bytes(s.to_bytes())
+		ticks(s, 50)
+		ticks(peer, 50)
+		check("text- och nätladdning mitt i borrningen ger samma resultat", s.fieldwork.stage == "back" and s.fieldwork.samples == 20 and s.fieldwork.surveyed and peer.net_state() == s.net_state())
+		check("provlådan motsvarar uttag ur berget", s.fieldwork.ore == 40 and s.ore_used.get(s.fieldwork.cell) == 40)
+		check("prover kan bara lämnas hemma", s.field_action("deliver") != "" and not s.tool_unlocked(kit))
+		s.player = B.PLAYER_START
+		s.car.x = s.player.x
+		s.car.y = s.player.y
+		check("leverans frigör bilen och ett enda raffinaderi", s.field_action("deliver") == "" and not s.fieldwork.has("bed") and s.tool_unlocked(kit) and not s.tool_unlocked(kit.merged({"vt":"laddare"}, true)))
+		s.toggle_car()
+		s.queue_research("batteri")
+		var tank = s.world.at(15, 18)
+		tank.fl = 0
+		var stock: Dictionary = s.store.duplicate()
+		check("provexemplaret är betalt och kan inte dubbleras", s.build("floor", kit, 17, 17, 0) == null and s.store == stock and not s.tool_unlocked(kit))
+		ticks(s, 110)
+		check("utan vatten går inga prover åt och kön väntar", s.fieldwork.ore == 40 and s.trials.aluminium.progress == 0 and s.research_queue == ["batteri"])
+		tank.fl = 100
+		tank.fk = "vatten"
+		s._rebuild_fluids()
+		ticks(s, 110)
+		check("första tackan registreras i provet", s.trials.aluminium.progress == 1 and not s.has_unlock("aluminium"))
+		check("flytt återför den påbörjade satsen till provlådan", s.remove_at("floor", 17, 17) == null and s.fieldwork.ore == 36 and s.store.get("bauxit", 0) == 0 and s.build("floor", kit, 17, 17, 0) == null)
+		s = Game.from_text(s.to_text())
+		ticks(s, 850)
+		check("tio riktiga tackor öppnar aluminium och släpper fram batterierna", s.fieldwork.stage == "done" and s.fieldwork.ore == 0 and s.has_unlock("aluminium") and s.research_active == "batteri" and s.world.at(20,18).inv.get("aluminium") == 10, s.fieldwork)
+		check("undersökt plats sparas även efter provet", Game.from_text(s.to_text()).fieldwork.surveyed)
+	# Den som byter fordon ska få en ny tom station. Även ett utbrutet fält går att undersöka.
+	var swap = Demo.field_research()
+	swap.field_action("sample")
+	ticks(swap, 100)
+	swap.beds[Game.bed_key(swap.garage, 2)] = {"inv":{}, "box":true}
+	var restart := {"op":"field_action", "a":["restart"], "vehicle":2, "car":true, "pos":B.PLAYER_START}
+	check("byte av provbil nollställer lådan", swap.exec_cmd(restart) == "" and swap.fieldwork.ore == 0 and swap.fieldwork.number == 2 and swap.field_action("sample") != "")
+	for c in swap.ore:
+		if swap.ore[c] == "bauxit":
+			swap.ore_used[c] = swap.ore_cap[c]
+	swap.exec_cmd(restart.merged({"a":["sample"], "pos":swap.player}, true))
+	ticks(swap, 100)
+	check("tomt fält ger borrprov utan gratis bauxit", swap.fieldwork.stage == "back" and swap.fieldwork.samples == 20 and swap.fieldwork.ore == 0)
+
 ## Bauxit, litium och transport av el till en utpost.
 func _outpost_tests() -> void:
 	var s = Demo.floor_phase()
@@ -5693,7 +5763,13 @@ func _outpost_tests() -> void:
 	check("det krävs vätskor och sedan aluminium", s.research_state("aluminium") == "locked" and s.research_state("batteri") == "locked" and not s.tool_unlocked(refine) and not s.tool_unlocked(bank_tool))
 	s.unlocks.append_array(["vatska", "kol"])
 	s.store = {"motor": 8, "stal": 10, "aluminium": 12, "litium": 2, "grafit": 9, "koppar": 1}
-	check("aluminium öppnas av vätskor", s.start_research("aluminium") == "")
+	check("fältforskning kräver även godsfordon", s.start_research("aluminium") != "" and s.queue_research("aluminium") != "")
+	# En tidigare sparning med ett påbörjat projekt ska ha kvar samma pris och mål.
+	var legacy: Dictionary = s.to_dict()
+	legacy.erase("fieldwork")
+	legacy.research_active = "aluminium"
+	s = Game.from_dict(legacy)
+	check("äldre aluminiumprojekt fortsätter enligt tidigare villkor", s.fieldwork.stage == "legacy" and s.research_cost("aluminium") == {"motor":8, "stal":10})
 	s.player = B.PLAYER_START
 	s.deliver_research("aluminium")
 	ticks(s, 200)

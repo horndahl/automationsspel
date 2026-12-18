@@ -365,6 +365,7 @@ const DRILL_RATE := 30
 
 # Malmen tar slut. `rich` är ungefär hur mycket varje ruta innehåller. Fälten nära garaget är små och
 # magra, fälten längre bort är stora och rika.
+const BAUXITE_SITE := Vector2(-505, -153)
 const ORE_PATCHES := [
 	{"item": "metall", "cx": 27.0, "cy": 9.0, "r": 4.2, "rich": 150},
 	{"item": "koppar", "cx": 28.0, "cy": 26.0, "r": 4.2, "rich": 150},
@@ -457,7 +458,7 @@ const ORE_PATCHES := [
 	{"item": "kol", "cx": -561.0, "cy": -174.0, "r": 11.0, "rich": 3000},
 	{"item": "kristall", "cx": -565.0, "cy": -230.0, "r": 6.5, "rich": 800},
 	# Läggs på befintlig fri mark. Påverkar inte stränder, berg eller äldre fyndigheter.
-	{"item": "bauxit", "cx": -505.0, "cy": -153.0, "r": 8.0, "rich": 2200, "preserve": true},
+	{"item": "bauxit", "cx": BAUXITE_SITE.x, "cy": BAUXITE_SITE.y, "r": 8.0, "rich": 2200, "preserve": true},
 	{"item": "litium", "cx": -488.0, "cy": 188.0, "r": 6.3, "rich": 1300, "preserve": true},
 	{"item": "litium", "cx": -54.0, "cy": 181.0, "r": 2.0, "rich": 4, "preserve": true},
 ]
@@ -582,7 +583,8 @@ const RESEARCH := [
 	{"id": "vatskor", "name": "Liquids", "icon": "vatska:tank", "cost": {"harts": 20, "stal": 20}, "needs": "odling",
 		"text": "New buildings: pipes, the glass tank, the water pump (at a lake), the extractor that presses raw sap from sap bark, the distiller that makes biofuel from raw sap, and the watering post that waters planter beds.", "fx": {},
 		"unlocks": ["vatska"]},
-	{"id": "aluminium", "name": "Aluminium", "icon": "item:aluminium", "cost": {"motor": 8, "stal": 10}, "needs": "vatskor",
+	{"id": "aluminium", "name": "Aluminium", "icon": "item:aluminium", "cost": {"stal": 30, "motor": 15, "kretskort": 10}, "needs": "vatskor",
+		"when": "lastbil", "when_text": "Research Freight vehicles to carry the mobile station.",
 		"text": "Find red bauxite in the northwest. A refinery turns 4 bauxite and 2 litres of water into 1 aluminium. Ship the metal to save space.", "fx": {}, "unlocks": ["aluminium"]},
 	{"id": "lastdronare", "name": "Cargo drones", "icon": "item:laddat", "cost": {"aluminium": 12, "kretskort": 8, "laddat": 2}, "needs": "batteri",
 		"text": "Fly 40 items over lakes and hills. Supply the home dock with charged batteries. Open Distribution (U) after researching the Carrier.", "fx": {}, "unlocks": ["lastdronare"]},
@@ -649,7 +651,7 @@ const SIDE_ORDERS := [
 		"flavor": "Research Laser and Navigator (F). Navigator = 1 laser + 1 sensor + 1 pressure vessel."},
 	{"id": 5, "text": "Deliver 20 aluminium", "kind": "count", "item": "aluminium", "amount": 20,
 		"unlocks": [], "reward": {"stal": 20, "motor": 10},
-		"flavor": "Research Aluminium after Liquids. Find bauxite in the northwest on the map (M). Build a refinery near water or haul the ore home."},
+		"flavor": "Research Liquids and Freight vehicles. Pick Aluminium (F), take the station to the northwest bauxite field and bring the cores home."},
 	{"id": 6, "text": "Aluminium 12/min for 3 min", "kind": "flow", "item": "aluminium", "amount": 12, "minutes": 3,
 		"unlocks": [], "reward": {"aluminium": 20, "kretskort": 10},
 		"flavor": "Refine near the mine to fit four times as much metal on the truck. Keep a buffer at the dock between trips."},

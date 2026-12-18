@@ -575,6 +575,11 @@ static func contents(e: Dictionary, ctx = null) -> Dictionary:
 				cargo = add_cost(e.buf, e.out)
 				if e.prog >= 0:
 					cargo = add_cost(cargo, fluid_recipe(e).get("solid", {}))
+					# Provstationens del av satsen följer med vid flytt.
+					if e.has("sample_used"):
+						cargo.bauxit -= e.sample_used
+						if cargo.bauxit == 0:
+							cargo.erase("bauxit")
 	return cargo
 
 static func make_instance(module_id: String, version: int, x: int, y: int, rot: int, frame: Vector2i) -> Dictionary:

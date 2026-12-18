@@ -1,5 +1,12 @@
 # Från garaget till månen
 
+## Fältforskning · 18 december 2026
+
+- **[Bauxitprovet](Prova/Prova-faltforskning.cmd).** Testföraren byggde en bil, kopplade på flaket och hämtade stationen vid garaget. En omladdning efter åtta borrprov bevarade arbetet. Föraren lämnade 20 borrprov med 40 bauxit vid garaget. Prototypen tillverkade tio tackor vid gruvan med vattenpump och vindkraft. Därefter fortsatte samma raffinaderi på malm från borrarna.
+- **[Station på skåplastbil](screenshots/provstation.png).** I demofabriken fungerade båda fordonstyperna. Utan vatten låg provlådans innehåll kvar. Efter en flytt mitt i andra satsen var en tacka klar och 36 bauxit fanns kvar i lådan. Alla tio tackor gick till lagret och Batterilogistik började från kön.
+- **Äldre spel.** En sparfil från 0dc098d med fyra motorer och fyra stål bearbetade, fyra motorer och sex stål i verkstaden och Batterilogistik i kö fortsatte på samma villkor.
+- **Hel kampanj.** Från garaget till tio plåtar på månen med 11 etapper, 29 projekt och 213 byggdelar. Testspelaren färdades 11 536 rutor till fots och 2 026 med bil under 403 345 spelsteg.
+
 ## Lärlingarnas idéer · 18 december 2026
 
 - **[Två lärlingar och tre idéer](Prova/Prova-ideer.cmd).** Lärling 1 levererade tre fulla lass plåt. Lärling 2 bröt 20 metall. Efter en omladdning mellan fjärde och femte banddelen blev även idén till Ritningsstämpeln klar. Med de tre idéerna räckte 52 motorer, 24 kretskort och 8 linser i ryggsäcken samt 20 motorer från bandet till hela kön.

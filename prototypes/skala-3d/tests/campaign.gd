@@ -764,10 +764,9 @@ func cultivate() -> void:
 			batch("tryckkarl", 86)
 			deposit(Vector2i(38, 39), "tryckkarl", 86)
 	wait_for(func(): return stock(FUEL, "drivcell") == 86, 600, "tappverk")
-	research("aluminium")
 	batch("stal", 94)
-	batch("wafer", 50)
-	batch("kretskort", 50)
+	batch("wafer", 60)
+	batch("kretskort", 60)
 	batch("grafit", 28)
 	note("Lager " + str(s.store))
 
@@ -832,7 +831,48 @@ func receiving(p: Vector2i, rot: int, rate: int) -> void:
 		belt(p + Vector2i(0, -i if rot == 0 else i), rot)
 	expect(s.lager_rate(p.x, p.y, rate), "Utlastning")
 
+func field_trip() -> void:
+	supply("plat", 125)
+	supply("trad", 60)
+	supply("motor", 40)
+	expect(s.start_research("aluminium"), "Fältforskning")
+	walk(Vector2i(12, 16))
+	expect(s.deliver_research("aluminium"), "Provstationens delar")
+	wait_for(func(): return s.trials.has("aluminium"), 30, "mobil provstation")
+	walk(Vector2i(2, 14))
+	expect(s.build_car(), "Bygg provbil")
+	expect(s.buy_truck(), "Koppla flak")
+	expect(s.toggle_car(), "Kliv i provbilen")
+	if failed:
+		return
+	expect(s.field_action("pickup"), "Hämta stationen")
+	var route := [Vector2(-13, 14), Vector2(-28, 37), Vector2(-127, 18), Vector2(-152, 13), Vector2(-171, -5),
+		Vector2(-342, -36), Vector2(-414, -71), Vector2(-485, -139), Vector2(-501, -148)]
+	var trail := [{"p": s.player}]
+	for p in route:
+		drive(trail, p, 3.8)
+	if failed:
+		return
+	expect(s.field_action("sample"), "Ta borrprov")
+	tick(2 * B.TPS)
+	reload_game()
+	wait_for(func(): return s.fieldwork.stage == "back", 5, "20 borrprov")
+	check(s.fieldwork.ore == 40, "40 bauxit i proverna")
+	route.reverse()
+	route.pop_front()
+	route.pop_back()
+	route.append_array([Vector2(-13, 24), Vector2(-7, 19)])
+	for p in route:
+		drive(trail, p, 3.8)
+	drive(trail, Vector2(3, 14), 3.0)
+	if failed:
+		return
+	expect(s.field_action("deliver"), "Lämna borrprover")
+	expect(s.toggle_car(), "Kliv ur provbilen")
+	note("20 borrprov från bauxitfältet")
+
 func outpost() -> void:
+	field_trip()
 	supply("plat", 200)
 	supply("trad", 125)
 	supply("motor", 60)
@@ -843,7 +883,7 @@ func outpost() -> void:
 	fluid("tank", -506, -168)
 	fluid("ror", -505, -166)
 	fluid("ror", -505, -165)
-	fluid("raffinaderi", -506, -164)
+	build(Game.Trial.tool("aluminium"), Vector2i(-506, -164), 0)
 	for p in [Vector2i(-510, -166), Vector2i(-510, -158), Vector2i(-501, -158)]:
 		wind(p)
 	build({"kind": "power", "ptype": "pole"}, Vector2i(-505, -160))
@@ -855,6 +895,7 @@ func outpost() -> void:
 	for x in range(-507, -513, -1):
 		belt(Vector2i(x, -163), 3)
 	depot(src, 3)
+	wait_for(func(): return s.research_is_done("aluminium"), 120, "tio aluminium i prototypen")
 	wait_for(func(): return stock(src, "aluminium") >= 60, 400, "raffinaderiet")
 	route(src, ALU, "aluminium")
 	wait_for(func(): return s.side_idx == B.SIDE_ORDERS.size(), 740, "Bergslaget")

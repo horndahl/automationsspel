@@ -247,6 +247,38 @@ static func fraction_setup() -> Array:
 
 ## Två förslag kommer ur arbetet på plats. När demon öppnas bygger den
 ## första lärlingen den sista sträckan från motorlagret till verkstaden.
+## Stationen är redan hämtad. Vid garaget väntar en tank med vatten och
+## ett tomt lager med tre fria rutor för provraffinaderiet mellan dem.
+static func field_research(box := false):
+	var s = floor_phase()
+	s.unlocks.append_array(["vatska", "lastbil"])
+	s.player = B.PLAYER_START
+	s.store = {"plat":200, "trad":100, "motor":60, "stal":100, "kretskort":10}
+	s.start_research("aluminium")
+	s.deliver_research("aluminium")
+	s.build("floor", {"kind":"vatska", "vt":"tank"}, 15, 18, 0)
+	var tank = s.world.at(15, 18)
+	tank.fk = "vatten"
+	tank.fl = 100
+	s.build("floor", {"kind":"power", "ptype":"vind"}, 17, 14, 0)
+	s.build("floor", {"kind":"lager"}, 20, 18, 1)
+	for i in 8 * B.TPS:
+		s.tick()
+	s.place_car(s.player)
+	if box:
+		s.buy_box_truck(1)
+	else:
+		s.buy_truck()
+	s.toggle_car(1)
+	s.field_action("pickup")
+	s.player = Game.Field.SITE + Vector2(6.5, 6.5)
+	s.car.x = s.player.x
+	s.car.y = s.player.y
+	s.car.dir = -2.05
+	s.exploration.update(s)
+	s.events.clear()
+	return s
+
 static func apprentice_ideas():
 	var s = floor_phase()
 	s.unlocks.append("robot")
@@ -831,6 +863,8 @@ static func build(name: String):
 			for i in 120:
 				s.tick()
 			return s
+		"faltforskning":
+			return field_research()
 		"ideer":
 			return apprentice_ideas()
 		"prototyp":

@@ -235,6 +235,12 @@ func update_exploration(s) -> void:
 	meter.value = percent
 	var amount := "%.1f" % percent
 	coverage.text = B.t("Explored %s%%") % (amount.replace(".", ",") if B.lang == "sv" else amount)
+	if ore.is_empty() and Game.Field.active(s):
+		field_hint.visible = true
+		var goal := Game.Field.target(s)
+		var label := B.t("Orange ring · Bauxite") if goal == Game.Field.SITE else B.t("Orange ring · Garage")
+		field_hint.text = label + "  ·  " + B.t("%d tiles") % ceili(s.player.distance_to(goal))
+		return
 	field_hint.visible = ore != "" or s.relays().is_empty()
 	if ore.is_empty():
 		field_hint.text = B.t("Dark areas are unexplored. Walk or drive to reveal them.")

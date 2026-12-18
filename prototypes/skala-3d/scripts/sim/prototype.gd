@@ -3,12 +3,17 @@ extends RefCounted
 ## verkstaden så att de överlever när spelaren flyttar exemplaret.
 const B = preload("res://scripts/sim/balance.gd")
 const Grid = preload("res://scripts/sim/grid.gd")
-const TOOLS := {"bro":"bridge", "borr1":"drill"}
+const Field = preload("res://scripts/sim/fieldwork.gd")
+const TOOLS := {"bro":"bridge", "borr1":"drill", "aluminium":"vatska"}
 const DRILL_GOAL := 50
 
 static func issue(s, id: String) -> void:
 	# En av de inlämnade plåtarna per bana kan skickas ut på prov.
 	s.trials[id] = {"unit":-1, "progress":0, "samples":3 if id == "bro" else 0}
+	if id == "aluminium":
+		s.fieldwork = {"stage":"pickup", "samples":0, "ore":0}
+		s.say(B.t("Mobile station ready. Pick it up at the garage in a flatbed or box truck."))
+		return
 	s.say(B.t("%s prototype ready. Open Research (F) to place it for free.") % B.t(B.research_def(id).name))
 
 static func unit(s, id: String):
@@ -16,11 +21,17 @@ static func unit(s, id: String):
 	return s.world.find_id(uid) if uid >= 0 else null
 
 static func tool(id: String) -> Dictionary:
+	if id == "aluminium":
+		return {"kind":"vatska", "vt":"raffinaderi", "prototype":id}
 	return {"kind":TOOLS[id], "prototype":id}
+
+static func matches(t: Dictionary) -> bool:
+	var id = t.get("prototype")
+	return TOOLS.has(id) and TOOLS[id] == t.get("kind") and (id != "aluminium" or t.get("vt") == "raffinaderi")
 
 static func available(s, t: Dictionary) -> bool:
 	var id = t.get("prototype")
-	return s.trials.has(id) and TOOLS.get(id) == t.kind and s.trials[id].unit < 0
+	return s.trials.has(id) and matches(t) and s.trials[id].unit < 0 and (id != "aluminium" or s.fieldwork.stage == "test")
 
 static func mount(s, e: Dictionary, id: String, supplied: bool) -> void:
 	e.prototype = id
@@ -31,11 +42,14 @@ static func mount(s, e: Dictionary, id: String, supplied: bool) -> void:
 
 static func release(s, e: Dictionary) -> void:
 	if e.has("prototype"):
+		if e.has("sample_used"):
+			s.fieldwork.ore += e.sample_used
+			e.erase("sample_used")
 		s.trials[e.prototype].unit = -1
 		e.erase("prototype")
 		e.erase("trial_new")
 
-## Bara en vara som faktiskt lämnat bron respektive en lyckad brytning räknas.
+## Räkna bara verklig passage, brytning eller färdig aluminium.
 static func record(s, e: Dictionary, lane := -1) -> void:
 	var id: String = e.prototype
 	var trial: Dictionary = s.trials[id]
@@ -47,8 +61,10 @@ static func record(s, e: Dictionary, lane := -1) -> void:
 			return
 	else:
 		trial.progress += 1
-		if trial.progress < DRILL_GOAL:
+		if trial.progress < (Field.OUTPUT if id == "aluminium" else DRILL_GOAL):
 			return
+	if id == "aluminium":
+		s.fieldwork.stage = "done"
 	release(s, e)
 	s.trials.erase(id)
 	s.finish_research(id)
@@ -96,15 +112,19 @@ static func dispatch(s, uid: int) -> String:
 static func progress(id: String, trial: Dictionary) -> String:
 	if id == "bro":
 		return "%d/2" % (int(trial.progress & 1) + int((trial.progress >> 1) & 1))
-	return "%d/%d" % [trial.progress, DRILL_GOAL]
+	return "%d/%d" % [trial.progress, Field.OUTPUT if id == "aluminium" else DRILL_GOAL]
 
 static func goal(id: String) -> String:
+	if id == "aluminium":
+		return B.t("Bring %d bauxite cores home by truck. Make %d aluminium with the prototype.") % [Field.SAMPLES, Field.OUTPUT]
 	if id == "bro":
 		return B.t("Pass one item across each lane. Two test plates are included.")
 	return B.t("Mine %d ore with the prototype. Fit an existing drill or place a new one on ore.") % DRILL_GOAL
 
 static func guidance(s, id: String) -> String:
 	var e = unit(s, id)
+	if id == "aluminium":
+		return Field.guidance(s) if Field.active(s) else Field.refinery_hint(s, e)
 	if e == null:
 		return B.t("Place the bridge on a belt or an empty tile. Progress stays when you move it.") if id == "bro" else goal(id)
 	if id == "bro":
