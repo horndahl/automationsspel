@@ -803,6 +803,34 @@ static func build(name: String):
 			for i in 120:
 				s.tick()
 			return s
+		"prototyp":
+			var s = floor_phase()
+			s.unlocks.erase("bridge")
+			s.unlocks.erase("lager")
+			s.player = B.PLAYER_START
+			s.store.motor = 30
+			for project in ["bro", "borr1"]:
+				s.start_research(project)
+				s.deliver_research(project)
+				for i in 200:
+					s.tick()
+			s.queue_research("lager")
+			# Motorlinjerna tar bara 12 metall/min. Led överskott från båda
+			# borrarna runt fabriken till kajens nordsida utan fler broar.
+			for p in [Vector2i(31, 11), Vector2i(32, 9)]:
+				s.remove_at("floor", p.x, p.y, false)
+				s.build("floor", {"kind":"splitter"}, p.x, p.y, 1, false)
+			s.build("floor", {"kind":"belt"}, 31, 10, 0, false)
+			line(s, [Vector2i(32, 8), Vector2i(32, 6), Vector2i(52, 6), Vector2i(52, 16)])
+			s.player = Vector2(28.5, 15.5)
+			s.build("floor", Game.Trial.tool("borr1"), 27, 11, 1)
+			s.build("floor", Game.Trial.tool("bro"), 29, 16, 0)
+			s.build("floor", {"kind":"belt"}, 30, 16, 1)
+			s.build("floor", {"kind":"belt"}, 29, 17, 2)
+			for i in 160:
+				s.tick()
+			s.events.clear()
+			return s
 		"golv", "demo":
 			var s = floor_phase()
 			for i in B.TICKS_PER_MIN * 2:

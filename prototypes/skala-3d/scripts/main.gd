@@ -383,6 +383,9 @@ func _ready() -> void:
 			enter_remote(Vector2(float(fp[0]), float(fp[1])))
 		elif not rs.is_empty():
 			enter_remote(Vector2(rs[0].x + 1.0, rs[0].y + 1.0))
+	if args.get("demo") == "prototyp" and s.trials.has("bro"):
+		selected_id = s.trials.bro.unit
+		hud.refresh_context()
 	if args.has("book"):
 		hud.show_book(true, args.get("book", ""))
 	if args.has("car"):
@@ -1380,6 +1383,10 @@ func do_remove(v: String, x: int, y: int) -> void:
 func _restore_cmd(v: String, e):
 	if e == null:
 		return null
+	if e.get("trial_new", false):
+		if not s.in_reach(e.x, e.y, e.w, e.h):
+			return null
+		return {"op":"build", "a":[v, Game.Trial.tool(e.prototype), e.x, e.y, e.rot]}
 	if (e.kind == "source" and e.role != "feeder") or (e.kind == "sink" and e.role != "depot"):
 		if v != "bench" or s.phase != "floor":
 			return null
@@ -3628,6 +3635,12 @@ func _handle_events() -> void:
 					rk[0].set_instance_transform(rk[1], rk[2].scaled_local(Vector3.ZERO))
 			"drill_empty":
 				play("error", -8.0)
+			"prototype":
+				if tool.get("prototype") == ev.project:
+					set_tool({"kind":"select"})
+				if ev.get("own", true) and view == "floor":
+					selected_id = ev.id
+					hud.refresh_context()
 			"research_done":
 				play("order", -3.0)
 			"build", "copy_placed":
@@ -4194,6 +4207,15 @@ func _update_ghost() -> void:
 				valid = false
 				build_error = true
 				build_hint = B.missing_text(s.payment_missing(cost))
+	if tool.has("prototype") and valid:
+		build_hint = B.t("Place prototype · free")
+		var base = g.at(hover.x, hover.y)
+		if tool.prototype == "borr1" and base != null and base.kind == "drill":
+			ghost.visible = false
+			hover_box.visible = false
+			_footprint(build_frame, o + Vector3(base.x + 1, 0, base.y + 1), sz)
+			build_frame.material_override.albedo_color = Color("ffb448")
+			build_hint = B.t("Fit Drill II · keep the existing connections")
 	if view == "floor" and valid and not remote_site and _blocks_road(tool) and s.covers_pack(hover.x,hover.y,sz.x,sz.y):
 		valid = false
 		build_error = true
@@ -4283,6 +4305,12 @@ func _fits_at(c: Vector2i) -> bool:
 	var sz := Game.tool_size(t, rot, s)
 	if t.kind in ["inport", "outport"]:
 		return s.phase == "floor" and s.port_at_cell(c.x, c.y) != null
+	if t.has("prototype"):
+		if view != "floor" or s.in_car or not s.tool_unlocked(t):
+			return false
+		var base = s.world.at(c.x, c.y)
+		if t.prototype == "borr1" and base != null and base.kind == "drill":
+			return s.in_reach(base.x, base.y, base.w, base.h)
 	if not s.tool_unlocked(t) or not s.in_bounds(view, c.x, c.y, sz.x, sz.y):
 		return false
 	if view == "bench":
@@ -4690,7 +4718,7 @@ func _enter_bench(force := false) -> void:
 	view = "bench"
 	selected_id = -1
 	s.set_mining(null)
-	if tool.kind in ["drill", "power", "mall", "stamp", "rela", "odling", "lager", "central", "matare", "vatska"] or (tool.kind == "copy" and s.bench_level() < 2):
+	if tool.has("prototype") or tool.kind in ["drill", "power", "mall", "stamp", "rela", "odling", "lager", "central", "matare", "vatska"] or (tool.kind == "copy" and s.bench_level() < 2):
 		tool = {"kind": "select"}
 	play("enter", -8.0)
 	hud.refresh_all()
@@ -5092,12 +5120,12 @@ const SITE_KINDS := ["copy", "drill", "power", "lager", "central", "splitter", "
 ## Sant om klicket ska lägga en byggplats åt en lärling i stället för att bygga direkt:
 ## verktyget kommer från "Lärling bygger", eller Shift hålls nere.
 func as_site(t: Dictionary, shift: bool) -> bool:
-	if view != "floor":
+	if view != "floor" or t.has("prototype"):
 		return false
 	return t.get("site", false) or (shift and t.kind in SITE_KINDS and s.has_unlock("robot"))
 
 func can_plan_remote(t: Dictionary) -> bool:
-	return Game.site_kind(t.kind)
+	return not t.has("prototype") and Game.site_kind(t.kind)
 
 ## I fjärrvyn väljer man alltid lärlingsbygge, även när gubben råkar vara nära.
 ## I vanlig vy används reläet först utanför den egna räckvidden.
@@ -5263,7 +5291,9 @@ func left_press(c: Vector2i) -> void:
 						selected_id = -1
 						hud.refresh_context()
 						return
-			if e != null and e.kind in ["belt", "bridge"] and teach == null and (view == "floor" or s.phase == "bench"):
+			if e != null and e.has("prototype") and teach == null:
+				selected_id = e.id # klicka för att följa provet utan att lyfta av provplåten
+			elif e != null and e.kind in ["belt", "bridge"] and teach == null and (view == "floor" or s.phase == "bench"):
 				selected_id = e.id
 				drag = {"kind": "pickup", "last": c, "next": 0}
 				_pick_belt(c)
@@ -5937,7 +5967,31 @@ func _test_tool_unlocks() -> void:
 	for i in 200:
 		s.tick()
 	hud.update(0.01)
-	_st("bandbro öppnas direkt medan lager forskas fram", s.tool_unlocked(picker.slots[bridge].options[1].tool) and hud.tools_box.get_child(depot).disabled and s.research_active == "lager")
+	_st("verkstaden inväntar provet före Lager", s.research_state("bro") == "trial" and not s.has_unlock("bridge") and s.research_queue == ["lager"])
+	hud._focus_research("lager")
+	var waiting = hud.research_detail.find_child("ShowPrerequisite", true, false)
+	if waiting != null:
+		waiting.pressed.emit()
+	_st("kön visar rätt prov när en förutsättning saknas", waiting != null and hud.research_sel == "bro")
+	var place = hud.research_detail.find_child("OpenPrototype", true, false)
+	_st("prototypen kan hämtas direkt i trädet", place != null)
+	if place != null:
+		place.pressed.emit()
+		_st("provet går att placera i världen", tool.get("prototype") == "bro" and not hud.research_visible())
+		left_press(Vector2i(15, 18))
+		_handle_events()
+		s.build("floor", {"kind":"belt"}, 16, 18, 1)
+		s.build("floor", {"kind":"belt"}, 15, 19, 2)
+		hud.refresh_context()
+		var send = hud.context_box.find_child("SendTestPlates", true, false)
+		_st("ett klick väljer bron och visar provknappen", send != null and selected_id == s.trials.bro.unit)
+		if send != null:
+			send.pressed.emit()
+		for i in 30:
+			s.tick()
+		hud.show_research(true)
+		hud.update(0.01)
+	_st("bandbron öppnas efter provet medan lager forskas fram", s.tool_unlocked(picker.slots[bridge].options[1].tool) and hud.tools_box.get_child(depot).disabled and s.research_active == "lager")
 	_st("leveransraden följer nästa projekt", hud.workshop_project == "lager" and not hud.workshop_deliver.disabled)
 	hud.workshop_deliver.pressed.emit()
 	for i in 150:

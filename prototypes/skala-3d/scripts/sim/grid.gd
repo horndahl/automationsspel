@@ -795,6 +795,12 @@ static func machine_accepts(m: Dictionary, item: String, by_hand := false) -> bo
 static var belt_step := B.BELT_STEP
 static var drill_ticks := B.TICKS_PER_MIN / B.DRILL_RATE
 
+static var _prototype_period: int = B.TICKS_PER_MIN / B.research_def("borr1").fx.drill_rate
+
+static func drill_period(e: Dictionary) -> int:
+	return _prototype_period if e.has("prototype") else drill_ticks
+
+
 ## Recept som är låsta just nu (ritningar som inte är upplåsta). Sätts av Game före varje tick och mätning.
 static var locked := {}
 
@@ -1227,6 +1233,8 @@ func tick(ctx) -> void:
 					if l.prog >= bs and _t_blk[i] & (1 << k) == 0:
 						if offer(ctx, e.x + DX[l.dir], e.y + DY[l.dir], l.item, l.dir):
 							e.lanes[k] = null
+							if e.has("prototype"):
+								ctx.Trial.record(ctx, e, k)
 							_wake(i)
 						elif _wait_on(i, e.x + DX[l.dir], e.y + DY[l.dir]):
 							_t_blk[i] |= 1 << k
@@ -1304,7 +1312,7 @@ func tick(ctx) -> void:
 				var working: bool = e.out < 2 and not e.get("empty", false) and power_steps(e) > 0
 				if working:
 					e.prog += 1
-					if e.prog >= drill_ticks:
+					if e.prog >= drill_period(e):
 						e.prog = 0
 						# malmen tas ur fältet under borren; tar den slut stannar borren
 						if ctx == null or not ctx.has_method("drill_take") or ctx.drill_take(e):
@@ -1430,6 +1438,8 @@ func _tick_instance(ctx, inst: Dictionary) -> void:
 # ---------- moduler: kostnad, kopia, mätning ----------
 
 static func entity_cost(e: Dictionary, ctx = null) -> Dictionary:
+	if e.get("trial_new", false):
+		return {}
 	match e.kind:
 		"instance":
 			# en container som står i en hall kostar det dess kort säger

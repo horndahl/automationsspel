@@ -3,6 +3,7 @@ extends RefCounted
 
 const B = preload("res://scripts/sim/balance.gd")
 const Grid = preload("res://scripts/sim/grid.gd")
+const Trial = preload("res://scripts/sim/prototype.gd")
 const Energy = preload("res://scripts/sim/energy.gd")
 const Game = preload("res://scripts/sim/game.gd")
 const RobotPath = preload("res://scripts/sim/robot_path.gd")
@@ -93,6 +94,7 @@ var next_chore_id := 1
 var tree := 1 # forskningsträdets version; sparningar utan fältet är från före trädet
 var research_done := []
 var research_active := ""
+var trials := {} # projekt -> provexemplar i världen och dess framsteg
 var research_paid := {}
 var workshop := {} # mottagna delar i garaget som ännu inte använts
 var workshop_haul := false # lediga lärlingar får hämta delar till det aktiva projektet
@@ -538,6 +540,8 @@ func drill_take(e: Dictionary) -> bool:
 				if spare <= 0 or int(e.n) % spare != 0:
 					_take_ore(c)
 				production.made(e.item)
+				if e.has("prototype"):
+					Trial.record(self, e)
 				return true
 	e["empty"] = true
 	events.append({"kind": "drill_empty", "id": e.id})
@@ -568,6 +572,8 @@ func research_is_done(id: String) -> bool:
 	return not u.is_empty() and u.all(func(x): return x in unlocks)
 
 func research_state(id: String) -> String:
+	if trials.has(id):
+		return "trial"
 	if research_is_done(id):
 		return "done"
 	if research_active == id:
@@ -596,7 +602,7 @@ func start_research(id: String) -> String:
 	if not research_open():
 		return B.t("Research opens when you have sealed your first container.")
 	var st := research_state(id)
-	if st == "done":
+	if st == "done" or st == "trial":
 		return ""
 	if st == "locked":
 		return research_block(id)
@@ -617,7 +623,7 @@ func start_research(id: String) -> String:
 ## Sant när projektet går att börja på just nu (det ovanför är klart och villkoret uppfyllt).
 func _research_ready(id: String) -> bool:
 	var r = B.research_def(id)
-	if r == null or research_is_done(id):
+	if r == null or research_is_done(id) or trials.has(id):
 		return false
 	if r.has("needs") and not research_is_done(r.needs):
 		return false
@@ -631,11 +637,11 @@ func queue_research(id: String) -> String:
 	var r = B.research_def(id)
 	if r == null:
 		return B.t("That project doesn't exist.")
-	if research_is_done(id) or research_active == id or id in research_queue:
+	if research_is_done(id) or trials.has(id) or research_active == id or id in research_queue:
 		return ""
 	if r.has("when") and not has_unlock(r.when):
 		return B.t(r.get("when_text", "Not unlocked yet."))
-	if r.has("needs") and not research_is_done(r.needs) and research_active != r.needs and not (r.needs in research_queue):
+	if r.has("needs") and not research_is_done(r.needs) and research_active != r.needs and not trials.has(r.needs) and not (r.needs in research_queue):
 		return B.t("Research %s first, or put it in the queue.") % B.t(B.research_def(r.needs).name)
 	if research_active == "" and _research_ready(id):
 		return start_research(id)
@@ -656,7 +662,7 @@ func _research_prune() -> void:
 		var r = B.research_def(q)
 		if r == null or research_is_done(q):
 			continue
-		if r.has("needs") and not research_is_done(r.needs) and research_active != r.needs and not (r.needs in keep):
+		if r.has("needs") and not research_is_done(r.needs) and research_active != r.needs and not trials.has(r.needs) and not (r.needs in keep):
 			continue
 		keep.append(q)
 	research_queue = keep
@@ -807,18 +813,42 @@ func _tick_research() -> void:
 		if left - n > 0:
 			done = false
 	if done:
-		research_done.append(r.id)
-		for u in r.get("unlocks", []):
-			if not (u in unlocks):
-				unlocks.append(u)
 		research_active = ""
 		research_paid = {}
-		if r.fx.has("free_copies"):
-			free_copies += int(r.fx.free_copies)
-		log_event("research_done", {"id": r.id})
-		events.append({"kind": "research_done", "id": r.id})
-		say(B.t("Research done: %s. %s") % [B.t(r.name), B.t(r.text)])
+		if Trial.TOOLS.has(r.id):
+			Trial.issue(self, r.id)
+			_research_next() # andra grenar får arbeta medan provet pågår
+		else:
+			finish_research(r.id)
+
+func finish_research(id: String) -> void:
+	var r = B.research_def(id)
+	if research_is_done(id):
 		_research_next()
+		return
+	research_done.append(id)
+	for u in r.get("unlocks", []):
+		if not (u in unlocks):
+			unlocks.append(u)
+	if r.fx.has("free_copies"):
+		free_copies += int(r.fx.free_copies)
+	log_event("research_done", {"id": r.id})
+	events.append({"kind": "research_done", "id": r.id})
+	say(B.t("Research done: %s. %s") % [B.t(r.name), B.t(r.text)])
+	_research_next()
+
+func send_test_plates(uid: int) -> String:
+	return Trial.dispatch(self, uid)
+
+## Ta loss provsatsen från en befintlig borr. En ny provborr flyttas genom rivning.
+func detach_drill(uid: int) -> String:
+	var e = Trial.unit(self, "borr1")
+	if e == null or e.id != uid or e.get("trial_new", false):
+		return B.t("Place the prototype first.")
+	if not in_reach(e.x, e.y, e.w, e.h):
+		return B.t("Too far away – go closer.")
+	Trial.release(self, e)
+	return ""
 
 func max_frame() -> Vector2i:
 	if bench_level() >= 2:
@@ -2312,6 +2342,8 @@ const CMD_ARGS := {
 	"start_research": [TYPE_STRING],
 	"stop_research": [],
 	"deliver_research": [TYPE_STRING],
+	"send_test_plates": [TYPE_INT],
+	"detach_drill": [TYPE_INT],
 	"collect_research": [],
 	"set_workshop_haul": [TYPE_BOOL],
 	"queue_research": [TYPE_STRING],
@@ -2446,10 +2478,10 @@ static func valid_cmd(c) -> bool:
 		"pack_take": return c.pos.is_finite() and (a[0] == "" or a[0] in B.ITEMS) and a[1] in [0, B.STACK]
 		"run_over": return c.car and a[1].is_finite() and a[1].length_squared() <= 1.01 and B.in_world(a[0].x, a[0].y)
 		"flight_control": return a[0] in ["launch", "return", "pause", "speed"]
-		"build": return a[0] in VIEWS and a[4] >= 0 and a[4] <= 3 and _valid_tool(a[1])
+		"build": return a[0] in VIEWS and a[4] >= 0 and a[4] <= 3 and _valid_tool(a[1]) and (a[0] == "floor" or not a[1].has("prototype"))
 		"remove_at": return a[0] in VIEWS
 		"take_belt": return a[0] in VIEWS and a[2] >= -1 and a[2] <= 1 and a[3] in B.ITEMS
-		"place_site": return a[3] >= 0 and a[3] <= 3 and _valid_tool(a[0]) and site_kind(a[0].kind)
+		"place_site": return a[3] >= 0 and a[3] <= 3 and _valid_tool(a[0]) and not a[0].has("prototype") and site_kind(a[0].kind)
 		"stamp": return a[3] >= 0 and a[3] <= 3
 		"set_site_rot": return a[2] >= 0 and a[2] <= 3
 		"set_rot": return a[0] in VIEWS and a[3] >= 0 and a[3] <= 3
@@ -2515,6 +2547,8 @@ static func _valid_route(steps: Array) -> bool:
 	return true
 
 static func _valid_tool(t: Dictionary) -> bool:
+	if t.has("prototype") and (typeof(t.prototype) != TYPE_STRING or not Trial.TOOLS.has(t.prototype) or Trial.TOOLS[t.prototype] != t.get("kind")):
+		return false
 	if typeof(t.get("far_outlet", false)) != TYPE_BOOL:
 		return false
 	match t.get("kind", ""):
@@ -2551,7 +2585,7 @@ func net_state() -> Dictionary:
 func _net_state() -> Dictionary:
 	return {"tick": tick_n, "phase": phase, "store": store, "unlocks": unlocks, "power_kit": power_kit,
 		"orders": [order_idx, order_count, flow_hold, payload, side_idx, side_count, side_hold, ice_idx, ice_count, ice_hold],
-		"ore_used": ore_used, "research": [research_done, research_active, research_paid, workshop, workshop_haul],
+		"ore_used": ore_used, "research": [research_done, research_active, research_paid, workshop, workshop_haul, trials],
 		"library": library.map(func(m): return [m.id, m.name, m.versions.size()]), "next_module": next_module_id,
 		"free_copies": free_copies, "craft": [craft, craft_prog], "robots": [robots, chores, next_robot_id, next_chore_id],
 		"flak": beds, "barare": [carriers, next_carrier_id, lines], "distribution": [couriers, next_courier],
@@ -5242,6 +5276,8 @@ func sites_missing() -> Dictionary:
 
 ## Förhandsvisningen och byggklicket använder samma regler, även långt från spelaren.
 func site_error(t: Dictionary, x: int, y: int, rot: int) -> String:
+	if t.has("prototype"):
+		return B.t("Place the prototype yourself in the world.")
 	if not has_unlock("robot"):
 		return B.t("Research the Apprentice first (F): it is apprentices that build build sites.")
 	if sites.size() >= B.SITE_MAX:
@@ -5514,6 +5550,8 @@ func bench_rates() -> Dictionary:
 # ---------- bygga och riva ----------
 
 func tool_unlocked(t: Dictionary) -> bool:
+	if t.has("prototype"):
+		return Trial.available(self, t)
 	match t.kind:
 		"belt", "splitter", "bridge", "drill", "sorter":
 			return has_unlock(t.kind)
@@ -5592,6 +5630,8 @@ func tool_lock_reason(t: Dictionary) -> String:
 	return B.t("Not unlocked yet.")
 
 func tool_cost(t: Dictionary) -> Dictionary:
+	if t.has("prototype"):
+		return {}
 	match t.kind:
 		"belt", "splitter", "sorter", "drill", "bridge", "lager", "central", "matare", "rela", "odling": return B.LOGISTICS_COST[t.kind]
 		"machine": return B.MACHINES[t.mtype].cost
@@ -5606,10 +5646,19 @@ func tool_cost(t: Dictionary) -> Dictionary:
 
 ## null om bygget lyckas, annars ett felmeddelande.
 func build(view: String, t: Dictionary, x: int, y: int, rot: int, check_reach := true):
+	if t.has("prototype") and (view != "floor" or not check_reach or not Trial.available(self, t)):
+		return B.t("Choose an available prototype in Research (F).")
 	if not tool_unlocked(t):
 		return tool_lock_reason(t)
 	if view == "floor" and in_car:
 		return B.t("Get out of the car to build (G).")
+	if t.get("prototype") == "borr1":
+		var base = world.at(x, y)
+		if base != null and base.kind == "drill":
+			if not in_reach(base.x, base.y, base.w, base.h):
+				return B.t("Too far away – go closer.")
+			Trial.mount(self, base, "borr1", false)
+			return null
 	if t.kind == "copy":
 		return place_copy(t.module_id, x, y, rot, check_reach, view)
 	if t.kind == "machine":
@@ -5712,7 +5761,7 @@ func build(view: String, t: Dictionary, x: int, y: int, rot: int, check_reach :=
 			return B.t("Your character is in the way.")
 	if view == "floor" and starter_count(t) > 0:
 		e.starter = true
-	var cost := Grid.entity_cost(e)
+	var cost := {} if t.has("prototype") else Grid.entity_cost(e)
 	if _pays_on(view):
 		var payment := try_pay(cost)
 		if payment != "":
@@ -5724,6 +5773,8 @@ func build(view: String, t: Dictionary, x: int, y: int, rot: int, check_reach :=
 			e.lanes[int(under.rot) % 2] = {"item": under.item, "dir": under.rot, "prog": grid.belt_prog(under)}
 		grid.remove(under.id)
 	grid.add(e)
+	if t.has("prototype"):
+		Trial.mount(self, e, t.prototype, true)
 	if view == "floor":
 		if e.get("starter", false):
 			power_kit[e.ptype] -= 1
@@ -5750,10 +5801,13 @@ func restore_belt(view: String, x: int, y: int, rot: int):
 		belt.item = lane.item
 		belt.prog = lane.prog
 	if _pays_on(view):
-		pay(Grid.cost_diff(Grid.entity_cost(belt), Grid.entity_cost(bridge)))
+		var payment := try_pay(Grid.cost_diff(Grid.entity_cost(belt), Grid.entity_cost(bridge)))
+		if payment != "":
+			return payment
 		var crossing = bridge.lanes[1 - rot % 2]
 		if crossing != null:
 			_recover({crossing.item:1}, view == "bench")
+	Trial.release(self, bridge)
 	grid.remove(bridge.id)
 	grid.add(belt)
 	log_event("remove", {"view": view, "kind": "bridge"})
@@ -5798,6 +5852,7 @@ func remove_at(view: String, x: int, y: int, check_reach := true):
 		var skip := int(e.id) if (e.kind == "sink" and e.role == "depot") else -1
 		if not _deposit_to_relay(Grid.add_cost(back, cargo), remote_rel, ecen, skip):
 			return B.t("Place a storage with room at the outpost to demolish remotely.")
+		Trial.release(self, e)
 		grid.remove(e.id)
 		if e.get("starter", false):
 			power_kit[e.ptype] += 1
@@ -5811,6 +5866,7 @@ func remove_at(view: String, x: int, y: int, check_reach := true):
 	if _pays_on(view):
 		refund(Grid.entity_cost(e, self))
 		_recover(cargo, view == "bench")
+	Trial.release(self, e)
 	grid.remove(e.id)
 	if e.get("starter", false):
 		power_kit[e.ptype] += 1
@@ -6278,7 +6334,7 @@ func bench_has_content() -> bool:
 # ---------- sparning ----------
 
 const FIELDS := ["first_landing", "first_motor_docked", "power_kit", "tick_n", "play_ms", "phase", "store", "unlocks", "order_idx", "order_count", "flow_hold", "payload", "flow_buckets",
-	"flow_cur", "side_idx", "side_count", "side_hold", "ice_idx", "ice_count", "ice_hold", "ore_used", "discoveries", "research_done", "research_active", "research_paid", "research_queue", "workshop", "workshop_haul", "library", "next_module_id", "player", "cars", "car_no", "in_car", "mined_total", "free_copies", "records", "log", "last_action_ms", "messages", "craft", "craft_prog", "crew", "tree", "robots", "chores", "next_robot_id", "next_chore_id",
+	"flow_cur", "side_idx", "side_count", "side_hold", "ice_idx", "ice_count", "ice_hold", "ore_used", "discoveries", "research_done", "trials", "research_active", "research_paid", "research_queue", "workshop", "workshop_haul", "library", "next_module_id", "player", "cars", "car_no", "in_car", "mined_total", "free_copies", "records", "log", "last_action_ms", "messages", "craft", "craft_prog", "crew", "tree", "robots", "chores", "next_robot_id", "next_chore_id",
 	"templates", "next_template_id", "sites", "next_site_id", "beds", "carriers", "next_carrier_id", "lines", "couriers", "next_courier", "pack_vans", "felled", "chop_hits"]
 
 func to_text() -> String:

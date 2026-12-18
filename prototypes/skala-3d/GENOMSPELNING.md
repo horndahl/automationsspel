@@ -1,5 +1,13 @@
 # Från garaget till månen
 
+## Prototyper i fabriken · 18 december 2026
+
+Hela kampanjen gick från garaget till tio plåtar på månen med 29 forskningsprojekt och 213 byggdelar. Det blev 397 905 spelsteg, 11 401 rutor till fots och 891 rutor med bil.
+
+- **Före Lager.** Bandbron fick ett utgående band åt öster och ett åt söder. De två medföljande plåtarna passerade. Spelaren rev sedan provbanan och använde materialet igen.
+- **Borr II.** Spelaren monterade prototypen på en befintlig metallborr och lät den bryta 50 enheter. I [demofabriken](Prova/Prova-prototyper.cmd) blev motorlinjen först en flaskhals. Två delare släpper nu fram överskottet till kajen.
+- **Äldre sparning.** En sparfil från e95611f behöll Borr II samt 12 bearbetade och 28 väntande plåtar till bron. När verkstaden hade använt alla 40 fick spelaren en bandbro att prova.
+
 ## Tre spelprov inför 1.0 · 18 december 2026
 
 - **Lagerskydd.** Av 21 plåtar med lägsta saldo 20 kunde en transport ta en. Nästa transport och bandet fick inga. När första varan var skyddad släppte bandet fram tråd. Centrallagrets båda portar delade på den sista fria plåten.

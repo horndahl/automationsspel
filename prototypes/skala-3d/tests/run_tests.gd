@@ -134,6 +134,7 @@ func _init() -> void:
 	_overflow_tests()
 	_lager_filter_tests()
 	_workshop_tests()
+	_prototype_tests()
 	_material_tests()
 	_recipe_board_tests()
 	_pack_van_tests()
@@ -594,6 +595,102 @@ func _material_tests() -> void:
 	g.deliver_research("bro")
 	check("full hylla begär inte nya delar", g.workshop_gaps().is_empty() and g.deliver_research("bro") == B.t("All parts delivered"))
 
+func _prototype_tests() -> void:
+	var s = Game.new_game()
+	s.phase = "floor"
+	s.store = {"plat":40, "motor":30}
+	var bridge := Game.Trial.tool("bro")
+	var drill := Game.Trial.tool("borr1")
+	check("inga gratisverktyg utan leverans", s.build("floor", bridge, 15, 18, 0) != null and not s.tool_unlocked(drill))
+	s.start_research("bro")
+	s.deliver_research("bro")
+	s.queue_research("lager")
+	s.queue_research("borr1")
+	ticks(s, 210)
+	check("verkstaden arbetar vidare förbi ett väntande prov", s.research_active == "borr1" and s.research_queue == ["lager"] and s.trials.has("bro"))
+	s.deliver_research("borr1")
+	ticks(s, 160)
+	check("två prov samtidigt, inga ordinarie upplåsningar i förtid", s.trials.size() == 2 and not s.has_unlock("bridge") and not s.research_is_done("borr1"))
+	s.start_research("band1")
+	var invalid := {"op":"build", "a":["floor",{"kind":"lager","prototype":"bro"},15,18,0], "pos":s.player, "car":false}
+	check("provsatsen gäller bara rätt verktyg ute i världen", not Game.valid_cmd(invalid) and s.build("bench", bridge, 3, 3, 0) != null and s.build("floor", bridge, 15, 18, 0, false) != null)
+	check("högst ett exemplar per prov", s.build("floor", bridge, 15, 18, 0) == null and s.build("floor", bridge, 16, 18, 0) != null)
+	var uid: int = s.world.at(15, 18).id
+	check("utan utband används inga plåtar", s.send_test_plates(uid) != "" and s.trials.bro.samples == 3)
+	s.world.add(Grid.make_belt(16, 18, 1))
+	s.world.offer(s, 16, 18, "metall", 1)
+	s.send_test_plates(uid)
+	ticks(s, 30)
+	check("blockerad utfart räknas inte", s.trials.bro.progress == 0 and s.trials.bro.samples == 1 and s.send_test_plates(uid) != "")
+	s.world.add(Grid.make_sink(17, 18, 1, "test"))
+	ticks(s, 40)
+	check("första utfarten räknas när plåten passerat", s.trials.bro.progress == 2)
+	s.world.offer(s, 15, 18, "metall", 1)
+	ticks(s, 30)
+	check("två varor längs samma bana räcker inte", s.trials.bro.progress == 2 and not s.has_unlock("bridge"))
+	check("rivning ger tillbaks provet utan extra byggmaterial", s.remove_at("floor", 15, 18) == null and s.store.plat == 0 and s.tool_unlocked(bridge))
+	s.world.add(Grid.make_belt(14, 18, 1))
+	s.build("floor", bridge, 14, 18, 0)
+	check("montering på band återlämnar endast bandet", s.store.plat == 1)
+	s.store.plat = 0
+	check("ångra kräver att bandet finns kvar", s.restore_belt("floor", 14, 18, 1) != null and s.store.plat == 0 and s.world.at(14, 18).kind == "bridge")
+	s.store.plat = 1
+	check("ångrat broprov behåller framstegen", s.restore_belt("floor", 14, 18, 1) == null and s.trials.bro.progress == 2 and s.tool_unlocked(bridge) and s.store.plat == 0)
+	s.build("floor", bridge, 14, 18, 0)
+	check("gammalt kommando avvisas, provet behåller sina plåtar och passager", s.send_test_plates(uid) != "" and s.trials.bro.progress == 2 and s.trials.bro.samples == 1)
+	var saved = Game.from_bytes(s.to_bytes())
+	check("nätets omstart bevarar båda proven", saved.trials == s.trials and saved.net_state() == s.net_state())
+	s = Game.from_text(s.to_text())
+	s.world.add(Grid.make_belt(14, 17, 0))
+	s.world.offer(s, 14, 18, "metall", 0)
+	ticks(s, 30)
+	check("vanligt gods slutför provet utan att avbryta annat projekt", s.has_unlock("bridge") and s.research_active == "band1" and s.research_queue == ["lager"])
+	check("bron blir kvar som ordinarie byggnad", not s.world.at(14, 18).has("prototype") and Grid.entity_cost(s.world.at(14, 18)) == B.LOGISTICS_COST.bridge)
+	var old: Dictionary = s.snapshot()
+	old.erase("trials")
+	var migrated = Game.from_dict(old)
+	check("en redan upplåst bro kräver inget omprov", migrated.trials.is_empty() and migrated.research_is_done("bro"))
+	s = Demo.floor_phase(false)
+	s.player = B.PLAYER_START
+	s.store.motor = 30
+	s.start_research("borr1")
+	s.deliver_research("borr1")
+	ticks(s, 160)
+	s.player = Vector2(29, 13)
+	var base = s.world.at(29, 9)
+	check("prov på en befintlig borr behåller riktning och id", s.build("floor", drill, 30, 10, 3) == null and base.rot == 1 and base.id == s.trials.borr1.unit)
+	ticks(s, 75)
+	check("utan ström bryts ingen malm", s.trials.borr1.progress == 0 and Game.Trial.guidance(s, "borr1").contains("kW"))
+	check("det går att lossa provet utan att riva borren", s.detach_drill(base.id) == "" and s.world.at(29, 9) == base and not base.has("prototype") and s.tool_unlocked(drill))
+	s = Demo.build("prototyp")
+	var auto = Game.from_bytes(s.to_bytes())
+	auto.send_test_plates(auto.trials.bro.unit)
+	ticks(auto, B.TICKS_PER_MIN)
+	check("demons båda prov går i mål inom en minut efter knappen", auto.trials.is_empty() and auto.research_active == "lager")
+	var done: int = s.trials.borr1.progress
+	check("demofabriken har båda proven i drift", s.trials.size() == 2 and done > 0 and done < Game.Trial.DRILL_GOAL)
+	s.detach_drill(s.trials.borr1.unit)
+	s.player = Vector2(29, 13)
+	s.build("floor", drill, 29, 9, 0)
+	s = Game.from_text(s.to_text())
+	check("flytt och textsparning behåller pågående brytning", s.trials.borr1.progress == done and s.trials.borr1.unit == s.world.at(29, 9).id)
+	for i in 1500:
+		if not s.trials.has("borr1") or s.trials.borr1.progress >= 49:
+			break
+		s.tick()
+	check("49 enheter räcker inte", s.trials.has("borr1") and s.trials.borr1.progress == 49 and not s.research_is_done("borr1"))
+	ticks(s, 35)
+	check("den femtionde ger alla borrar uppgraderingen", not s.trials.has("borr1") and s.research_is_done("borr1") and not s.world.at(29, 9).has("prototype") and Grid.drill_ticks == B.TICKS_PER_MIN / 45)
+
+func _pass_bridge(s) -> void:
+	s.player = B.PLAYER_START
+	check("provbron kan placeras före Lager", s.build("floor", Game.Trial.tool("bro"), 15, 18, 0) == null)
+	s.world.add(Grid.make_belt(16, 18, 1))
+	s.world.add(Grid.make_belt(15, 19, 2))
+	s.send_test_plates(s.world.at(15, 18).id)
+	ticks(s, 30)
+	check("båda provplåtarna passerar", s.has_unlock("bridge") and not s.trials.has("bro"))
+
 func _workshop_tests() -> void:
 	var s = Game.new_game()
 	s.phase = "floor"
@@ -637,7 +734,7 @@ func _workshop_tests() -> void:
 	s.start_research("bro")
 	check("fel vara avvisas", not g.offer(s, 10, 13, "motor", 1))
 	ticks(s, 500)
-	check("ett band klarar projektet och stannar vid exakt kostnad", s.research_is_done("bro") and s.workshop.is_empty() and g.at(9, 13).item == "plat" and s.store.plat == B.BAG_CAP)
+	check("ett band ger en prototyp och stannar vid exakt kostnad", s.trials.has("bro") and not s.has_unlock("bridge") and s.workshop.is_empty() and g.at(9, 13).item == "plat" and s.store.plat == B.BAG_CAP)
 	s = Game.new_game()
 	s.phase = "floor"
 	s.unlocks.append_array(["lager", "robot"])
@@ -657,7 +754,7 @@ func _workshop_tests() -> void:
 	check("överskott levereras fysiskt till garaget", d.inv.plat == 36 and s.research_waiting() and s.workshop_missing("plat") == 26, [d.inv, s.research_paid, s.robots])
 	d.want.clear()
 	ticks(s, 500)
-	check("lärlingarna avslutar projektet utan överleverans", s.research_is_done("bro") and s.workshop.is_empty() and d.inv.plat == 10)
+	check("lärlingarna levererar till prototypen utan överleverans", s.trials.has("bro") and not s.has_unlock("bridge") and s.workshop.is_empty() and d.inv.plat == 10)
 	# En rutt och en handinlämning kan hinna före ett inbokat bud.
 	var demo = Demo.build("verkstad")
 	demo.set_workshop_haul(true)
@@ -1930,6 +2027,9 @@ func _map_tests() -> void:
 	for id in ["band1", "bro", "lager"]:
 		check("kön väntar på leverans till " + id, q.research_active == id and q.research_waiting() and q.deliver_research(id) == "")
 		ticks(q, 220)
+		if id == "bro":
+			check("Lager ligger kvar i kön under broprovet", q.research_queue == ["lager"] and q.research_active == "" and q.research_state(id) == "trial")
+			_pass_bridge(q)
 	check("kön forskas i tur och ordning", q.research_done == ["band1", "bro", "lager"] and q.research_active == "" and q.research_queue.is_empty(), [q.research_done, q.research_queue])
 	q.queue_research("band2")
 	q.queue_research("borr1")
@@ -1949,7 +2049,12 @@ func _map_tests() -> void:
 	s.start_research("borr1")
 	s.deliver_research("borr1")
 	ticks(s, 300)
-	check("Borr II ger 45 per minut", Grid.drill_ticks == B.TICKS_PER_MIN / 45, Grid.drill_ticks)
+	s.player = Vector2(24, 11)
+	check("ställ provborren direkt på malm", s.build("floor", Game.Trial.tool("borr1"), 26, 8, 1) == null)
+	s.world.add(Grid.make_sink(28, 8, 1, "test"))
+	ticks(s, 1500)
+	s.player = B.PLAYER_START
+	check("Borr II ger 45 per minut", s.research_is_done("borr1") and Grid.drill_ticks == B.TICKS_PER_MIN / 45, Grid.drill_ticks)
 	s.start_research("ram1")
 	s.deliver_research("ram1")
 	ticks(s, 900)
@@ -1988,6 +2093,7 @@ func _map_tests() -> void:
 	t3.start_research("bro")
 	t3.deliver_research("bro")
 	ticks(t3, 300)
+	_pass_bridge(t3)
 	t3.start_research("lager")
 	t3.deliver_research("lager")
 	ticks(t3, 300)

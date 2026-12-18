@@ -2,6 +2,7 @@ extends CanvasLayer
 ## HUD: verktygsrad, ryggsäck, beställning, bänk/ritbord, bibliotek, granskare, meddelanden, hjälp och förhandsvisning.
 
 const B = preload("res://scripts/sim/balance.gd")
+const Trial = preload("res://scripts/sim/prototype.gd")
 const Grid = preload("res://scripts/sim/grid.gd")
 
 const MotorPlan = preload("res://scripts/motor_plan.gd")
@@ -2914,7 +2915,50 @@ var workshop_deliver: Button
 var workshop_collect: Button
 var workshop_auto: Button
 var workshop_project := ""
+var trial_readout: RichTextLabel
+var trial_buttons := {}
+var trial_progress := {}
 var _workshop_stamp := []
+
+func _open_trial(id: String) -> void:
+	var s = main.s
+	if not s.trials.has(id):
+		return
+	close_window()
+	end_flow()
+	if main.view == "bench":
+		main._leave_bench()
+	main.stop_watch()
+	main.selected_robot = -1
+	main.selected_carrier = -1
+	main.selected_id = -1
+	var e = Trial.unit(s, id)
+	if e == null:
+		main.remote_cam = null
+		main.set_tool(Trial.tool(id))
+	else:
+		main.set_tool({"kind":"select"})
+		main.selected_id = e.id
+		var p := Grid.storage_center(e)
+		main.focus_issue({"kind":e.kind, "id":e.id, "x":p.x, "y":p.y})
+
+func _trial_line(s, id: String) -> String:
+	return B.t("Prototype") + " · " + B.t(B.research_def(id).name) + "  " + Trial.progress(id, s.trials[id])
+
+func _update_trials(s) -> void:
+	for id in s.trials:
+		if trial_progress.get(id, -1) == s.trials[id].progress:
+			continue
+		trial_progress[id] = s.trials[id].progress
+		if trial_buttons.has(id):
+			trial_buttons[id].text = _trial_line(s, id)
+		if research_cards.has(id):
+			research_cards[id].text = B.t(B.research_def(id).name) + "\n" + B.t("Test · %s") % Trial.progress(id, s.trials[id])
+	if s.trials.has(research_displayed) and is_instance_valid(trial_readout):
+		var id := research_displayed
+		var content := "[color=#ffbc68][b]%s[/b][/color]\n%s" % [_trial_line(s, id), Trial.guidance(s, id)]
+		if trial_readout.text != content:
+			trial_readout.text = content
 
 func _locate_workshop() -> void:
 	close_window()
@@ -2989,6 +3033,8 @@ func _update_workshop(s) -> void:
 		research_paid_label.text = _paid_text(r) + "   ·   " + B.t("%d %% processed") % int(progress * 100.0)
 	var line := "[b][color=#80decd]%s[/color][/b]" % B.t("Invention workshop")
 	var detail := B.t("Start a project. Bring parts to the garage or feed them by belt.")
+	if r == null and not s.trials.is_empty():
+		detail = B.t("Test your prototype in the world. You can research other branches meanwhile.")
 	if r != null:
 		line += "   ·   " + B.t(r.name)
 		var gaps := []
@@ -3042,6 +3088,8 @@ var _research_btn_t := 0.0
 func _research_short(gaps := {}) -> String:
 	var s = main.s
 	var r = B.research_def(s.research_active)
+	if r == null and not s.trials.is_empty():
+		return _trial_line(s, s.trials.keys()[0])
 	if r == null:
 		return B.t("Research")
 	var t := B.t("Research: %s %d %%") % [B.t(r.name), int(s.research_progress() * 100.0)]
@@ -3070,8 +3118,10 @@ func _update_research_btn(dt: float) -> void:
 func _update_research() -> void:
 	var s = main.s
 	var key := "%d|%s|%s|%s|%d|%s" % [s.get_instance_id(), str(s.research_done), s.research_active, s.phase, s.item_stamp(), str(s.research_queue)]
+	for id in s.trials:
+		key += "|%s:%d" % [id, s.trials[id].unit]
 	if key != research_key:
-		if research_sel == workshop_project and s.research_active != "":
+		if research_sel == workshop_project and not s.trials.has(workshop_project) and s.research_active != "":
 			research_sel = s.research_active
 		workshop_project = s.research_active
 		research_key = key
@@ -3089,6 +3139,7 @@ func _update_research() -> void:
 		_research_details()
 	if s.research_open():
 		_update_workshop(s)
+		_update_trials(s)
 
 func _research_icon(spec: String) -> Texture2D:
 	if spec == "vehicle:pack":
@@ -3231,11 +3282,13 @@ func _restore_tree(sc: ScrollContainer, old: Vector2i, start: Button) -> void:
 func _project_info(r: Dictionary, state: String) -> Dictionary:
 	var s = main.s
 	var parent: String = r.get("needs", "")
-	var can_queue: bool = parent != "" and (s.research_active == parent or parent in s.research_queue) and (not r.has("when") or s.has_unlock(r.when))
+	var can_queue: bool = parent != "" and (s.research_active == parent or parent in s.research_queue or s.trials.has(parent)) and (not r.has("when") or s.has_unlock(r.when))
 	var ready: bool = state == "done" or (s.research_open() and (state != "locked" or can_queue))
 	var name := B.t(r.name)
 	var icon := _research_icon(r.icon)
 	var desc := B.t(r.text)
+	if ready and state != "done" and Trial.TOOLS.has(r.id):
+		desc = Trial.goal(r.id) + " " + desc
 	if state != "done" and ready and r.get("unlocks", []).any(func(u): return u.begins_with("recipe:")):
 		desc = B.t("The recipe and its ingredients will appear in Recipes (K) when research is complete.")
 	if not ready:
@@ -3263,14 +3316,28 @@ func _rebuild_research() -> void:
 		c.queue_free()
 	research_cards.clear()
 	if B.research_def(research_sel) == null:
-		research_sel = s.research_active
+		research_sel = s.research_active if s.trials.is_empty() else s.trials.keys()[0]
+	trial_buttons.clear()
+	trial_progress.clear()
 	var qs := ScrollContainer.new()
 	qs.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	qs.custom_minimum_size.y = 48
-	qs.visible = s.research_active != "" or not s.research_queue.is_empty()
+	qs.visible = s.research_active != "" or not s.research_queue.is_empty() or not s.trials.is_empty()
 	var qrow := HBoxContainer.new()
 	qrow.add_theme_constant_override("separation", 6)
 	qs.add_child(qrow)
+	for key in s.trials:
+		var project: String = key
+		var chip := _cta(_trial_line(s, project), func():
+			research_sel = project
+			_update_research()
+			_restore_tree.call_deferred(research_scroll, Vector2i(-1, -1), research_cards[project]), Trial.goal(project), true)
+		chip.name = "Trial_" + project
+		chip.icon = _research_icon(B.research_def(project).icon)
+		chip.expand_icon = true
+		chip.add_theme_constant_override("icon_max_width", 22)
+		qrow.add_child(chip)
+		trial_buttons[project] = chip
 	research_box.add_child(qs)
 	var controls := HBoxContainer.new()
 	var info: Control
@@ -3346,6 +3413,9 @@ func _rebuild_research() -> void:
 			"done":
 				sub = B.t("Done")
 				bg = Color(0.12, 0.26, 0.17)
+			"trial":
+				sub = B.t("Test · %s") % Trial.progress(r.id, s.trials[r.id])
+				bg = Color("72441f")
 			"active":
 				sub = B.t("Researching now")
 				bg = Color(0.14, 0.24, 0.4)
@@ -3388,6 +3458,7 @@ func _research_details() -> void:
 	_workshop_stamp.clear()
 	var s = main.s
 	research_displayed = research_sel
+	trial_readout = null
 	research_bar = null
 	research_paid_label = null
 	var det := _surface(Color("0e1e2e"), 12, 10, EDGE)
@@ -3423,6 +3494,15 @@ func _research_details() -> void:
 		var dv := _column(6)
 		dv.custom_minimum_size.x = 370
 		flow.add_child(dv)
+		if st == "trial":
+			var id: String = r.id
+			trial_readout = _rich(370)
+			dv.add_child(trial_readout)
+			var button := _cta(B.t("Place prototype · free") if s.trials[id].unit < 0 else B.t("Show prototype"), func(): _open_trial(id), Trial.goal(id), true)
+			button.name = "OpenPrototype"
+			dv.add_child(button)
+			research_box.add_child(det)
+			return
 		var crow := HBoxContainer.new()
 		crow.add_theme_constant_override("separation", 4)
 		crow.add_child(_small(B.t("Costs")))
@@ -3455,7 +3535,13 @@ func _research_details() -> void:
 			var brow := HBoxContainer.new()
 			brow.add_theme_constant_override("separation", 8)
 			brow.add_child(_button(B.t("Remove from queue"), func(): main.act("unqueue_research", [rid2]), B.t("What is queued and builds on this is removed too")))
-			brow.add_child(_button(B.t("Research now instead"), func(): main.act("start_research", [rid2]), B.t("The current project moves to the front of the queue. Its parts stay in the workshop.")))
+			var parent: String = r.get("needs", "")
+			if parent != "" and not s.research_is_done(parent):
+				var wait := _button(B.t("Waiting for %s") % B.t(B.research_def(parent).name), func(): _focus_research(parent))
+				wait.name = "ShowPrerequisite"
+				brow.add_child(wait)
+			else:
+				brow.add_child(_button(B.t("Research now instead"), func(): main.act("start_research", [rid2]), B.t("The current project moves to the front of the queue. Its parts stay in the workshop.")))
 			dv.add_child(brow)
 		elif st == "locked":
 			var ll := _small(s.research_block(r.id))
@@ -5838,6 +5924,10 @@ func refresh_context() -> void:
 				_input_check = check
 				_suggested_inputs = s.missing_hall_inputs()
 			key += "|imports%d" % hash(_suggested_inputs)
+	if main.tool.has("prototype"):
+		key += "|trial:" + main.tool.prototype
+	if sel != null and sel.has("prototype"):
+		key += "|test:%s:%s" % [s.trials[sel.prototype], Trial.guidance(s, sel.prototype)]
 	if kind == "stamp":
 		key += "|turn%d" % main.tool.get("turns", 0)
 	var driving: bool = s.in_car and s.has_truck() and main.view == "floor" and main.teach == null
@@ -7590,8 +7680,51 @@ func _context_carrier() -> void:
 	row.add_child(scrap_carrier_button(id))
 	box.add_child(row)
 
+func _trial_panel(e: Dictionary) -> void:
+	var s = main.s
+	var id: String = e.prototype
+	var trial: Dictionary = s.trials[id]
+	var panel := _block()
+	panel.get_parent().name = "PrototypePanel"
+	panel.add_child(_h(_trial_line(s, id)))
+	var bar := ProgressBar.new()
+	bar.show_percentage = false
+	bar.custom_minimum_size.y = 10
+	bar.max_value = 2 if id == "bro" else Trial.DRILL_GOAL
+	bar.value = int(trial.progress != 0) if id == "bro" else trial.progress
+	panel.add_child(bar)
+	if id == "bro":
+		var axes := []
+		for k in 2:
+			var title := B.t("North–south") if k == 0 else B.t("East–west")
+			var done: bool = (trial.progress & (1 << k)) != 0
+			axes.append(("[color=#a9e49b]✓ " if done else "[color=#ffbf76]○ ") + title + "[/color]")
+		panel.add_child(_p("      ".join(axes)))
+	panel.add_child(_p(Trial.guidance(s, id)))
+	if id == "bro":
+		var send := _cta(B.t("Send test plates"), func(): main.act("send_test_plates", [e.id]), Trial.goal(id), true)
+		send.name = "SendTestPlates"
+		panel.add_child(send)
+		panel.add_child(_p("[color=#abbac9]" + B.t("One outgoing belt per lane. Make belts from plate (Q). Extra test plates come from your backpack.") + "[/color]"))
+	elif not e.get("trial_new", false):
+		panel.add_child(_button(B.t("Detach and keep progress"), func(): main.act("detach_drill", [e.id]), B.t("The original drill stays connected.")))
+		panel.add_child(_p("[color=#abbac9]" + B.t("The original drill stays connected.") + "[/color]"))
+	if e.get("trial_new", false):
+		panel.add_child(_p("[color=#abbac9]" + B.t("Dismantle to move the prototype. Place it again for free via F.") + "[/color]"))
+
 func _context_floor(sel) -> void:
 	var s = main.s
+	if main.tool.has("prototype"):
+		var project: String = main.tool.prototype
+		if s.trials.has(project):
+			var panel := _block()
+			panel.add_child(_h(_trial_line(s, project)))
+			panel.add_child(_p(Trial.guidance(s, project)))
+			panel.add_child(_grey(B.t("Click to place · Esc to cancel")))
+		return
+	if sel != null and sel.has("prototype") and main.tool.kind == "select":
+		_trial_panel(sel)
+		return
 	if flow_id >= 0 and sel != null and sel.id == flow_id:
 		_flow_panel(sel)
 		return
@@ -8111,7 +8244,7 @@ func _inspect() -> String:
 						left += s.ore_left(e.x + dx, e.y + dy)
 			if e.get("empty", false) or left <= 0:
 				return B.t("[b]Drill[/b] on %s %s\n[color=#ffb060]The field under the drill is empty. Demolish it and place it on new ore.[/color]") % [dot(e.item), B.item_name(e.item)]
-			var drate: float = B.TICKS_PER_MIN / float(Grid.drill_ticks) * maxf(e.get("pw", 1.0), 0.01)
+			var drate: float = B.TICKS_PER_MIN / float(Grid.drill_period(e)) * maxf(e.get("pw", 1.0), 0.01)
 			return B.t("[b]Drill[/b] on %s %s\n%d/min · %d%% working\n%d ore left under the drill (lasts about %d min)%s") % [
 				dot(e.item), B.item_name(e.item), drate, int(e.util * 100), left, int(left / drate), _power_text(e)]
 		"machine":

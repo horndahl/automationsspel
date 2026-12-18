@@ -2,6 +2,7 @@ extends PanelContainer
 ## Lokala råd i orderpanelen. Läser samma uppgifter som forskningen och
 ## lastkajen. Knapparna öppnar en vy, de betalar eller bygger aldrig något.
 const B = preload("res://scripts/sim/balance.gd")
+const Trial = preload("res://scripts/sim/prototype.gd")
 const Grid = preload("res://scripts/sim/grid.gd")
 const MotorPlan = preload("res://scripts/motor_plan.gd")
 const ProbePlan = preload("res://scripts/probe_plan.gd")
@@ -143,6 +144,12 @@ static func suggest(s, view: String) -> Dictionary:
 		if s.bench.editing != null:
 			return _tip(B.t("Seal again to preview your changes. You can update the copies or keep a separate design."))
 		return _tip(B.t("Build a line from input to output. Seal it to add a reusable container to your library."))
+	for project in s.trials:
+		if s.trials[project].unit < 0:
+			return _tip(B.t("%s is ready to test. Place the prototype in your factory.") % B.t(B.research_def(project).name), "Research", project)
+	for project in s.trials:
+		var message := Trial.guidance(s, project)
+		return _tip(B.t(B.research_def(project).name) + " · " + Trial.progress(project, s.trials[project]) + "\n" + message, "Research", project)
 	var order = s.current_order()
 	if order == null:
 		if not s.first_landing.is_empty() or s.flight != null:

@@ -39,6 +39,7 @@ Vanliga spel sparas automatiskt var tionde sekund och när fönstret stängs. Fi
 | [`Prova-flode.cmd`](Prova/Prova-flode.cmd) | öppnar samma fabrik med flödesvyn på motorlinjen |
 | [`Prova-el.cmd`](Prova/Prova-el.cmd) | två motorlinjer inför skymningen. Täck nattens sista 20 kW med den kvarvarande startsnurran. |
 | [`Prova-verkstad.cmd`](Prova/Prova-verkstad.cmd) | öppnar [Uppfinnarverkstaden](#forskning) med Bilen på vridbordet och Ugn i kö |
+| [`Prova-prototyper.cmd`](Prova/Prova-prototyper.cmd) | [Prova Bandbro och Borr II](#prova-bandbro-och-borr-ii) med Lager i kö |
 | [`Prova-bandbro.cmd`](Prova/Prova-bandbro.cmd) | visar två korsande band i närbild |
 | [`Prova-sortering.cmd`](Prova/Prova-sortering.cmd) | visar koppar och motorer på väg genom en sorterare och en delare |
 | [`Prova-insyn.cmd`](Prova/Prova-insyn.cmd) | öppnar två motorlinjer där den nedre saknar koppar |
@@ -506,7 +507,7 @@ Krysset på kortet stänger av råden. Du kan alltid slå på eller av dem under
 
 ### Forskning
 
-Forskningen öppnas med **F** när du har förseglat din första container. Den är ett träd som växer nedåt från förseglingen. Där låser du upp nya byggnader, farkoster, recept och uppgraderingar. Det som ligger längre ner kräver det ovanför. Ett projekt forskas i taget. Pågår något kan du ställa fler i **kö** (*Lägg i kö*), även sådant som bygger på något som redan står i kön, och de tar vid i tur och ordning. *Forska nu i stället* ställer det som pågår först i kön. Knappen i menyraden visar vad som forskas, hur långt det har kommit, om det väntar på varor och hur många som står i kö.
+Tryck **F** när du har förseglat din första container. I forskningsträdet låser du upp byggnader, fordon, recept och uppgraderingar. Följ grenarna uppifrån och ned. Med **Lägg i kö** kan du välja både ett projekt och det som bygger vidare på det. Verkstaden bearbetar ett projekt åt gången och tar det första i kön som kan starta. Andra grenar kan fortsätta medan du provar en prototyp. **Forska nu i stället** lägger det pågående projektet först i kön. Menyraden visar hur forskningen går och om verkstaden väntar på varor.
 
 Efter första förseglingen blir arbetsbänken i garaget **Uppfinnarverkstaden**. Den står kvar på samma plats även i äldre sparningar. Tryck **E** eller **Tab** för ritbordet. Klicka på verkstaden för att visa projektet på vridbordet. Från andra sidan kartan kan du trycka **F** och välja **Visa verkstad**. Kameran flyttas till garaget och **Esc** tar dig tillbaka.
 
@@ -524,6 +525,19 @@ Välj **Starta projekt**. Överst i forskningsfönstret ser du vilka delar som s
 Om du **avbryter eller byter projekt** stannar materialet i verkstaden. Nästa projekt kan återanvända det. Övriga delar får du tillbaka med **Hämta överskott** vid garaget. Det som inte ryms i ryggsäcken ligger kvar. En äldre sparning behåller det aktiva projektet, inbetalda delar och kön.
 
 **Prova på en minut.** Starta [Prova-verkstad.cmd](Prova/Prova-verkstad.cmd). Plåten kommer redan på band. Tryck **F** och lämna 20 tråd från ryggsäcken. Slå på lärlingarna så hämtar de motorerna till Ugn när Bilen är klar. Du kan också låta dem hämta tråden från början.
+
+### Prova Bandbro och Borr II
+
+När verkstaden har bearbetat delarna får du en orangevit prototyp. Tryck **F**, välj projektet och klicka på **Placera prototyp gratis**. På maskinen ser du hur långt du har kommit. Klicka på den för att se vad som återstår. **Visa prototyp** i forskningen hjälper dig hitta tillbaka.
+
+- **Bandbro** kräver en vara genom varje bana, en i nord–sydlig riktning och en i öst–västlig. Riktningen längs banan är valfri. Lägg bron på ett band eller på en tom ruta. Saknar du en korsning kan du dra två korta band ut från bron, exempelvis ett åt höger och ett nedåt. Välj bron och klicka på **Skicka provplåtar**. Två plåtar ingår. En vara som fastnat räknas först när den har lämnat bron.
+- **Borr II** ska bryta 50 enheter. Klicka på en borr som redan har el och ett utgående band, eller placera en ny på malm. Om borren stannar kan du kontrollera strömmen och följa bandet till nästa maskin. En full utgång stoppar brytningen.
+
+Du kan flytta prototypen utan att börja om. Välj **Lossa och behåll framstegen** på en befintlig borr. En ny provmaskin kan du riva och placera igen via **F**. När provet är klart står maskinen kvar och uppgraderingen gäller i hela fabriken. Tidigare upplåst forskning är kvar när du öppnar en äldre sparning.
+
+**[Starta båda proven](Prova/Prova-prototyper.cmd)** och klicka på **Skicka provplåtar**. Lager står redan i kö och kan börja ta emot delar när båda plåtarna passerat. Under tiden bryter provborren metall. En delare leder överskottet till lastkajen.
+
+![Bandbron är vald och räknaren på Borr II visar hur mycket metall den har brutit](screenshots/prototyper.png)
 
 Beställningarna 1–3 låser fortfarande upp borren, monteringen, delaren och förseglingen. Därefter öppnar forskningen nya maskiner och recept. Beställning 7 låser upp kraftmodulen.
 

@@ -331,6 +331,26 @@ func research(id: String) -> void:
 		walk(Vector2i(12, 16))
 	if s.workshop_hand() > 0:
 		expect(s.deliver_research(id), "Lämna till verkstaden " + id)
+	if Game.Trial.TOOLS.has(id):
+		wait_for(func(): return s.trials.has(id), 60, "provexemplar " + id)
+		if failed:
+			return
+		if id == "bro":
+			# Två korta utgångar går att bygga redan innan Lager finns.
+			var at := Vector2i(15, 18)
+			build(Game.Trial.tool(id), at)
+			belt(at + Vector2i.RIGHT)
+			belt(at + Vector2i.DOWN, 2)
+			if failed:
+				return
+			expect(s.send_test_plates(s.world.at(at.x, at.y).id), "Skicka provplåtar")
+			wait_for(func(): return s.research_is_done(id), 5, "båda banorna")
+			for p in [at, at + Vector2i.RIGHT, at + Vector2i.DOWN]:
+				expect(s.remove_at("floor", p.x, p.y), "Ta tillbaka provbanan")
+		else:
+			var drill := METAL - Vector2i(3, 0)
+			build(Game.Trial.tool(id), drill)
+			wait_for(func(): return s.research_is_done(id), 150, "bryt 50 metall med Borr II")
 	wait_for(func(): return s.research_is_done(id), 900, "forskning " + id)
 	if not failed:
 		note("F " + id)

@@ -2,6 +2,12 @@ SKALA 3D – NYHETER
 ==================
 18 december 2026
 ----------------
+- Prova Bandbro och Borr II i fabriken. När Uppfinnarverkstaden
+  är klar med delarna väljer du Placera prototyp gratis i Forskning (F).
+  Låt en vara passera på varje bana eller bryt 50 enheter med borren.
+  Du behåller framstegen om du flyttar prototypen.
+- Prova\Prova-prototyper.cmd öppnar båda proven utan autosparning.
+  Klicka på Skicka provplåtar. Lager står redan i kö.
 - Välj Lägsta saldo i ett lager eller centrallager. Med gränsen
   20 lämnar band, lärlingar och fordon alltid 20 kvar om det finns
   så många. Du kan själv ta en bunt. Behov kan sättas även om

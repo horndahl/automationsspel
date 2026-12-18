@@ -42,6 +42,9 @@ func setup(g, c, world := false) -> void:
 	if grid != null:
 		grid.junction_entered.disconnect(_arrive)
 		grid.junction_exited.disconnect(_depart)
+	for mark in _prototype_marks.values():
+		mark.root.queue_free()
+	_prototype_marks.clear()
 	_passes.clear()
 	_deliveries.clear()
 	_turns.clear()
@@ -1191,11 +1194,73 @@ static func move_tool(tool: Node3D, kind: String, dt: float, state: Dictionary) 
 		_:
 			tool.rotate_object_local(Vector3.UP, dt * 8.0)
 
+# Märken hör till provet. Behåll de vanliga modellerna och deras statiska
+# geometri även när spelaren monterar en prototyp på en borr som redan kör.
+var _prototype_marks := {}
+
+static var _mark_meshes := {}
+
+static func _mark_mesh(drill: bool) -> Mesh:
+	if _mark_meshes.has(drill):
+		return _mark_meshes[drill]
+	var root := Node3D.new()
+	var side := 0.91 if drill else 0.44
+	var top := 1.53 if drill else 0.89
+	var width := 0.17 if drill else 0.105
+	var post := Shapes._mat(Color("28364a"))
+	var orange := Shapes._mat(Color("ff7812"), 0.48)
+	var stripe := Shapes._mat(Color("fff7e3"), 0.32)
+	for x in [-side, side]:
+		for z in [-side, side]:
+			var p := Vector3(x, 0, z)
+			Shapes._part(root, Shapes._box(width, top, width), post, p + Vector3.UP * top * 0.5)
+			for i in 3:
+				Shapes._part(root, Shapes._box(width * 1.12, width, width * 1.12), stripe if i == 1 else orange, p + Vector3.UP * (top - width * i))
+	_mark_meshes[drill] = Shapes.merged(root)
+	root.free()
+	return _mark_meshes[drill]
+
+func _new_mark(e: Dictionary) -> Dictionary:
+	var drill: bool = e.kind == "drill"
+	var root := MeshInstance3D.new()
+	root.mesh = _mark_mesh(drill)
+	root.position = Vector3(e.x + e.w * 0.5, 0, e.y + e.h * 0.5)
+	var label := _label("", Vector3(0, 2.95 if drill else 1.64, 0), 39)
+	label.no_depth_test = true
+	label.modulate = Color("ffcd82")
+	label.visibility_range_end = 48.0
+	root.add_child(label)
+	add_child(root)
+	return {"root":root, "label":label, "progress":-1, "unit":e.id}
+
+func _update_prototypes() -> void:
+	if not _prototype_marks.is_empty():
+		for id in _prototype_marks.keys():
+			var mark = _prototype_marks[id]
+			if not ctx.trials.has(id) or ctx.trials[id].unit != mark.unit:
+				mark.root.queue_free()
+				_prototype_marks.erase(id)
+	for id in ctx.trials:
+		var trial = ctx.trials[id]
+		if trial.unit < 0:
+			continue
+		if not _prototype_marks.has(id):
+			var e = grid.find_id(trial.unit)
+			if e == null:
+				continue
+			_prototype_marks[id] = _new_mark(e)
+		var mark = _prototype_marks[id]
+		if mark.progress != trial.progress:
+			mark.label.text = B.t("Prototype") + " · " + Game.Trial.progress(id, trial)
+			mark.progress = trial.progress
+
 func animate(dt: float, frac: float) -> void:
 	if grid == null:
 		return
 	_ensure_cache()
 	_visible_records()
+	if is_world and ctx is Game and (not ctx.trials.is_empty() or not _prototype_marks.is_empty()):
+		_update_prototypes()
 	var now := Time.get_ticks_msec() / 1000.0
 	if hide_ports or small_stage:
 		var ticks := float(grid.transport_tick() + 1) + frac
