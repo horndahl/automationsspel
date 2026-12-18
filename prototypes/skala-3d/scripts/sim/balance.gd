@@ -21,7 +21,7 @@ static func t(s: String) -> String:
 ## Namn som spelaren har skrivit finns inte i tabellen och visas som de är.
 ## Äldre sparningar har svenska standardnamn: på engelska översätts de tillbaka.
 const NAME_KEYS := ["Plate line", "Wire line", "Wafer line", "Motor line", "Motor pair", "Frame line", "Lens line", "Circuit board line",
-	"Sensor line", "Servo line", "Probe line", "Power module line", "Module", "Hall", "Chore %d", "Template %d"]
+	"Sensor line", "Servo line", "Probe line", "Laser line", "Pressure vessel line", "Navigator line", "Power module line", "Module", "Hall", "Chore %d", "Template %d"]
 
 static func tname(s: String) -> String:
 	var tab: Dictionary = _tab

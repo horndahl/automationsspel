@@ -1,0 +1,301 @@
+extends RefCounted
+## Planering av navigatorer och materialet som forskningen behöver efter sondordern.
+const B = preload("res://scripts/sim/balance.gd")
+const Grid = preload("res://scripts/sim/grid.gd")
+const Models = preload("res://scripts/models.gd")
+const MotorPlan = preload("res://scripts/motor_plan.gd")
+const ITEMS := ["sondmodul", "navigator"]
+const PARTS := B.RECIPES.navigator.inputs
+const AMBER := Color("ffc171")
+const GREEN := Color("a9d492")
+
+var strip: HBoxContainer
+var caption: Label
+var counters := {}
+var card: PanelContainer
+var amounts := {}
+var title: Label
+var hint: Label
+var locate: Button
+var stock: Label
+var research: Button
+var warehouse: Button
+var _stamp := []
+var _rows := {}
+var _issue := {}
+var _stock_stamp := []
+var _counts := {}
+var _buffer_stamp := []
+var _buffer
+
+static func navigation_order(s) -> bool:
+	var o = s.current_side_order()
+	return o != null and o.item == "navigator"
+
+func build_strip(ui, parent: Control) -> void:
+	strip = HBoxContainer.new()
+	strip.name = "AssemblyStock"
+	strip.visible = false
+	parent.add_child(strip)
+	caption = ui._small("")
+	caption.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	strip.add_child(caption)
+	for key in ITEMS:
+		var it: String = key
+		var b: Button = ui._button("", func():
+			ui.show_book(true, it)
+			ui.book_details.scroll_vertical = 0)
+		b.name = "Plan_" + it
+		b.icon = Models.icons.item_icon(it)
+		b.expand_icon = true
+		b.add_theme_constant_override("icon_max_width", 22)
+		b.add_theme_font_size_override("font_size", 14)
+		b.custom_minimum_size.x = 88
+		strip.add_child(b)
+		counters[it] = b
+
+func _stock(s) -> Dictionary:
+	var key := [s.get_instance_id(), s.tick_n / (B.TPS / 2), s.world.rev, s.item_stamp(), s.research_active]
+	if _stock_stamp != key:
+		_stock_stamp = key
+		_counts = {}
+		for it in ITEMS:
+			if s.recipe_known(it):
+				_counts[it] = s.research_stock(it, "slutmontering")
+	return _counts
+
+func update_strip(s, tight: bool) -> void:
+	var nav := navigation_order(s)
+	var pending: bool = not s.has_unlock("slutmontering")
+	strip.visible = not tight and s.phase == "floor" and ((s.order_idx >= 5 and pending) or nav)
+	if not strip.visible:
+		return
+	var count := _stock(s)
+	var cost: Dictionary = s.research_cost("slutmontering")
+	var any := false
+	caption.text = B.t("For final assembly") if pending else B.t("Navigator line")
+	for it in ITEMS:
+		var b: Button = counters[it]
+		b.visible = count.has(it) and (pending or it == "navigator")
+		if b.visible:
+			any = true
+			b.text = "%d/%d" % [count[it], cost[it]] if pending else B.t("Plan")
+			var color := GREEN if count[it] >= cost[it] or not pending else AMBER
+			if b.get_theme_color("font_color") != color:
+				b.add_theme_color_override("font_color", color)
+			b.tooltip_text = B.item_name(it) + " · " + (B.t("Available for research, including parts already delivered. Open the plan.") if pending else B.t("Navigator line"))
+	strip.visible = any
+
+## Samma tidsfönster som i T. Räkna bara den version som faktiskt står ute.
+## Spara mätningen mellan uppdateringar av receptboken, även när spelet är pausat.
+func sample(s) -> Dictionary:
+	var key := [s.get_instance_id(), s.production.seconds, s.world.rev, s.side_idx, navigation_order(s)]
+	if _stamp == key:
+		return _rows
+	_stamp = key
+	_rows = {}
+	var speeds: Dictionary = s.production.rates(60)
+	var goal: int = B.SIDE_ORDERS[3].amount if navigation_order(s) else 60 / B.RECIPES.navigator.seconds
+	for it in PARTS.keys() + ["navigator"]:
+		_rows[it] = {"target":goal * PARTS.get(it, 1), "made":speeds.get(it, Vector3.ZERO).x,
+			"capacity":0.0, "best":0.0, "issue":{}}
+	for e in s.containers():
+		var v = s.get_version(e.module_id, e.version)
+		for p in v.card.outputs:
+			if not _rows.has(p.item):
+				continue
+			var row: Dictionary = _rows[p.item]
+			row.capacity += p.rate
+			row.best = maxf(row.best, p.rate)
+			var flow: Dictionary = e.flow
+			if flow.status == "noel" or (row.issue.is_empty() and flow.status in ["starve", "block"]):
+				row.issue = {"id":e.id, "kind":flow.status, "item":flow.reason,
+					"x":e.x + e.w * 0.5, "y":e.y + e.h * 0.5}
+	return _rows
+
+## Följ monteringen bakåt till den del som hindrar arbetet. En extra
+## kopia hjälper först när befintliga linjer kan försörjas.
+func diagnose(s) -> Dictionary:
+	var rows := sample(s)
+	var out: Dictionary = rows.navigator
+	var cause: Dictionary = out.issue
+	if not cause.is_empty() and cause.kind != "starve":
+		return {"item":"navigator", "issue":cause}
+	if not cause.is_empty() and rows.has(cause.item):
+		var source: Dictionary = rows[cause.item]
+		if not source.issue.is_empty() and source.issue.kind in ["starve", "noel"] and source.made < source.target:
+			return {"item":cause.item, "issue":source.issue}
+		if source.capacity == 0 and s.research_stock(cause.item) == 0:
+			return {"item":cause.item, "issue":{}}
+		if source.capacity >= source.target or s.research_stock(cause.item) > 0:
+			return {"item":"navigator", "issue":cause}
+	if out.made >= out.target:
+		return {}
+	var low := ""
+	var share := 1.0
+	for it in PARTS:
+		var row: Dictionary = rows[it]
+		if row.made / row.target < share and s.research_stock(it) < row.target:
+			share = row.made / row.target
+			low = it
+	if low == "":
+		return {"item":"navigator", "issue":cause}
+	return {"item":low, "issue":rows[low].issue}
+
+func advice(s, result: Dictionary) -> String:
+	if result.is_empty():
+		if navigation_order(s) and s.flow_rate("navigator") < _rows.navigator.target:
+			return B.t("Production is on target. Check the belt from the navigator line to the dock.")
+		if navigation_order(s):
+			var surplus: float = _rows.navigator.made - _rows.navigator.target
+			if surplus >= 0.1:
+				return B.t("You make %s more navigators per minute than the order needs.") % MotorPlan.pace(surplus)
+		return B.t("The navigator line is on target.")
+	var it: String = result.item
+	var product := B.item_name(it)
+	var row: Dictionary = _rows[it]
+	var t: Dictionary = result.issue
+	match t.get("kind", ""):
+		"noel": return B.t("%s has no power. Check the poles and generation.") % product
+		"starve": return B.t("%s needs %s. Check the incoming belt and supply.") % [product, B.item_name(t.item).to_lower()]
+		"block": return B.t("%s cannot leave the container. Check the output belt.") % product
+	if row.capacity == 0:
+		return B.t("Build a line for %s. You can make the other parts at the same time.") % product.to_lower()
+	if row.capacity < row.target:
+		return B.t("%s can make %s/min. Improve the drawing or add a copy for %s/min in total at full supply.") % [product, MotorPlan.pace(row.capacity), MotorPlan.pace(row.capacity + row.best)]
+	return B.t("%s has capacity for %s/min. Check the belts and power before adding a copy.") % [product, MotorPlan.pace(row.capacity)]
+
+func _show_stop(ui) -> void:
+	var main = ui.main
+	var e = main.s.world.find_id(_issue.get("id", -1))
+	if e == null or e.kind != "instance" or e.flow.status != _issue.kind or e.flow.reason != _issue.item:
+		_stamp = []
+		refresh(ui)
+		return
+	ui.expedition_panel.show_stop(e)
+
+## Bara ett lager med belägg för varan och obrutet band till kajen.
+## Filtren för terminal och lärlingar styr inte bandet.
+static func dock_buffer(s, item: String):
+	for depot in s.depots():
+		if depot.has("hub"):
+			continue
+		var stock: Dictionary = depot.get("inv", {})
+		if not stock.has(item) and (not stock.is_empty() or depot.get("last_draw", {}).get(item) != "Belt"):
+			continue
+		var cell := Vector2i(depot.x, depot.y)
+		var rot: int = depot.rot
+		for i in 32:
+			cell += Vector2i(Grid.DX[rot], Grid.DY[rot])
+			if i > 0 and B.DELIVERY.has_point(cell):
+				return depot
+			var belt = s.world.at(cell.x, cell.y)
+			if belt == null or belt.kind != "belt" or (i == 0 and belt.rot != rot) or belt.rot == Grid.opposite(rot):
+				break
+			rot = belt.rot
+	return null
+
+func _open_storage(ui) -> void:
+	var buffer = dock_buffer(ui.main.s, ui.book_item)
+	if buffer != null:
+		ui.expedition_panel.show_stop(buffer)
+	elif warehouse.text == B.t("Select storage"):
+		ui.close_window()
+		if ui.main.view == "bench":
+			ui.main._leave_bench()
+		ui.main.stop_watch()
+		ui.main.set_tool({"kind":"lager"})
+
+func build(ui, parent: Control, item: String) -> void:
+	card = ui._surface(Color("0e1e2e"), 12, 10, ui.EDGE)
+	card.name = "AssemblyPlan"
+	parent.add_child(card)
+	var col: VBoxContainer = ui._column(6)
+	card.add_child(col)
+	amounts.clear()
+	if item == "navigator":
+		title = ui._group_label("")
+		col.add_child(title)
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 6)
+		col.add_child(row)
+		for it in PARTS.keys() + [item]:
+			var tile: PanelContainer = ui._surface(Color("1d3144"), 7, 6)
+			tile.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			row.add_child(tile)
+			var stack: VBoxContainer = ui._column(3)
+			tile.add_child(stack)
+			var head := HBoxContainer.new()
+			head.alignment = BoxContainer.ALIGNMENT_CENTER
+			head.add_child(Models.icons._icon_rect(it, 24))
+			head.add_child(ui._small(B.item_name(it)))
+			stack.add_child(head)
+			var value: Label = ui._h("")
+			value.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+			stack.add_child(value)
+			amounts[it] = value
+		hint = ui._small("")
+		hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		col.add_child(hint)
+		locate = ui._cta(B.t("Show stop"), _show_stop.bind(ui))
+		locate.name = "LocateNavigatorStop"
+		locate.icon = ui.ui_icon("karta")
+		locate.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+		col.add_child(locate)
+	if not ui.main.s.has_unlock("slutmontering"):
+		stock = ui._small("")
+		stock.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		stock.name = "ReserveAdvice"
+		col.add_child(stock)
+		var actions := HBoxContainer.new()
+		col.add_child(actions)
+		warehouse = ui._button(B.t("Select storage"), _open_storage.bind(ui))
+		warehouse.custom_minimum_size.x = 142
+		warehouse.name = "SelectBuffer"
+		warehouse.icon = Models.icons.tool_icon({"kind":"lager"})
+		warehouse.expand_icon = true
+		warehouse.add_theme_constant_override("icon_max_width", 22)
+		actions.add_child(warehouse)
+		research = ui._button(B.t("Final assembly") + "  ·  F", ui._focus_research.bind("slutmontering"))
+		research.icon = ui.ui_icon("forskning")
+		actions.add_child(research)
+	refresh(ui)
+
+func refresh(ui) -> void:
+	var s = ui.main.s
+	if not amounts.is_empty():
+		var result := diagnose(s)
+		var scope := B.t("Bergslaget") if navigation_order(s) else B.t("Full speed")
+		title.text = scope.to_upper() + "  ·  " + B.t("Made / target per min  ·  Last %d s") % mini(s.production.seconds, 60)
+		for it in amounts:
+			var row: Dictionary = _rows[it]
+			amounts[it].text = "%s/%d" % [MotorPlan.pace(row.made) if s.production.seconds else "–", row.target]
+			amounts[it].modulate = GREEN if row.made >= row.target else AMBER
+		hint.text = advice(s, result)
+		_issue = result.get("issue", {})
+		locate.visible = not _issue.is_empty()
+	if s.has_unlock("slutmontering"):
+		return
+	var count := _stock(s)
+	var cost: Dictionary = s.research_cost("slutmontering")
+	var parts := []
+	for it in count:
+		parts.append("%s %d/%d" % [B.item_name(it), count[it], cost[it]])
+	var item: String = ui.book_item
+	var buyer = s.current_order() if item == "sondmodul" else s.current_side_order()
+	var tip := B.t("The dock sells every delivery. Keep the rest in storage or take it to the workshop.")
+	var key := [s.get_instance_id(), item, s.tick_n / B.TPS, s.world.rev]
+	if key != _buffer_stamp:
+		_buffer_stamp = key
+		_buffer = dock_buffer(s, item)
+	warehouse.text = B.t("Show storage") if _buffer != null else B.t("Select storage")
+	if buyer != null and buyer.item == item:
+		if _buffer != null and _buffer.get("per_min", 0) == buyer.amount:
+			tip = B.t("Storage output is set to %d/min. Leave the surplus there for research.") % buyer.amount
+		else:
+			tip = B.t("Set storage output to %d/min before the dock to keep surplus items.") % buyer.amount if s.has_unlock("lager") else B.t("Research Storage (F) to keep the surplus before the dock.")
+	elif _buffer != null and count.get(item, 0) < cost[item]:
+		tip = B.t("Disconnect the belt after storage to keep the next batch for research.")
+	stock.text = B.t("For final assembly") + "  ·  " + "   ·   ".join(parts) + "\n" + tip
+	stock.tooltip_text = B.t("Available for research, including parts already delivered. Open the plan.")
+	warehouse.visible = s.has_unlock("lager")

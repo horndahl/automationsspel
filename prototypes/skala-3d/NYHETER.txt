@@ -2,6 +2,14 @@ SKALA 3D – NYHETER
 ==================
 18 december 2026
 ----------------
+- Takt och tid har var sin mätare. Du ser hur många varor som
+  måste nå kajen och när. Vid ett avbrott visas varför tiden
+  började om. Jordens sista order behåller lastningstiden.
+- Till slutmontering visar hur många sondmoduler och navigatorer
+  du har till forskningen. Klicka för att öppna receptboken.
+  Du bestämmer själv hur mycket som går till kajen.
+- Prova\Prova-navigator.cmd öppnar en fabrik utan autosparning.
+  Välj Visa stopp och lägg ett band åt höger i luckan.
 - Testa Ingenjörsprov i Forskning (F) efter första förseglingen.
   Bygg en linje på 10 × 6 rutor som ger minst 24 motorer/min
   med bara metall och koppar. Provkör och läs var flödet stannar.

@@ -1733,6 +1733,46 @@ func flow_rate(item: String) -> float:
 		s += v
 	return s
 
+## En vanlig taktorder börjar om vid underskott. Händelsen är bara för den lokala visningen.
+var last_flow_break := {}
+
+func _advance_hold(order: Dictionary, held: int) -> int:
+	var n := int(flow_rate(order.item))
+	if n >= order.amount:
+		return held + 1
+	if held > 0:
+		last_flow_break[order.item] = {"tick":tick_n, "held":held, "rate":n}
+	return 0
+
+## Simulera kommande sekundskiften utan nya leveranser. Den pågående
+## sekunden ingår i prognosen men bokförs först när den avslutats.
+func flow_forecast(order: Dictionary, held: int) -> Dictionary:
+	var item: String = order.item
+	var rate := int(flow_rate(item))
+	var due := {"rate":rate, "units":0, "seconds":0}
+	var spare: int = rate + flow_cur.get(item, 0) - order.amount
+	if rate < order.amount:
+		due.units = maxi(0, -spare)
+		return due
+	var left: int = order.minutes * B.TICKS_PER_MIN - held
+	var history: Array = flow_buckets.get(item, [])
+	var seconds := 60 - history.size()
+	for n in history:
+		seconds += 1
+		if seconds * B.TPS - tick_n % B.TPS > left:
+			return due
+		spare -= int(n)
+		if spare < 0:
+			due.units = -spare
+			due.seconds = seconds
+			return due
+	# Om hela målet ryms i den nyss levererade satsen faller även den
+	# till sist ur mätningen, 60 sekunder efter nästa avläsning.
+	if 61 * B.TPS - tick_n % B.TPS <= left:
+		due.units = order.amount
+		due.seconds = 61
+	return due
+
 func current_order():
 	return B.ORDERS[order_idx] if order_idx < B.ORDERS.size() else null
 
@@ -1889,10 +1929,7 @@ func _tick_side_orders() -> void:
 		return
 	if phase != "floor":
 		return
-	if flow_rate(o.item) >= o.amount:
-		side_hold += 1
-	else:
-		side_hold = 0
+	side_hold = _advance_hold(o, side_hold)
 	if side_hold >= o.get("minutes", 1) * B.TICKS_PER_MIN:
 		_complete_side_order()
 
@@ -2077,10 +2114,7 @@ func _tick_ice_orders() -> void:
 		return
 	if phase != "floor":
 		return
-	if flow_rate(o.item) >= o.amount:
-		ice_hold += 1
-	else:
-		ice_hold = 0
+	ice_hold = _advance_hold(o, ice_hold)
 	if ice_hold >= o.get("minutes", 1) * B.TICKS_PER_MIN:
 		_complete_ice_order()
 
@@ -2120,10 +2154,7 @@ func _tick_orders() -> void:
 			if flow_hold == B.LOAD_TICKS:
 				_complete_order()
 		return
-	if flow_rate(o.item) >= o.amount:
-		flow_hold += 1
-	else:
-		flow_hold = 0
+	flow_hold = _advance_hold(o, flow_hold)
 	if flow_hold >= o.get("minutes", 1) * B.TICKS_PER_MIN:
 		_complete_order()
 
@@ -6234,7 +6265,8 @@ func seal(name := "", job = null) -> Dictionary:
 
 static func default_name(v: Dictionary) -> String:
 	var names := {"plat": "Plate line", "trad": "Wire line", "wafer": "Wafer line", "motor": "Motor line", "ram": "Frame line", "lins": "Lens line",
-		"kretskort": "Circuit board line", "sensor": "Sensor line", "servo": "Servo line", "sondmodul": "Probe line", "kraftmodul": "Power module line"}
+		"kretskort": "Circuit board line", "sensor": "Sensor line", "servo": "Servo line", "sondmodul": "Probe line", "laser": "Laser line",
+		"tryckkarl": "Pressure vessel line", "navigator": "Navigator line", "kraftmodul": "Power module line"}
 	var hall: bool = int(v.get("level", 1)) >= 2
 	if v.card.outputs.size() > 0:
 		if hall:

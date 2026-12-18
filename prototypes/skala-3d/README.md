@@ -50,6 +50,7 @@ Vanliga spel sparas automatiskt var tionde sekund och när fönstret stängs. Fi
 | [`Prova-skaplastbil.cmd`](Prova/Prova-skaplastbil.cmd) | startar vid Verkstaden med en skåplastbil och en flakbil |
 | [`Prova-lastrutt.cmd`](Prova/Prova-lastrutt.cmd) | börjar spela in en [rutt för skåplastbilen](#automatisk-rutt-med-skåplastbilen) vid Verkstaden |
 | [`Prova-sondlinjen.cmd`](Prova/Prova-sondlinjen.cmd) | öppnar [sondlinjen](#från-kretskort-till-sondmoduler) med en servolinje att förbättra |
+| [`Prova-navigator.cmd`](Prova/Prova-navigator.cmd) | öppnar [navigatorlinjen](#från-sondmoduler-till-slutmontering) med ett glapp på linsbandet |
 | [`Prova-packbil.cmd`](Prova/Prova-packbil.cmd) | följ packbilen från två lager hem till dig. Prova uttag med **Q → Packbil** |
 | [`Prova-distribution.cmd`](Prova/Prova-distribution.cmd) | följ Solviks flakmoped, distributionsbil, skåplastbil och lastdrönare mellan sex lager |
 | [`Prova-lagerbehov.cmd`](Prova/Prova-lagerbehov.cmd) | visar lärlingarnas räckvidd med två lager på var sin sida om gränsen |
@@ -92,7 +93,7 @@ Välj en inport för att se [varor med namn och ikon](screenshots/inportstabell.
 
 [Genomspelningen](GENOMSPELNING.md) följer alla 18 beställningar från en ny värld till tio plåtar på månen och fortsatt byggande på jorden. Där finns även provresultat och instruktioner för att köra om kampanjen.
 
-**Visa uppdragstexten** visar råd för nästa steg. För en order som kräver jämn takt visar den övre mätaren vad som nått kajen under de senaste 60 avslutade sekunderna. Den undre visar hur länge takten har hållits. Sjunker takten under målet börjar den tiden om. Vid jordens sista order får du i stället behålla det som redan är lastat.
+**Takt** visar leveranserna under de senaste 60 avslutade sekunderna. **Kvar** visar hur länge du behöver hålla takten. Stapeln fylls medan tiden räknas ner. [Raden under mätarna](screenshots/ordertakt.png) visar hur många varor som måste nå kajen innan äldre leveranser slutar räknas. Om takten sjunker under målet ser du hur långt du kom och vilken takt som bröt sviten. Vid Jordens sista order behåller du det som redan är lastat. Välj **Visa uppdragstexten** för fler råd.
 
 ### Från första motorn till 45 i minuten
 
@@ -121,6 +122,17 @@ När du klarar kretskortsordern får du **20 kretskort**. De räcker till Sensor
 Gamla sparningar med Sondmodul får också Servopar. Befintliga ritningar behåller sitt recept. Genvägen till originalet visas när en enda ritning passar och ritbordet är tomt. Har du flera ritningar kan du öppna rätt original i biblioteket och själv välja recept i varje montering.
 
 **Tillverkning och leverans mäts separat.** Produktionsvärdena gäller hela fabriken och mäts vid containrarnas eller hallarnas yttre portar. Delar som används helt inuti samma låda syns därför inte separat. Lager kan täcka ett underskott. Vid serietillverkning kan du lägga 25 färdiga moduler i ett lager som matar kajen med 6/min. Vänta med de 40 som går till forskningen Slutmontering. Kajen säljer allt som når den.
+
+### Från sondmoduler till slutmontering
+
+När du har låst upp recepten visar **Till slutmontering** hur mycket av de 40 sondmodulerna och 20 navigatorerna som finns tillgängligt för forskningen. Siffrorna räknar ryggsäcken, lager över skyddat saldo, verkstadens hyllor och det som redan bearbetats i projektet. Räknaren flyttar eller reserverar inga varor. Klicka på en siffra för att öppna planen i receptboken.
+
+[**Prova navigatorlinjen**](Prova/Prova-navigator.cmd) utan autosparning.
+
+1. Jämför [delarnas takt](screenshots/navigatorplan.png) med Bergslagets mål. Navigatorn behöver en laser, en sensor och ett tryckkärl. I exemplet står laserlinjen stilla.
+2. Klicka på **Visa stopp**. Lägg ett rullband åt höger på [den markerade rutan](screenshots/linsband.png) mellan lagret och laserlinjen.
+3. Klicka på navigatorn under **Till slutmontering**. När linjen är igång tillverkas sex navigatorer/min. **Visa lager** leder till lagret som matar kajen med fyra/min. Då blir två/min över. När ordern är klar kan du koppla bort bandet till kajen för att behålla hela produktionen.
+4. Välj **Slutmontering · F** i planen för att se forskningskraven. I din egen fabrik kan du välja **Välj lager** om du vill placera ett lager och ställa in **Band ut** själv.
 
 ## Flakbil och skåplastbil
 

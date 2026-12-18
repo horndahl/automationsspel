@@ -13,6 +13,7 @@ const MotorPlan = preload("res://scripts/motor_plan.gd")
 const Exam = preload("res://scripts/sim/engineering.gd")
 const EngineeringPanel = preload("res://scripts/engineering_panel.gd")
 const ProbePlan = preload("res://scripts/probe_plan.gd")
+const AssemblyPlan = preload("res://scripts/assembly_plan.gd")
 const Advisor = preload("res://scripts/advisor.gd")
 const Graph = preload("res://scripts/supply_graph.gd")
 const RoutingOverlay = preload("res://scripts/routing_overlay.gd")
@@ -1162,6 +1163,7 @@ var step_text: RichTextLabel
 var side_orders: RichTextLabel
 var motor_plan := MotorPlan.new()
 var probe_plan := ProbePlan.new()
+var assembly_plan := AssemblyPlan.new()
 var advisor: Advisor
 
 func _open_order_step() -> void:
@@ -1230,17 +1232,29 @@ func _order_step(s, o, tight: bool) -> void:
 		step_button.tooltip_text = B.t("Open the probe line to compare production with the order.")
 	step_text.text = "  ".join(parts)
 
-## Kajen räknar de senaste 60 avslutade sekunderna. Visa återstående
-## tid avrundad uppåt, så att sista sekunden aldrig ser färdig ut.
-func _rate_text(rate: float, amount: int, hold: int, minutes: int, full: bool) -> String:
-	var total := minutes * B.TICKS_PER_MIN
+## Jämför samma rullande minut som ordern. Tid och takt har var sin mätare.
+func _rate_text(o: Dictionary, hold: int, full: bool) -> String:
+	var s = main.s
+	var d: Dictionary = s.flow_forecast(o, hold)
+	var total: int = o.minutes * B.TICKS_PER_MIN
 	var left := ExpeditionPanel.duration(maxi(0, total - hold))
-	var on_track := rate >= amount
+	var on_track: bool = d.rate >= o.amount
+	var label := B.t("Rate") + " [b]%d/%d[/b] " % [d.rate, o.amount] + _bar(float(d.rate) / o.amount, 64)
+	label += "   " + B.t("Time left") + " [b]%s[/b] " % left + _bar(float(hold) / total, 64)
+	if s.phase != "floor":
+		return label
+	var last: Dictionary = s.last_flow_break.get(o.item, {})
+	if on_track:
+		if d.units > 0:
+			var hue := "#ffbc61" if d.seconds <= 5 else "#b8cbd9"
+			label += "\n[color=%s]" % hue + B.t("Due at dock in %d s") % d.seconds + "  ·  %s × %d[/color]" % [dot(o.item), d.units]
+		else:
+			label += "\n[color=#a9d492]" + B.t("Enough delivered to finish.") + "[/color]"
+	elif not last.is_empty() and s.tick_n - last.tick < 15 * B.TPS:
+		label += "\n[color=#ffbc61]" + B.t("Timer reset after %s at %d/%d") % [ExpeditionPanel.duration(last.held / B.TPS * B.TPS), last.rate, o.amount] + "[/color]"
 	if full:
-		var timing := (B.t("%s left at this rate") if on_track else B.t("Hold the target rate for %s")) % left
-		return B.t("Last 60 s at the dock   [b]%.0f / %d[/b]") % [rate, amount] + "\n" + _bar(rate / amount) + "\n" + timing + "\n" + _bar(float(hold) / total)
-	var short_time := (B.t("%s left") % left) if on_track else left
-	return "[b]%.0f / %d[/b] /min   ·   %s\n%s" % [rate, amount, short_time, _bar(float(hold) / total if on_track else rate / amount)]
+		label += "\n[color=#b8cbd9]" + B.t("The last 60 s count. A dip below %d/min resets the timer.") % o.amount + "[/color]"
+	return label
 
 static func order_guide(s, o: Dictionary, plan = null) -> String:
 	if o.item == "motor" and o.kind == "flow":
@@ -1314,6 +1328,7 @@ func _build_order() -> void:
 	step_text.offset_top = 8
 	step_button.add_child(step_text)
 	ovb.add_child(step_button)
+	assembly_plan.build_strip(self, ovb)
 	side_orders = _rich(356)
 	ovb.add_child(side_orders)
 	# rutan visar bara vara, takt och mätare. Uppdragstexten fälls ut med ett klick.
@@ -4795,6 +4810,8 @@ func show_book(v: bool, item := "") -> void:
 	_refresh_recipe_plan()
 
 func _refresh_recipe_plan() -> void:
+	if book_visible() and book_item in AssemblyPlan.ITEMS and is_instance_valid(assembly_plan.card) and assembly_plan.card.is_inside_tree():
+		assembly_plan.refresh(self)
 	if book_visible() and book_item == "motor" and is_instance_valid(motor_plan.heading) and motor_plan.heading.is_inside_tree():
 		motor_plan.refresh(main.s)
 	if book_visible() and book_item == "sondmodul" and is_instance_valid(probe_plan.heading) and probe_plan.heading.is_inside_tree():
@@ -4913,7 +4930,10 @@ func _book_tree_add(tree: Tree, parent: TreeItem, item: String, count: int) -> v
 		return
 	var rid := main_recipe(item)
 	if rid == "":
-		ti.set_text(0, (B.t("%d × %s   ·   harvested in a planter bed") if item == "savbark" else B.t("%d × %s   ·   raw material: mined by hand or with a drill")) % [count, B.item_name(item)])
+		var source := B.t("%d × %s   ·   harvested in a planter bed") if item == "savbark" else B.t("%d × %s   ·   raw material: mined by hand or with a drill")
+		if item == "kristall":
+			source = B.t("%d × %s   ·   mine by hand or teach an apprentice")
+		ti.set_text(0, source % [count, B.item_name(item)])
 		return
 	var r: Dictionary = B.RECIPES[rid]
 	var known := recipe_known(rid)
@@ -5068,6 +5088,8 @@ func _rebuild_book() -> void:
 			motor_plan.build(self, book_right)
 		if item == "motor" and Exam.available(main.s):
 			book_right.add_child(EngineeringPanel.shortcut(self))
+		if item in AssemblyPlan.ITEMS and recipe_known(item) and (item == "navigator" or not main.s.has_unlock("slutmontering")):
+			assembly_plan.build(self, book_right, item)
 		if item == "sondmodul" and recipe_known("servo_par"):
 			probe_plan.build(self, book_right)
 		# hela kedjan ner till råvarorna
@@ -5133,7 +5155,7 @@ func _rebuild_book() -> void:
 		var use: String = extra.get(item, B.t("Nothing yet."))
 		match item:
 			"manlandare", "sondmodul", "kraftmodul": use = B.t("Delivered to Norrsken Rymdteknik.")
-			"tryckkarl": use = B.t("Delivered to Bergslaget.")
+			"tryckkarl", "navigator": use = B.t("Delivered to Bergslaget.")
 			"aluminium": use = B.t("Research") if not catalog.has("batteri") else B.t("Battery research, chargers, battery banks and orders from Bergslaget.")
 			"drivcell": use = B.t("Delivered to Frostviken Drivmedel.")
 			"ved": use = B.t("Fuel for boilers and material for planter beds and nurseries.")
@@ -8191,8 +8213,7 @@ func _update_texts() -> void:
 			prog = "%d / %d" % [s.order_count, o.amount]
 			prog += "\n" + _bar(float(s.order_count) / o.amount)
 		else:
-			var rate: float = s.flow_rate(o.item)
-			prog = _rate_text(rate, o.amount, s.flow_hold, o.minutes, full)
+			prog = _rate_text(o, s.flow_hold, full)
 			if s.phase != "floor":
 				prog += B.t("\n[color=#aaaaaa]Counted when the floor is open.[/color]")
 		var un := []
@@ -8213,8 +8234,7 @@ func _update_texts() -> void:
 			if s.phase == "floor" and full:
 				sp += B.t("\n[color=#aaaaaa]Counted at the loading dock.[/color]")
 		else:
-			var srate: float = s.flow_rate(so.item)
-			sp = _rate_text(srate, so.amount, s.side_hold, so.minutes, full)
+			sp = _rate_text(so, s.side_hold, full)
 			if s.phase != "floor":
 				sp += B.t("\n[color=#aaaaaa]Counted when the floor is open.[/color]")
 		var sun := []
@@ -8234,14 +8254,14 @@ func _update_texts() -> void:
 		if io.kind == "count":
 			ip = "%d / %d\n%s%s" % [s.ice_count, io.amount, _bar(float(s.ice_count) / io.amount), B.t("\n[color=#aaaaaa]Counted at the loading dock.[/color]") if full else ""]
 		else:
-			var irate: float = s.flow_rate(io.item)
-			ip = _rate_text(irate, io.amount, s.ice_hold, io.minutes, full)
+			ip = _rate_text(io, s.ice_hold, full)
 		details += B.t("\n\n[color=#aaaaaa]FROSTVIKEN DRIVMEDEL %d OF %d[/color]\n%s [b]%s[/b]\n%s") % [io.id, B.ICE_ORDERS.size(), dot(io.item), B.t(io.text), ip]
 		if full:
 			details += "\n[color=#bbbbbb]%s[/color]" % B.t(io.short if both else io.flavor)
 	elif s.has_unlock("frostviken"):
 		details += B.t("\n\n[color=#aaaaaa]FROSTVIKEN DRIVMEDEL · all orders done[/color]")
 	_order_step(s, o, tight)
+	assembly_plan.update_strip(s, tight)
 	advisor.refresh()
 	order_label.text = order_label.text.replace("#aaaaaa", "#95b8ce").replace("#bbbbbb", "#b8cbd9")
 	side_orders.visible = not details.is_empty()
@@ -8252,7 +8272,7 @@ func _update_texts() -> void:
 
 var _bars := {}
 
-func _bar(f: float) -> String:
+func _bar(f: float, width := 336) -> String:
 	var n := roundi(clampf(f, 0.0, 1.0) * 100)
 	if not _bars.has(n):
 		var bar := Image.create(336, 6, false, Image.FORMAT_RGBA8)
@@ -8262,7 +8282,7 @@ func _bar(f: float) -> String:
 		var tex := ImageTexture.create_from_image(bar)
 		tex.take_over_path("res://_ikon/progress_%d.png" % n)
 		_bars[n] = tex
-	return "[img=336x6]%s[/img]" % _bars[n].resource_path
+	return "[img=%dx6]%s[/img]" % [width, _bars[n].resource_path]
 
 ## Byggplatsen under musen: vad den är, vad den kostar, vad som fattas i lagren och vem som bygger.
 func _inspect_site(q: Dictionary) -> String:

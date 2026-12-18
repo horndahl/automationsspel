@@ -6021,6 +6021,50 @@ func _test_wind_map() -> void:
 	_update_ghost()
 	_st("vindkartan försvinner med verktyget", not wind_overlay.visible)
 
+func _test_order_pace() -> void:
+	adopt(Demo.build("navigator"))
+	hud._update_texts()
+	var plan = hud.assembly_plan
+	_st("materialet till slutmontering syns utan uppdragstext", plan.strip.visible and plan.counters.sondmodul.text == "40/40" and plan.counters.navigator.text == "0/20")
+	plan.counters.navigator.pressed.emit()
+	_st("navigatorns plan visar bristen på linser", hud.book_item == "navigator" and plan.locate.visible and plan.hint.text.to_lower().contains(B.item_name("lins").to_lower()))
+	plan.locate.pressed.emit()
+	_st("genvägen till stoppet markerar linsbandets lucka", not hud.window_visible() and issue_focus.get("pos") == Vector3(32.5, 0, 12.5))
+	stop_watch()
+	s.build("floor", {"kind":"belt"}, 32, 12, 1)
+	for i in 106 * B.TPS:
+		s.tick()
+	hud._update_texts()
+	_st("sidokundens mätare förklarar nästa leverans", hud.side_orders.get_parsed_text().contains(B.t("Due at dock in %d s") % s.flow_forecast(s.current_side_order(), s.side_hold).seconds))
+	plan.counters.navigator.pressed.emit()
+	_st("reparerad linje visar lagret och rätt inställd takt", not plan.locate.visible and plan.warehouse.text == B.t("Show storage") and plan.stock.text.contains("4/min"))
+	plan.warehouse.pressed.emit()
+	_st("visa lagret markerar rätt byggnad", selected_id == s.world.at(48, 17).id and not hud.window_visible())
+	stop_watch()
+	s.order_idx = 5
+	s.flow_buckets.sondmodul = []
+	s.flow_buckets.sondmodul.resize(60)
+	s.flow_buckets.sondmodul.fill(0)
+	s.flow_buckets.sondmodul[0] = 1
+	s.flow_buckets.sondmodul[12] = 5
+	s.flow_hold = 3 * B.TICKS_PER_MIN - 1
+	s.tick_n = B.TPS - 1
+	hud._update_texts()
+	_st("en enda sekund kvar och en modul behövs", hud.order_label.get_parsed_text().contains(B.t("Due at dock in %d s") % 1))
+	s.tick()
+	hud._update_texts()
+	_st("omstarten förklarar fallet till fem utan att avrunda upp tiden", hud.order_label.get_parsed_text().contains(B.t("Timer reset after %s at %d/%d") % ["2:59", 5, 6]))
+	s.unlocks.erase("recipe:navigator")
+	hud._update_texts()
+	_st("endast upplåsta produkter visas i räknaren", not plan.counters.navigator.visible and plan.counters.sondmodul.visible)
+	plan.counters.sondmodul.pressed.emit()
+	_st("spara moduler utan att avslöja nästa recept", plan.stock.text.contains("40/40") and not plan.stock.text.contains(B.item_name("navigator")))
+	plan.warehouse.pressed.emit()
+	_st("välj lager väljer verktyget utan att bygga", tool.kind == "lager" and not hud.window_visible())
+	s.unlocks.append("slutmontering")
+	hud._update_texts()
+	_st("färdig forskning tar bort behovet från panelen", not plan.strip.visible)
+
 func _test_engineering() -> void:
 	adopt(Demo.floor_phase())
 	hud.show_book(true, "motor")
@@ -7483,7 +7527,7 @@ func _selftest(f: int) -> void:
 				_st("stäng port A och behåll vara och takt på B", depot.lanes[0].item == "off" and depot.lanes[1].item == "plat" and depot.lanes[1].per_min == 30)
 				var rate = hud.context_box.find_child("Rate1", true, false)
 				rate.item_selected.emit(B.DEPOT_RATES.find(6))
-				_st("uppdragstiden visar sista sekunden ända till målet", hud._rate_text(45.0,45,2*B.TICKS_PER_MIN-1,2,true).contains("0:01") and hud._rate_text(44.0,45,0,2,false).contains("2:00"))
+				_st("uppdragstiden visar sista sekunden ända till målet", hud._rate_text(B.ORDERS[3], 2 * B.TICKS_PER_MIN - 1, true).contains("0:01") and hud._rate_text(B.ORDERS[3], 0, false).contains("2:00"))
 				_st("port B kan gå med egen takt", depot.lanes[1].per_min == 6 and depot.lanes[0].per_min == 60)
 				act("lager_want", [depot.x, depot.y, "plat", B.STACK])
 				var wish = hud.context_box.find_child("Wish_plat", true, false)
@@ -7802,6 +7846,7 @@ func _selftest(f: int) -> void:
 			_test_advisor()
 			_test_wind_map()
 			_test_tool_unlocks()
+			_test_order_pace()
 			_test_engineering()
 			_test_fieldwork()
 			_test_apprentice_ideas()

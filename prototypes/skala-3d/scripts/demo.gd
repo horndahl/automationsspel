@@ -468,7 +468,7 @@ static func _depot(s, cell: Vector2i, rot: int, item: String, n := 0, rate := 0)
 
 ## I mitten gör en vanlig servolinje tio servon i minuten. Öppna originalet,
 ## byt monteringen till Servopar och försegla igen utan att flytta ett band.
-static func probe_line():
+static func probe_line(navigation := false):
 	var s = bench_phase()
 	s.seal()
 	s.order_idx = 5
@@ -476,7 +476,16 @@ static func probe_line():
 	s.unlocks.append_array(["ugn", "recipe:kretskort", "recipe:ram", "recipe:sensor", "recipe:servo"])
 	s.unlocks.append_array(B.research_def("sond").unlocks)
 	s.store = {"plat": 160, "trad": 120, "motor": 20, "kretskort": 20}
-	for job in [["ram", 34, 12], ["servo", 34, 16], ["sensor", 34, 20], ["sondmodul", 42, 16]]:
+	var recipes := ["ram", "servo", "sensor", "sondmodul"]
+	if navigation:
+		# Samma fyra linjer. Linsbandet är av och lagret framför kajen sparar överskottet.
+		s.order_idx = 6
+		s.side_idx = 3
+		s.unlocks.append_array(["kol", "kristall", "smaltverk", "slipverk", "sol", "recipe:laser", "recipe:navigator", "recipe:tryckkarl"])
+		s.store.plat = 260
+		s.store.sondmodul = 40
+		recipes = ["laser", "sensor", "tryckkarl", "navigator"]
+	for job in [[recipes[0], 34, 12], [recipes[1], 34, 16], [recipes[2], 34, 20], [recipes[3], 42, 16]]:
 		var recipe: String = job[0]
 		var inputs: Array = B.RECIPES[recipe].inputs.keys()
 		s.new_design()
@@ -489,13 +498,16 @@ static func probe_line():
 			var y := 3 if inputs.size() == 1 else 1 + 2 * i
 			s.place_port(-1, y, "in", inputs[i])
 			line(s, [Vector2i(0, y), Vector2i(4, y), Vector2i(4, 4 if y == 5 else 3)], "bench")
-			if recipe != "sondmodul":
+			if recipe != recipes[3]:
 				var row: int = job[2] + y / 2
 				_depot(s, Vector2i(30, row), 1, inputs[i], 180)
 				line(s, [Vector2i(31, row), Vector2i(33, row)])
 		var result: Dictionary = s.seal()
 		s.place_copy(result.module_id, job[1], job[2], 0, false)
 	s.new_design()
+	if navigation:
+		s.remove_at("floor", 32, 12, false)
+		_depot(s, Vector2i(48, 17), 1, "navigator", 0, B.SIDE_ORDERS[3].amount)
 	line(s, [Vector2i(38, 13), Vector2i(40, 13), Vector2i(40, 16), Vector2i(42, 16)])
 	line(s, [Vector2i(38, 17), Vector2i(42, 17)])
 	line(s, [Vector2i(38, 21), Vector2i(40, 21), Vector2i(40, 18), Vector2i(42, 18)])
@@ -793,6 +805,8 @@ static func build(name: String):
 	match name:
 		"sond":
 			return probe_line()
+		"navigator":
+			return probe_line(true)
 		"skapbil":
 			return freight_yard()
 		"distribution":

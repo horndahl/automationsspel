@@ -136,6 +136,7 @@ func _init() -> void:
 	_workshop_tests()
 	_prototype_tests()
 	_idea_tests()
+	_order_pace_tests()
 	_engineering_tests()
 	_field_tests()
 	_material_tests()
@@ -5686,6 +5687,73 @@ func _fraktion_tests() -> void:
 	check("svenskan har namnen", B.fluid_name("tjarharts") == "Tjärharts" and B.fluid_name("naring") == "Näring" and B.t(B.FLUID_PARTS.ventil.name) == "Överflödesventil" and Hud.valve_mode_text(0) == "Överflöde: släpper fram det som ligger över 80 %" and Hud.valve_mode_text(2) == "Backventil: släpper fram allt")
 
 ## Kund för vätskorna: tappverket gör drivceller, och Frostviken beställer dem efter isen.
+func _order_pace_tests() -> void:
+	var s = Game.new_game()
+	s.phase = "floor"
+	s.order_idx = 5
+	s.side_idx = 3
+	s.ice_idx = 1
+	s.unlocks.append_array(["kol", "frostviken"])
+	var order: Dictionary = s.current_order()
+	var values := []
+	values.resize(60)
+	values.fill(0)
+	for i in 6:
+		values[i * 10] = 1
+	s.flow_buckets = {"sondmodul":values, "navigator":[4], "is":[30]}
+	s.flow_hold = 179 * B.TPS
+	check("sista sekunden kan kräva en sondmodul", s.flow_forecast(order, s.flow_hold) == {"rate":6, "units":1, "seconds":1})
+	check("ingen varning om ordern hinner bli klar", s.flow_forecast(order, s.flow_hold + 1).units == 0)
+	check("kort historik fylls till 60 hela sekunder", s.flow_forecast(s.current_side_order(), 0).seconds == 60)
+	s.flow_cur.sondmodul = 1
+	check("pågående sekund räddar senaste leveransen utan att räknas dubbelt", s.flow_forecast(order, 0).seconds == 11 and s.flow_rate("sondmodul") == 6)
+	var saved = Game.from_text(s.to_text())
+	check("samma prognos efter omladdning", saved.flow_forecast(order, 0) == s.flow_forecast(order, 0))
+	s.flow_cur.clear()
+	s.flow_hold = 3 * B.TICKS_PER_MIN - 1
+	s._roll_buckets()
+	s._tick_orders()
+	check("glapp vid 2:59 startar om endast den berörda kundens klocka", s.order_idx == 5 and s.flow_hold == 0 and s.side_hold == 1 and s.ice_hold == 1 and s.last_flow_break.sondmodul.rate == 5 and s.last_flow_break.sondmodul.held == 3599)
+	s._tick_orders()
+	check("orsaken ligger kvar under stoppet", s.last_flow_break.size() == 1 and s.last_flow_break.sondmodul.held == 3599)
+	s.flow_buckets.navigator.resize(60)
+	s.flow_buckets.navigator.fill(0)
+	s.flow_buckets.navigator[0] = 3
+	s.flow_buckets.navigator[8] = 2
+	check("visa två när en samlad leverans på tre förfaller med en i marginal", s.flow_forecast(s.current_side_order(), 1).units == 2)
+	s.flow_cur.navigator = 2
+	check("ny last flyttar fram tidigaste möjliga tapp", s.flow_forecast(s.current_side_order(), 1).seconds == 9)
+	s._roll_buckets()
+	s._tick_orders()
+	check("två i tid håller Bergslagets klocka igång", s.side_hold == 3)
+	s.order_idx = 7
+	s.flow_hold = 510
+	s._tick_orders()
+	check("Jordens sista order väntar utan omstart", s.flow_hold == 510 and not s.last_flow_break.has("kraftmodul"))
+
+	var Plan = preload("res://scripts/assembly_plan.gd")
+	var plan = Plan.new()
+	var demo = Demo.build("navigator")
+	var issue: Dictionary = plan.diagnose(demo)
+	check("navigatorn spårar saknad laser till linsen", issue.item == "laser" and issue.issue.item == "lins" and plan.sample(demo).navigator.target == 4)
+	var gap: Dictionary = demo.world.input_gap(demo.world.find_id(issue.issue.id), "lins", demo)
+	check("Visa stopp hittar den tomma bandrutan", gap.get("cell") == Vector2i(32, 12))
+	check("spelaren når felet i demot", demo.build("floor", {"kind":"belt"}, 32, 12, 1) == null)
+	ticks(demo, 106 * B.TPS)
+	check("fyra per minut går till kajen medan linjen gör sex", demo.flow_rate("navigator") == 4 and plan.sample(demo).navigator.made >= 5.9 and plan.diagnose(demo).is_empty())
+	var buffer = Plan.dock_buffer(demo, "navigator")
+	check("överskottet stannar i lagret framför kajen", buffer != null and buffer.x == 48 and buffer.per_min == 4 and buffer.inv.navigator > 0)
+	check("möter bara lager för den efterfrågade varan", Plan.dock_buffer(demo, "sondmodul") == null)
+	demo.remove_at("floor", 50, 17, false)
+	check("ett brutet utband leder inte till ett felaktigt lagerråd", Plan.dock_buffer(demo, "navigator") == null)
+	demo.research_active = "slutmontering"
+	demo.store.sondmodul = 25
+	demo.workshop.sondmodul = 7
+	demo.research_paid.sondmodul = 8
+	check("slutmontering räknar både kvarvarande och redan bearbetade delar", plan._stock(demo).sondmodul == 40)
+	demo.unlocks.erase("recipe:navigator")
+	check("okänt recept saknar räknare", not plan._stock(demo).has("navigator"))
+
 ## Från en flaskhals till en byggbar kopia, utan att förlora originalet.
 func _engineering_tests() -> void:
 	var start = Game.new_game()

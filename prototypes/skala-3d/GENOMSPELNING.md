@@ -1,5 +1,11 @@
 # Från garaget till månen
 
+## Leveranstakt och navigatorer · 18 december 2026
+
+- **[Sista sekunden](screenshots/ordertakt.png).** När en sondmodul föll ur den senaste minuten vid 2:59 visade panelen i förväg att en modul behövdes. Utan den började tiden om vid 5/6. Ett prov med leverans i rätt sekund behöll takten. Jordens sista order behöll sin lastningstid vid ett avbrott.
+- **[Navigatorer](Prova/Prova-navigator.cmd).** Visa stopp hittade avbrottet vid (32, 12) på linsbandet, två produktionssteg före navigatorerna. Efter lagning nådde fyra navigatorer/min kajen från en linje på sex/min. Överskottet stannade i lagret vid (48, 17).
+- **Hel kampanj.** Samma 11 etapper, 29 projekt och 403 345 spelsteg som före ändringarna. Efter omladdning på månen gjorde lärlingen tio plåtar till.
+
 ## Ingenjörsprov · 18 december 2026
 
 - **[Motorpar](Prova/Prova-ingenjorsprov.cmd).** Starten gav 20 motorer/min. Dragverket gav 60 tråd/min och monteringen behövde 72. [Ett extra dragverk och fem banddelar](screenshots/ingenjorsprov.png) gav 24 motorer/min under åtta mätminuter. Avbrott på utbandet och en borttagen press gav olika råd vid omprov.
