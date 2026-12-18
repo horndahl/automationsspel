@@ -90,6 +90,13 @@ Välj en inport för att se [varor med namn och ikon](screenshots/inportstabell.
 
 **Visa uppdragstexten** visar råd för nästa steg. För en order som kräver jämn takt visar den övre mätaren vad som nått kajen under de senaste 60 avslutade sekunderna. Den undre visar hur länge takten har hållits. Sjunker takten under målet börjar den tiden om. Vid jordens sista order får du i stället behålla det som redan är lastat.
 
+### Från första motorn till 45 i minuten
+
+Klicka på **Motorplan** i fjärde beställningen eller välj Motor i receptboken (**K**). [Planen](screenshots/motorplan.png) visar hur många motorer ritningen gav i provkörningen, vad fabriken tillverkar per minut och vad som faktiskt nått kajen under de senaste 60 sekunderna. Kontrollera el, matning och den gröna utporten om siffrorna skiljer sig åt.
+
+- **Kör parallellt.** Med 12 motorer i minuten per kopia behöver du fyra kopior för 48/min. Planen räknar på din snabbaste sparade motorritning. Kapaciteten i världen räknas på de versioner som står ute.
+- **Samla i ett lager.** Forska fram Bandbro och Lager. Låt utgången vara utan band tills lagret har 138 motorer över lägsta saldo. Välj **Band ut → 45/min** och dra ett obrutet band till kajen. Första minuten fyller mätaren, sedan behöver du hålla takten i två minuter. Tre extra motorer ger lite marginal. Undvik andra uttag under tiden.
+
 ## Från kretskort till sondmoduler
 
 När du klarar kretskortsordern får du **20 kretskort**. De räcker till Sensor. Har du redan forskat fram den kan du använda korten till Servo. Under nästa order visar knappen i [uppdraget](screenshots/sondforskning.png) hur mycket material som finns i fabriken, inklusive det som redan ligger i Uppfinnarverkstaden. Ett klick öppnar rätt projekt. Där ser du vad som återstår att leverera.
@@ -203,7 +210,9 @@ Kör [Prova-distribution.cmd](Prova/Prova-distribution.cmd) för att följa en [
 
 - Välj ett lager eller centrallager och klicka på **Behov**. **60 rutor** öppnar [kartan över området](screenshots/behov-karta.png). Fyllda gröna punkter är lager inom räckvidd och tomma ringar ligger utanför. Gränsen syns även på marken och minikartan när du väljer eller placerar lager.
 - Avståndet räknas fågelvägen från mitt till mitt. Exakt 60 rutor fungerar. Lärlingen måste dessutom vara högst 60 rutor från lagret där den ska hämta varan.
-- Siffrorna under **Lägg till behov** visar vad andra lager inom cirkeln kan avvara. Egna behov och bokade hämtningar är avdragna. Du kan välja en vara även om siffran är noll.
+- Siffrorna under **Lägg till behov** visar vad andra lager inom cirkeln kan avvara. Du kan begära en känd vara även om ingen har den just nu.
+- Välj [**Lägsta saldo → Skydda vara**](screenshots/lagsta-saldo.png). Gränsen börjar på en bunt om 20. Vid 21 plåtar kan band, lärlingar, fordon, inköp och forskning tillsammans ta en plåt. Vid 20 blir det stopp. Panelen visar senaste uttaget. Du kan själv ta en bunt eller lasta för hand.
+- Lägsta saldo beställer inga varor. Lägg till ett behov för påfyllning. Den högsta gränsen som gäller vid uttaget styr. Ett behov på 10 och lägsta saldo på 20 skyddar alltså 20. Välj **×** för att ta bort skyddet.
 
 ## Centrallager
 
@@ -315,15 +324,15 @@ Starta [**Prova-transport.cmd**](Prova/Prova-transport.cmd). På linje 2 kör tv
 
 ![Aluminiumlinjen med två bärare, nästa ankomst och lager vid båda stoppen](screenshots/transport.png)
 
-Välj [linje 1 och stopp 3](screenshots/batterilinje.png). Här hämtar en bärare [tomma batterier för att köra tillbaka dem till laddaren](screenshots/returfrakt.png). Ändra **Reserv** från 0 till 4 så stannar de kvar vid gruvan. Kör på ×4 och följ aluminium i **T**. När de laddade batterierna tar slut orkar vindkraften hålla i gång 6 av de vanliga 15 tackorna per minut. Sänk reserven till 0 igen. Bäraren hämtar batterierna och produktionen återhämtar sig av sig själv.
+Välj [linje 1 och stopp 3](screenshots/batterilinje.png). Här hämtar en bärare [tomma batterier för att köra tillbaka dem till laddaren](screenshots/returfrakt.png). Ändra **Transportreserv** från 0 till 4 så stannar de kvar vid gruvan. Kör på ×4 och följ aluminium i **T**. När de laddade batterierna tar slut orkar vindkraften hålla i gång 6 av de vanliga 15 tackorna per minut. Sänk reserven till 0 igen. Bäraren hämtar batterierna och produktionen återhämtar sig av sig själv.
 
 ### Styr hur mycket fordonen ska hämta och lämna
 
-Klicka på ett stopp eller öppna lagret i världen. Öppna [varulistan under **Terminal**](screenshots/terminal-varor.png) och välj en vara. Nästa gång du öppnar listan rullar den fram till ditt val. Symbolen på taket visar vilken vara bärare och automatiska skåplastbilar får hämta och lämna. Inställningen gäller alla linjer vid lagret. Håll pekaren över **Terminal**, frågetecknet eller varuvalet för [en förklaring](screenshots/terminal-hjalp.png). **Målsaldo** och **Reserv** har egna räkneexempel. Band, lärlingar och handlastning fungerar som förut.
+Klicka på ett stopp eller öppna lagret i världen. Öppna [varulistan under **Terminal**](screenshots/terminal-varor.png) och välj en vara. Nästa gång du öppnar listan rullar den fram till ditt val. Symbolen på taket visar vilken vara bärare och automatiska skåplastbilar får hämta och lämna. Inställningen gäller alla linjer vid lagret. Håll pekaren över **Terminal**, frågetecknet eller varuvalet för [en förklaring](screenshots/terminal-hjalp.png). **Målsaldo** och **Transportreserv** har egna räkneexempel.
 
 - **Målsaldo** anger hur mycket som ska finnas hos mottagaren. Om målet är 100 och en bärare redan är på väg dit med 80 hämtar nästa högst 20 till. Välj **∞** för att använda allt ledigt utrymme.
-- **Reserv** anger hur många varor fordonen ska lämna kvar för lokalt bruk.
-- **Alla varor** tar bort terminalens begränsningar. Då gäller bara varuvalen från inspelningen.
+- **Transportreserv** anger hur mycket som ska vara kvar när fordon eller lärlingar hämtar en leverans. Vill du också skydda mot utgående band och byggen väljer du **Lägsta saldo**.
+- **Alla varor** tar bort terminalens begränsningar. Behov och lägsta saldo ligger kvar.
 
 Kartan visar tiden till nästa stopp i spelsekunder, orsaken till eventuell väntan och hur många varor som faktiskt lossats under den senaste spelminuten. Omlastning räknas varken som produktion eller försäljning.
 
@@ -659,7 +668,9 @@ En lärling är en robot som upprepar en syssla du har visat den. Den forskas fr
 - Klickar du på ett lager medan du visar sysslan lastar lärlingen av just där i stället för i närmaste. Den går 4 rutor i sekunden och bryter 40 malm i minuten när den står vid malmen.
 - Tar rutan slut letar den upp samma malm inom sex rutor. Finns ingen går den vidare till nästa steg.
 - Lärlingar som jobbar i samma område väljer olika träd och malmrutor när det går. Finns det bara en malmruta kvar kan flera bryta där.
-- **Flera lärlingar kan dela en syssla** (*Gör som Syssla 1*). Visar du om sysslan ändras den för alla som delar den, på samma sätt som när du förseglar om en modul. *Egen syssla* tar en lärling ur den delade sysslan.
+- **Flera lärlingar kan dela en syssla** (*Gör som Syssla 1*). Innan du visar om sysslan ser du numren på alla som påverkas, även de som pausar.
+- **Bygg tills vidare** lämnar lasten i ryggsäcken och låter lärlingen bygga eller flytta varor. [**Återgå till sysslan**](screenshots/aterga-syssla.png) börjar om från första steget. Du kan spara och ladda under pausen. Välj *Visa en syssla* under pausen för att visa en ny, egen runda.
+- Sysslor utan utförare sparas också. Ge en annan lärling sysslan eller ta bort den med **×**. En pausad syssla är skyddad mot borttagning.
 - *Skrota* ger kostnaden tillbaka.
 - Projektet **Snabbare lärlingar** gör att de går och arbetar dubbelt så fort.
 - Lärlingen är en liten rund robot med en skärm till ansikte. Den bär lasten i en kartong i famnen, med en etikett i varans färg, och lutar sig bakåt och hoppar lite i stegen. Ansiktet är glatt när den arbetar eller bär, lugnt när den väntar och ledset när den inte hittar malm, lager eller material. De fyra färgerna på detaljerna visar vilken lärling det är.

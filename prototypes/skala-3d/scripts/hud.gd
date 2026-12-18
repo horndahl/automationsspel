@@ -4,6 +4,7 @@ extends CanvasLayer
 const B = preload("res://scripts/sim/balance.gd")
 const Grid = preload("res://scripts/sim/grid.gd")
 
+const MotorPlan = preload("res://scripts/motor_plan.gd")
 const ProbePlan = preload("res://scripts/probe_plan.gd")
 const Advisor = preload("res://scripts/advisor.gd")
 const Graph = preload("res://scripts/supply_graph.gd")
@@ -1145,13 +1146,20 @@ var step_button: Button
 var step_target := ""
 var step_text: RichTextLabel
 var side_orders: RichTextLabel
+var motor_plan := MotorPlan.new()
 var probe_plan := ProbePlan.new()
 var advisor: Advisor
 
 func _open_order_step() -> void:
 	var s = main.s
 	var o = s.current_order()
-	if o == null or o.item not in ["kretskort", "sondmodul"]:
+	if o == null:
+		return
+	if o.item == "motor":
+		show_book(true, "motor")
+		book_details.scroll_vertical = 0
+		return
+	if o.item not in ["kretskort", "sondmodul"]:
 		return
 	var project := ProbePlan.next_project(s)
 	if project == "" or (o.item == "kretskort" and project != "ugn"):
@@ -1168,8 +1176,14 @@ func _focus_research(project: String) -> void:
 
 func _order_step(s, o, tight: bool) -> void:
 	step_target = ""
-	step_button.visible = not tight and o != null and o.item in ["kretskort", "sondmodul"] and s.research_open()
+	step_button.visible = not tight and o != null and o.item in ["motor", "kretskort", "sondmodul"] and s.research_open()
 	if not step_button.visible:
+		return
+	if o.item == "motor":
+		var d := motor_plan.sample(s)
+		step_target = "motor"
+		step_text.text = dot("motor") + "  [b]" + B.t("Motor plan") + "[/b]  ·  " + B.t("Built %s/min") % MotorPlan.pace(d.made)
+		step_button.tooltip_text = MotorPlan.advice(d) + "\n" + B.t("K · Compare copies and storage")
 		return
 	var project := ProbePlan.next_project(s)
 	var parts := []
@@ -1214,6 +1228,8 @@ func _rate_text(rate: float, amount: int, hold: int, minutes: int, full: bool) -
 	return "[b]%.0f / %d[/b] /min   ·   %s\n%s" % [rate, amount, short_time, _bar(float(hold) / total if on_track else rate / amount)]
 
 static func order_guide(s, o: Dictionary, plan = null) -> String:
+	if o.item == "motor" and o.kind == "flow":
+		return B.t("Run copies in parallel or collect %d motors first. Compare both options in the motor plan (K).") % MotorPlan.BUFFER
 	if o.item == "kretskort" and s.research_is_done("ugn"):
 		return B.t("Smelt 2 silicon into 1 wafer and add 2 wire in an assembler. Deliver 10 boards/min to earn 20 boards for research.")
 	if o.item == "sondmodul":
@@ -2567,6 +2583,10 @@ func show_robots(v: bool) -> void:
 func robots_visible() -> bool:
 	return rob_panel != null and rob_panel.visible
 
+static func _builder_chore(s, r: Dictionary) -> String:
+	var paused = s.chore_by_id(r.paused_chore) if r.has("paused_chore") else null
+	return B.t("Paused · %s") % B.tname(paused.name) if paused != null else B.t("No chore (builds build sites)")
+
 ## En rad per lärling i nummerordning: {id, name, chore, doing, carry, where, bad, free}.
 ## `states` är texterna för lärlingens tillstånd, `from` platsen avståndet räknas från.
 static func robot_rows(s, from: Vector2, states: Dictionary) -> Array:
@@ -2585,7 +2605,7 @@ static func robot_rows(s, from: Vector2, states: Dictionary) -> Array:
 			if int(carry[it]) > 0:
 				parts.append("%d %s" % [int(carry[it]), B.item_name(it).to_lower()])
 		var where: String = Game.trouble_where([{"x": r.x, "y": r.y}], from)
-		out.append({"id": int(r.id), "name": B.t("Apprentice %d") % int(r.id), "chore": B.tname(ch.name) if ch != null else B.t("No chore (builds build sites)"),
+		out.append({"id": int(r.id), "name": B.t("Apprentice %d") % int(r.id), "chore": B.tname(ch.name) if ch != null else _builder_chore(s, r),
 			"doing": doing, "carry": ", ".join(parts), "where": where if where != "" else B.t("right here"), "bad": bad, "free": ch == null})
 	out.sort_custom(func(a, b): return a.id < b.id)
 	return out
@@ -2991,6 +3011,7 @@ func _update_workshop(s) -> void:
 					gaps[-1] += " [color=#7aefcd](" + B.t("%d on the way") % state.amount + ")[/color]"
 				if why.is_empty():
 					match state.why:
+						"minimum": why = _protected_text(state)
 						"nosource": why = B.t("No surplus of %s") % B.item_name(it).to_lower()
 						"far": why = B.t("%s beyond %d tiles") % [B.item_name(it), B.HAUL_RANGE]
 						"noidle": why = B.t("No free apprentice")
@@ -4244,7 +4265,12 @@ func _update_map() -> void:
 	map_panel.marks_layer.queue_redraw()
 
 ## Om någon lärling är på väg till lagret med varan, och annars varför ingen kommer.
+static func _protected_text(hs: Dictionary) -> String:
+	return B.t("%s is protected at (%d, %d). Stock must exceed %d.") % [B.item_name(hs.item), hs.x, hs.y, hs.limit]
+
 static func haul_status_text(hs: Dictionary) -> String:
+	if hs.why == "minimum":
+		return "[color=#ffb347]" + _protected_text(hs) + "[/color]"
 	if hs.why == "vehicle":
 		return "[color=#8fe08f]" + B.t("%d booked or on the way · %d by vehicle") % [hs.amount,hs.vehicles] + "[/color]"
 	if hs.why == "filtered":
@@ -4598,9 +4624,11 @@ func show_book(v: bool, item := "") -> void:
 		var o = main.s.current_order()
 		book_item = o.item if o != null else "sondmodul"
 	_update_book()
-	_refresh_probe_plan()
+	_refresh_recipe_plan()
 
-func _refresh_probe_plan() -> void:
+func _refresh_recipe_plan() -> void:
+	if book_visible() and book_item == "motor" and is_instance_valid(motor_plan.heading) and motor_plan.heading.is_inside_tree():
+		motor_plan.refresh(main.s)
 	if book_visible() and book_item == "sondmodul" and is_instance_valid(probe_plan.heading) and probe_plan.heading.is_inside_tree():
 		probe_plan.refresh(main.s)
 
@@ -4868,6 +4896,8 @@ func _rebuild_book() -> void:
 		"drivcell": _book_station("tappverk")
 	if rid != "":
 		book_right.add_child(Models.icons.recipe_row(rid, 40, 20))
+		if item == "motor" and main.s.order_idx == 3 and main.s.phase == "floor":
+			motor_plan.build(self, book_right)
 		if item == "sondmodul" and recipe_known("servo_par"):
 			probe_plan.build(self, book_right)
 		# hela kedjan ner till råvarorna
@@ -5826,7 +5856,7 @@ func refresh_context() -> void:
 	if sel != null and sel.kind == "sink" and sel.get("role", "") == "depot":
 		key += "|ports%s|%d|%d|%d|%d" % [GridView.inlets(main.world_view.nodes.get(sel.id)), s.depots().size(), s.order_idx, s.side_idx, s.ice_idx]
 		key += "|%d|%d|%d|%d" % [0 if sel.has("hub") else hash(sel.get("inv", {})), hash(s.store), sel.get("per_min", 0), hash(sel.get("terminal", {}))]
-		key += "|" + sel.get("drop_filter", "")
+		key += "|" + sel.get("drop_filter", "") + "|" + str(hash(sel.get("minimum", {})))
 		for it in sel.get("want", {}):
 			key += "|" + str(s.haul_status(sel, it))
 	if sel != null and sel.kind == "sorter":
@@ -6560,11 +6590,12 @@ func _update_wishes(s) -> void:
 	if _wish_ui.tick == s.tick_n / 5:
 		return
 	_wish_ui.tick = s.tick_n / 5
-	var totals: Dictionary = s.stock_totals()
+	var catalog: Dictionary = s.item_catalog()
+	FreightPanel.refresh_minimum(_wish_ui.depot, _wish_ui.minimum)
 	var local: Dictionary = s.nearby_surplus(_wish_ui.depot)
 	var want: Dictionary = _wish_ui.depot.get("want", {})
 	for item in B.ITEMS:
-		var available: bool = not want.has(item) and (totals.get(item, 0) > 0 or s.store.get(item, 0) > 0)
+		var available: bool = not want.has(item) and catalog.has(item)
 		if available != _wish_ui.available.has(item):
 			context_key = ""
 			return
@@ -6750,6 +6781,7 @@ func _lager_block(sel: Dictionary) -> void:
 	if s.has_unlock("barare"):
 		lb.add_child(FreightPanel.terminal_editor(self, sel))
 	_lager_wants(sel)
+	lb.add_child(FreightPanel.minimum_editor(self, sel, _wish_ui.minimum))
 	var bb := _block()
 	bb.add_child(_h(B.t("Backpack")))
 	bb.add_child(_grey(B.t("Click a stack to put it into the storage.")))
@@ -6821,13 +6853,13 @@ func _lager_wants(sel: Dictionary) -> void:
 		if hs.why != "ok":
 			wb.add_child(_p("      " + haul_status_text(hs)))
 	# nya önskemål läggs till med varurutor (samma rutor som i lagret), inte med textknappar
-	var totals: Dictionary = s.stock_totals()
+	var catalog: Dictionary = s.item_catalog()
 	var ag := _slot_grid()
 	var local: Dictionary = s.nearby_surplus(sel)
-	_wish_ui = {"depot":sel, "available":{}, "tick":s.tick_n / 5}
+	_wish_ui = {"depot":sel, "available":{}, "minimum":{}, "tick":s.tick_n / 5}
 	for grp in B.ITEM_GROUPS:
 		for it in grp[1]:
-			if want.has(it) or (int(totals.get(it, 0)) <= 0 and int(s.store.get(it, 0)) <= 0):
+			if want.has(it) or not catalog.has(it):
 				continue
 			var item2: String = it
 			var slot := _slot(item2, 0, B.t("Request %s. The number shows the surplus in other storages within %d tiles.") % [B.item_name(item2).to_lower(), int(B.HAUL_RANGE)],
@@ -6967,6 +6999,8 @@ func _update_robot_readout() -> void:
 	var ch = s.chore_by_id(r.chore) if r.chore != "" else null
 	var color := "#ff9c75" if Game.robot_stuck(r) else "#73efd1"
 	var status := B.t(main.ROBOT_STATE.get(r.state, ""))
+	if r.state == "idle" and r.has("paused_chore"):
+		status = B.t("Ready to build or deliver")
 	var route = r.get("route")
 	if r.state == "nomat" and r.has("shortage"):
 		status = B.t("Missing in storage · %s") % Game.cost_text(r.shortage.items)
@@ -6997,10 +7031,21 @@ func _update_robot_readout() -> void:
 	if _robot_readout.text != caption:
 		_robot_readout.text = caption
 
+func _shared_chore_warning(rb) -> String:
+	if rb == null or rb.chore == "":
+		return ""
+	var ids: Array = main.s.chore_members(rb.chore)
+	if ids.size() < 2:
+		return ""
+	return B.t("New steps will apply to apprentices %s, including anyone on a break.") % ", ".join(ids.map(func(i): return str(i)))
+
 func _context_robot() -> void:
 	var s = main.s
 	if main.teach != null:
 		context_box.add_child(_h(B.t("Showing a chore to apprentice %d") % main.teach.robot))
+		var warning := _shared_chore_warning(s.robot_by_id(main.teach.robot))
+		if warning != "":
+			context_box.add_child(_p("[color=#ffba69]" + warning + "[/color]"))
 		context_box.add_child(_p(B.t("Do the chore yourself now: mine ore or crystal, or fell a tree (hold the left mouse button). Click a storage if the apprentice should unload right there, otherwise it goes to the nearest storage when it is full. A click on a coal plant makes it refuel the plant with coal it has mined. A click on a planter bed makes it tend the bed.")))
 		var done: String = s.steps_text(main.teach.steps)
 		context_box.add_child(_p(B.t("[b]So far:[/b] %s") % (done if done != "" else B.t("nothing yet"))))
@@ -7027,14 +7072,22 @@ func _context_robot() -> void:
 	context_box.add_child(card)
 	_update_robot_readout()
 	var ch = s.chore_by_id(rb.chore) if rb.chore != "" else null
+	var paused = s.chore_by_id(rb.paused_chore) if rb.has("paused_chore") else null
+	if paused != null:
+		var back := _cta(B.t("Resume chore") + " · " + B.tname(paused.name), func(): main.act("assign_chore", [id, paused.id]), s.steps_text(paused.steps), true)
+		back.name = "ResumeChore"
+		context_box.add_child(back)
 	# lärlingar utan syssla bygger byggplatser: härifrån når man biblioteket
 	if ch == null and (not s.library.is_empty() or not s.templates.is_empty()):
 		var rb0 := HBoxContainer.new()
 		rb0.add_child(_cta(B.t("Let it build from the library"), func(): show_library(true),
-			B.t("Choose a container (Apprentice builds) or a template (Stamp). They become build sites that idle apprentices build from the storages."), ch == null))
+			B.t("Choose a container (Apprentice builds) or a template (Stamp). They become build sites that idle apprentices build from the storages."), paused == null))
 		context_box.add_child(rb0)
 	if ch == null:
-		context_box.add_child(_p(B.t("Without a chore, the apprentice builds and moves goods between storages.")))
+		if paused != null:
+			context_box.add_child(_p(B.t("Paused · %s") % s.steps_text(paused.steps)))
+		else:
+			context_box.add_child(_p(B.t("Without a chore, the apprentice builds and moves goods between storages.")))
 		var r0 := HBoxContainer.new()
 		r0.add_child(_button(B.t("Show a chore"), func(): main.start_teach(id)))
 		context_box.add_child(r0)
@@ -7044,13 +7097,16 @@ func _context_robot() -> void:
 		context_box.add_child(_chore_labels_button())
 		if ch.steps.any(func(st): return st.k == "tend"):
 			context_box.add_child(_p("[color=#aaaaaa]" + B.t("Tending one bed = planting saplings (fetched from a storage nearby), mulching the rest and harvesting sap bark. Unloading is its own step: click a storage while you show the chore.") + "[/color]"))
-		var r1 := HBoxContainer.new()
-		r1.add_child(_button(B.t("Show the chore again"), func(): main.start_teach(id),
-			B.t("Changes the chore for all %d that have it") % n if n > 1 else B.t("Replaces the steps with what you show now")))
-		r1.add_child(_button(B.t("Own chore") if n > 1 else B.t("Stop"), func(): main.act("assign_chore", [id, ""]),
-			B.t("The apprentice leaves the shared chore and waits for one of its own") if n > 1 else B.t("The apprentice stops working and forgets the chore")))
-		context_box.add_child(r1)
-	var others: Array = s.chores.filter(func(o): return ch == null or o.id != ch.id)
+		var affected := _shared_chore_warning(rb)
+		if affected != "":
+			context_box.add_child(_p("[color=#ffba69]" + affected + "[/color]"))
+		var build := _button(B.t("Build for now"), func(): main.act("assign_chore", [id, ""]),
+			B.t("Cargo goes to your backpack. The apprentice helps with construction and deliveries. Resume restarts the chore from step one."))
+		build.name = "PauseChore"
+		context_box.add_child(build)
+		context_box.add_child(_button(B.t("Show the chore again"), func(): main.start_teach(id),
+			affected if affected != "" else B.t("Replaces the steps with what you show now")))
+	var others: Array = s.chores.filter(func(o): return o.id != rb.chore and o.id != rb.get("paused_chore", ""))
 	if not others.is_empty():
 		context_box.add_child(_grey(B.t("Or give it a chore that already exists. Point at a row to see where in the world it happens.")))
 	for other in others:
@@ -7068,6 +7124,9 @@ func _context_robot() -> void:
 		d.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		d.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		r2.add_child(d)
+		if n2 == 0 and s.chore_members(oid).is_empty():
+			var name_text: String = B.tname(other.name)
+			r2.add_child(_button("×", func(): ask(B.t("Delete %s and its steps?") % name_text, B.t("Delete"), func(): main.act("forget_chore", [oid])), B.t("Delete unused chore")))
 		context_box.add_child(r2)
 	var r3 := HBoxContainer.new()
 	r3.add_child(_button(B.t("Scrap"), func(): main.act("scrap_robot", [id]), B.t("Gives back %s") % B.cost_label(B.ROBOT_COST)))
@@ -7686,7 +7745,7 @@ func update(dt: float) -> void:
 			expedition_panel.refresh()
 		if production_panel.visible:
 			production_panel.refresh()
-		_refresh_probe_plan()
+		_refresh_recipe_plan()
 		page_tabs[distribution_panel].visible = main.s.has_unlock("barare")
 		page_tabs[rob_panel].visible = main.s.has_unlock("robot") or robots_visible()
 	t_acc = 0.0

@@ -1258,7 +1258,7 @@ func stop_remote() -> void:
 ## Ändras när något som rör lärlingarna i panelen ändras.
 func robot_key() -> String:
 	return "%d|%s|%d|%d" % [selected_robot, str(teach.steps) if teach != null else "-", s.robots.size(), hash(s.chores)] \
-		+ "|" + ",".join(s.robots.map(func(r): return r.chore)) + "|" + carrier_key()
+		+ "|" + ",".join(s.robots.map(func(r): return r.chore + "/" + r.get("paused_chore", ""))) + "|" + carrier_key()
 
 const ROBOT_STATE := {"idle": "waiting for a chore", "walk": "walking", "mine": "mining", "coal": "refuelling", "empty": "can't find any ore", "chop": "chopping", "notree": "can't find any trees", "feed": "dropping off", "wait": "waiting, it is full", "tend": "tending the bed", "grow": "waiting for the trees", "dump": "carrying to the storage", "haul": "carrying between storages", "nolager": "is full and can't find a storage",
 	"filtered": "blocked by the apprentice filter",
@@ -6523,6 +6523,14 @@ func _selftest(f: int) -> void:
 			_st("det jag bryter medan den tittar blir steg", teach != null and teach.steps.size() == 1 and teach.steps[0].n >= 1)
 			finish_teach()
 			_st("Klar ger lärlingen sysslan", teach == null and s.chores.size() == 1 and s.robots[0].chore == "s1")
+			var pause_job = hud.context_box.find_child("PauseChore", true, false)
+			if pause_job:
+				pause_job.pressed.emit()
+			var resume_job = hud.context_box.find_child("ResumeChore", true, false)
+			_st("en ensam lärling kan bygga tills vidare", resume_job != null and s.robots[0].get("paused_chore") == "s1")
+			if resume_job:
+				resume_job.pressed.emit()
+			_st("återgå startar om samma syssla", s.robots[0].chore == "s1" and not s.robots[0].has("paused_chore"))
 			s.store["metall"] = 0
 			s.player = Vector2(36.5, 18.5)
 			for i in 200:
@@ -7195,6 +7203,17 @@ func _selftest(f: int) -> void:
 				filter.item_selected.emit(1)
 				_st("centrallagret kan stänga enbart lärlingarnas inleveranser", depot.get("drop_filter") == "off" and depot.terminal.item == "stal" and depot.lanes[0].item == "motor")
 				hud.context_box.find_child("ApprenticeFilter", true, false).item_selected.emit(0)
+				var add_min = hud.context_box.find_child("AddMinimum", true, false)
+				if add_min:
+					for idx in add_min.item_count:
+						if add_min.get_item_text(idx) == B.item_name("plat"):
+							add_min.item_selected.emit(idx)
+							break
+				var minimum = hud.context_box.find_child("Minimum_plat", true, false)
+				_st("lägsta saldo kan läggas till utan att påverka terminalen", minimum != null and depot.get("minimum", {}).get("plat") == B.STACK and depot.terminal.item == "stal")
+				if minimum:
+					minimum.item_selected.emit(0)
+				_st("skyddet kan tas bort igen", not depot.has("minimum"))
 				var first = hud.context_box.find_child("Gate0", true, false)
 				Grid.inv_add(depot, "plat", 1)
 				hud.refresh_context()
@@ -7409,8 +7428,11 @@ func _selftest(f: int) -> void:
 				info = panel.find_child("TerminalHelp", true, false)
 				var storage_pick: OptionButton = info.get_parent().get_child(1)
 				_st("lagerpanelen har samma kompakta varulista och behåller stålfiltret", storage_pick.text == B.item_name("stal") and storage_pick.get_popup().get_theme_constant("icon_max_width") == 22 and storage_pick.get_item_icon(0) == null)
-				var limits = info.get_parent().get_parent().get_child(1)
-				_st("terminalens rubrik, mål och reserv förklaras vid hovring", info.get_child(0).get_combined_minimum_size().x > 40 and info.get_child(0).tooltip_text == info.tooltip_text and info.get_parent().get_child(1).tooltip_text.begins_with(info.tooltip_text) and limits.get_child(0).tooltip_text.contains("100") and limits.get_child(1).tooltip_text == limits.get_child(0).tooltip_text and limits.get_child(2).tooltip_text.contains("40") and limits.get_child(2).tooltip_text == limits.get_child(3).tooltip_text)
+				var target = panel.find_child("TerminalTarget", true, false)
+				var reserve = panel.find_child("TerminalReserve", true, false)
+				_st("terminalens rubrik, mål och reserv förklaras vid hovring", info.get_child(0).get_combined_minimum_size().x > 40 and info.get_child(0).tooltip_text == info.tooltip_text and storage_pick.tooltip_text.begins_with(info.tooltip_text)
+					and target != null and target.get_child(0).tooltip_text.contains("100") and target.get_child(1).tooltip_text == target.get_child(0).tooltip_text
+					and reserve != null and reserve.get_child(0).tooltip_text.contains("40") and reserve.get_child(0).tooltip_text == reserve.get_child(1).tooltip_text)
 				var badge: Button = panel.find_child("ApprenticeHelp", true, false).get_node("HelpButton")
 				badge.mouse_entered.emit()
 				_st("frågetecknet visar lärlingsfiltret direkt", hud.help_card.visible and hud.help_card.heading.text == B.t("Apprentices drop off") and not hud.help_card.body.text.is_empty())
@@ -7473,6 +7495,12 @@ func _selftest(f: int) -> void:
 				_st("fortsätt bygga stänger fönstret", not hud.window_visible())
 		414:
 			if not saving:
+				adopt(Demo.floor_phase())
+				hud._update_texts()
+				hud.step_button.pressed.emit()
+				_st("motorordern öppnar båda alternativen i receptboken", hud.book_visible() and hud.book_item == "motor"
+					and is_instance_valid(hud.motor_plan.copies) and hud.motor_plan.copies.text.contains("48/min") and hud.motor_plan.storage.text.contains("138"))
+				hud.close_window()
 				var early = Demo.floor_phase()
 				early.order_idx = 5
 				early.unlocks.append_array(B.research_def("ugn").unlocks)

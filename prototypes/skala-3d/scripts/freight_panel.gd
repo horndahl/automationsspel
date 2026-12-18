@@ -2,6 +2,7 @@ extends HBoxContainer
 ## Bibliotekets linjekarta. Bakgrunden återanvänds från världskartan.
 ## Kontrollerna ligger kvar under färden. Bara mätvärden och fordonslägen ändras.
 const B = preload("res://scripts/sim/balance.gd")
+const Grid = preload("res://scripts/sim/grid.gd")
 const F = preload("res://scripts/sim/freight.gd")
 const Game = preload("res://scripts/sim/game.gd")
 const MINT := Color("58e0c3")
@@ -108,6 +109,66 @@ static func apprentice_editor(ui, e: Dictionary) -> HBoxContainer:
 	return _filter_row(ui, B.t("Apprentices drop off"), tip, e.id, e.get("drop_filter", ""), func(v):
 		ui.main.act("lager_filter", [e.x, e.y, v]), true)
 
+## Lägsta saldo finns även innan spelaren har låst upp transportterminalen.
+static func minimum_editor(ui, e: Dictionary, labels: Dictionary) -> VBoxContainer:
+	var col: VBoxContainer = ui._column(4)
+	var header := _row(6)
+	var title := B.t("Minimum stock")
+	var hint := B.t("Keep at least this many of each item. Belts, purchases, apprentices, research and vehicles only use the surplus. You can still take goods by hand.")
+	hint += "\n" + B.t("Use a request to refill the storage. The highest applicable limit wins.")
+	header.add_child(_help_label(title, hint, 15, false))
+	header.add_child(ui.help_card.badge(title, hint, "Minimum:%d" % e.id))
+	var choices := [["", B.t("Protect item…")]]
+	var known: Dictionary = ui.main.s.item_catalog()
+	var limits: Dictionary = e.get("minimum", {})
+	for group in B.ITEM_GROUPS:
+		for it in group[1]:
+			if known.has(it) and not limits.has(it):
+				choices.append([it, B.item_name(it)])
+	var add: OptionButton = ui.product_options(choices, "", 1, func(it):
+		if it != "":
+			ui.main.act("lager_minimum", [e.x, e.y, it, B.STACK]))
+	add.name = "AddMinimum"
+	add.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	add.disabled = choices.size() < 2
+	add.tooltip_text = hint
+	header.add_child(add)
+	col.add_child(header)
+	for key in limits:
+		var item: String = key
+		var row := _row(6)
+		row.add_child(_icon(ui.item_icon(item), 22))
+		row.add_child(_text(B.item_name(item), 15, Color.WHITE, true))
+		var values := stock_targets(e)
+		if not limits[item] in values:
+			values.append(limits[item])
+			values.sort()
+		var level: OptionButton = ui._options(values.map(func(n): return [n, str(n) if n else B.t("Off")]), limits[item],
+			func(n): ui.main.act("lager_minimum", [e.x, e.y, item, n]))
+		level.name = "Minimum_" + item
+		level.tooltip_text = hint
+		row.add_child(level)
+		row.add_child(ui._button("×", func(): ui.main.act("lager_minimum", [e.x, e.y, item, 0]), B.t("Remove protection")))
+		col.add_child(row)
+		labels[item] = ui._small("")
+		labels[item].autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		col.add_child(labels[item])
+	refresh_minimum(e, labels)
+	return col
+
+static func refresh_minimum(e: Dictionary, labels: Dictionary) -> void:
+	for it in labels:
+		var free := Grid.stock_free(e, it)
+		var status := B.t("%d above minimum") % free if free else B.t("Minimum reached")
+		var limit := Game.haul_limit(e, it)
+		if free > 0 and limit >= int(e.inv[it]):
+			status += "  ·  " + B.t("Pickup needs more than %d") % limit
+		var last: String = e.get("last_draw", {}).get(it, "")
+		if last != "":
+			status += "  ·  " + B.t("Last withdrawal · %s") % B.t(last)
+		labels[it].text = status
+		labels[it].modulate = BLUE if free else Color("ffbf76")
+
 ## Samma filter och saldon på kartan och direkt i lagerpanelen.
 static func terminal_editor(ui, e: Dictionary) -> VBoxContainer:
 	var col: VBoxContainer = ui._column(6)
@@ -115,14 +176,15 @@ static func terminal_editor(ui, e: Dictionary) -> VBoxContainer:
 	var tip := B.t("Terminal rules apply to this storage on every route.")
 	tip += "\n" + B.t("Choose what carriers and automatic trucks may collect and deliver.")
 	tip += "\n" + B.t("All items removes the filter, target and reserve.")
-	tip += "\n\n" + B.t("Belts, apprentices and manual transfers are unaffected.")
+	tip += "\n\n" + B.t("The reserve also applies to apprentice deliveries. Belts, builders and manual transfers ignore it.")
 	col.add_child(_filter_row(ui, B.t("Terminal"), tip, e.id, rule.item, func(v):
 		ui.main.act("set_terminal", [e.x, e.y, v, 0, 0])))
 	if rule.item == "":
 		return col
-	var limits := _row()
 	for key in ["goal", "reserve"]:
+		var limits := _row()
 		var goal: bool = key == "goal"
+		limits.name = "TerminalTarget" if goal else "TerminalReserve"
 		var values := []
 		for val in stock_targets(e):
 			if val > 0 and ((goal and val < rule.reserve) or (not goal and rule.goal > 0 and val > rule.goal)):
@@ -136,11 +198,12 @@ static func terminal_editor(ui, e: Dictionary) -> VBoxContainer:
 			pick.tooltip_text = B.t("The target limits deliveries. ∞ uses all available space.")
 			pick.tooltip_text += "\n" + B.t("Target 100, stock 60 and 20 in transit means 20 more can be sent.")
 		else:
-			pick.tooltip_text = B.t("Reserve protects stock from automatic pickup.")
+			pick.tooltip_text = B.t("Keeps goods for local use. Belts and builders can still take them. Use Minimum stock to protect them too.")
 			pick.tooltip_text += "\n" + B.t("With 60 in stock and a reserve of 20, vehicles can collect 40.")
-		limits.add_child(_help_label(B.t("Target") if goal else B.t("Reserve"), pick.tooltip_text))
+		limits.add_child(_help_label(B.t("Target") if goal else B.t("Transport reserve"), pick.tooltip_text))
+		pick.custom_minimum_size.x = 100
 		limits.add_child(pick)
-	col.add_child(limits)
+		col.add_child(limits)
 	return col
 
 var selected_vehicle := 0
@@ -394,8 +457,12 @@ func _refresh() -> void:
 			status = str(n)
 			if st.k == "unload" and rule.get("goal", 0) > 0:
 				status += " / %d" % rule.goal
-			elif st.k == "load" and rule.get("reserve", 0) > 0:
-				status += B.t(" · keep %d") % rule.reserve
+			elif st.k == "load" and it != "":
+				var limit := Game.haul_limit(e, it)
+				if limit > 0:
+					status += B.t(" · keep %d") % limit
+					if n <= limit:
+						col = GOLD
 		stop.stock.text = status
 		stop.stock.add_theme_color_override("font_color", col)
 	for rec in vehicles:

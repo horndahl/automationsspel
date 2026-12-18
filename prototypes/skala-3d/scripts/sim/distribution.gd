@@ -235,6 +235,7 @@ static func _charge(s, v: Dictionary, home: Dictionary, path: PackedVector2Array
 		v.state = "full"
 		return false
 	Grid.inv_add(home, "laddat", -1)
+	Grid.note_draw(home, "laddat", "Drone")
 	Grid.inv_add(home, "batteri", 1)
 	v.power += RANGE_PER_CELL
 	v.state = "charging"
@@ -262,7 +263,7 @@ static func _dispatch(s, v: Dictionary) -> void:
 	v.to = leg.id
 	v.booking = job.back
 	for it in job.send:
-		s._move(home.inv, v.carry, it, job.send[it], VEHICLES[v.kind].slots, true)
+		s.load_cargo(home, v.carry, it, job.send[it], VEHICLES[v.kind].slots, "Distribution")
 	v.state = "loading"
 	v.pause = B.TPS
 
@@ -293,7 +294,7 @@ static func _arrive(s, v: Dictionary) -> void:
 	else:
 		var cargo := _manifest(s, e, home, v.kind)
 		for it in cargo:
-			s._move(e.inv, v.carry, it, cargo[it], VEHICLES[v.kind].slots, true)
+			s.load_cargo(e, v.carry, it, cargo[it], VEHICLES[v.kind].slots, "Distribution")
 		v.to = v.home
 		v.way = v.legs[v.index].path.size() - 2
 		v.state = "loading"

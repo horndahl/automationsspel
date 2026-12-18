@@ -3,6 +3,7 @@ extends PanelContainer
 ## lastkajen. Knapparna öppnar en vy, de betalar eller bygger aldrig något.
 const B = preload("res://scripts/sim/balance.gd")
 const Grid = preload("res://scripts/sim/grid.gd")
+const MotorPlan = preload("res://scripts/motor_plan.gd")
 const ProbePlan = preload("res://scripts/probe_plan.gd")
 
 var hud
@@ -168,7 +169,7 @@ static func suggest(s, view: String) -> Dictionary:
 				var power: Dictionary = s.power_summary()
 				if power.short_grids > 0 or power.dark > 0:
 					return _tip(B.t("Research Wind power for more turbines or feed a wood boiler for 80 kW."), "Research", "vind")
-			return _tip(B.t("Store motors and set the output to %d/min. Run a belt to the dock.") % order.amount, "Production")
+			return _tip(B.t("Run copies in parallel or collect %d motors first. Compare both options in the motor plan (K).") % MotorPlan.BUFFER, "Recipes", "motor")
 		"kretskort":
 			if not s.research_is_done("ugn"):
 				return _project(s, "ugn")

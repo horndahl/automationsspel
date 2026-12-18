@@ -15,6 +15,7 @@ const Moon = preload("res://scripts/sim/moon.gd")
 const SealPlan = preload("res://scripts/sim/seal_plan.gd")
 var flight: Moon
 var first_landing := {}
+var first_motor_docked := false
 
 const SAVE_VERSION := 3
 const SOLID := {"drill": true, "instance": true, "workbench": true, "sink": true, "power": true, "rela": true, "odling": true}
@@ -279,7 +280,7 @@ func near_depots() -> Array:
 func have(item: String) -> int:
 	var n: int = int(store.get(item, 0))
 	for e in near_depots():
-		n += int(e.get("inv", {}).get(item, 0))
+		n += Grid.stock_free(e, item)
 	if in_car and has_truck():
 		n += int(bed().inv.get(item, 0))
 	return n
@@ -296,6 +297,9 @@ func on_deliver(sink: Dictionary, item: String) -> void:
 			say(bag_full_text(item))
 	else:
 		production.shipped(item)
+		if item == "motor" and not first_motor_docked and phase == "floor" and order_idx == 3:
+			first_motor_docked = true
+			say(B.t("First motor at the dock! Open the motor plan (K) to compare copies and storage."))
 		if phase == "floor" and order_idx == B.ORDERS.size() - 1 and B.EXPEDITION.has(item) and is_same(sink, world.at(B.DELIVERY.position.x, B.DELIVERY.position.y)):
 			if not payload.has(item):
 				payload[item] = []
@@ -766,7 +770,7 @@ func research_stock(it: String, project := "") -> int:
 	if project != "" and project == research_active:
 		n += int(research_paid.get(it, 0))
 	for e in depots():
-		n += int(e.get("inv", {}).get(it, 0))
+		n += Grid.stock_free(e, it)
 	return n
 
 func _workshop_take(it: String, n: int) -> int:
@@ -2152,9 +2156,10 @@ func pay(c: Dictionary) -> void:
 		left -= k
 		if left > 0:
 			for e in near_depots():
-				k = mini(left, int(e.get("inv", {}).get(it, 0)))
+				k = mini(left, Grid.stock_free(e, it))
 				if k > 0:
 					Grid.inv_add(e, it, -k)
+					Grid.note_draw(e, it, "Purchase")
 					left -= k
 		if left > 0 and in_car and has_truck():
 			var bi: Dictionary = bed().inv
@@ -2318,6 +2323,7 @@ const CMD_ARGS := {
 	"load_feeder": [TYPE_INT, TYPE_INT],
 	"lager_take": [TYPE_INT, TYPE_INT, TYPE_STRING, TYPE_INT],
 	"lager_put": [TYPE_INT, TYPE_INT, TYPE_STRING, TYPE_INT],
+	"lager_minimum": [TYPE_INT, TYPE_INT, TYPE_STRING, TYPE_INT],
 	"lager_want": [TYPE_INT, TYPE_INT, TYPE_STRING, TYPE_INT],
 	"lager_rate": [TYPE_INT, TYPE_INT, TYPE_INT],
 	"lager_filter": [TYPE_INT, TYPE_INT, TYPE_STRING],
@@ -2383,6 +2389,7 @@ const CMD_ARGS := {
 	"scrap_robot": [TYPE_INT],
 	"teach_robot": [TYPE_INT, TYPE_ARRAY],
 	"assign_chore": [TYPE_INT, TYPE_STRING],
+	"forget_chore": [TYPE_STRING],
 }
 const VIEWS := ["floor", "bench"]
 
@@ -2471,6 +2478,7 @@ static func valid_cmd(c) -> bool:
 		"lager_take", "lager_put", "truck_load", "truck_unload": return (a[2] == "" or a[2] in B.ITEMS) and a[3] >= 0
 		"lager_rate": return a[2] in B.DEPOT_RATES
 		"lager_filter": return _valid_lager_filter(a[2])
+		"lager_minimum": return a[2] in B.ITEMS and a[3] >= 0 and a[3] <= B.HUB_CAP
 		"lager_want": return a[2] in B.ITEMS and a[3] >= -1 and a[3] <= B.HUB_CAP
 		"truck_take", "truck_put": return (a[0] == "" or a[0] in B.ITEMS) and a[1] >= 0
 	return true
@@ -2825,6 +2833,7 @@ func lager_take(x: int, y: int, item: String, n := 0):
 				continue
 			store[it] = int(store.get(it, 0)) + k
 			Grid.inv_add(e, it, -k)
+			Grid.note_draw(e, it, "Backpack")
 			moved += k
 	if moved == 0:
 		if full:
@@ -3561,8 +3570,10 @@ func _robot_tend(r: Dictionary, ch: Dictionary, c: Vector2i, stand: Vector2, spd
 			var cen := Grid.storage_center(dep)
 			if not RobotPath.walk(self, r, cen, Vector2i(dep.x, dep.y), spd, "fetch"):
 				return
-			var take: int = mini(want, int(dep.inv.get("savskott", 0)))
+			var take: int = mini(want, Grid.stock_free(dep, "savskott"))
 			Grid.inv_add(dep, "savskott", -take)
+			if take > 0:
+				Grid.note_draw(dep, "savskott", "Apprentice")
 			r.carry["savskott"] = take
 			r.prog = 0
 			return
@@ -3708,6 +3719,23 @@ func supply_rule(id: int, rule: String, key: String, active: bool):
 		e[rule].append(key)
 	return null
 
+## Frivilligt skydd för alla automatiska uttag, oberoende av behov och terminal.
+func lager_minimum(x: int, y: int, item: String, n: int):
+	var e = _depot_at(x, y)
+	if e == null:
+		return B.t("That is not a storage.")
+	if item not in B.ITEMS or n < 0 or n > Grid.storage_slots(e) * B.STACK:
+		return B.t("Invalid minimum stock.")
+	if n == 0:
+		e.get("minimum", {}).erase(item)
+		if e.get("minimum", {}).is_empty():
+			e.erase("minimum")
+	else:
+		if not e.has("minimum"):
+			e["minimum"] = {}
+		e.minimum[item] = n
+	return null
+
 ## Ett negativt antal tar bort önskemålet.
 func lager_want(x: int, y: int, item: String, n: int):
 	var e = _depot_at(x, y)
@@ -3736,10 +3764,14 @@ func stock_totals() -> Dictionary:
 func depots_with(item: String) -> Array:
 	return depots().filter(func(e): return int(e.get("inv", {}).get(item, 0)) > 0)
 
+## Reglerna avser samma varor. Ett lägsta saldo på 20 och ett behov på 10 skyddar 20.
+static func haul_limit(e: Dictionary, item: String) -> int:
+	var reserve: int = e.terminal.reserve if e.has("terminal") and e.terminal.item == item else 0
+	return maxi(reserve, maxi(int(e.get("minimum", {}).get(item, 0)), int(e.get("want", {}).get(item, 0))))
+
 ## Så mycket av varan lagret kan lämna ifrån sig, utöver det som lärlingar redan är på väg att hämta.
 func haul_spare(e: Dictionary, item: String, except = null) -> int:
-	var reserve: int = e.terminal.reserve if e.has("terminal") and e.terminal.item == item else 0
-	var out: int = int(e.get("inv", {}).get(item, 0)) - maxi(int(e.get("want", {}).get(item, 0)), reserve)
+	var out: int = int(e.get("inv", {}).get(item, 0)) - haul_limit(e, item)
 	out -= Distribution.reserved(self, e, item)
 	for owner in pack_vans:
 		var v: Dictionary = pack_vans[owner]
@@ -3816,6 +3848,8 @@ func haul_status(e: Dictionary, item: String) -> Dictionary:
 			why = "filtered"
 		else:
 			var nearest := INF
+			var protected_at := INF
+			var protected_by := {}
 			for source in depots():
 				if is_same(source, e):
 					continue
@@ -3824,6 +3858,14 @@ func haul_status(e: Dictionary, item: String) -> Dictionary:
 					nearest = distance
 					if nearest <= B.HAUL_RANGE:
 						break
+				elif distance <= B.HAUL_RANGE and distance < protected_at:
+					var held: int = source.get("minimum", {}).get(item, 0)
+					var stock: int = source.get("inv", {}).get(item, 0)
+					if stock > 0 and held >= stock and held == haul_limit(source, item):
+						protected_at = distance
+						protected_by = {"coming":0, "amount":0, "why":"minimum", "item":item, "x":source.x, "y":source.y, "limit":held}
+			if nearest > B.HAUL_RANGE and not protected_by.is_empty():
+				return protected_by
 			if nearest == INF:
 				why = "nosource"
 			elif nearest > B.HAUL_RANGE:
@@ -3904,6 +3946,7 @@ func _tick_hauler(r: Dictionary, spd: float, quick: int) -> bool:
 			r["haul"] = null # någon annan hann ta det
 			return false
 		Grid.inv_add(src, h.it, -take)
+		Grid.note_draw(src, h.it, "Workshop" if dst.kind == "workbench" else "Apprentice")
 		r.carry[h.it] = int(r.carry.get(h.it, 0)) + take
 		h.n = take
 		h.got = true
@@ -3989,10 +4032,9 @@ func scrap_robot(id: int):
 	var r = robot_by_id(id)
 	if r == null:
 		return B.t("The apprentice doesn't exist.")
-	_robot_drop(r)
+	_reset_robot(r)
 	robots.erase(r)
 	refund(B.ROBOT_COST)
-	_prune_chores()
 	return null
 
 ## Det lärlingen bär läggs i ryggsäcken (när sysslan byts eller lärlingen skrotas).
@@ -4013,6 +4055,9 @@ func robot_carry_max() -> int:
 	return int(fx("robot_carry", B.ROBOT_CARRY))
 
 func _reset_robot(r: Dictionary) -> void:
+	for q in sites:
+		if q.by == r.id:
+			q.by = 0
 	_robot_drop(r)
 	r.step = 0
 	r.prog = 0
@@ -4026,8 +4071,23 @@ func _reset_robot(r: Dictionary) -> void:
 	r.erase("shortage")
 	r.state = "idle"
 
-func _prune_chores() -> void:
-	chores = chores.filter(func(c): return chore_users(c.id) > 0)
+## De pausade får också de nya stegen när de återgår till en delad syssla.
+func chore_members(id: String) -> Array:
+	var members := []
+	if id != "":
+		for r in robots:
+			if r.chore == id or r.get("paused_chore", "") == id:
+				members.append(r.id)
+	return members
+
+func forget_chore(id: String):
+	var ch = chore_by_id(id)
+	if ch == null:
+		return B.t("The chore doesn't exist.")
+	if not chore_members(id).is_empty():
+		return B.t("An apprentice still uses this chore.")
+	chores.erase(ch)
+	return null
 
 ## Lärlingen får stegen som sin syssla. Har den redan en syssla skrivs den över, för alla som delar den.
 func teach_robot(id: int, steps: Array):
@@ -4059,6 +4119,7 @@ func teach_robot(id: int, steps: Array):
 		next_chore_id += 1
 		chores.append(ch)
 		r.chore = ch.id
+		r.erase("paused_chore")
 	ch.steps = clean
 	for o in robots:
 		if o.chore == ch.id:
@@ -4073,9 +4134,14 @@ func assign_chore(id: int, chore: String):
 		return B.t("The apprentice doesn't exist.")
 	if chore != "" and chore_by_id(chore) == null:
 		return B.t("The chore doesn't exist.")
+	if r.chore == chore:
+		return null
+	if chore == "":
+		r.paused_chore = r.chore
+	else:
+		r.erase("paused_chore")
 	r.chore = chore
 	_reset_robot(r)
-	_prune_chores()
 	return null
 
 ## Ett stegs text. Vilket lager eller vilken bädd som menas pekas ut av sysslemarkeringarna i världen.
@@ -4325,6 +4391,21 @@ static func _move(src: Dictionary, dst: Dictionary, item: String, n: int, slots:
 		moved += k
 	return moved
 
+## Bekräfta uttaget vid lastning även om saldot har ändrats efter bokningen.
+static func load_cargo(e: Dictionary, dst: Dictionary, item: String, n: int, slots: int, source: String, manual := false) -> int:
+	var moved := 0
+	for it in (e.inv.keys() if item == "" else [item]):
+		var amount := n
+		if not manual:
+			amount = mini(n, Grid.stock_free(e, it))
+			if amount <= 0: # _move tolkar noll som allt
+				continue
+		var k := _move(e.inv, dst, it, amount, slots, true)
+		if k > 0:
+			Grid.note_draw(e, it, source)
+			moved += k
+	return moved
+
 ## Lagret som lastbilen står vid: närmaste inom räckhåll från förarplatsen, eller null.
 func truck_depot():
 	if not in_car:
@@ -4359,7 +4440,7 @@ func truck_load(x: int, y: int, item: String, n := 0):
 		e["inv"] = {}
 	if Grid.inv_total(e) == 0:
 		return B.t("The storage is empty.")
-	if _move(e.inv, bed().inv, item, n, cargo_slots(bed()), true) == 0:
+	if load_cargo(e, bed().inv, item, n, cargo_slots(bed()), "Manual loading", true) == 0:
 		if item != "" and int(e.inv.get(item, 0)) == 0:
 			return B.t("The storage has no %s.") % B.item_name(item).to_lower()
 		return B.t("The cargo box is full.") if is_box(bed()) else B.t("The flatbed is full.")
@@ -5135,9 +5216,8 @@ func _short_in_storage(left: Dictionary) -> Dictionary:
 	if left.is_empty():
 		return left
 	for e in depots():
-		var inv: Dictionary = e.get("inv", {})
 		for it in left.keys():
-			left[it] = int(left[it]) - int(inv.get(it, 0))
+			left[it] = int(left[it]) - Grid.stock_free(e, it)
 			if int(left[it]) <= 0:
 				left.erase(it)
 		if left.is_empty():
@@ -5245,10 +5325,9 @@ func _depot_with(from: Vector2, need: Dictionary):
 	var best = null
 	var bd := 1e18
 	for e in depots():
-		var inv: Dictionary = e.get("inv", {})
 		var any := false
 		for it in need:
-			if int(inv.get(it, 0)) > 0:
+			if Grid.stock_free(e, it) > 0:
 				any = true
 				break
 		if not any:
@@ -5332,9 +5411,10 @@ func _tick_builder(r: Dictionary, spd: float, quick: int) -> bool:
 			return true
 		# ta det som finns här; resten hämtas i nästa lager
 		for it in need2:
-			var take: int = mini(int(need2[it]), int(dep2.get("inv", {}).get(it, 0)))
+			var take: int = mini(int(need2[it]), Grid.stock_free(dep2, it))
 			if take > 0:
 				Grid.inv_add(dep2, it, -take)
+				Grid.note_draw(dep2, it, "Construction")
 				r.carry[it] = int(r.carry.get(it, 0)) + take
 		return true
 	var solid: bool = q.t.kind in ["drill", "copy", "power", "lager", "central", "rela", "odling", "matare"] or (
@@ -6197,7 +6277,7 @@ func bench_has_content() -> bool:
 
 # ---------- sparning ----------
 
-const FIELDS := ["first_landing", "power_kit", "tick_n", "play_ms", "phase", "store", "unlocks", "order_idx", "order_count", "flow_hold", "payload", "flow_buckets",
+const FIELDS := ["first_landing", "first_motor_docked", "power_kit", "tick_n", "play_ms", "phase", "store", "unlocks", "order_idx", "order_count", "flow_hold", "payload", "flow_buckets",
 	"flow_cur", "side_idx", "side_count", "side_hold", "ice_idx", "ice_count", "ice_hold", "ore_used", "discoveries", "research_done", "research_active", "research_paid", "research_queue", "workshop", "workshop_haul", "library", "next_module_id", "player", "cars", "car_no", "in_car", "mined_total", "free_copies", "records", "log", "last_action_ms", "messages", "craft", "craft_prog", "crew", "tree", "robots", "chores", "next_robot_id", "next_chore_id",
 	"templates", "next_template_id", "sites", "next_site_id", "beds", "carriers", "next_carrier_id", "lines", "couriers", "next_courier", "pack_vans", "felled", "chop_hits"]
 
@@ -6249,6 +6329,8 @@ static func from_dict(d):
 			s.set(f, d[f])
 	s.bench = {"frame": d.bench.frame, "grid": Grid.from_data(d.bench.grid), "ports": d.bench.ports, "editing": d.bench.editing, "name": d.bench.name, "level": int(d.bench.get("level", 1))}
 	s.world = Grid.from_data(d.world)
+	if not d.has("first_motor_docked"):
+		s.first_motor_docked = s.flow_buckets.has("motor") or s.flow_cur.has("motor")
 	if not d.has("power_kit") and s.has_unlock("floor"):
 		# Äldre fabriker behåller sin effekt fram till rivning. Redan köpta
 		# verk ger vanlig återbetalning. Gamla byggplatser är också betalda med varor.

@@ -170,7 +170,7 @@ static func pickup(s, c: Dictionary, st: Dictionary, e: Dictionary) -> String:
 				if amount <= 0:
 					reason = "wait_goal"
 					continue
-		s._move(e.inv, c.carry, it, amount, slots(c), true)
+		s.load_cargo(e, c.carry, it, amount, slots(c), "Transport")
 	return "go" if s.carrier_load(c) > 0 else reason
 
 ## Bokför bara det som kom av flaket. En delvis lossad leverans

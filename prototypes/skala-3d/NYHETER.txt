@@ -2,6 +2,14 @@ SKALA 3D – NYHETER
 ==================
 18 december 2026
 ----------------
+- Välj Lägsta saldo i ett lager eller centrallager. Med gränsen
+  20 lämnar band, lärlingar och fordon alltid 20 kvar om det finns
+  så många. Du kan själv ta en bunt. Behov kan sättas även om
+  en känd vara är slut i hela fabriken.
+- Välj Bygg tills vidare på en lärling. Återgå till sysslan
+  startar om den sparade rundan, även efter att du laddat spelet.
+- Öppna Motorplan i fjärde ordern. Jämför takten på din ritning
+  med vad som når kajen. Välj mellan fler kopior och en buffert.
 - Prova\Prova-el.cmd börjar före skymningen. Hitta en plats där
   den andra vindsnurran täcker nattens underskott på 20 kW.
 - När du har levererat 20 motorer får du två vindsnurror och fem

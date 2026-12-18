@@ -876,6 +876,16 @@ static func inv_stacks(e: Dictionary) -> Array:
 			n -= B.STACK
 	return out
 
+## Ledigt för automatik. En transport kan dessutom behöva lämna kvar en större reserv.
+static func stock_free(e: Dictionary, item: String) -> int:
+	var n: int = e.get("inv", {}).get(item, 0)
+	return maxi(0, n - int(e.minimum.get(item, 0))) if e.has("minimum") else n
+
+static func note_draw(e: Dictionary, item: String, source: String) -> void:
+	if not e.has("last_draw"):
+		e["last_draw"] = {}
+	e.last_draw[item] = source
+
 static func inv_add(e: Dictionary, item: String, n: int) -> void:
 	if not e.has("inv"):
 		e["inv"] = {}
@@ -1113,6 +1123,22 @@ static func _meter(out: Dictionary) -> void:
 	if B.TICKS_PER_MIN % rate != 0:
 		out["rate_rest"] = total % rate
 
+## Läs saldot på nytt för varje utgång. Ett skyddat varuslag får inte blockera andra.
+static func _output_item(e: Dictionary, filter := "") -> String:
+	if filter != "":
+		return filter if stock_free(e, filter) > 0 else ""
+	for it in e.inv:
+		if stock_free(e, it) > 0:
+			return it
+	return ""
+
+static func _ship(e: Dictionary, item: String) -> void:
+	var left: int = e.inv[item] - 1
+	e.inv.erase(item)
+	if left > 0:
+		e.inv[item] = left # sist i kön, så att sorterna turas om
+	note_draw(e, item, "Belt")
+
 func _hub_outputs(ctx, e: Dictionary) -> void:
 	for i in 2:
 		var lane: Dictionary = e.lanes[i]
@@ -1121,20 +1147,13 @@ func _hub_outputs(ctx, e: Dictionary) -> void:
 			continue
 		if e.inv.is_empty() or lane.item == "off":
 			continue
-		var item: String = lane.item
-		if item != "" and not e.inv.has(item):
-			continue
 		var pos := hub_exit(e, i)
 		var belt = at(pos.x, pos.y)
 		if belt == null or belt.kind != "belt" or belt.rot != e.rot or belt.item != null:
 			continue
-		if item == "":
-			item = e.inv.keys()[0]
-		if offer(ctx, pos.x, pos.y, item, e.rot):
-			var remaining: int = e.inv[item] - 1
-			e.inv.erase(item)
-			if remaining > 0:
-				e.inv[item] = remaining
+		var item := _output_item(e, lane.item)
+		if item != "" and offer(ctx, pos.x, pos.y, item, e.rot):
+			_ship(e, item)
 			if lane.per_min > 0:
 				_meter(lane)
 
@@ -1274,14 +1293,11 @@ func tick(ctx) -> void:
 				var fb = at(fx, fy)
 				if fb == null or fb.kind != "belt" or int(fb.rot) != int(e.rot):
 					continue
-				var it: String = e.inv.keys()[0]
-				if offer(ctx, fx, fy, it, e.rot):
+				var it := _output_item(e)
+				if it != "" and offer(ctx, fx, fy, it, e.rot):
+					_ship(e, it)
 					if e.get("per_min", 0) > 0:
 						_meter(e)
-					var left: int = int(e.inv[it]) - 1
-					e.inv.erase(it)
-					if left > 0:
-						e.inv[it] = left # sist i kön, så att sorterna turas om
 			"drill":
 				if e.item == null:
 					continue

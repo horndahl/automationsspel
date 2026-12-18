@@ -389,7 +389,7 @@ static func _load(s, v: Dictionary, depot: Dictionary) -> void:
 	# Banden kan ha hunnit ta varor, eller lagrets reserv kan ha höjts.
 	var order := _order(s, v, depot)
 	for it in order:
-		s._move(depot.inv, v.carry, it, order[it], SLOTS, true)
+		s.load_cargo(depot, v.carry, it, order[it], SLOTS, "Pack van")
 		v.notify = true
 	_cancel(v)
 	v.delay = 4

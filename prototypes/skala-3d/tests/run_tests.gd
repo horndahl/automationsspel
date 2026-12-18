@@ -83,6 +83,7 @@ func _init() -> void:
 	_storage_gate_tests()
 	_power_tests()
 	_energy_tests()
+	_factory_start_tests()
 	_net_tests()
 	_shape_tests()
 	_bridge_tests()
@@ -1184,6 +1185,94 @@ func _warehouse_tests() -> void:
 	check("en ledig lärling kan hämta varor ur ett centrallager", int(b_dest.inv.get("kretskort", 0)) == 8 and int(hub.inv.kretskort) == 50, [s.robots, b_dest.inv])
 
 ## Från motororderns startutrustning till ett nät med vindskugga och dygn.
+func _factory_start_tests() -> void:
+	const Hud = preload("res://scripts/hud.gd")
+	print("Lägsta saldo, byggpaus och motorplan")
+	var s = Game.new_game()
+	s.phase = "floor"
+	s.player = Vector2(30.5, 31.5)
+	s.store = {}
+	var d := Grid.make_sink(30, 30, 1, "depot")
+	d.inv = {"plat":20}
+	s.world.add(d)
+	var out := Grid.make_belt(31, 30, 1)
+	s.world.add(out)
+	check("äldre lager har inga gränser", s.have("plat") == 20 and s.haul_spare(d, "plat") == 20)
+	check("lägsta saldo valideras även i nätspel", Game.valid_cmd(cmd("lager_minimum", [30,30,"plat",20], s.player))
+		and not Game.valid_cmd(cmd("lager_minimum", [30,30,"plat",-1], s.player)) and s.lager_minimum(30,30,"plat",401) != null)
+	s.lager_minimum(30,30,"plat",20)
+	s.world.tick(s)
+	check("20 av 20 skyddas mot band, byggare, inköp, forskning och transporter", out.item == null
+		and s.have("plat") == 0 and s.research_stock("plat") == 0 and s.haul_spare(d, "plat") == 0
+		and s._short_in_storage({"plat":1}) == {"plat":1} and s._depot_with(s.player, {"plat":1}) == null)
+	var request := {"x":32, "y":33, "inv":{}, "want":{"plat":1}}
+	var waiting: Dictionary = s.haul_status(request, "plat")
+	check("behovet pekar ut lagret vars saldo är skyddat", waiting.why == "minimum" and Hud.haul_status_text(waiting).contains("(30, 30)"))
+	d.inv.plat = 21
+	d.terminal = {"item":"plat","reserve":12,"goal":0}
+	d.want = {"plat":15}
+	check("av 21 får en lämna, gränser läggs inte ihop", s.haul_spare(d, "plat") == 1 and s.have("plat") == 1)
+	var cargo := {}
+	s.load_cargo(d, cargo, "plat", 10, 4, "Distribution")
+	s.world.tick(s)
+	check("band och två transporter tar tillsammans en", s.load_cargo(d, cargo, "plat", 20, 4, "Pack van") == 0
+		and cargo == {"plat":1} and out.item == null and d.inv.plat == 20 and d.last_draw.plat == "Distribution")
+	d.inv.trad = 1
+	s.world.tick(s)
+	check("skyddad plåt blockerar inte tråd på blandat band", out.item == "trad" and d.last_draw.trad == "Belt")
+	d.inv.plat = 21
+	s.pay({"plat":1})
+	s = Game.from_text(s.to_text())
+	d = s.world.at(30,30)
+	check("lägsta saldo och senaste uttag följer med sparningen", d.minimum.plat == 20 and d.last_draw.plat == "Purchase" and s.have("plat") == 0)
+	check("spelaren kan själv ta skyddade varor och stänga av skyddet", s.lager_take(30,30,"plat",1) == null
+		and d.inv.plat == 19 and Grid.stock_free(d,"plat") == 0 and s.lager_minimum(30,30,"plat",0) == null and Grid.stock_free(d,"plat") == 19)
+	var hub := Grid.make_sink(29,34,1,"depot")
+	hub.merge({"inv":{"plat":21},"hub":1,"lanes":[{"item":"plat","per_min":45,"cooldown":0},{"item":"","per_min":45,"cooldown":0}]})
+	hub.w = 2
+	hub.h = 2
+	s.world.add(hub)
+	for y in [34,35]:
+		s.world.add(Grid.make_belt(31,y,1))
+	s.lager_minimum(29,34,"plat",20)
+	s.world.tick(s)
+	check("centrallagrets två portar delar skyddat saldo och bara den första startar sin klocka",
+		hub.inv.plat == 20 and hub.lanes[0].cooldown > 0 and hub.lanes[1].cooldown == 0 and s.world.at(31,35).item == null)
+	s = Demo.build("lagarbete")
+	var steps: Array = s.chores[0].steps.duplicate(true)
+	s.assign_chore(1, "")
+	check("även pausad lärling räknas vid ny demonstration", s.chore_users("s1") == 2 and s.chore_members("s1") == [1,2,3])
+	s.scrap_robot(2)
+	s.scrap_robot(3)
+	s.world.at(27,14).inv = {"plat":21}
+	s.lager_minimum(27,14,"plat",20)
+	var site = s.place_site({"kind":"belt"}, 27,16,1)
+	ticks(s,400)
+	check("sista utföraren bygger från lagret medan sysslan är pausad", site == null and s.sites.is_empty()
+		and s.world.at(27,16) != null and s.world.at(27,14).inv.plat == 20 and s.chore_users("s1") == 0, [site, s.robots])
+	s = Game.from_bytes(Game.from_text(s.to_text()).to_bytes())
+	check("samma runda kan återupptas efter sparning och nätladdning", s.forget_chore("s1") != null
+		and s.assign_chore(1,s.robots[0].paused_chore) == null and not s.robots[0].has("paused_chore") and s.chore_by_id("s1").steps == steps)
+	var ore_left: int = s.ore_left(25,11)
+	ticks(s,400)
+	check("lärlingen bryter metall på nytt utan demonstration", s.ore_left(25,11) < ore_left)
+	s = Demo.floor_phase()
+	var plan = preload("res://scripts/motor_plan.gd").new()
+	var data: Dictionary = plan.sample(s)
+	check("motorplanen räknar på den egna ritningen", data.copies == 4 and is_equal_approx(data.rate,12.0) and is_equal_approx(data.capacity,24.0), data)
+	ticks(s, B.TICKS_PER_MIN + B.TPS)
+	data = plan.sample(s)
+	check("tillverkning och kaj avläses separat", data.made > 0 and data.delivered == int(s.flow_rate("motor")) and data.delivered > 0 and s.first_motor_docked, data)
+	s = Game.from_text(s.to_text())
+	var count: int = s.messages.size()
+	s.on_deliver(s.world.at(B.DELIVERY.position.x, B.DELIVERY.position.y), "motor")
+	check("första motorhälsningen upprepas inte vid laddning", s.first_motor_docked and s.messages.size() == count)
+	var batch := Grid.make_sink(22,32,1,"depot")
+	batch.inv = {"motor":150}
+	s.world.add(batch)
+	s.lager_minimum(22,32,"motor",20)
+	check("motorplanens buffert räknar bara frisläppta motorer", plan.sample(s).stock == 130)
+
 func _energy_tests() -> void:
 	print("Vindkraft och solenergi")
 	var turbine := {"kind": "power", "ptype": "vind"}
@@ -1967,7 +2056,8 @@ func _map_tests() -> void:
 	var rg2 = Game.from_text(rg.to_text())
 	check("lärlingar och sysslor sparas", rg2 != null and rg2.robots.size() == 2 and rg2.chores.size() == 2 and rg2.chores[0].steps[0].c == roc and rg2.next_robot_id == 3)
 	var pl: int = rg.store.plat
-	check("skrotad lärling ger kostnaden tillbaka och sysslan försvinner", rg.scrap_robot(rid2) == null and rg.robots.size() == 1 and rg.store.plat == pl + 10 and rg.chores.size() == 1)
+	check("skrotad lärling ger kostnaden tillbaka och sysslan finns kvar", rg.scrap_robot(rid2) == null and rg.robots.size() == 1 and rg.store.plat == pl + 10 and rg.chores.size() == 2)
+	check("bara en oanvänd syssla kan tas bort", rg.forget_chore("s1") != null and rg.forget_chore("s2") == null and rg.chores.size() == 1)
 	# optikgrenen: kristall går inte att borra, den bärs till en matare
 	var kg = Demo.floor_phase()
 	var kc: Vector2i = Demo.crystal_cell(kg)
