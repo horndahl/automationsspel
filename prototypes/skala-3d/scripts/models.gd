@@ -53,7 +53,6 @@ const SCENES := {
 	"launch_site": preload("res://models/launch_site.glb"),
 	"rocket": preload("res://models/rocket.glb"),
 	"dish": preload("res://models/dish.glb"),
-	"turbine": preload("res://models/turbine.glb"),
 	"grass": preload("res://models/grass.glb"),
 	"flower": preload("res://models/flower.glb"),
 }

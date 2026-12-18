@@ -92,6 +92,9 @@ func _open() -> void:
 			hud.show_map(true)
 			hud.map_zoom = main.s.exploration.fits_near(main.s.player, hud.MAP_NEAR)
 			hud.map_panel.highlight_ore(tip.target)
+		"Show drill", "Show grid", "Show workshop":
+			if tip.has("focus"):
+				main.focus_issue(tip.focus)
 		"Find bench": main.guide_to_bench()
 		"Workbench":
 			if main.view != "bench" and main.s.near_workbench():
@@ -123,7 +126,7 @@ func refresh() -> void:
 	var s = main.s
 	# Högst två avläsningar i sekunden vid normal fart, även med många lager.
 	var key := [s.get_instance_id(), s.tick_n / (B.TPS / 2), main.view, s.phase, s.order_idx,
-		s.research_active, s.free_copies, s.bench.editing, s.bench.level, s.order_count, s.bench.grid.rev]
+		s.research_active, s.free_copies, s.world.power_rev, s.bench.editing, s.bench.level, s.order_count, s.bench.grid.rev]
 	if key != _stamp:
 		_stamp = key
 		var next := suggest(s, main.view, hud.motor_plan)
@@ -168,16 +171,17 @@ static func suggest(s, view: String, motors: MotorPlan = null) -> Dictionary:
 		return _expedition(s)
 	if order.item == "motor" and s.containers().is_empty() and not s.library.is_empty():
 		if s.free_copies > 0:
-			return _tip(B.t("Place your free container near the drills. Feed the inputs by belt and connect wind power."), "Library")
+			return _tip(B.t("Place your free container near the drills. Add belts and run power poles from the workshop."), "Library")
 		return _tip(B.t("Choose a container from your library. Connect the green output to the dock by belt."), "Library")
+	var problem := factory_tip(s)
+	if not problem.is_empty():
+		return problem
 	if s.research_active != "" and s.research_waiting():
 		return _project(s, s.research_active)
 	if s.flow_hold > 0:
 		return _tip(B.t("The dock is on pace. Keep this line running until the timer finishes."), "Production")
 	match order.item:
 		"motor":
-			if s.power_nets.is_empty() and not s.containers().is_empty():
-				return _tip(B.t("Start with two free turbines and five poles. Place turbines 8 tiles apart and connect the drills and container."))
 			if not s.first_motor_docked and s.containers().size() == 1:
 				for stop in s.troubles():
 					if stop.what == "instance" and stop.kind == "starve" and stop.item in ["metall", "koppar"]:
@@ -186,10 +190,6 @@ static func suggest(s, view: String, motors: MotorPlan = null) -> Dictionary:
 			for id in ["bro", "lager"]:
 				if not s.research_is_done(id):
 					return _project(s, id)
-			if not s.has_unlock("vind") and s.power_kit.get("vind", 0) == 0:
-				var power: Dictionary = s.power_summary()
-				if power.short_grids > 0 or power.dark > 0:
-					return _tip(B.t("Research Wind power for more turbines or feed a wood boiler for 80 kW."), "Research", "vind")
 			var plan := motors if motors != null else MotorPlan.new()
 			return _tip(MotorPlan.advice(plan.sample(s)), "Recipes", "motor")
 		"kretskort":
@@ -206,6 +206,111 @@ static func suggest(s, view: String, motors: MotorPlan = null) -> Dictionary:
 				if not s.research_is_done(id):
 					return _project(s, id)
 			return _tip(B.t("Choose New hall on the drawing board (Tab). Supply Final assembly with modules, navigators and frames."), "Recipes", order.item)
+	return {}
+
+static func _locate(text: String, action: String, e: Dictionary) -> Dictionary:
+	var advice := _tip(text, action)
+	advice.focus = {"id":e.id, "kind":e.kind, "x":e.x + e.w * 0.5, "y":e.y + e.h * 0.5}
+	return advice
+
+static func drill_tip(e: Dictionary) -> Dictionary:
+	var text := B.t("No %s left under the drill. Move it to a fresh patch and reconnect the belt.") % B.item_name(e.item).to_lower()
+	return _locate(text, "Show drill", e)
+
+## Ett förslag vid smältverket, aldrig ett krav för att gå vidare.
+static func steel_tip(s) -> Dictionary:
+	if not s.has_unlock("smaltverk"):
+		return {}
+	var stock: int = s.store.get("stal", 0)
+	for depot in s.depots():
+		stock += int(depot.inv.get("stal", 0))
+	if stock >= B.STACK:
+		return {}
+	for e in s.containers():
+		var version = s.get_version(e.module_id, e.version)
+		if version == null or not version.card.outputs.any(func(o): return o.item == "stal" and o.rate > 0):
+			continue
+		if not s.has_unlock("lager"):
+			return _tip(B.t("Your steel line is ready. Research Storage and save %d steel from the output for building.") % B.STACK, "Research", "lager")
+		return _locate(B.t("Let storage collect steel from this line. Leave the outgoing belt off until you have %d steel for building.") % B.STACK, "Show line", e)
+	if not s.has_unlock("lager"):
+		return _tip(B.t("Feed metal and coal into a smelter. Research Storage to keep %d steel handy for building.") % B.STACK, "Research", "lager")
+	return _tip(B.t("On the drawing board (Tab), feed metal and coal into a smelter. Run the output to storage and save %d steel for building.") % B.STACK, "Recipes", "stal")
+
+static func _garage_power(s, need: int) -> Dictionary:
+	var socket = s.garage_socket()
+	if socket == null:
+		return {}
+	var text := B.t("Run poles from the workshop to your factory. Place the first within %d tiles to get %d kW.") % [B.POWER_WIRE, B.GARAGE_KW]
+	if need > 0:
+		text = B.t("This grid needs %d more kW. Run poles to the workshop for %d kW.") % [need, B.GARAGE_KW]
+	return _locate(text, "Show workshop", socket)
+
+## Räkna på ett verkligt elnät i taget. Skilda elnät delar inte på ett överskott.
+static func _grid_tip(s, idx: int) -> Dictionary:
+	var net: Dictionary = s.power_nets[idx]
+	var need := ceili(net.demand - net.supply)
+	var intro := B.t("This grid needs %d more kW.") % need
+	if s.garage_net < 0 and s.garage_socket() != null:
+		var wb: Dictionary = s.garage_socket()
+		for n in net.nodes:
+			if Grid.gap(n, wb) <= 5 * B.POWER_WIRE:
+				return _garage_power(s, need)
+	var first: Dictionary = net.nodes[0]
+	var free := int(s.power_kit.get("vind", 0))
+	var count := ceili(float(need) / B.POWER.vind.kw)
+	if free > 0 or s.has_unlock("vind"):
+		var hint := B.t("Add one turbine on open ground.") if count == 1 else B.t("Add %d turbines on open ground, 8 tiles apart.") % count
+		if not s.has_unlock("vind") and free < count:
+			hint = B.t("Place your remaining turbines on open ground. Research Wind power for more.")
+		return _locate(intro + " " + hint, "Show grid", first)
+	for burner in net.burners:
+		if burner.ptype == "vedpanna" and not burner.lit:
+			return _locate(intro + " " + B.t("Feed wood to the idle boiler by belt or research Wind power."), "Show grid", burner)
+	var boilers := ceili(float(need) / B.POWER.vedpanna.kw)
+	var reserve := B.t("One wood boiler can cover the gap.") if boilers == 1 else B.t("%d wood boilers can cover the gap.") % boilers
+	if s.research_active == "vind" and not s.research_waiting():
+		return _tip(intro + " " + B.t("Wind power is underway. Place more turbines once it is ready."), "Research", "vind")
+	var wind := B.t("Deliver parts for Wind power at the workshop (F).") if s.research_active == "vind" and s.research_waiting() else B.t("Research Wind power (F) for more turbines.")
+	return _tip(intro + " " + wind + " " + reserve, "Research", "vind")
+
+static func factory_tip(s) -> Dictionary:
+	if not s.power_required() or s.lunar:
+		return {}
+	# En bortglömd borr vid en fjärrgruva ska inte tränga ut de lokala råden.
+	var local = null
+	var distance := 32.0 * 32.0
+	var dark = null
+	for t in s.troubles():
+		var d: float = s.player.distance_squared_to(Vector2(t.x, t.y))
+		if t.kind == "empty" and d < distance:
+			local = t
+			distance = d
+		elif t.kind == "noel" and dark == null and d < 20.0 * 20.0:
+			dark = t
+	var idx := -1
+	var shortfall := 0.0
+	for i in s.power_nets.size():
+		var n: Dictionary = s.power_nets[i]
+		var deficit: float = n.demand - n.supply
+		if deficit > shortfall:
+			shortfall = deficit
+			idx = i
+	if idx >= 0:
+		var tip := _grid_tip(s, idx)
+		if local != null:
+			tip.text += " " + (B.t("A nearby drill is out of %s.") % B.item_name(local.item).to_lower())
+		return tip
+	if local != null:
+		var drill = s.world.find_id(local.id)
+		if drill != null:
+			return drill_tip(drill)
+	if s.power_nets.is_empty() and not s.containers().is_empty():
+		return _garage_power(s, 0)
+	if dark != null:
+		var part = s.world.find_id(dark.id)
+		if part != null and part.get("net", -1) < 0:
+			return _locate(B.t("Outside the grid. Run a line of poles to within %d tiles of the machine.") % B.POWER_REACH, "Show grid", part)
 	return {}
 
 ## Följ varans faktiska väg. Endast en säker träff får en klickbar

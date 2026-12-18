@@ -2,6 +2,17 @@ SKALA 3D – NYHETER
 ==================
 18 december 2026
 ----------------
+- När du har förseglat arbetsbänken ger garaget 240 kW.
+  Sätt första elstolpen inom 8 rutor från verkstaden.
+  Alla vindsnurror på spelplanen hör nu till fabriken.
+- Rådgivaren skiljer elbrist från en saknad anslutning.
+  När malmen tar slut slutar borren dra el. Välj Visa borr
+  för att se var den står.
+- När smältverket är upplåst kan du få tips om att samla
+  en bunt stål i ett lager för dina nästa byggen.
+- Rådgivaren varnar när kajen säljer varor utan beställning.
+  Välj Kaj · Alla varor och sedan Bara beställda varor för
+  att stoppa överskottet. Skilda band minskar risken för kö.
 - Vid första motorbeställningen kan du välja Prova motorlinjen.
   Tryck på Provkör och följ varorna genom maskinerna. Du kan
   lägga till fler linjer för att se hur många motorer som

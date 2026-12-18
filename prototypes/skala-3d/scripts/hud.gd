@@ -466,6 +466,7 @@ func _ready() -> void:
 	_build_inspector()
 	_build_tools()
 	_build_messages()
+	notice.setup(self)
 	_build_hint()
 	_build_help()
 	_build_preview()
@@ -1168,6 +1169,8 @@ var motor_test: MotorSandbox
 var probe_plan := ProbePlan.new()
 var assembly_plan := AssemblyPlan.new()
 var advisor: Advisor
+var notice := preload("res://scripts/advisor_notice.gd").new()
+var dock_button: Button
 
 ## Första borren hör till världen, även om plåten blev klar inne på
 ## arbetsbänken. Låt spelaren välja när det är dags att lämna bänken.
@@ -1442,7 +1445,13 @@ func _build_order() -> void:
 		_update_texts(), B.t("Show or hide the mission texts"))
 	order_btn.add_theme_font_size_override("font_size", 13)
 	order_btn.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
-	ovb.add_child(order_btn)
+	var options := HBoxContainer.new()
+	options.add_theme_constant_override("separation", 6)
+	ovb.add_child(options)
+	options.add_child(order_btn)
+	dock_button = _top("", "bil", func(): notice.open_dock(), B.t("Choose which goods the dock accepts."))
+	dock_button.add_theme_font_size_override("font_size", 13)
+	options.add_child(dock_button)
 	# det som står still, i klartext. Ett klick öppnar kartan, där felen är utmärkta.
 	trouble_btn = _button("", func(): show_map(true), B.t("Show on the map (M): what has stopped is marked in red and orange"))
 	trouble_btn.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -2063,7 +2072,7 @@ func _build_help() -> void:
 		["J / P", B.t("Read messages or play together")],
 		["H / F1", B.t("Show these shortcuts")],
 		["Esc", B.t("Close a window, put away a tool or open the main menu")]])
-	var note := _p(B.t("Yellow arrows show the direction of flow. Connect drills and containers to a wind turbine, boiler or power plant with power poles.") + "\n" + B.t("Poles connect within 8 tiles. You start with two movable wind turbines and five poles. Research Wind power (F) to build more. Solar panels stop at night. Keep fuel or charged batteries on the same grid."))
+	var note := _p(B.t("Yellow arrows show the direction of flow. Connect drills and containers to a wind turbine, boiler or power plant with power poles.") + "\n" + B.t("The garage supplies %d kW through a pole within %d tiles of the workshop. You start with five poles and two turbines. Research Wind power (F) for more. Solar panels stop at night.") % [B.GARAGE_KW, B.POWER_WIRE])
 	note.modulate = MUTED
 	vb.add_child(note)
 
@@ -8185,6 +8194,7 @@ func update(dt: float) -> void:
 	_update_research_btn(dt)
 	main._pf("h:resbtn")
 	_update_trouble(dt)
+	notice.refresh(dt)
 	flow_overlay.refresh(dt)
 	main._pf("h:trouble")
 	_update_watch()
@@ -8353,10 +8363,12 @@ func _update_texts() -> void:
 	if pw.nodes > 0:
 		parts.append(B.t("[color=#ffe14a]Power:[/color] [b]%d[/b] of %d kW in use") % [pw.demand - pw.short_kw, pw.supply]
 			+ ("\n[color=#ff9a6a]" + B.t("Power shortfall in %d grids · %d kW") % [pw.short_grids, ceili(pw.short_kw)] + "[/color]" if pw.short_grids > 0 else ""))
+	if s.garage_net >= 0:
+		parts.append("[color=#a5bfd4]" + (B.t("Includes %d kW from the garage") % B.GARAGE_KW) + "[/color]")
 	if pw.panels > 0:
 		parts.append(Game.Energy.solar_status(s.tick_n, pw.panels))
 	if pw.dark > 0:
-		parts.append(B.t("[color=#ff7a6a][b]%d without power[/b] (drills and containers, %d kW) standing still[/color]") % [pw.dark, pw.dark_kw])
+		parts.append(B.t("[color=#ff947c][b]%d off grid[/b] · %d kW[/color]") % [pw.dark, pw.dark_kw])
 	pack_label.text = "\n".join(parts)
 	pack_label.visible = not parts.is_empty()
 	var pack_width := 212 if main.view == "bench" else 274
@@ -8374,6 +8386,8 @@ func _update_texts() -> void:
 	var full: bool = order_open and not tight
 	if order_btn != null:
 		order_btn.visible = not tight
+		dock_button.visible = not tight and main.view == "floor" and s.phase == "floor" and not s.lunar
+		dock_button.text = B.t("Dock · Orders only") if s.dock_orders_only else B.t("Dock · All items")
 		var ob := B.t("Hide the mission text ▴") if order_open else B.t("Show the mission text ▾")
 		if order_btn.text != ob:
 			order_btn.text = ob
@@ -8512,8 +8526,11 @@ func _dock_receipts(s, detailed: bool) -> String:
 		else:
 			lines.append(dot(it) + " " + count)
 	if detailed:
-		lines.append(B.t("Extra items are sold."))
+		lines.append(B.t("Orders only. Other goods stay on the belt.") if s.dock_orders_only else B.t("Extra items are sold."))
 	return ("\n" if detailed else "   ").join(lines)
+
+func _dock_rule(s) -> String:
+	return B.t("Orders only. Other goods stay on the belt.") if s.dock_orders_only else B.t("Extra items are sold.")
 
 func _inspect_belt(e: Dictionary) -> String:
 	var info: String = B.t("[b]Belt bridge[/b]\nTwo belts cross without mixing.") if e.kind == "bridge" else B.t("[b]Belt[/b]  ·  %d items/min") % (B.TICKS_PER_MIN / Grid.belt_step)
@@ -8527,6 +8544,11 @@ func _inspect_belt(e: Dictionary) -> String:
 		if e.kind == "bridge":
 			cargo = B.t("\nUpper belt  ·  %s %s") if lane == 1 else B.t("\nLower belt  ·  %s %s")
 		info += cargo % [dot(item), B.item_name(item)]
+		if main.view == "floor" and main.s.dock_orders_only:
+			var dir: int = e.rot if e.kind == "belt" else e.lanes[lane].dir
+			var dest = main.s.world.at(e.x + Grid.DX[dir], e.y + Grid.DY[dir])
+			if dest != null and main.s.dock_blocks(dest, item):
+				info += "\n[color=#ffc374]" + B.t("No order for this item. Change the dock setting or pick it up.") + "[/color]"
 	if main.teach != null:
 		return info
 	var why: String = main.s.belt_pickup_error(main.view, cell)
@@ -8585,11 +8607,7 @@ func _inspect() -> String:
 		"sorter":
 			return "" if main.selected_id == e.id and main.tool.kind == "select" else B.t("[b]Sorter[/b]\n%s %s goes left, everything else straight ahead.") % [dot(e.filter), B.item_name(e.filter)] + _junction_stop(e)
 		"drill":
-			var left := 0
-			for dy in int(e.h):
-				for dx in int(e.w):
-					if s.ore.get(Vector2i(e.x + dx, e.y + dy), null) == e.item:
-						left += s.ore_left(e.x + dx, e.y + dy)
+			var left: int = s.drill_ore_left(e)
 			if e.get("empty", false) or left <= 0:
 				return B.t("[b]Drill[/b] on %s %s\n[color=#ffb060]The field under the drill is empty. Demolish it and place it on new ore.[/color]") % [dot(e.item), B.item_name(e.item)]
 			var drate: float = B.TICKS_PER_MIN / float(Grid.drill_period(e)) * maxf(e.get("pw", 1.0), 0.01)
@@ -8631,12 +8649,15 @@ func _inspect() -> String:
 				if s.expedition_open():
 					if not s.loaded():
 						return _dock_receipts(s, true)
-					return B.t("[b]Expedition dock[/b]  ·  O\nClick to inspect the lander. Extra items are sold.")
-				return B.t("[b]The loading dock[/b] to Norrsken Rymdteknik\nWhat is delivered is sold. Lead some of it to a storage if you want to keep anything.%s") % (B.t("\n%s: %.0f/min") % [B.item_name(o.item), s.flow_rate(o.item)] if o != null else "")
+					return B.t("[b]Expedition dock[/b]  ·  O") + "\n" + _dock_rule(s)
+				return "[b]" + B.t("Loading dock · Norrsken Rymdteknik") + "[/b]\n" + _dock_rule(s) + "\n" + B.t("Click to change what the dock accepts.") + (B.t("\n%s: %.0f/min") % [B.item_name(o.item), s.flow_rate(o.item)] if o != null else "")
 			return B.t("[b]Stores[/b] → the backpack") if e.role == "store" else B.t("[b]Out port[/b] (test run)")
 		"workbench":
 			if s.research_open():
 				var t := "[b]%s  ·  F[/b]\n" % B.t("Invention workshop")
+				t += (B.t("Garage connection · %d kW") % B.GARAGE_KW) + "\n"
+				if s.garage_net < 0:
+					t += (B.t("Place a pole within %d tiles to connect.") % B.POWER_WIRE) + "\n"
 				var project = B.research_def(s.research_active)
 				if project != null:
 					t += B.t(project.name) + "\n" + _paid_text(project) + "\n"
@@ -8680,6 +8701,10 @@ func _inspect() -> String:
 			var nt := ""
 			if net != null:
 				nt = B.t("\nThe grid: %d kW available, %d kW needed · %d consumers") % [net.supply, net.demand, net.cons.size()]
+				if e.net == s.garage_net:
+					nt += "\n" + B.t("Includes %d kW from the garage") % B.GARAGE_KW
+				if net.supply < net.demand:
+					nt += "\n[color=#ffb060]" + (B.t("This grid needs %d more kW.") % ceili(net.demand - net.supply)) + "[/color]"
 				if net.supply <= 0.0:
 					nt += B.t("\n[color=#ffb060]The grid has no power plant running.[/color]")
 			if e.get("starter", false):

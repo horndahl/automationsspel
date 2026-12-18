@@ -217,7 +217,7 @@ var rocket: Node3D
 var rocket_home := RESEARCH_PAD + Vector3.UP * 0.48
 var rocket_state := {"phase": "idle", "t": 0.0}
 var rocket_fx: CPUParticles3D
-var spinners := [] # [Node3D, axel, fart]
+var radar_head: Node3D
 var audio
 var net # nätspelet (net.gd)
 var save_path := SAVE_PATH # --save=fil byter sparfil (för kontroll av nätspelet utan att röra den riktiga sparningen)
@@ -1579,6 +1579,9 @@ func _done(c: Dictionary, r) -> void:
 					hud.push_message(B.t("Demolished. Ctrl+Z puts back what you last demolished."))
 			undo_pending.erase(uk)
 	match c.op:
+		"set_dock_orders_only":
+			hud._update_texts()
+			hud.push_message(B.t("Orders only. Other goods stay on the belt.") if s.dock_orders_only else B.t("The dock accepts all items again."))
 		"buy_pack_van", "pack_need", "pack_command", "pack_take":
 			if own:
 				err(msg)
@@ -2556,18 +2559,7 @@ func _build_landmarks() -> void:
 	Models.one(dish)
 	dish.position = Vector3(63, 0, 30)
 	add_child(dish)
-	var head: Node3D = dish.find_child("Head", true, false)
-	if head:
-		spinners.append([head, Vector3.UP, 0.15, true])
-	for p in [Vector3(-14, 0, 4), Vector3(-16, 0, 22), Vector3(26, 0, -16), Vector3(46, 0, -18), Vector3(14, 0, 50), Vector3(40, 0, 52)]:
-		var t := Models.inst("turbine")
-		Models.one(t)
-		t.position = p
-		t.rotation.y = 0.4
-		add_child(t)
-		var rotor: Node3D = t.find_child("Rotor", true, false)
-		if rotor:
-			spinners.append([rotor, Vector3(0, 0, 1), 0.9 + Game.hash01(int(p.x), int(p.z), 5) * 0.5, true])
+	radar_head = dish.find_child("Head", true, false)
 	# lastbilen vid lastkajen
 	truck = Models.inst("truck")
 	Models.one(truck)
@@ -2631,10 +2623,8 @@ func _animate_landmarks(dt: float) -> void:
 		lander.sync(s)
 	elif lander != null:
 		lander.visible = false
-	for sp in spinners:
-		var n: Node3D = sp[0]
-		if is_instance_valid(n):
-			n.rotate_object_local(sp[1], dt * sp[2])
+	if radar_head:
+		radar_head.rotate_object_local(Vector3.UP, dt * 0.15)
 	# raketen: nedräkning, uppskjutning, ny raket rullas fram
 	var rs: Dictionary = rocket_state
 	rs.t += dt
@@ -3741,6 +3731,10 @@ func _handle_events() -> void:
 				if rk != null:
 					rk[0].set_instance_transform(rk[1], rk[2].scaled_local(Vector3.ZERO))
 			"drill_empty":
+				if advisor_on:
+					hud.notice.drill_empty(ev.id)
+				else:
+					hud.push_message(B.t("No more %s under this drill. Move it to fresh ore.") % B.item_name(ev.item).to_lower())
 				play("error", -8.0)
 			"prototype":
 				if tool.get("prototype") == ev.project:
@@ -4359,6 +4353,9 @@ func _update_ghost() -> void:
 		elif valid and tool.ptype in ["vind", "sol"]:
 			var info: String = s.wind.wind_info(s, hover) if show_wind else Game.Energy.solar_status(s.tick_n)
 			build_hint = info if build_hint.is_empty() else info + "\n" + build_hint
+		if valid and s.reaches_garage({"x":hover.x, "y":hover.y, "w":sz.x, "h":sz.y}):
+			var link := B.t("Garage connection · %d kW") % B.GARAGE_KW
+			build_hint = link if build_hint.is_empty() else build_hint + "\n" + link
 	if ghost.visible:
 		hover_box.visible = false
 		_footprint(build_frame, ghost.position, sz)
@@ -4534,6 +4531,8 @@ func _wire_point(e: Dictionary) -> Vector3:
 	return c + _wire_offset(e).rotated(Vector3.UP, GridView.rot_y(e.rot))
 
 func _wire_offset(e: Dictionary) -> Vector3:
+	if e.kind == "workbench":
+		return GridView.GARAGE_LUG + Vector3.UP * 0.33
 	if e.kind == "power":
 		match e.ptype:
 			"pole": return Vector3(0, 2.95, 0)
@@ -5101,6 +5100,9 @@ func _key(ev: InputEventKey) -> void:
 	if k == KEY_ESCAPE and hud.window_visible():
 		hud.close_window()
 		return
+	if k == KEY_ESCAPE and hud.notice.visible and hud.notice.kind == "dock":
+		hud.notice.dismiss()
+		return
 	if k == KEY_F and ev.ctrl_pressed and _can_search():
 		hud.focus_search()
 		return
@@ -5386,8 +5388,11 @@ func left_press(c: Vector2i) -> void:
 			selected_robot = -1
 			selected_carrier = -1
 			if view == "floor" and teach == null:
-				if e != null and e.kind == "sink" and e.role == "store" and s.expedition_open():
-					hud.show_expedition(true)
+				if e != null and e.kind == "sink" and e.role == "store" and s.is_dock(e):
+					if s.expedition_open():
+						hud.show_expedition(true)
+					else:
+						hud.notice.open_dock()
 					return
 				if e == null or e.kind != "sink":
 					var pack = s.pack_van()
@@ -6663,7 +6668,49 @@ func _test_advisor() -> void:
 	hover = was_hover
 	s.player = start_at
 
+func _test_advisor_notices() -> void:
+	var factory = Demo.floor_phase()
+	factory.order_idx = 4
+	factory.tick()
+	adopt(factory)
+	var p := B.DELIVERY.position
+	var panel = hud.notice
+	var before: Vector2 = s.player
+	s.world.offer(s, p.x, p.y, "motor", 1)
+	panel.refresh(1.0)
+	_st("kajrådet ändrar inget utan ett val", panel.visible and panel.kind == "extra" and not s.dock_orders_only)
+	panel.locate.pressed.emit()
+	_st("Visa kajen flyttar bara kameran", issue_focus.get("id") == s.world.at(p.x, p.y).id and s.player == before)
+	stop_watch()
+	panel.toggle.pressed.emit()
+	_st("kajrådet kan slå på filtret", not panel.visible and s.dock_orders_only)
+	set_advisor(false)
+	hud.dock_button.pressed.emit()
+	_st("manuellt kajval fungerar utan rådgivare", panel.visible and panel.kind == "dock")
+	panel.toggle.pressed.emit()
+	_st("det går att öppna kajen för alla varor igen", not s.dock_orders_only)
+	set_advisor(true)
+	panel.refresh(12.5)
+	_st("samma överskott ger inget nytt råd", not panel.visible)
+	var drill: Dictionary = s.world.at(29, 9)
+	s._empty_drill(drill)
+	panel.drill_empty(drill.id)
+	panel.refresh(1.0)
+	_st("borrvarningen känner igen malmen", panel.kind == "drill" and panel.visible and panel.title.text.contains(B.item_name(drill.item).to_lower()))
+	panel.link.pressed.emit()
+	_st("Visa borr går direkt till rätt borr", issue_focus.get("id") == drill.id and not panel.visible and s.player == before)
+	stop_watch()
+	s.unlocks.append_array(["kol", "smaltverk"])
+	panel.refresh(13.0)
+	_st("smältverket öppnar ett frivilligt stålråd", panel.visible and panel.kind == "steel")
+	panel.link.pressed.emit()
+	_st("stålrådet går till rätt recept", hud.book_visible() and hud.book_item == "stal")
+	hud.close_window()
+	panel.refresh(17.0)
+	_st("stålrådet upprepas inte", not panel.visible)
+
 func _test_dock_receipts() -> void:
+	_test_advisor_notices()
 	var factory = Demo.floor_phase()
 	factory.order_idx = B.ORDERS.size() - 1
 	var dock := B.DELIVERY.position

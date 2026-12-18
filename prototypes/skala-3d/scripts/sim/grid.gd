@@ -971,8 +971,12 @@ func offer(ctx, x: int, y: int, item: String, dir: int) -> bool:
 				if inv_room(e, item) < 1:
 					return false
 				inv_add(e, item, 1)
-			elif ctx != null and e.role == "store" and e.get("port_id", "") != "" and ctx.has_method("bag_blocks") and ctx.bag_blocks(item):
-				return false # ryggsäcken är full: bandet till Förrådet stannar
+			elif ctx != null and e.role == "store":
+				if e.get("port_id", "") != "":
+					if ctx.has_method("bag_blocks") and ctx.bag_blocks(item):
+						return false
+				elif ctx.has_method("dock_blocks") and ctx.dock_blocks(e, item):
+					return false # lämna varan på bandet, före både räkning och leverans
 			e.counts[item] = e.counts.get(item, 0) + 1
 			if ctx != null and e.role != "test":
 				ctx.on_deliver(e, item)

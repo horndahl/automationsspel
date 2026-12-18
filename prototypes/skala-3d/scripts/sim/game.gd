@@ -40,6 +40,8 @@ var flow_hold := 0
 var payload := {}
 var flow_buckets := {}
 var flow_cur := {}
+var dock_orders_only := false
+var dock_extra := {} # senaste leverans utan beställning per vara, bara för lokala råd
 var bench := {} # frame, grid, ports, editing, name, level (1 = container, 2 = hall)
 var bench_hist := []
 var engineering := {} # provutkast, pausad ritning och det senaste mätresultatet
@@ -115,6 +117,7 @@ const STARTER_POWER := {"vind": 2, "pole": 5}
 var power_kit := {}
 var wind := Energy.new()
 var lunar := false
+var garage_net := -1 # endast det nät som faktiskt har en ledning till verkstaden
 var power_nets := [] # lokala nät och vindlägen räknas fram, sparas inte
 var _power_key := ""
 var power_links := [] # [från, till, är_anslutning]: ledningar mellan noder och ner till förbrukare
@@ -293,6 +296,27 @@ func have(item: String) -> int:
 		n += int(bed().inv.get(item, 0))
 	return n
 
+func set_dock_orders_only(enabled: bool) -> void:
+	dock_orders_only = enabled
+	dock_extra.clear()
+
+static func _wants(order, item: String, count: int) -> bool:
+	return order != null and order.item == item and (order.kind == "flow" or
+		(order.kind == "count" and count < order.amount))
+
+## Samma efterfrågan styr stoppet på bandet och rådgivarens varning.
+## Taktorder är öppna under hela mätningen. Landaren tar bara sin återstående last.
+func dock_wants(item: String) -> bool:
+	if expedition_open() and not loaded() and B.EXPEDITION.has(item) and received(item) < payload_goal(item):
+		return true
+	return _wants(current_order(), item, order_count) or _wants(current_side_order(), item, side_count) or _wants(current_ice_order(), item, ice_count)
+
+func is_dock(sink: Dictionary) -> bool:
+	return phase == "floor" and not lunar and is_same(sink, world.at(B.DELIVERY.position.x, B.DELIVERY.position.y))
+
+func dock_blocks(sink: Dictionary, item: String) -> bool:
+	return dock_orders_only and is_dock(sink) and not dock_wants(item)
+
 func on_deliver(sink: Dictionary, item: String) -> void:
 	if sink.role == "depot": # lagret har eget innehåll (Grid.offer) och räknas inte som levererat
 		return
@@ -305,6 +329,8 @@ func on_deliver(sink: Dictionary, item: String) -> void:
 			say(bag_full_text(item))
 	else:
 		production.shipped(item)
+		if not dock_orders_only and is_dock(sink) and not dock_wants(item):
+			dock_extra[item] = tick_n
 		if item == "motor" and not first_motor_docked and phase == "floor" and order_idx == 3:
 			first_motor_docked = true
 			say(B.t("First motor at the dock! Keep them coming."))
@@ -534,6 +560,26 @@ func _take_ore(c: Vector2i) -> void:
 	ore_used[c] = int(ore_used.get(c, 0)) + 1
 	if ore_left(c.x, c.y) <= 0:
 		events.append({"kind": "ore_out", "cell": c})
+		var e = world.at(c.x, c.y)
+		if e != null and e.kind == "drill" and drill_ore_left(e) == 0:
+			_empty_drill(e)
+
+func drill_ore_left(e: Dictionary) -> int:
+	var total := 0
+	for dy in int(e.h):
+		for dx in int(e.w):
+			var c := Vector2i(e.x + dx, e.y + dy)
+			if ore.get(c) == e.item:
+				total += ore_left(c.x, c.y)
+	return total
+
+func _empty_drill(e: Dictionary) -> void:
+	if e.get("empty", false):
+		return
+	e["empty"] = true
+	world.power_rev += 1
+	_trouble_key.clear()
+	events.append({"kind": "drill_empty", "id": e.id, "item": e.item})
 
 ## Borren tar en malm ur rutorna under sig. Falskt när alla är tomma; då stannar borren.
 func drill_take(e: Dictionary) -> bool:
@@ -549,9 +595,7 @@ func drill_take(e: Dictionary) -> bool:
 				if e.has("prototype"):
 					Trial.record(self, e)
 				return true
-	e["empty"] = true
-	events.append({"kind": "drill_empty", "id": e.id})
-	say(B.t("A drill on %s has emptied its field. Move it to new ore.") % B.item_name(e.item).to_lower())
+	_empty_drill(e)
 	return false
 
 # ---------- forskning ----------
@@ -1876,7 +1920,7 @@ func _complete_order() -> void:
 	if "floor" in o.unlocks:
 		power_kit = STARTER_POWER.duplicate()
 		say(B.t("The bench is no longer enough. Go into it (E) and press Seal – what you have built becomes a container you can place in the world."))
-		say(B.t("You have 2 wind turbines and 5 poles. Demolish to move them. Research Wind power (F) for more turbines."))
+		say(B.t("The garage supplies %d kW. Place a pole within %d tiles of the workshop. You also have two turbines.") % [B.GARAGE_KW, B.POWER_WIRE])
 		say(B.t("Research opens when you have sealed (F). There you unlock new buildings, vehicles and upgrades."))
 	elif nxt != null:
 		say(B.t("Done: %s. %s") % [B.t(o.text), B.t(nxt.flavor)])
@@ -2017,6 +2061,7 @@ func _troubles_now() -> Array:
 		elif e.kind == "drill":
 			if e.get("empty", false):
 				kind = "empty"
+				item = e.item
 			elif need_el and e.get("pw", 1.0) <= 0.0:
 				kind = "noel"
 		elif e.kind == "rela":
@@ -2044,7 +2089,7 @@ static func trouble_text(t: Dictionary) -> String:
 	match t.kind:
 		"starve": return B.t("waiting for %s") % B.item_name(t.item).to_lower()
 		"noel": return B.t("no power")
-		"empty": return B.t("empty field")
+		"empty": return B.t("No %s left") % B.item_name(t.item).to_lower() if t.item in B.ITEMS else B.t("empty field")
 		"lost": return B.t("can't find the storage")
 	return ""
 
@@ -2403,6 +2448,7 @@ const CMD_ARGS := {
 	"detach_drill": [TYPE_INT],
 	"collect_research": [],
 	"set_workshop_haul": [TYPE_BOOL],
+	"set_dock_orders_only": [TYPE_BOOL],
 	"queue_research": [TYPE_STRING],
 	"unqueue_research": [TYPE_STRING],
 	"load_coal": [TYPE_INT, TYPE_INT],
@@ -2647,7 +2693,7 @@ func net_state() -> Dictionary:
 
 func _net_state() -> Dictionary:
 	return {"tick": tick_n, "phase": phase, "store": store, "unlocks": unlocks, "power_kit": power_kit,
-		"orders": [order_idx, order_count, flow_hold, payload, side_idx, side_count, side_hold, ice_idx, ice_count, ice_hold],
+		"orders": [order_idx, order_count, flow_hold, dock_orders_only, payload, side_idx, side_count, side_hold, ice_idx, ice_count, ice_hold],
 		"ore_used": ore_used, "research": [research_done, research_active, research_paid, workshop, workshop_haul, trials, ideas, fieldwork],
 		"library": library.map(func(m): return [m.id, m.name, m.versions.size()]), "next_module": next_module_id,
 		"free_copies": free_copies, "craft": [craft, craft_prog], "robots": [robots, chores, next_robot_id, next_chore_id],
@@ -2664,7 +2710,7 @@ func checksum() -> int:
 ## Så mycket el en borr eller container vill ha, i kW.
 func power_demand_of(e: Dictionary) -> float:
 	if e.kind == "drill":
-		return B.POWER_DRILL_KW
+		return 0.0 if e.get("empty", false) else B.POWER_DRILL_KW
 	if e.kind == "rela":
 		return B.RELAY_KW
 	if e.kind == "vatska":
@@ -2689,13 +2735,30 @@ static func _power_near(zones: Dictionary, nodes: Array, e: Dictionary) -> Array
 		return nodes
 	return zones.get(Vector2i(floori(float(e.x) / POWER_BIN), floori(float(e.y) / POWER_BIN)), [])
 
+## Verkstadens fasta anslutning är en enda källa även när flera ledningar når den.
+## Den matar bara elnoder. Borrar behöver fortfarande en stolpe eller ett kraftverk.
+func garage_socket():
+	if lunar or not power_required() or not research_open():
+		return null
+	var e = world.at(B.WORKBENCH_POS.x, B.WORKBENCH_POS.y)
+	return e if e != null and e.kind == "workbench" else null
+
+func reaches_garage(part: Dictionary) -> bool:
+	var socket = garage_socket()
+	return socket != null and Grid.gap(part, socket) <= B.POWER_WIRE
+
 ## Bygger näten på nytt när något i världen har byggts eller rivits.
 func _rebuild_power() -> void:
 	power_nets = []
 	power_links = []
 	power_rev += 1
 	wind.sync(self)
+	garage_net = -1
 	var nodes: Array = _catalog().power
+	var socket = garage_socket()
+	if socket != null and nodes.any(func(n): return Grid.gap(n, socket) <= B.POWER_WIRE):
+		# Egen vy över fotytan så att noden varken sparas eller hamnar i byggkatalogen.
+		nodes = nodes + [socket.merged({"ptype":"garage"})]
 	var cons: Array = _groups.users
 	var pw0 := 0.0 if power_required() else 1.0
 	var zones := {}
@@ -2725,6 +2788,9 @@ func _rebuild_power() -> void:
 			var n: Dictionary = queue.pop_back()
 			net.nodes.append(n)
 			match n.ptype:
+				"garage":
+					garage_net = idx
+					net.base_kw += B.GARAGE_KW
 				"vind":
 					net.base_kw += wind.output(n)
 				"sol":
@@ -2745,8 +2811,10 @@ func _rebuild_power() -> void:
 					power_links.append([n, o, false])
 		power_nets.append(net)
 	for c in cons:
+		if c.kind == "drill" and c.get("empty", false):
+			continue
 		for n in _power_near(zones, nodes, c):
-			if Grid.gap(c, n) < B.POWER_REACH:
+			if n.ptype != "garage" and Grid.gap(c, n) < B.POWER_REACH:
 				c.net = n.net
 				power_links.append([n, c, true])
 				power_nets[n.net].cons.append(c)
@@ -2782,7 +2850,7 @@ func _battery_supply(bank: Dictionary, deficit: float) -> float:
 
 func _tick_power() -> void:
 	# elnätet byggs bara om när något som har med el att göra ändras, inte för varje band
-	var key := "%d:%d:%s" % [world.get_instance_id(), world.power_rev, power_required()]
+	var key := "%d:%d:%s:%s" % [world.get_instance_id(), world.power_rev, power_required(), research_open() and not lunar]
 	if key != _power_key:
 		_power_key = key
 		_rebuild_power()
@@ -2831,7 +2899,7 @@ func power_summary() -> Dictionary:
 			_dark_key = dkey
 			_dark = [0, 0.0]
 			for e in _catalog().users:
-				if e.get("net", -1) < 0:
+				if e.get("net", -1) < 0 and not e.get("empty", false):
 					_dark[0] += 1
 					_dark[1] += power_demand_of(e)
 		out.dark = _dark[0]
@@ -6461,7 +6529,7 @@ func bench_has_content() -> bool:
 
 # ---------- sparning ----------
 
-const FIELDS := ["first_landing", "first_motor_docked", "power_kit", "tick_n", "play_ms", "phase", "store", "unlocks", "order_idx", "order_count", "flow_hold", "payload", "flow_buckets",
+const FIELDS := ["first_landing", "first_motor_docked", "dock_orders_only", "power_kit", "tick_n", "play_ms", "phase", "store", "unlocks", "order_idx", "order_count", "flow_hold", "payload", "flow_buckets",
 	"flow_cur", "side_idx", "side_count", "side_hold", "ice_idx", "ice_count", "ice_hold", "ore_used", "discoveries", "research_done", "trials", "ideas", "fieldwork", "engineering", "research_active", "research_paid", "research_queue", "workshop", "workshop_haul", "library", "next_module_id", "player", "cars", "car_no", "in_car", "mined_total", "free_copies", "records", "log", "last_action_ms", "messages", "craft", "craft_prog", "crew", "tree", "robots", "chores", "next_robot_id", "next_chore_id",
 	"templates", "next_template_id", "sites", "next_site_id", "beds", "carriers", "next_carrier_id", "lines", "couriers", "next_courier", "pack_vans", "felled", "chop_hits"]
 
@@ -6583,6 +6651,13 @@ static func from_dict(d):
 				s.unlocks.append(u)
 	s.ore = gen_ore()
 	s.ore_cap = gen_ore_cap()
+	# Äldre versioner märkte tomma borrar först vid nästa brytförsök.
+	for e in s.world.entities:
+		if e.kind == "drill" and not e.get("empty", false) and s.drill_ore_left(e) == 0:
+			for dy in e.h:
+				for dx in e.w:
+					if s.ore_used.has(Vector2i(e.x + dx, e.y + dy)):
+						e["empty"] = true
 	if not d.has("discoveries"):
 		for cell in s.ore_used:
 			if s.ore.has(cell) and int(s.ore_used[cell]) > 0:

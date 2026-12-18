@@ -63,6 +63,11 @@ func setup(g, c, world := false) -> void:
 		nodes[id].queue_free()
 	nodes.clear()
 	shapes.clear()
+	# Samma id i nästa fabrik kan vara en helt annan maskintyp.
+	fx.clear()
+	smoke.clear()
+	lamp_mats.clear()
+	ring_mats.clear()
 
 func _arrive(part: Dictionary) -> void:
 	var prev = grid.at(part.x - DX[part.rot], part.y - DY[part.rot])
@@ -656,6 +661,9 @@ func _make(e: Dictionary, shape: int, links: Array, track := -1) -> Node3D:
 			if _workshop:
 				n = Node3D.new()
 				n.add_child(Shapes.fitting("workshop"))
+				var lug := Shapes.fitting("terminal")
+				lug.position = GARAGE_LUG
+				n.add_child(lug)
 			else:
 				n = Models.inst("workbench")
 				n.add_child(Shapes.fitting("bench_tools"))
@@ -813,6 +821,7 @@ const RING_OUT := 0.10 # så långt sticker listen ut utanför väggarna
 const FAR_ZOOM := 1.9 # från den zoomen räknas bilden som utzoomad
 var far_view := false # sätts av main: kameran är långt bort
 
+const GARAGE_LUG := Vector3(2.16, 2.33, -1.72)
 const ROOF_Y := 2.3 # takets höjd i containermodellen
 const HALL_ROOF_Y := 3.92 # takkransens höjd i hallmodellen (nedanför sågtandstaket)
 const RING_W := 0.18 # listens bredd
@@ -820,12 +829,12 @@ var ring_mats := {} # id -> listens material
 
 var _drill_mats := {} # läge -> material som alla borrar i det läget delar
 
-## Borrens läge, med samma ord som containerns: arbetar, väntar (fältet är tomt), fullt ut eller ingen el.
+## En tömd borr går inte att starta med mer el.
 static func drill_status(e: Dictionary) -> String:
+	if e.get("empty", false):
+		return "empty"
 	if e.get("pw", 1.0) <= 0.0:
 		return "noel"
-	if e.get("empty", false):
-		return "starve"
 	if int(e.out) >= 2:
 		return "block"
 	return "work"
@@ -1340,9 +1349,10 @@ func animate(dt: float, frac: float) -> void:
 					head.position.y = 0.05 * sin(now * 11.0) * e.util
 				var dring: MeshInstance3D = p.get("ring")
 				if dring:
-					if dring.visible != far_view:
-						dring.visible = far_view
-					if far_view:
+					var show_ring: bool = far_view or (alert_mode != "av" and e.get("empty", false))
+					if dring.visible != show_ring:
+						dring.visible = show_ring
+					if show_ring:
 						var dst := drill_status(e)
 						if p.get("st") != dst:
 							p["st"] = dst
@@ -1570,6 +1580,7 @@ static func _status_color(st: String) -> Color:
 		"work": return Color("5cff98")
 		"starve": return Color("ffb347")
 		"block": return Color("ff5a4a")
+		"empty": return Color("ff6654")
 		"noel": return Color("3a3d44")
 	return Color("8a8f99")
 

@@ -255,6 +255,7 @@ const POWER := {
 ## Kraftverk som eldas. De tänds bara när vinden och solen inte räcker.
 const BURNERS := ["kolkraft", "vedpanna"]
 const BATTERY_CAP := 8
+const GARAGE_KW := 240 # en fast anslutning vid uppfinnarverkstaden
 const POWER_WIRE := 8
 const POWER_REACH := 3
 const POWER_DRILL_KW := 20
@@ -497,7 +498,7 @@ const ORDERS := [
 		"flavor": "The assembler is unlocked. One motor = 1 plate + 3 wire. Lead both plate and wire into the assembler, and lay a belt from the green arrow to Stores. That is where the motors are counted."},
 	{"id": 4, "text": "Deliver 45 motors/min for 2 min", "kind": "flow", "item": "motor", "amount": 45, "minutes": 2,
 		"unlocks": [], "reward": {"plat": 120, "trad": 80},
-		"flavor": "Power your drills and containers with wind. Start Belt bridge, then Storage (F). Deliver parts to the workshop in the garage. The dock sells every delivery."},
+		"flavor": "Run poles from the workshop to your factory. Add your two turbines on open ground. Check what the dock accepts before connecting belts."},
 	{"id": 5, "text": "Circuit boards 10/min for 2 min", "kind": "flow", "item": "kretskort", "amount": 10, "minutes": 2,
 		"unlocks": [], "reward": {"plat": 150, "trad": 100, "kretskort": 20},
 		"flavor": "Research the Furnace (F) with 20 motors. Combine 1 wafer and 2 wire. This order pays 20 boards, enough to research Sensor."},

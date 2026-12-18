@@ -266,7 +266,7 @@ func refresh() -> void:
 		if total == need:
 			var sold: float = s.flow_rate(it)
 			r.rate.text = B.t("Sold  %.0f/min") % sold if sold > 0 else B.t("Target met")
-			r.detail.text = B.t("All received. Extra items are sold.")
+			r.detail.text = B.t("Orders only. Other goods stay on the belt.") if s.dock_orders_only else B.t("All received. Extra items are sold.")
 			r.rate.tooltip_text = r.detail.text
 		else:
 			r.rate.text = "%d / %d %s" % [s.arrival_rate(it), B.EXPEDITION[it], B.t("per min")]

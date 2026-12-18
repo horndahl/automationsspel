@@ -83,6 +83,8 @@ func _init() -> void:
 	_storage_gate_tests()
 	_power_tests()
 	_energy_tests()
+	_garage_power_tests()
+	_dock_filter_tests()
 	_factory_start_tests()
 	_net_tests()
 	_shape_tests()
@@ -1502,6 +1504,115 @@ func _factory_start_tests() -> void:
 	check("färdigt lager ger hjälp att ansluta till kajen", plan.advice(state).contains("45/min"))
 	state.delivered = 45
 	check("rätt takt går före ändringar i fabriken", plan.advice(state) == B.t("The dock is on pace. Keep this line running until the timer finishes."))
+
+func _garage_power_tests() -> void:
+	var s = Game.new_game()
+	s.phase = "floor"
+	s.unlocks.append("floor")
+	s.order_idx = 3
+	var drill := Grid.make_drill(25, 10, 0, "metall")
+	var alone := Grid.make_drill(-14, 11, 0, "metall")
+	s.world.add(drill)
+	s.world.add(alone)
+	s._tick_power()
+	check("garaget behöver en ledning", s.garage_net < 0 and drill.pw == 0 and s.power_nets.is_empty())
+	var near := Grid.make_power("pole", 23, 12)
+	var west := Grid.make_power("pole", 1, 13)
+	s.world.add(near)
+	s.world.add(west)
+	s._tick_power()
+	check("två ledningar delar på samma garage, inte två gånger effekten", s.power_nets.size() == 1 and
+		near.net == west.net and s.garage_net == near.net and drill.pw == 1 and alone.pw == 0 and s.power_summary().supply == 240)
+	check("förhandsvisning och nät har samma räckvidd", s.reaches_garage(near) and not s.reaches_garage(Grid.make_power("pole",24,12)))
+	for point in [Vector2i(20,18), Vector2i(26,31), Vector2i(25,21), Vector2i(27,26)]:
+		s.world.add(Grid.make_power("pole" if point.x in [25,27] else "vind",point.x,point.y))
+	s._tick_power()
+	check("garage och två fria vindlägen ger 320 kW utan bränsle", s.power_summary().supply == 320 and s.power_nets.size() == 1)
+	var loaded = Game.from_text(s.to_text())
+	loaded._tick_power()
+	check("garagets anslutning byggs om en gång vid laddning", loaded.power_summary().supply == 320 and loaded.world.entities.size() == s.world.entities.size())
+	s = Game.new_game()
+	s.phase = "floor"
+	s.unlocks.append("floor")
+	s.order_idx = 3
+	var p := Grid.make_power("pole", 27, 8)
+	s.world.add(p)
+	drill = Grid.make_drill(25, 8, 0, "metall")
+	s.world.add(drill)
+	s._tick_power()
+	var help := Advisor.suggest(s,"floor")
+	check("nät utan garage får tips om anslutning före bandbro", help.action == "Show workshop" and help.text.contains("20 kW") and help.text.contains("240 kW"),help)
+	s.world.add(Grid.make_power("pole", 22, 8))
+	s._tick_power()
+	for dy in 2:
+		for dx in 2:
+			var c := Vector2i(25 + dx, 8 + dy)
+			if c in s.ore_cap:
+				s.ore_used[c] = s.ore_cap[c] - (1 if dx == 1 and dy == 1 else 0)
+	drill.prog = Grid.drill_period(drill) - 1
+	s.tick()
+	s.tick()
+	help = Advisor.suggest(s, "floor")
+	check("sista malmen finns kvar i utloppet och uttömd borr slutar dra el", drill.out == 1 and drill.get("empty",false) and s.power_summary().demand == 0 and s.power_summary().dark == 0)
+	check("rådet kan visa rätt borr trots annan forskning", help.action == "Show drill" and help.focus.id == drill.id and help.text.contains("metall"),help)
+	var old := s.to_dict()
+	for e in old.world.entities:
+		if e.kind == "drill":
+			e.erase("empty")
+	loaded = Game.from_dict(old)
+	check("tom borr syns vid laddning även utan el", loaded.world.at(25,8).get("empty",false) and loaded.troubles()[0].kind == "empty")
+	s = Game.new_game()
+	s.phase = "floor"
+	s.order_idx = 3
+	s.unlocks.append("floor")
+	s.world.add(Grid.make_power("pole", 78, 16))
+	for x in 4:
+		for y in 3:
+			s.world.add(Grid.make_drill(74+x*2, 17+y*2, 0, "metall"))
+	s.world.add(Grid.make_power("pole", 78, 23))
+	s.world.add(Grid.make_power("pole", 73, 20))
+	s.world.add(Grid.make_power("pole", 82, 20))
+	s._tick_power()
+	help = Advisor.suggest(s,"floor")
+	check("ett underskott på 240 kW ger förslag om vindkraft och tre pannor", help.target == "vind" and help.text.contains("240 kW") and help.text.contains("3 vedpannor"), help)
+
+func _dock_filter_tests() -> void:
+	var s = Game.new_game()
+	s.phase = "floor"
+	s.unlocks.append_array(["floor", "kol", "frostviken"])
+	s.order_idx = 3
+	var p := B.DELIVERY.position
+	var dock = s.world.at(p.x,p.y)
+	check("gammalt läge säljer som vanligt och varnar bara för varor utan beställning", not s.dock_orders_only and
+		s.world.offer(s,p.x,p.y,"motor",1) and s.world.offer(s,p.x,p.y,"plat",1) and s.dock_extra.keys() == ["plat"])
+	var cmd := {"op":"set_dock_orders_only","a":[true],"pos":s.player,"car":false}
+	check("kajläge kräver ett aktivt val", Game.valid_cmd(cmd) and not Game.valid_cmd({"op":cmd.op,"a":[1],"pos":s.player,"car":false}))
+	s.exec_cmd(cmd)
+	check("huvudkund och båda sidokunder får varor", s.world.offer(s,p.x,p.y,"motor",1) and s.world.offer(s,p.x,p.y,"is",1)
+		and s.world.offer(s,p.x,p.y,"stal",1) and s.ice_count == 1 and s.side_count == 1 and s.dock_extra.is_empty())
+	s.side_count = 19
+	check("sista enheten räknas exakt en gång före orderbytet", s.world.offer(s,p.x,p.y,"stal",1) and not s.world.offer(s,p.x,p.y,"stal",1) and s.side_count == 20)
+	s._complete_side_order()
+	var belt := Grid.make_belt(p.x - 1, p.y, 1)
+	s.world.add(belt)
+	belt.item = "kretskort"
+	ticks(s, 30)
+	check("inget tappas eller bokförs när bandet stoppas", belt.item == "kretskort" and not dock.counts.has("kretskort") and not s.flow_cur.has("kretskort"))
+	s = Game.from_bytes(s.to_bytes())
+	check("filtret sparas och gäller inte lager eller arbetsbänken", s.dock_orders_only and not s.dock_blocks(Grid.make_sink(3,3,1,"depot"),"plat") and not s.dock_blocks(Grid.make_sink(1,1,1,"store","bench"),"plat"))
+	s._complete_order()
+	ticks(s,30)
+	check("bandet går igen när kort efterfrågas, motorer väntar", s.world.at(p.x-1,p.y).item == null and s.world.at(p.x,p.y).counts.get("kretskort",0) == 1 and not s.dock_wants("motor"))
+	s.order_idx = B.ORDERS.size() - 1
+	for it in B.EXPEDITION:
+		for i in s.payload_goal(it):
+			s.world.offer(s,p.x,p.y,it,1)
+		check("landarens last före överskott "+it, s.received(it) == s.payload_goal(it))
+	check("bara aktuell sidokund får överskott av is", s.dock_wants("is") and not s.dock_wants("drivcell") and not s.dock_wants("kraftmodul"))
+	s.ice_idx = B.ICE_ORDERS.size()
+	check("efter sista beställningen ligger resten kvar tills man väljer alla varor", not s.world.offer(s,p.x,p.y,"is",1))
+	s.set_dock_orders_only(false)
+	check("går att återgå till alla varor",s.world.offer(s,p.x,p.y,"is",1))
 
 func _energy_tests() -> void:
 	print("Vindkraft och solenergi")
@@ -3968,6 +4079,22 @@ func _garage_advice_tests() -> void:
 	check("felvänd delare räknas inte som en anslutning", not grid.bench_route("plat", s.bench.frame, "motor").connected)
 
 func _advisor_tests() -> void:
+	var steel = Demo.floor_phase()
+	check("inget ståltips före smältverket", Advisor.steel_tip(steel).is_empty())
+	steel.unlocks.append_array(["kol", "smaltverk"])
+	steel.unlocks.erase("lager")
+	check("ståltipset visar hur man låser upp lager", Advisor.steel_tip(steel).target == "lager")
+	steel.unlocks.append("lager")
+	check("en första stållinje får receptet", Advisor.steel_tip(steel).target == "stal")
+	var line: Dictionary = steel.containers()[0]
+	steel.get_version(line.module_id, line.version).card.outputs = [{"item":"stal", "rate":15.0}]
+	var prompt := Advisor.steel_tip(steel)
+	check("en utställd stållinje pekas ut för lagring", prompt.get("focus", {}).get("id") == line.id)
+	steel.store.stal = 7
+	var reserve := Grid.make_sink(48, 23, 0, "depot")
+	reserve.inv = {"stal": B.STACK - 7}
+	steel.world.add(reserve)
+	check("stål i lager och ryggsäck räknas ihop", Advisor.steel_tip(steel).is_empty())
 	_garage_advice_tests()
 	print("Rådgivaren")
 	var s = Game.new_game()
@@ -4269,7 +4396,7 @@ func _site_copy_tests() -> void:
 	var ma_mont: String = Hud.machine_about("montering")
 	check("varje maskin har en egen hjälptext ur sina recept", ma_press.begins_with("Gör plåt av metall, folie av koppar och harts av savbark.") and Hud.machine_about("smaltverk").contains("Gör stål av") and Hud.machine_about("smaltverk").contains("2 × 2")
 		and ma_mont.contains("motor") and ma_mont.count("motor,") + ma_mont.count("motor ") <= 1 and Hud.machine_about("slutmontering").contains("hall") and Hud.tool_about({"kind": "machine", "mtype": "ugn"}).contains("wafer av kisel"), [ma_press, ma_mont])
-	check("borrens läge: arbetar, tomt fält, fullt ut, ingen el", GridView.drill_status({"out": 0}) == "work" and GridView.drill_status({"out": 2}) == "block" and GridView.drill_status({"out": 2, "empty": true}) == "starve" and GridView.drill_status({"out": 0, "pw": 0.0, "empty": true}) == "noel")
+	check("borrens läge: arbetar, tomt fält, fullt ut, ingen el", GridView.drill_status({"out": 0}) == "work" and GridView.drill_status({"out": 2}) == "block" and GridView.drill_status({"out": 2, "empty": true}) == "empty" and GridView.drill_status({"out": 0, "pw": 0.0, "empty": true}) == "empty" and GridView.drill_status({"out":0, "pw":0.0}) == "noel")
 	check("tipsraden visar bara det som gäller verktyget", Hud.tool_hint("select", true, true).contains("bryta") and not Hud.tool_hint("select", true, true).contains("vrid")
 		and Hud.tool_hint("belt", true, true).contains("lärling") and not Hud.tool_hint("belt", true, false).contains("lärling") and not Hud.tool_hint("belt", false, true).contains("lärling"),
 		Hud.tool_hint("belt", true, true))
@@ -4298,7 +4425,7 @@ func _trouble_tests() -> void:
 	check("brutet kopparband och tom borr: en container väntar på koppar och en på metall", starve.size() == 2 and items == ["koppar", "metall"] and starve[0].what == "instance", ts)
 	check("borren på tomt fält är med", empty.size() == 1 and empty[0].what == "drill" and Vector2(empty[0].x, empty[0].y) == Vector2(28, 12), ts)
 	check("felen i klartext", Game.trouble_summary(ts).contains("1 container väntar på koppar") and Game.trouble_summary(ts).contains("1 borr på tomt fält"), Game.trouble_summary(ts))
-	check("skylten säger vad som är fel", Game.trouble_text(starve[0]) == "väntar på " + starve[0].item and Game.trouble_text(empty[0]) == "tomt fält")
+	check("skylten säger vad som är fel", Game.trouble_text(starve[0]) == "väntar på " + starve[0].item and Game.trouble_text(empty[0]) == "Slut på metall" and empty[0].item == "metall")
 	check("symboler utan text, förklaringar i textläge", GridView.alert_label("symbol", "ingen el") == "" and GridView.alert_label("text", "ingen el") == "Ingen el"
 		and GridView.ALERT_MODES == ["symbol", "text", "av"])
 	check("två av samma slag räknas ihop", Game.trouble_summary([{"what": "drill", "kind": "noel", "item": ""}, {"what": "drill", "kind": "noel", "item": ""}]) == "2 borrar utan el")

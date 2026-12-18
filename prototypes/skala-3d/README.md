@@ -331,7 +331,9 @@ Starta [**Prova-expedition.cmd**](Prova/Prova-expedition.cmd). Lastningen har st
 
 När Norrsken har fått en månlandare per minut i tre minuter öppnas expeditionen. Har du redan klarat den beställningen i en äldre sparning börjar du med tomma lastfack och receptet upplåst. Klicka på lastkajen eller tryck **O** för att se hur länge varorna räcker.
 
-**Mottaget** räknar varje vara direkt när den når kajen. Håll pekaren över kajen för att se vad som saknas. Om det står **50/50** vid is och **4 ombord** ligger de övriga 46 i kö. Då har du levererat all is som behövs. Mer is säljs även om lastningen väntar på en annan vara.
+**Mottaget** räknar varje vara direkt när den når kajen. Håll pekaren över kajen för att se vad som saknas. Om det står **50/50** vid is och **4 ombord** ligger de övriga 46 i kö. Då har du levererat all is som behövs. Med **Alla varor** säljs mer is även om lastningen väntar på en annan vara.
+
+**Kaj · Alla varor** vid beställningarna öppnar kajens inställning även när rådgivaren är av. Välj **Bara beställda varor** för att behålla det som ingen kund efterfrågar. Kajen tar då emot aktuella beställningar från alla kunder och kvarvarande expeditionslast. En taktbeställning tar emot varan under hela mätningen. Andra varor ligger kvar på bandet och kan stoppa en blandad linje. Använd separata band, plocka upp varan eller välj **Ta emot alla varor**. Inställningen sparas med fabriken.
 
 Om lastningen pausas och ett lager har varan över kan du välja **Visa lager** i **O**. Kameran visar närmaste lager som kan täcka bristen. Om inget enskilt lager har tillräckligt visas det som kan avvara mest. Du kan sedan hämta varan själv eller ordna en transport till ett band som går till kajen.
 
@@ -442,7 +444,7 @@ Mätningen omfattar utvinning, skörd, tillverkning, råvaror, bränsle och för
 
 - **Nästa stopp** flyttar kameran vidare. **Esc** eller en rörelse tar dig tillbaka till spelaren. Kameran påverkar inte byggavståndet.
 - Peka med **Välj** på en borr eller container för att se läget och hur stor del av tiden den arbetat. På vätskemaskiner med recept syns hur långt omgången har kommit.
-- En vara på skylten visar vad som saknas. Blixten betyder elavbrott och en överstruken cirkel betyder tomt fält. Zooma ut för att se grupper av likadana varningar. Växla mellan symboler, text och av i uppdragspanelen.
+- En vara på skylten visar vad som saknas. Blixten betyder elavbrott. Överstruken malm visar att borren har tömt fältet under sig. Zooma ut för att se grupper av likadana varningar. Växla mellan symboler, text och av i uppdragspanelen.
 
 ## Plocka från band
 
@@ -558,7 +560,9 @@ Beställningarna 1–6 leder fram till sondmodulen. Den sjunde kräver månlanda
 
 [Rådgivaren i orderpanelen](screenshots/radgivare.png) är på från start. Du får ett råd i taget. Öppna kartan från rådet för att markera rätt malm. När motorordern är klar visar rådgivaren hur du gör den första containern. Senare kan du gå direkt till rätt forskningsprojekt och se vad som saknas. Före projektstart räknas materialet i hela fabriken. Sedan tipsar rådgivaren om det som ännu saknas i verkstaden. Du väljer själv när forskningen ska starta.
 
-Krysset på kortet stänger av råden. Du kan alltid slå på eller av dem under **Esc → Inställningar → Rådgivaren**. Valet sparas lokalt i vanliga spel. I kompaktläge döljs hela orderpanelen tills du trycker **F2** igen.
+Ett kort tips kan också dyka upp utan att spelet pausas. **Visa borr** pekar ut en borr som tömt sitt fält. **Visa kajen** hjälper dig hitta överskott som säljs. När du har forskat fram Smältverk kan du få tips om att spara en bunt stål till byggen. Har du redan en stållinje kan du gå direkt till den. Krysset i ett sådant tips stänger bara det tipset.
+
+Krysset på rådgivarens fasta kort stänger av råden. Du kan alltid slå på eller av dem under **Esc → Inställningar → Rådgivaren**. Valet sparas lokalt i vanliga spel. I kompaktläge döljs hela orderpanelen tills du trycker **F2** igen.
 
 ### Forskning
 
@@ -818,7 +822,7 @@ Norr om garaget och långt i sydost finns **kol**, de svarta stenarna. Första g
 - **Biblioteket (B)** visar containrar, hallar och mallar i ett sökbart rutnät med en separat vy för den valda ritningen. Under **Linjer** hanterar du fordon och sparade rutter.
 - **Verktygsraden** visar priset som varuikoner med antal. Det du inte har råd med är rött, räknat på ryggsäcken och lager inom räckhåll. Håll pekaren över ett verktyg så står det vad det gör, vad det kostar och vad som fattas.
 - **Strand.** Runt sjöarna ligger en remsa sand, blöt närmast vattnet, och skummet slår in i en smal rand. Strandlinjen är ojämn och följer inte rutorna (`strand.png`).
-- **Menyraden** har en ikon framför varje knapp. **Borrarna** får på håll en list runt överkanten i lägets färg, som containrarna: grön arbetar, röd fullt ut, orange tomt fält, blinkande gul ingen el (`menyrad_ikoner.png`). Varje maskin i verktygsraden har en egen hjälptext som räknas fram ur dess recept.
+- **Menyraden** har en ikon framför varje knapp. **Borrarna** får på håll en list runt överkanten i lägets färg, som containrarna: grön arbetar, röd fullt ut, röd med överstruken malm för tomt fält, blinkande gul ingen el (`menyrad_ikoner.png`). Varje maskin i verktygsraden har en egen hjälptext som räknas fram ur dess recept.
 - **Språk.** Spelet finns på engelska (förvalt) och svenska. Språket väljs under Meny → Inställningar och byts direkt. Koden står på engelska och varje text går genom `B.t("…")`; svenskan ligger i `scripts/sim/lang_sv.gd` (engelsk text → svensk). Ett språk till är en fil till och en rad i `B.LANGS`. Spelläget och sparfilerna innehåller ingen översatt text, så två spelare kan ha olika språk. `--lang=sv` eller `--lang=en` väljer språk för en körning utan att spara valet.
 - **Ett fönster åt gången.** Det fönster du öppnar stänger de andra, så inget hamnar ovanpå något annat.
 - **Läsliga skyltar.** Skyltarna i världen är lika stora på skärmen hur långt du än zoomar ut. På håll (från zoom 1,9) visas bara containrarnas namn; portskyltar, lagersiffror och lärlingarnas skyltar kommer tillbaka när du zoomar in. Den lärling eller bärare du har valt behåller sin skylt.
@@ -917,11 +921,12 @@ Vid [lastkajen](screenshots/modeller-lastkaj.png) hämtar Norrskens blå leveran
   - På kartan har bilarna nummer. Håll pekaren över ett fordon i listan för att se position och last. En bil från en äldre sparning blir bil 1.
 - **El från motorordern och framåt**
   - När du levererat 20 motorer behöver borrar och containrar i världen el. Maskinerna på arbetsbänken drar ingen el. Du får **två vindsnurror och fem elstolpar**. Riv dem för att flytta dem. En lärling som bygger på distans kan också använda startutrustningen.
-  - **Första motorlinjen** behöver 70 kW för två borrar och en container med tre maskiner. Ställ en snurra vid varje borr på öppen mark och koppla ihop dem med stolpar. Låt en stolpe nå containern. Nu har du 10 kW över.
+  - **Garaget ger 240 kW** efter första förseglingen. Sätt första elstolpen högst 8 rutor från verkstaden och dra en kedja till fabriken. Bara anslutna nät får del av effekten. En borr som tömt sin malm slutar dra el direkt.
+  - **Första motorlinjen** behöver 70 kW för två borrar och en container med tre maskiner. Med garaget och två snurror på öppen mark i samma nät har du 320 kW. Det räcker för att klara motorbeställningen utan att elda ved.
   - **Vindkraft** i uppfinnarverkstaden (F) kostar 20 plåt, 20 tråd och 12 motorer. Efter forskningen kostar varje ny snurra 12 plåt, 6 motorer och 12 tråd. Extra stolpar kostar 4 tråd styck och kan byggas direkt.
   - [**Vindkartan**](screenshots/vindkarta.png) visas när du väljer snurran i gruppen El. Skogsmark ger 10 kW, tätt byggda industriområden högst 15 kW, öppen mark 40 kW, sjöstränder 45 kW och bergskanter 50 kW. Håll minst 8 rutor mellan tornens mittpunkter. Vindskugga sänker effekten hos båda. Rutan vid pekaren visar också hur mycket det nya verket tillför totalt.
   - **Solpaneler** ger upp till 100 kW per panel. Effekten stiger under gryningen, faller under skymningen och är noll på natten. I ryggsäckspanelen ser du den sammanlagda solelen och tiden till nästa soluppgång eller solnedgång. I äldre sparningar behåller redan byggda paneler och snurror sin effekt tills du river dem.
-  - **Reservkraft** slår till i det nät där elen saknas. Först används vind och sol. Därefter tänds så många bränsledrivna verk som behövs. Batteribanker täcker återstående underskott med laddade batterier. Bränslet räcker längre när solen återvänder.
+  - **Reservkraft** slår till i det nät där elen saknas. Först används garageel, vind och sol. Därefter tänds så många bränsledrivna verk som behövs. Batteribanker täcker återstående underskott med laddade batterier. Bränslet räcker längre när solen återvänder.
     - **Vedpanna** kostar 12 plåt och 6 tråd. Den ger 80 kW när den eldar och kräver ingen forskning. Klicka för att lägga i ved ur ryggsäcken eller dra ett band dit. Den rymmer 30 ved. En ved räcker 10 sekunder vid full last.
     - **Kolkraftverk** kostar 20 plåt, 10 stål, 4 motorer och 20 tråd. Det ger 240 kW när det eldar. Mata med kol för hand eller via band. Det rymmer 20 kol. Ett kol räcker 5 sekunder vid full last. Du kan också mata det med ved. Veden används först.
     - **Biokraftverk** ger 360 kW med biodrivmedel. En **batteribank** ger upp till 120 kW. Dra ett returband för de tomma batterierna.
@@ -959,7 +964,7 @@ Vid [lastkajen](screenshots/modeller-lastkaj.png) hämtar Norrskens blå leveran
   - Borrar dammar, monteringen gnistrar, pressen ångar, ugnen glöder och containrarna släpper ut ånga när de arbetar.
   - Lastbilen vid lastkajen kör iväg efter var tjugonde leverans och kommer tillbaka.
   - Öster om lastkajen ligger [Norrsken Rymdtekniks uppskjutningsplats](screenshots/leveransvag.png) på en egen platta norr om leveransvägen. De första beställningarna firas med en raket. Efter månlandarordern står expeditionens landare vid kajen och fylls med last.
-  - Där finns också en radarantenn och vindkraftverk.
+  - Där finns också en radarantenn. Alla vindkraftverk på spelplanen tillhör fabriken.
   - Gubben har knän och armbågar. Han svajar med höfterna när han går, andas och ser sig omkring när han står still, och dammet yr om stegen. Hackslaget går i takt med brytningen: han lyfter långsamt och slår snabbt. När han bygger gör han en kort rörelse.
   - Ljuset använder ACES och indirekt ljus (SSIL), skuggorna är mjuka och kameran har en lätt tilt-shift-oskärpa.
 - **Ljud:**

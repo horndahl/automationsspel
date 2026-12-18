@@ -150,7 +150,7 @@ func _rebuild(mode: String, far_away: bool, focus_id, hover_id: int) -> void:
 				continue
 		var mark := {"pos": Vector3(t.x, 3.5 if t.what == "instance" else 2.45, t.y),
 			"kind": t.kind, "item": t.item, "count": 1, "tone": GOLD if t.kind == "starve" else CORAL,
-			"text": GridView.alert_label("text" if focus else mode, Game.trouble_text(t))}
+			"text": GridView.alert_label("text" if focus or (t.kind == "empty" and not far_away) else mode, Game.trouble_text(t))}
 		if not group.is_empty():
 			combined[group] = mark
 		if focus:
@@ -172,7 +172,9 @@ static func _status(e: Dictionary) -> Dictionary:
 			if state == "starve":
 				missing = e.flow.reason
 		"drill":
-			state = "empty" if e.get("empty", false) else GridView.drill_status(e)
+			state = GridView.drill_status(e)
+			if state == "empty":
+				missing = e.item
 			util = e.util
 		"machine":
 			state = e.status
@@ -197,7 +199,7 @@ static func _status(e: Dictionary) -> Dictionary:
 				caption += "  %d / %d s" % [e.prog, recipe.seconds]
 		"empty":
 			tone = CORAL
-			caption = GridView.alert_label("text", B.t("empty field"))
+			caption = Game.trouble_text({"kind":"empty", "item":missing})
 		"starve", "wait":
 			tone = GOLD
 			caption = B.t("Waiting for %s") % B.item_name(missing).to_lower() if missing in B.ITEMS else GridView.alert_label("text", B.t("waiting"))
@@ -241,7 +243,10 @@ func _draw() -> void:
 		var label: String = m.text
 		if m.count > 1:
 			label += ("  " if label else "") + "×%d" % m.count
+		var drawn := _used.size()
 		_badge(at, m.kind, m.item, m.tone, label)
+		if m.kind == "empty" and label != "" and _used.size() == drawn:
+			_badge(at, m.kind, m.item, m.tone, "")
 
 func _style(tone: Color) -> StyleBoxFlat:
 	if not _boxes.has(tone):
@@ -290,8 +295,11 @@ func _badge(at: Vector2, kind: String, item: String, tone: Color, caption: Strin
 	elif kind == "noel" or kind == "nopower":
 		draw_colored_polygon(PackedVector2Array([c + Vector2(2,-10), c + Vector2(-7,1), c + Vector2(-1,1), c + Vector2(-3,10), c + Vector2(7,-2), c + Vector2(1,-2)]), tone)
 	elif kind == "empty":
-		draw_arc(c, 8, 0, TAU, 24, tone, 2.5, true)
-		draw_line(c - Vector2(6, -6), c + Vector2(6, -6), tone, 2.5, true)
+		if item in B.ITEMS:
+			draw_texture_rect(main.hud.item_icon(item), Rect2(c - Vector2(12, 12), Vector2(24, 24)), false)
+		var bar := Vector2(9, -9)
+		draw_line(c - bar, c + bar, Color("101e2d"), 5, true)
+		draw_line(c - bar, c + bar, tone, 3, true)
 	elif kind == "lost":
 		draw_circle(c + Vector2(0, -4), 5, tone, false, 2, true)
 		draw_line(c + Vector2(-4, 0), c + Vector2(0, 7), tone, 2, true)
