@@ -8,7 +8,14 @@ uniform sampler2D wear : filter_linear, repeat_disable; // r = hur hårt marken 
 uniform float grid_k = 0.14; // rutnätets styrka: tydligt med ett byggverktyg i handen, annars nästan borta
 varying vec3 wp;
 
-float h(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+// Samma hörn ska ge exakt samma ton i båda intilliggande fälten, även långt
+// från origo. Heltalsblandning undviker avrundning i stora sinusargument.
+float h(vec2 p) {
+	uvec2 v = uvec2(ivec2(p));
+	uint k = v.x * 1597334677u + v.y * 3812015801u;
+	k = (k ^ (k >> 16u)) * 2246822519u;
+	return float(k ^ (k >> 13u)) * (1.0 / 4294967296.0);
+}
 float n(vec2 p) {
 	vec2 i = floor(p);
 	vec2 f = fract(p);
@@ -23,11 +30,11 @@ void vertex() {
 void fragment() {
 	vec2 p = wp.xz;
 	float nn = n(p * 0.35) * 0.6 + n(p * 1.7) * 0.3 + n(p * 6.0) * 0.1;
-	vec3 grass = mix(vec3(0.16, 0.27, 0.11), vec3(0.30, 0.42, 0.17), nn);
+	vec3 grass = mix(vec3(0.115, 0.214, 0.083), vec3(0.247, 0.374, 0.135), nn);
 	// stora fält av torrare och mossigare gräs, och små fläckar av bar jord
 	float macro = n(p * 0.045 + vec2(7.3, 2.1));
 	float macro2 = n(p * 0.11 + vec2(31.0, 12.0));
-	grass = mix(grass, vec3(0.36, 0.38, 0.16), smoothstep(0.55, 0.85, macro) * 0.6);
+	grass = mix(grass, vec3(0.29, 0.335, 0.12), smoothstep(0.55, 0.85, macro) * 0.6);
 	grass = mix(grass, vec3(0.11, 0.22, 0.12), smoothstep(0.6, 0.9, macro2) * 0.55);
 	float bare = smoothstep(0.72, 0.8, n(p * 0.5 + vec2(3.0, 9.0))) * smoothstep(0.5, 0.7, macro);
 	grass = mix(grass, vec3(0.30, 0.25, 0.17), bare * 0.7);
@@ -56,11 +63,25 @@ void fragment() {
 		sn = mix(sn, vec3(0.30, 0.47, 0.60), smoothstep(0.3, 0.9, m.g) * 0.85);
 		c = mix(c, sn, sk * (0.85 + 0.15 * n(p * 5.0)));
 	}
-	vec3 conc = mix(vec3(0.40, 0.40, 0.38), vec3(0.50, 0.49, 0.46), n(p * 2.0));
-	c = mix(c, conc, smoothstep(0.45, 0.55, m.b));
+	// Prefabricerade tvåmetersplattor. Ljus gjutkant, mörk fog och korn
+	// ligger under byggrutnätet. Tona bort finstilen på avstånd.
+	float px = max(fwidth(p.x), fwidth(p.y));
+	if (m.b > 0.44) {
+		vec2 edge = 1.0 - abs(mod(p, 2.0) - 1.0);
+		float d = min(edge.x, edge.y);
+		float seam = 1.0 - smoothstep(0.005, 0.018 + px, d);
+		float lip = 1.0 - smoothstep(0.024, 0.045 + px, d);
+		float slab = h(floor(p * 0.5));
+		float grit = n(p * 18.0);
+		vec3 conc = mix(vec3(0.175, 0.186, 0.195), vec3(0.31, 0.322, 0.322),
+			0.42 * slab + 0.36 * nn + 0.22 * grit);
+		conc *= (1.0 + (0.18 * lip - 0.63 * seam) * min(1.0, 0.03 / px));
+		conc *= 1.0 - 0.26 * wk;
+		c = mix(c, conc, smoothstep(0.45, 0.55, m.b));
+	}
 	bool inside = q.x > 0.0 && q.y > 0.0 && q.x < world_size.x && q.y < world_size.y;
 	vec2 g = abs(fract(p) - 0.5);
-	float grid = smoothstep(0.47, 0.5, max(g.x, g.y));
+	float grid = smoothstep(0.48 - 0.5 * px, 0.5, max(g.x, g.y)) * min(1.0, 0.04 / px);
 	c *= inside ? 1.0 - grid * grid_k : 0.8;
 	ALBEDO = c;
 	ROUGHNESS = 0.95;

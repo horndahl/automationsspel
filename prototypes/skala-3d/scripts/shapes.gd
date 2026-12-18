@@ -793,6 +793,53 @@ static func pipe(mask: int) -> Node3D:
 	_part(root, _fittings[mask][1], null, Vector3.ZERO).name = "Fluid"
 	return root
 
+## Verktyg på bordsskivan utanför byggramen. Ritningen återger bänkens
+## två små maskiner och sammansättningen till höger. En modell per sida.
+static func _drafting_kit(n: Node3D, plan: bool, dark: Material, steel: Material, light: Material, gold: Material) -> void:
+	if plan:
+		var paper := _mat(Color("aea58a"))
+		var blue := _mat(Color("224366"))
+		var line := _mat(Color("7296aa"))
+		_part(n, _box(3.47, 0.045, 2.43), paper, Vector3(0.048, 0.031, -0.02), Vector3(0, -0.11, 0))
+		_part(n, _box(3.48, 0.027, 2.4), blue, Vector3(0, 0.074, 0))
+		# Titelfält, måttlinjer och kanter.
+		for s in [-1, 1]:
+			_part(n, _box(3.24, 0.013, 0.024), line, Vector3(0, 0.093, s * 1.08))
+			_part(n, _box(0.024, 0.013, 2.13), line, Vector3(s * 1.61, 0.093, 0))
+		for i in 3:
+			_part(n, _box(0.51, 0.016, 0.031), line, Vector3(1.19, 0.094, 0.78 + i * 0.09))
+		for s in [-1, 1]:
+			_part(n, _box(0.91, 0.02, 0.08), line, Vector3(-0.174, 0.098, s * 0.412))
+		for rect in [Rect2(-1.35, -0.75, 0.72, 0.62), Rect2(-1.35, 0.1, 0.72, 0.62), Rect2(0.27, -0.76, 1.06, 1.28)]:
+			var c: Vector2 = rect.get_center()
+			for s in [-1, 1]:
+				_part(n, _box(rect.size.x, 0.017, 0.037), line, Vector3(c.x, 0.102, c.y + s * rect.size.y / 2))
+				_part(n, _box(0.037, 0.017, rect.size.y), line, Vector3(c.x + s * rect.size.x / 2, 0.102, c.y))
+		for x in [-1.17, 1.19]:
+			_part(n, _box(0.45, 0.014, 0.23), paper, Vector3(x, 0.125, -1.17), Vector3(0, x * 0.19, 0))
+		# Sexkantsmuttrar som tyngder på arket.
+		for at in [Vector3(-1.32, 0.10, 0.91), Vector3(-0.82, 0.10, 0.88), Vector3(-1.09, 0.0, 1.63)]:
+			_part(n, _cyl(0.185, 0.20, 0.146, 6), steel, at + Vector3.UP * 0.081)
+			_part(n, _cyl(0.095, 0.095, 0.02, 10), dark, at + Vector3.UP * 0.154)
+	else:
+		# Vinkelhake med markeringar var femte streck och en vässad penna.
+		_part(n, _box(0.48, 0.095, 4.12), steel, Vector3(0, 0.055, 0))
+		_part(n, _box(1.79, 0.17, 0.315), dark, Vector3(0.614, 0.09, -2.13))
+		_part(n, _box(1.76, 0.06, 0.06), steel, Vector3(0.614, 0.17, -2.24))
+		for i in 26:
+			var length := 0.26 if i % 5 == 0 else 0.12
+			_part(n, _box(length, 0.02, 0.026), dark, Vector3(0.212 - 0.5 * length, 0.111, -1.83 + i * 0.15))
+		_part(n, _cyl(0.075, 0.075, 0.023, 10), dark, Vector3(0, 0.11, 1.89))
+		var pencil := Node3D.new()
+		n.add_child(pencil)
+		pencil.position = Vector3(0.94, 0.13, 0.313)
+		pencil.rotation = Vector3(PI / 2, 0.24, 0)
+		_part(pencil, _cyl(0.105, 0.105, 3.02, 6), gold, Vector3.ZERO)
+		_part(pencil, _cyl(0.106, 0.025, 0.37, 6), _mat(Color("cc945a")), Vector3.DOWN * 1.692)
+		_part(pencil, _cyl(0.04, 0.01, 0.122, 6), dark, Vector3.DOWN * 1.879)
+		_part(pencil, _cyl(0.107, 0.107, 0.21, 10), light, Vector3.UP * 1.46)
+		_part(pencil, _cyl(0.093, 0.096, 0.173, 10), _mat(Color("bd5944")), Vector3.UP * 1.64)
+
 ## Infälld arbetsyta. De yttre plattorna sitter parvis eftersom två kantceller
 ## delar på en port i den förseglade containern. Hela bordet blir ett enda nät.
 static func bench_board(fr: Vector2i) -> ArrayMesh:
@@ -801,7 +848,7 @@ static func bench_board(fr: Vector2i) -> ArrayMesh:
 	var steel := _mat(Color("56697a"), 0, 0.48, 0.26)
 	var rim := _mat(Color("334456"), 0, 0.5, 0.13)
 	var trim := _mat(Color("e6a237"), 0, 0.46, 0.12)
-	var plate := [_mat(Color("91a5b4")), _mat(Color("889cac"))]
+	var plate := [_mat(Color("8198a5")), _mat(Color("788e9d"))]
 	var lane := [_mat(Color("394c60")), _mat(Color("495c6e"))]
 	var centre := Vector3(fr.x / 2.0, 0, fr.y / 2.0)
 	_part(n, _box(fr.x + 2.78, 0.26, fr.y + 2.78), base, centre + Vector3.DOWN * 0.28)
@@ -824,9 +871,11 @@ static func bench_board(fr: Vector2i) -> ArrayMesh:
 			var w := mini(2, count - i)
 			var x := i + w * 0.5
 			_part(rail, _box(w - 0.08, 0.036, 0.93), lane[(i / 2) % 2], Vector3(x, 0, -0.51))
-			_part(rail, _box(0.32, 0.018, 0.055), trim, Vector3(x, 0.02, -0.9))
+			_part(rail, _box(0.32, 0.018, 0.055), trim, Vector3(x, 0.03, -0.9))
+			for s in [-1, 1]:
+				_part(rail, _cyl(0.046, 0.055, 0.031, 6), base, Vector3(x + s * (0.5 * w - 0.17), 0.028, -0.82))
 			for j in w:
-				_part(rail, _box(0.055, 0.018, 0.14), steel, Vector3(i + j + 0.5, 0.02, -0.16))
+				_part(rail, _box(0.063, 0.018, 0.20), steel, Vector3(i + j + 0.5, 0.03, -0.184))
 		# Hörnbeslag med tvåfasad skruv.
 		_part(rail, _box(0.90, 0.045, 0.90), base, Vector3(-0.53, 0.01, -0.53))
 		_part(rail, _cyl(0.22, 0.26, 0.08, 8), steel, Vector3(-0.53, 0.07, -0.53))
@@ -836,6 +885,150 @@ static func bench_board(fr: Vector2i) -> ArrayMesh:
 	var out := merged(n)
 	n.free()
 	return out
+
+## Golvdetaljer går att bygga över. Samma nät som stommen i garaget.
+static func garage_floor(n: Node3D, at: Vector3, entry: Vector3, width: float) -> void:
+	var steel := _mat(Color("758798"), 0.0, 0.59, 0.35)
+	var rubber := _mat(Color("253444"), 0.0, 0.94)
+	var ribs := _mat(Color("3d5060"), 0.0, 0.81)
+	var shadow := _mat(Color("101d2b"))
+	var paint := _mat(Color("efad42"), 0, 0.83)
+	var white := _mat(Color("cdd2c6"), 0, 0.8)
+	# Ribbad arbetsmatta under pallen, innanför spelarens startplats.
+	var mat := at + Vector3(0, 0, 2.37)
+	_part(n, _box(4.62, 0.024, 1.28), rubber, mat + Vector3.UP * 0.012)
+	for i in 7:
+		_part(n, _box(4.13, 0.017, 0.084), ribs, mat + Vector3(0, 0.028, (i - 3) * 0.15))
+	for side in [-1, 1]:
+		_part(n, _box(0.06, 0.015, 1.05), paint, mat + Vector3(side * 2.18, 0.028, 0))
+		for z in [-2.27, 3.25]:
+			var corner := at + Vector3(side * 2.76, 0.012, z)
+			_part(n, _box(0.82, 0.018, 0.085), paint, corner - Vector3.RIGHT * side * 0.368)
+			_part(n, _box(0.085, 0.018, 0.66), paint, corner - Vector3.BACK * signf(z) * 0.38)
+		# Infällda avvattningsgaller vid infarten.
+		var drain := entry + Vector3(side * (width * 0.5 - 2.06), 0.012, -0.57)
+		_part(n, _box(2.46, 0.022, 0.39), steel, drain)
+		_part(n, _box(2.27, 0.02, 0.31), shadow, drain + Vector3.UP * 0.017)
+		for j in 17:
+			_part(n, _box(0.055, 0.021, 0.31), steel, drain + Vector3((j - 8) * 0.13, 0.032, 0))
+		for x in [-1.17, 1.17]:
+			_part(n, _cyl(0.039, 0.039, 0.02, 6), rubber, drain + Vector3(x, 0.016, 0))
+		for j in 3:
+			_part(n, _box(0.57, 0.019, 0.068), white, entry + Vector3(side * (3.5 + j), 0.011, -1.22))
+
+## Skruvstycke, verktygslåda och anteckningsblock följer startbänken.
+## Sitter på trämodellen, aldrig på uppfinnarverkstadens provbord.
+static func _bench_tools(n: Node3D, dark: Material, steel: Material, light: Material, gold: Material) -> void:
+	var ink := _mat(Color("142e49"))
+	var red := _mat(Color("b42e24"))
+	var paper := _mat(Color("e5cf93"))
+	# Slitplåtar runt de två främre hörnen och beslag på benen.
+	for s in [-1, 1]:
+		var x: float = s * 2.1
+		_part(n, _box(0.26, 0.105, 0.26), dark, Vector3(x, 0.057, 1.5))
+		_part(n, _box(0.41, 0.18, 0.1), dark, Vector3(x, 0.95, 1.681))
+		_part(n, _box(0.094, 0.18, 0.34), dark, Vector3(2.27 * s, 0.95, 1.51))
+		for dx in [-0.12, 0.12]:
+			_part(n, _cyl(0.035, 0.035, 0.045, 6), steel, Vector3(x + dx, 0.95, 1.73), Vector3(PI / 2, 0, 0))
+		_part(n, _box(0.059, 0.078, 0.066), light, Vector3(-1.5 + 0.19 * s, 1.21, 1.05))
+		_part(n, _box(0.49, 0.038, 0.053), light, Vector3(1.7, 1.386, 1.2 + 0.087 * s))
+	_part(n, _cyl(0.023, 0.023, 0.4, 8), steel, Vector3(1.7, 1.2, 1.735), Vector3(0, 0, 1.16))
+	_part(n, _box(0.56, 0.06, 0.28), red, Vector3(-1.5, 1.309, 0.9))
+	_part(n, _box(0.28, 0.046, 0.076), dark, Vector3(-1.5, 1.35, 0.9))
+	# Metallist och mejselställ bakom verktygen.
+	_part(n, _box(3.49, 0.07, 0.107), dark, Vector3(-0.4, 1.955, -1.66))
+	for sx in [-2.08, 1.28]:
+		_part(n, _box(0.071, 0.86, 0.091), steel, Vector3(sx, 1.5, -1.65))
+	for j in 6:
+		_part(n, _box(0.105, 0.28, 0.052), gold if j % 2 == 0 else red, Vector3(-0.07 + 0.143 * j, 1.27, -1.59))
+	_part(n, _box(0.95, 0.09, 0.11), dark, Vector3(0.29, 1.25, -1.535))
+	var pad := Node3D.new()
+	pad.position = Vector3(0.7, 1.05, 0.6)
+	pad.rotation.y = deg_to_rad(14)
+	n.add_child(pad)
+	_part(pad, _box(0.87, 0.013, 0.568), paper, Vector3.ZERO)
+	_part(pad, _box(0.05, 0.02, 0.57), dark, Vector3(-0.385, 0.01, 0))
+	for j in 4:
+		var w := 0.35 if j == 3 else 0.54
+		_part(pad, _box(w, 0.016, 0.03), ink, Vector3(-0.26 + w / 2, 0.014, -0.164 + j * 0.11))
+	_part(pad, _box(0.083, 0.019, 0.083), red, Vector3(0.303, 0.014, 0.166))
+	# En rulle koppartråd på bänken.
+	var reel := Vector3(1.43, 1.19, -0.37)
+	_part(n, _cyl(0.165, 0.165, 0.23, 16), _mat(Color("c76729"), 0, 0.37, 0.46), reel)
+	for h in [-0.12, 0.12]:
+		_part(n, _cyl(0.204, 0.204, 0.045, 16), dark, reel + Vector3.UP * h)
+	_part(n, _cyl(0.088, 0.088, 0.055, 12), steel, reel + Vector3.UP * 0.136)
+	_part(n, _cyl(0.046, 0.046, 0.06, 10), ink, reel + Vector3.UP * 0.14)
+
+## Takaggregaten sitter i skalets egna koordinater. Kylpaketet ansluter
+## till containerns befintliga kopparrör, hallens går över två takfall.
+static func _cooling(n: Node3D, hall: bool, dark: Material, steel: Material, light: Material, gold: Material) -> void:
+	var black := _mat(Color("0b1621"))
+	var copper := _mat(Color("bc622c"), 0.0, 0.48, 0.36)
+	if hall:
+		# Bärbalk, gemensam stam och flexibla skarvar över takrännan.
+		_part(n, _box(0.5, 0.33, 1.42), dark, Vector3(-2.39, 4.29, -0.82))
+		_part(n, _box(0.39, 0.042, 1.36), steel, Vector3(-2.39, 4.47, -0.82))
+		for s in [-1, 1]:
+			_part(n, _cyl(0.079, 0.079, 1.26, 8), copper, Vector3(-2.39 + 0.11 * s, 4.551, -0.82), Vector3(PI / 2, 0, 0))
+			for z in [-1.25, -0.39]:
+				_part(n, _cyl(0.1, 0.1, 0.099, 8), dark, Vector3(-2.39 + 0.11 * s, 4.551, z), Vector3(PI / 2, 0, 0))
+	else:
+		# Galler bakom gångbryggan och en returledning med klamrar.
+		_part(n, _box(1.46, 0.19, 0.91), dark, Vector3(-1.22, 2.4, -0.99))
+		_part(n, _box(1.36, 0.081, 0.79), steel, Vector3(-1.22, 2.51, -0.99))
+		_part(n, _box(1.22, 0.052, 0.65), black, Vector3(-1.22, 2.55, -0.99))
+		for i in 7:
+			_part(n, _box(0.081, 0.063, 0.66), dark, Vector3(-1.73 + i * 0.17, 2.59, -0.99), Vector3(0, 0, 0.27))
+		_part(n, _cyl(0.046, 0.046, 1.18, 8), copper, Vector3(0.08, 2.434, -1.16), Vector3(0, 0, PI / 2))
+		for x in [-0.37, 0.5]:
+			_part(n, _box(0.067, 0.17, 0.43), steel, Vector3(x, 2.405, -1.04))
+		# Lyfthandtag och varselfärg vid inspektionsluckan.
+		_part(n, _box(1.03, 0.055, 0.54), dark, Vector3(-0.15, 2.364, 1.22))
+		for x in [-0.42, 0.12]:
+			_part(n, _box(0.13, 0.032, 0.25), gold, Vector3(x, 2.401, 1.22), Vector3(0, -0.36, 0))
+		_part(n, _box(0.32, 0.055, 0.061), steel, Vector3(-0.15, 2.413, 1.22))
+	for axis in (HALL_FANS if hall else BOX_FANS):
+		if hall:
+			_part(n, _box(1.18, 0.57, 1.17), dark, axis + Vector3.DOWN * 0.49)
+			_part(n, _box(1.16, 0.16, 1.15), steel, axis + Vector3.DOWN * 0.147)
+			_part(n, _box(1.11, 0.09, 1.11), light, axis + Vector3.DOWN * 0.081)
+		var r := 0.499 if hall else 0.254
+		_part(n, _cyl(r, r, 0.053, 16), dark, axis + Vector3.DOWN * 0.04)
+		_part(n, _cyl(r * 0.89, r * 0.89, 0.022, 16), black, axis + Vector3.DOWN * 0.014)
+
+const BOX_FANS := [Vector3(0.94, 2.76, -0.92), Vector3(1.56, 2.76, -0.92)]
+const HALL_FANS := [Vector3(-2.39, 4.63, 0.30), Vector3(-2.39, 4.63, -1.94)]
+
+## Gemensam lastlucka för bänken och förseglade kopior. Framåt är -Z.
+## Pil, huv och inlopp delas av alla portar med samma vara och riktning.
+static func cargo_gate(item, outgoing: bool) -> MeshInstance3D:
+	var key := "gate:%s:%s" % [item, outgoing]
+	if not _fittings.has(key):
+		var n := Node3D.new()
+		var dark := _mat(Color("1d2b3b"), 0.0, 0.5, 0.3)
+		var steel := _mat(Color("91a6b8"), 0.0, 0.42, 0.4)
+		var color := B.item_color(item)
+		if color.get_luminance() < 0.32:
+			color = color.lightened(0.35)
+		var mark := _mat(color, 0.54 if outgoing else 0.36)
+		# Bandytan går in under huven. Rullarna möter den i mynningen.
+		_part(n, _box(0.94, 0.79, 0.34), dark, Vector3(0, 0.405, 0.136))
+		_part(n, _box(0.78, 0.41, 0.04), _mat(Color("070e17")), Vector3(0, 0.36, -0.067))
+		_part(n, _box(0.95, 0.145, 0.588), dark, Vector3(0, 0.719, -0.16))
+		_part(n, _box(0.91, 0.066, 0.08), mark, Vector3(0, 0.636, -0.416))
+		var sense := -1 if outgoing else 1
+		for side in [-1, 1]:
+			_part(n, _box(0.089, 0.6, 0.27), steel, Vector3(side * 0.421, 0.32, -0.124))
+			_part(n, _box(0.063, 0.036, 0.46), steel, Vector3(side * 0.408, 0.8, -0.191))
+			_part(n, _box(0.37, 0.033, 0.127), mark, Vector3(side * 0.123, 0.804, -0.216), Vector3(0, side * sense * 0.65, 0))
+		for j in 2:
+			_part(n, _cyl(0.045, 0.045, 0.73, 8), steel, Vector3(0, 0.153, -0.133 - j * 0.115), Vector3(0, 0, PI / 2))
+		_fittings[key] = merged(n)
+		n.free()
+	var gate := MeshInstance3D.new()
+	gate.mesh = _fittings[key]
+	return gate
 
 ## Byggnadsstutsen sitter i sockeln, med packning vid rutkanten. Bron börjar och
 ## slutar i tornens lock. Olika höjd per axel ger fri passage även när två broar korsas.
@@ -882,6 +1075,18 @@ static func fitting(kind: String) -> MeshInstance3D:
 				_part(n, _cyl(0.056, 0.056, 0.055, 10), gold, Vector3(0, 0.33, 0))
 			"workshop":
 				_invention_bench(n, dark, steel, light, gold)
+			"plan_sheet", "square":
+				_drafting_kit(n, kind == "plan_sheet", dark, steel, light, gold)
+			"box_cooler", "hall_cooler":
+				_cooling(n, kind == "hall_cooler", dark, steel, light, gold)
+			"fan":
+				for i in 5:
+					var a := i * TAU / 5.0
+					_part(n, _box(0.145, 0.023, 0.068), steel, Vector3(0.125, 0.021, 0).rotated(Vector3.UP, a), Vector3(0, a + 0.42, -0.13))
+				_part(n, _cyl(0.059, 0.071, 0.07, 8), gold, Vector3.UP * 0.035)
+				_part(n, _cyl(0.032, 0.032, 0.027, 6), light, Vector3.UP * 0.07)
+			"bench_tools":
+				_bench_tools(n, dark, steel, light, gold)
 			"marker":
 				_part(n, _box(0.79, 0.063, 0.54), dark, Vector3.ZERO)
 				var mint := _mat(Color("52f3b2"), 0.37, 0.32)

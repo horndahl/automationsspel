@@ -35,6 +35,7 @@ var arrows_mm: MultiMeshInstance3D
 var lamp_mats := {}
 var smoke := {} # id -> rök ur skorsten eller avgasrör
 var belt_mats := {}
+var _belt_phase := -1.0
 var _passes := {} # mottagarens id (negativt för brons övre spår) -> JunctionPath
 var _deliveries: Array[JunctionPath] = [] # direkt till byggnad, utan mottagande band
 var _turns := {}
@@ -555,6 +556,9 @@ func _make(e: Dictionary, shape: int, links: Array, track := -1) -> Node3D:
 				m.albedo_color = B.item_color(e.item)
 				fill.material_override = m
 			var l := _label("", Vector3(0, 1.29 if e.role == "feeder" else 0.7, 0), 36)
+			if e.role == "hatch" and not is_world and not hide_ports:
+				l.position = Vector3(0, 1.06, 0.71)
+				l.no_depth_test = true # locket får inte skära av antalet när bordet vrids
 			l.name = "Count"
 			n.add_child(l)
 			if not is_world and not hide_ports and e.role != "hatch" and Models.icons != null:
@@ -577,6 +581,9 @@ func _make(e: Dictionary, shape: int, links: Array, track := -1) -> Node3D:
 				n = Models.inst("central" if e.has("hub") else "store")
 				n.rotation.y = rot_y(e.rot) if e.role == "depot" else 0.0
 				var sl := _label(B.t("Storage") if e.role == "depot" else (B.t("Stores") if e.role == "store" else B.t("Test")), Vector3(0, 1.0, 0), 36)
+				if e.role == "store" and not is_world and not hide_ports:
+					sl.position += Vector3(DX[e.rot], 0, DY[e.rot]) * 0.68
+					sl.no_depth_test = true
 				sl.name = "Count"
 				n.add_child(sl)
 				if e.has("hub"):
@@ -651,7 +658,8 @@ func _make(e: Dictionary, shape: int, links: Array, track := -1) -> Node3D:
 				n.add_child(Shapes.fitting("workshop"))
 			else:
 				n = Models.inst("workbench")
-				n.add_child(_label(B.t("Workbench (E)"), Vector3(0, 2.4, 0), 40))
+				n.add_child(Shapes.fitting("bench_tools"))
+				n.add_child(_label(B.t("Workbench (E)"), Vector3(0, 2.68, -0.55), 40))
 		"instance":
 			n = _make_container(e)
 		_:
@@ -659,6 +667,23 @@ func _make(e: Dictionary, shape: int, links: Array, track := -1) -> Node3D:
 	_add_fx(e, n)
 	n.position = center
 	return n
+
+# Cacha en enda mjuk profil för ånga, rök och damm. Gnistor förblir skarpa.
+static var _plume: GradientTexture2D
+
+static func plume() -> GradientTexture2D:
+	if _plume == null:
+		var ramp := Gradient.new()
+		ramp.offsets = PackedFloat32Array([0.0, 0.32, 0.73, 1.0])
+		ramp.colors = PackedColorArray([Color.WHITE, Color(1, 1, 1, 0.83), Color(1, 1, 1, 0.23), Color(1, 1, 1, 0)])
+		_plume = GradientTexture2D.new()
+		_plume.width = 32
+		_plume.height = 32
+		_plume.gradient = ramp
+		_plume.fill = GradientTexture2D.FILL_RADIAL
+		_plume.fill_from = Vector2(0.5, 0.5)
+		_plume.fill_to = Vector2(1.0, 0.5)
+	return _plume
 
 func _particles(col: Color, amount: int, life: float, vel: Vector2, grav: float, size: float, spread := 40.0) -> CPUParticles3D:
 	var p := CPUParticles3D.new()
@@ -675,6 +700,9 @@ func _particles(col: Color, amount: int, life: float, vel: Vector2, grav: float,
 	q.size = Vector2(0.12, 0.12)
 	var m := StandardMaterial3D.new()
 	m.albedo_color = col
+	if col.a < 1.0:
+		m.albedo_texture = plume()
+		q.size *= 1.45
 	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	m.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
@@ -682,7 +710,7 @@ func _particles(col: Color, amount: int, life: float, vel: Vector2, grav: float,
 	q.material = m
 	p.mesh = q
 	var g := Gradient.new()
-	g.set_color(0, Color(1, 1, 1, col.a))
+	g.set_color(0, Color(1, 1, 1, sqrt(col.a)))
 	g.set_color(1, Color(1, 1, 1, 0))
 	p.color_ramp = g
 	p.emitting = false
@@ -751,11 +779,11 @@ func _add_fx(e: Dictionary, n: Node3D) -> void:
 				n.add_child(l)
 				fx[e.id] = l
 		"instance":
-			var p := _particles(Color(0.92, 0.95, 1.0, 0.45), 8, 2.5, Vector2(0.4, 0.8), 0.3, 4.0, 15)
+			var p := _particles(Color(0.89, 0.93, 1.0, 0.36), 10, 2.5, Vector2(0.5, 0.85), 0.28, 4.6, 17)
 			var v = ctx.get_version(e.module_id, e.version)
 			var box: Vector2i = Grid.box_size(v.frame) if v != null else Vector2i(5, 4)
 			var hall: bool = v != null and int(v.get("level", 1)) >= 2
-			p.position = Vector3(box.x * 0.24, 4.75 if hall else 2.55, box.y * 0.125)
+			p.position = Vector3(box.x * 0.24, 4.88 if hall else 2.84, box.y * (0.125 if hall else 0.12))
 			n.get_node("Inner").add_child(p)
 			fx[e.id] = p
 
@@ -839,6 +867,19 @@ func _make_container(e: Dictionary) -> Node3D:
 	var hall: bool = v != null and int(v.get("level", 1)) >= 2
 	var body := Models.inst("hall" if hall else "container")
 	body.name = "Body"
+	# Låt skalan ärvas av hela aggregatet. Då träffar axlarna rätt
+	# även på långsmala, roterade kopior. Dela näten mellan byggnaderna.
+	if is_world:
+		var cooler := Shapes.fitting("hall_cooler" if hall else "box_cooler")
+		cooler.name = "Cooling"
+		cooler.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		body.add_child(cooler)
+		for axis in (Shapes.HALL_FANS if hall else Shapes.BOX_FANS):
+			var fan := Shapes.fitting("fan")
+			fan.position = axis
+			fan.scale = Vector3.ONE * (2.0 if hall else 1.0)
+			fan.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			cooler.add_child(fan)
 	# hallen har en egen 10×8-modell; containern har 5×4 som grundmått
 	body.scale = Vector3(box.x / 10.0, 1.0, box.y / 8.0) if hall else Vector3(box.x / 5.0, 1.0, box.y / 4.0)
 	var inner := Node3D.new()
@@ -849,7 +890,8 @@ func _make_container(e: Dictionary) -> Node3D:
 	var lamp: MeshInstance3D = body.find_child("Lamp", true, false)
 	var m := StandardMaterial3D.new()
 	m.emission_enabled = true
-	m.emission_energy_multiplier = 3.0
+	m.emission_energy_multiplier = 0.84
+	m.roughness = 0.7
 	lamp_mats[e.id] = m
 	if lamp:
 		lamp.material_override = m
@@ -882,25 +924,10 @@ func _make_container(e: Dictionary) -> Node3D:
 				continue
 			var c := Vector3(p.cx + 0.5 - e.w / 2.0, 0, p.cy + 0.5 - e.h / 2.0)
 			var out := Vector3(DX[p.outward], 0, DY[p.outward])
-			_mount(root, "belt", c + out * 0.5, p.outward)
-			var mk := MeshInstance3D.new()
-			var bm := BoxMesh.new()
-			bm.size = Vector3(0.27 if out.x != 0 else 0.78, 0.065, 0.78 if out.x != 0 else 0.27)
-			mk.mesh = bm
-			var mm := StandardMaterial3D.new()
-			mm.albedo_color = B.item_color(item)
-			mm.emission_enabled = true
-			mm.emission = B.item_color(item)
-			mm.emission_energy_multiplier = 0.8 if p.dir == "in" else 1.6
-			mk.material_override = mm
-			mk.position = c + out * 0.52 + Vector3(0, 0.62, 0)
-			root.add_child(mk)
-			var ar := Models.inst("arrow")
-			ar.position = c + out * 0.58 + Vector3(0, 0.67, 0)
-			var d: int = p.outward if p.dir == "out" else Grid.opposite(p.outward)
-			ar.rotation.y = rot_y(d)
-			Models.tint(ar, B.item_color(item))
-			root.add_child(ar)
+			var gate := Shapes.cargo_gate(item, p.dir == "out")
+			gate.position = c + out * 0.5
+			gate.rotation.y = rot_y(p.outward)
+			root.add_child(gate)
 			var pl: Node3D
 			if is_world and Models.icons != null:
 				# En hög hall skymmer lätt portarna på andra sidan. Håll skylten inom bandets bredd.
@@ -908,8 +935,8 @@ func _make_container(e: Dictionary) -> Node3D:
 				chip.texture = Models.icons.port_board(item, p.dir)
 				chip.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 				chip.no_depth_test = true
-				chip.pixel_size = 0.83 / chip.texture.get_width()
-				chip.position = c + out * 0.95 + Vector3.UP * 0.99
+				chip.pixel_size = 0.75 / chip.texture.get_width()
+				chip.position = c + out * 0.65 + Vector3.UP * 1.52
 				pl = chip
 			else:
 				pl = _label("%s %s" % [B.item_name(item), B.t(p.dir)], c + out * 1.1 + Vector3(0, 0.9, 0), 32, 0.005)
@@ -1111,6 +1138,9 @@ func _ensure_cache(changed = null) -> void:
 				p["label"] = n.get_node_or_null("Label")
 				p["inner"] = n.get_node_or_null("Inner")
 				p["ring"] = n.get_node_or_null("Inner/Ring")
+				p["cooling"] = n.get_node_or_null("Inner/Body/Cooling")
+				if p.cooling:
+					p["fans"] = p.cooling.get_children()
 				p["near"] = n.get_children().filter(func(c): return c.is_in_group("near_sign"))
 			_:
 				if not smoke.has(e.id) and not fx.has(e.id):
@@ -1267,11 +1297,16 @@ func animate(dt: float, frac: float) -> void:
 	if is_world and ctx is Game and (not ctx.trials.is_empty() or not _prototype_marks.is_empty()):
 		_update_prototypes()
 	var now := Time.get_ticks_msec() / 1000.0
+	# Låt även den vanliga fabriken följa simuleringsklockan. Varorna
+	# behåller sin plats på bandet vid paus, snabbspolning och snabbare band.
+	var ticks := float(grid.transport_tick() + 1) + frac
 	if hide_ports or small_stage:
-		var ticks := float(grid.transport_tick() + 1) + frac
 		now = ticks / B.TPS
+	var phase := fposmod(ticks / Grid.belt_step * 3.0, 1.0)
+	if phase != _belt_phase:
+		_belt_phase = phase
 		for mat in belt_mats.values():
-			mat.set_shader_parameter("drive", fposmod(ticks / Grid.belt_step * 3.0, 1.0))
+			mat.set_shader_parameter("drive", phase)
 	# På håll är en vara ett par bildpunkter och rör sig mindre än en bildpunkt per bild. Då turas maskinerna
 	# och varorna om, varannan bild var: det syns inte, och en stor fabrik kostar hälften så mycket att rita.
 	if _drill_mats.has("noel"):
@@ -1461,6 +1496,13 @@ func animate(dt: float, frac: float) -> void:
 					st = "idle"
 				var col := Color("ff7965") if far_view and st == "noel" else lamp_color(st, e.flash > 0 and not far_view, now)
 				var opened: bool = grid.meters.has(e.id)
+				var cooling: Node3D = p.cooling
+				if cooling:
+					if cooling.visible == far_view:
+						cooling.visible = not far_view
+					if not far_view and not opened and moving and st == "work":
+						for fan in p.fans:
+							fan.rotation.y += dt * 3.8
 				if p.inner.visible == opened:
 					p.inner.visible = not opened
 				var ring: Node3D = p.get("ring")
@@ -1474,7 +1516,7 @@ func animate(dt: float, frac: float) -> void:
 				var col_new: bool = p.get("col") != col
 				p["col"] = col
 				if m and col_new:
-					m.albedo_color = col
+					m.albedo_color = col.darkened(0.38)
 					m.emission = col
 				if far_view:
 					var rmat: StandardMaterial3D = ring_mats.get(e.id)
@@ -1750,6 +1792,10 @@ func _update_arrows() -> void:
 	if key == _arrows_key:
 		return
 	_arrows_key = key
+	# I byggläget ska en enda pil visa riktningen. Dämpa det rörliga
+	# gummimönstret även i kurvor och på ramper bakom de fasta pilarna.
+	for mat in belt_mats.values():
+		mat.set_shader_parameter("guide", show_arrows)
 	if not show_arrows:
 		am.visible_instance_count = 0
 		return
@@ -1763,7 +1809,7 @@ func _update_arrows() -> void:
 		var col := Color(1, 0.86, 0.3)
 		match e.kind:
 			"belt":
-				col = Color(1, 0.9, 0.35, 1)
+				col = Color(0.96, 0.52, 0.069, 1)
 				var belt: Array = _c_ent[e.id][1]
 				if belt[1] == BRIDGE_TRACK:
 					var tx: Transform3D = belt[4] * Bridge.pose(belt[5], belt[6], 0.5)
@@ -1812,7 +1858,8 @@ func _update_arrows() -> void:
 				col = B.item_color(e.item).lightened(0.3)
 			_:
 				continue
-		am.set_instance_transform(n, Transform3D(Basis(Vector3.UP, rot_y(r)).scaled(Vector3(1.2, 1, 1.2)), pos))
+		var size := 1.0 if e.kind == "belt" else 1.2
+		am.set_instance_transform(n, Transform3D(Basis(Vector3.UP, rot_y(r)).scaled(Vector3(size, 1, size)), pos))
 		am.set_instance_color(n, col)
 		n += 1
 	am.visible_instance_count = n

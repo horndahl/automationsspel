@@ -84,7 +84,9 @@ func update(tick_n: int, work_light := false) -> void:
 	sky_mat.set_shader_parameter("ground_color", Color(0.32, 0.36, 0.30).lerp(Color(0.04, 0.06, 0.1), night))
 	sky_mat.set_shader_parameter("night", night)
 	# på natten är himlen mörk, så dess ljus förstärks: natten ska vara blå, inte svart
-	env.ambient_light_energy = lerpf(0.42, 3.4, night)
+	env.ambient_light_energy = lerpf(0.42, 3.8, night)
+	# Behåll teckningen i mörka plåtar och gummi i månskenet.
+	env.adjustment_contrast = lerpf(1.07, 0.985, night)
 	env.fog_light_color = Color("c4d4e4").lerp(Color(0.95, 0.7, 0.55), warm * (1.0 - night) * 0.7).lerp(Color(0.05, 0.08, 0.16), night)
 	env.fog_density = lerpf(0.0007, 0.0013, maxf(night, warm * 0.6))
 	env.glow_intensity = lerpf(0.5, 0.95, night)

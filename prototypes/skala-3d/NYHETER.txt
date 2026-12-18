@@ -2,6 +2,13 @@ SKALA 3D – NYHETER
 ==================
 18 december 2026
 ----------------
+- Följ ritningen från garaget till arbetsbänken. Vid sidan
+  av byggytan ligger penna, linjal och ritpapper.
+- Lastluckorna på bänken, containrarna och hallarna har
+  rullar och pilar som visar åt vilket håll varorna går.
+- Fläktarna på taken snurrar när fabriken arbetar.
+  Band och fläktar stannar när du pausar.
+- Vid kajen visar den streckade linjen hur lastbilen vänder.
 - Välj Visa stopp på arbetsbänken för att hitta felvända
   eller saknade band. Rådgivaren visar hur mycket malm du
   behöver. Bänken och ritbordet har arbetsljus även på natten.

@@ -115,6 +115,7 @@ var mid_drag := false
 var world_view
 var bench_view
 var bench_root: Node3D
+var worktop: MeshInstance3D
 var bench_table: Node3D
 var bench_key := ""
 var motor_hints := false
@@ -2112,6 +2113,8 @@ func _garage() -> MeshInstance3D:
 	var right := float(g.end.x)
 	var z := float(g.position.y)
 	var end := float(g.end.y)
+	var wb := Vector2(B.WORKBENCH_POS) + Vector2(2.5, 2.0)
+	S.garage_floor(base, Vector3(wb.x, 0, wb.y), Vector3(mid, 0, end), g.size.x)
 	S._part(base, S._box(0.12, 0.02, g.size.y), yellow, Vector3(left, 0.01, (z + end) / 2))
 	for row in [z, end]:
 		S._part(base, S._box(g.size.x, 0.02, 0.12), yellow, Vector3(mid, 0.01, row))
@@ -2238,9 +2241,9 @@ func _build_props() -> void:
 	var road_z := ROAD_Z
 	var x0: float = B.DELIVERY.end.x + 0.4
 	var x1 := 150.0
-	var asphalt := StandardMaterial3D.new()
-	asphalt.albedo_color = Color("3b3d42")
-	asphalt.roughness = 0.95
+	var asphalt := Models.Shapes._matx(Color("3c4047"), "rock", 0.96)
+	asphalt.uv1_world_triplanar = true
+	asphalt.normal_scale = 0.23
 	var white := StandardMaterial3D.new()
 	white.albedo_color = Color("d8d8d0")
 	var yellow := StandardMaterial3D.new()
@@ -2272,7 +2275,8 @@ func _build_props() -> void:
 	for side in [-1.0, 1.0]:
 		var start: float = x0 if side < 0 else apron_end
 		lines.append([start, x1, road_z + side * 2.3])
-		lines.append([x0, TURN_X + 1.5, road_z + side * 1.25])
+		# Lämna öppet för vändbågen på den södra sidan.
+		lines.append([x0, TURN_X + 1.5 if side < 0 else TURN_X - TURN_RADIUS - 0.53, road_z + side * 1.25])
 	lines.append([apron_start, apron_end, road_z + 7.3])
 	paint.instance_count = lines.size()
 	for i in lines.size():
@@ -2286,7 +2290,7 @@ func _build_props() -> void:
 	var arrows := MultiMesh.new()
 	arrows.transform_format = MultiMesh.TRANSFORM_3D
 	arrows.mesh = stripe
-	var signs := [[Vector2(73.0,road_z - 0.78),0.31],[Vector2(61.5,road_z + 5.2),0.0],[Vector2(71.0,road_z + 1.1),PI]]
+	var signs := [[Vector2(73.0,road_z - 0.78),0.31],[Vector2(TURN_X + 1.14,road_z + TURN_RADIUS * 2.0),0.0],[Vector2(71.0,road_z + 1.1),PI]]
 	arrows.instance_count = 3 * signs.size()
 	for i in signs.size():
 		var p: Vector2 = signs[i][0]
@@ -2312,6 +2316,31 @@ func _build_props() -> void:
 	var dmi := MultiMeshInstance3D.new()
 	dmi.multimesh = dash
 	add_child(dmi)
+	# Målade spärrfält vid kajen och korta ledstreck i vändfickan.
+	# Använd samma cirkel som lastbilen så att strecken visar dess verkliga väg.
+	var guides := MultiMesh.new()
+	guides.transform_format = MultiMesh.TRANSFORM_3D
+	var bar := BoxMesh.new()
+	bar.size = Vector3(1.0, 0.008, 1.0)
+	bar.material = yellow
+	guides.mesh = bar
+	const ARC_MARKS := 10
+	const SIDE_MARKS := 6
+	guides.instance_count = ARC_MARKS + 2 * SIDE_MARKS
+	for i in ARC_MARKS:
+		var angle := PI * (i + 0.5) / ARC_MARKS
+		var point := _turn_point(angle)
+		guides.set_instance_transform(i, Transform3D(Basis(Vector3.UP, -angle).scaled_local(Vector3(0.39, 1, 0.093)), Vector3(point.x, 0.049, point.y)))
+	for i in 2:
+		var sign_z := 2 * i - 1
+		var stripe_basis := Basis(Vector3.UP, sign_z * 0.6).scaled_local(Vector3(0.145, 1, 0.83))
+		for j in SIDE_MARKS:
+			var p := Vector3(x0 + 0.32 + j * 0.46, 0.05, road_z + sign_z * 1.77)
+			guides.set_instance_transform(ARC_MARKS + SIDE_MARKS * i + j, Transform3D(stripe_basis, p))
+	var safety := MultiMeshInstance3D.new()
+	safety.multimesh = guides
+	safety.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(safety)
 	# lyktstolpar längs vägen
 	for i in 6:
 		var lx := 58.0 + i * 7.0
@@ -2348,27 +2377,15 @@ func _build_props() -> void:
 
 ## Verkstaden runt bänkens insida, med golv och varmt ljus ovanför bordet.
 func _build_workshop() -> void:
-	var floor_mi := MeshInstance3D.new()
+	worktop = MeshInstance3D.new()
 	var pm := PlaneMesh.new()
 	pm.size = Vector2(380, 380)
-	floor_mi.mesh = pm
-	var fm := StandardMaterial3D.new()
-	fm.albedo_color = Color("1c2736")
-	fm.roughness = 0.9
-	floor_mi.material_override = fm
-	floor_mi.position = Vector3(5, -0.42, 4)
-	bench_root.add_child(floor_mi)
-	# Fogar i verkstadsgolvet. Inga väggar mellan kameran och bordet vid rotation.
-	var seams := Node3D.new()
-	var seam := Models.Shapes._mat(Color("101923"))
-	var strip := Models.Shapes._box(196, 0.008, 0.034)
-	for i in range(-24, 25):
-		Models.Shapes._part(seams, strip, seam, Vector3(5, -0.417, 4 + 4 * i))
-		Models.Shapes._part(seams, strip, seam, Vector3(5 + 4 * i, -0.417, 4), Vector3(0, PI / 2, 0))
-	var lines := MeshInstance3D.new()
-	lines.mesh = Models.Shapes.merged(seams)
-	seams.free()
-	bench_root.add_child(lines)
+	worktop.mesh = pm
+	worktop.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var surface := ShaderMaterial.new()
+	surface.shader = preload("res://shaders/worktop.gdshader")
+	worktop.material_override = surface
+	bench_root.add_child(worktop)
 	var lamp := OmniLight3D.new()
 	lamp.position = Vector3(5, 9, 4)
 	lamp.omni_range = 22
@@ -2518,6 +2535,7 @@ func _build_landmarks() -> void:
 	qm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	qm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	qm.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+	qm.albedo_texture = GridView.plume()
 	qm.vertex_color_use_as_albedo = true
 	q.material = qm
 	rocket_fx.mesh = q
@@ -2577,6 +2595,9 @@ func _dock_pose(pos: Vector3, yaw_to: float, backing := false) -> void:
 	truck.position = pos
 	truck.rotation.y = yaw_to
 
+static func _turn_point(angle: float) -> Vector2:
+	return Vector2(TURN_X - sin(angle) * TURN_RADIUS, ROAD_Z + TURN_RADIUS * (1.0 + cos(angle)))
+
 func _dock_arrival(t: float) -> void:
 	if t < INBOUND_TIME:
 		var left := INBOUND_TIME - t
@@ -2589,8 +2610,8 @@ func _dock_arrival(t: float) -> void:
 	elif t < INBOUND_TIME + TURN_TIME:
 		var u := (t - INBOUND_TIME) / TURN_TIME
 		var angle := PI * (u + u * u * (1.0 - u))
-		var pos := Vector3(TURN_X - sin(angle) * TURN_RADIUS, truck_home.y, ROAD_Z + TURN_RADIUS * (1.0 + cos(angle)))
-		_dock_pose(pos, PI / 2 - angle)
+		var point := _turn_point(angle)
+		_dock_pose(Vector3(point.x, truck_home.y, point.y), PI / 2 - angle)
 	else:
 		var k := smoothstep(0.0, REVERSE_TIME, t - INBOUND_TIME - TURN_TIME - SHIFT_TIME)
 		_dock_pose(Vector3(lerpf(TURN_X, truck_home.x, k), truck_home.y, ROAD_Z), -PI / 2, true)
@@ -2690,6 +2711,15 @@ func _rebuild_bench_table() -> void:
 		var board := MeshInstance3D.new()
 		board.mesh = Models.Shapes.bench_board(fr)
 		bench_table.add_child(board)
+		var half := Vector2(fr) / 2.0
+		worktop.position = Vector3(half.x, -0.42, half.y)
+		worktop.material_override.set_shader_parameter("board_half", half + Vector2(1.39, 1.39))
+		for side in [-1, 1]:
+			var kit := Models.Shapes.fitting("plan_sheet" if side < 0 else "square")
+			kit.mesh = Models.one_surface(kit.mesh)
+			kit.position = Vector3(-4.75 if side < 0 else fr.x + 2.95, -0.42, fr.y * (0.72 if side < 0 else 0.41))
+			kit.rotation.y = -0.16 if side < 0 else 0.13
+			bench_table.add_child(kit)
 		_hint_root = null
 		_hint_rev = -1
 	var rev: int = s.bench.grid.rev if motor_hints else -1
@@ -2819,12 +2849,11 @@ func _rebuild_wb_markers() -> void:
 			continue
 		var out := Vector3(DX[p.outward], 0, DY[p.outward])
 		var c := Vector3(p.ax + 0.5, 0, p.ay + 0.5)
-		var ar := Models.inst("arrow")
-		ar.position = c + out * 0.8 + Vector3(0, 0.06, 0)
-		ar.rotation.y = GridView.rot_y(Grid.opposite(p.outward))
-		ar.scale = Vector3(1.3, 1, 1.3)
-		Models.tint(ar, B.item_color(p.item))
-		wb_markers.add_child(ar)
+		var gate := Models.Shapes.cargo_gate(p.item, false)
+		gate.position = c + out * 0.5
+		gate.rotation.y = GridView.rot_y(p.outward)
+		gate.mesh = Models.one_surface(gate.mesh)
+		wb_markers.add_child(gate)
 		var l := Label3D.new()
 		l.text = B.t("%s in") % B.item_name(p.item)
 		l.font_size = 36
@@ -2832,7 +2861,7 @@ func _rebuild_wb_markers() -> void:
 		l.pixel_size = 0.00041
 		l.outline_size = 12
 		l.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-		l.position = c + out * 1.65 + Vector3(0, 0.6, 0)
+		l.position = c + out * 1.92 + Vector3(0, 0.82, 0)
 		wb_markers.add_child(l)
 
 ## Numrerade markeringar i världen för en sysslas steg: en platta och en skylt per plats,
@@ -3273,17 +3302,8 @@ func _update_car(dt: float) -> void:
 		car_body_base = car_parts.Body.position
 		car_facing = s.car.dir
 		car_last = Vector3(s.car.x, 0, s.car.y)
-		car_hint = Label3D.new()
-		car_hint.text = B.t("G: get in")
-		car_hint.font_size = 40
-		car_hint.pixel_size = 0.006
-		car_hint.outline_size = 16 if box else 10
-		if box:
-			car_hint.modulate = Color("112135")
-			car_hint.outline_modulate = Color("eef7ff")
-		car_hint.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		car_hint = world_view._label(B.t("G: get in"), Vector3(0, 3.48 if box else 2.3, 0), 40)
 		car_hint.no_depth_test = true
-		car_hint.position = Vector3(0, 3.48 if box else 2.3, 0)
 		car_node.add_child(car_hint)
 		for sx in [-0.4, 0.4]:
 			var sl := SpotLight3D.new()
@@ -5800,8 +5820,9 @@ func _process(dt: float) -> void:
 	world_view.view_rect = _view_rect()
 	world_view.far_view = zoom >= GridView.FAR_ZOOM and view == "floor"
 	bench_view.far_view = view == "bench" and s.bench_level() >= 2 and zoom > 0.66
-	world_view.animate(dt, frac)
-	bench_view.animate(dt, frac)
+	var motion_dt := 0.0 if halted() else dt
+	world_view.animate(motion_dt, frac)
+	bench_view.animate(motion_dt, frac)
 	_pf("animate")
 	_render_insyn(frac)
 	_update_grass()

@@ -98,6 +98,7 @@ func _init() -> void:
 	_speed_tests()
 	_movement_tests()
 	_model_tests()
+	_workshop_detail_tests()
 	_look_tests()
 	_tree_tests()
 	_bag_tests()
@@ -4572,6 +4573,72 @@ func _tree_tests() -> void:
 	s.set_mining(Vector2i(27, 11))
 	check("malm är inte ett träd", s.mining != null and not s.mining.tree and s.tree_at(27, 11) == "")
 	check("veden har en modell och ett namn", Models.has("item_ved") and B.item_name("ved") == "Ved" and "ved" in B.ITEMS)
+
+func _workshop_detail_tests() -> void:
+	var workshop := Shapes.fitting("workshop")
+	var tools := Shapes.fitting("bench_tools")
+	check("uppfinnarverkstaden har eget bänkstativ och skärmar efter uppgraderingen",
+		workshop.mesh != tools.mesh and workshop.mesh.get_surface_count() > 0 and tools.mesh.get_surface_count() > 0
+		and workshop.mesh.get_aabb().size.x > 4.5 and workshop.mesh.get_aabb().size.y > 2.0)
+	workshop.free()
+	tools.free()
+	var a := Shapes.cargo_gate("metall", false)
+	var b := Shapes.cargo_gate("metall", false)
+	var c := Shapes.cargo_gate("metall", true)
+	var bounds := a.mesh.get_aabb()
+	check("samma lastlucka återanvänds, rättvänd i båda riktningar och smalare än ett band",
+		a.mesh == b.mesh and a.mesh != c.mesh and Models.one_surface(a.mesh).get_surface_count() == 1
+		and bounds.size.x < 1.0 and bounds.position.z > -0.5 and bounds.end.y < 0.9, bounds)
+	a.free()
+	b.free()
+	c.free()
+	var s = Demo.build("hall")
+	var g := Grid.new()
+	var box = s.world.at(38, 12)
+	var hall = s.world.at(42, 29)
+	var copies := []
+	for source in [box, hall]:
+		var v = s.get_version(source.module_id, source.version)
+		var unit := g.add(Grid.make_instance(source.module_id, source.version, copies.size() * 12, 0, 1, v.frame))
+		unit.flow.status = "work"
+		copies.append(unit)
+	g.add(Grid.make_belt(-2, 0, 1))
+	var view := GridView.new()
+	view._ready()
+	view.setup(g, s, true)
+	view.sync()
+	# Testet körs före första scenen. Rökens emitter har ingen världsposition än.
+	for unit in copies:
+		view.fx[unit.id].local_coords = true
+	view.animate(0.1, 0.25)
+	for unit in copies:
+		var cooler: MeshInstance3D = view.nodes[unit.id].get_node("Inner/Body/Cooling")
+		var rotor: MeshInstance3D = cooler.get_child(0)
+		var angle := rotor.rotation.y
+		var inner: Node3D = view.nodes[unit.id].get_node("Inner")
+		var point: Vector3 = inner.basis * (cooler.get_parent().scale * rotor.position)
+		check("två fläktar ryms på det vridna taket och går medan %s arbetar" % unit.module_id,
+			cooler.get_child_count() == 2 and rotor.mesh == cooler.get_child(1).mesh and angle > 0.0
+			and absf(point.x) < unit.w * 0.5 and absf(point.z) < unit.h * 0.5 and view.fx[unit.id].emitting)
+		unit.flow.status = "starve"
+		view.animate(0.1, 0.25)
+		check("fläktar och ånga stannar när %s väntar" % unit.module_id, rotor.rotation.y == angle and not view.fx[unit.id].emitting)
+	view.show_arrows = true
+	view.far_view = true
+	var phase: float = view.belt_mats[0].get_shader_parameter("drive")
+	view.animate(0.0, 0.25)
+	view.animate(0.0, 0.25)
+	check("fjärrvyn visar statuslisten och döljer takdetaljerna", copies.all(func(u):
+		var inside = view.nodes[u.id].get_node("Inner")
+		return inside.get_node("Ring").visible and not inside.get_node("Body/Cooling").visible))
+	check("pilar dämpar alla band utan att flytta bandytan när simuleringen står still",
+		view.belt_mats.values().all(func(m): return m.get_shader_parameter("guide") and is_equal_approx(m.get_shader_parameter("drive"), phase)))
+	view.show_arrows = false
+	view.far_view = false
+	view.animate(0.0, 0.75)
+	check("bandytans fas följer varorna även mellan två steg", view.belt_mats.values().all(func(m):
+		return not m.get_shader_parameter("guide") and is_equal_approx(m.get_shader_parameter("drive"), fposmod(phase + 1.5 / Grid.belt_step, 1.0))))
+	view.free()
 
 func _model_tests() -> void:
 	print("maskiner, rörliga delar och fordon")

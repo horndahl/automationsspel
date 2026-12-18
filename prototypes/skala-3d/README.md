@@ -9,6 +9,14 @@ Spelets regel: **en färdig fabrik blir en maskin.** Det du bygger i arbetsbänk
 
 ![Fabriken vid sjön med en rörbro över bandet och två markerade röranslutningar](screenshots/rorbro-bygg.png)
 
+## Detaljer i verkstaden och fabriken
+
+På bänken i garaget ligger en blå ritning bredvid skruvstädet. Tryck **E** vid bänken så hittar du samma skiss intill byggytan. Här kan du följa en bit malm från luckan med pilen, genom maskinerna och hela vägen till förrådet.
+
+När du har förseglat fabriken känner du igen lastluckorna ute i världen. Titta på taket för att se om fabriken arbetar. Då snurrar fläktarna och det kommer små pustar ur ventilationen. Vid kajen visar den streckade linjen var lastbilen vänder.
+
+[Se arbetsbänken med en motorlinje](screenshots/verkstadsbord.png) · [Se lastluckorna för metall och koppar](screenshots/lastluckor.png) · [Se fläktarna på fabrikstaket](screenshots/fabrikstak.png)
+
 ## Hitta rätt i fabriken
 
 **Karta (M).** Klicka på en känd fyndighet för att få en pil med varusymbol och avstånd. Pilen följer kameran och försvinner när du kommer fram. Esc avbryter. Inom ett fältreläs cirkel har fjärrbygge företräde. För is, bauxit och litium kan du välja **Visa riktning** när varan är tillgänglig men fältet ännu okänt. Du får ett ungefärligt väderstreck tills du har utforskat platsen.
