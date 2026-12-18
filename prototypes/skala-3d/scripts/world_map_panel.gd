@@ -34,6 +34,7 @@ var ore := ""
 var coverage: Label
 var meter: ProgressBar
 var field_hint: Label
+var bearing_button: Button
 var marks := {}
 var aspect := AspectRatioContainer.new()
 var clip := Control.new()
@@ -57,8 +58,102 @@ func _side(width: int) -> PanelContainer:
 	panel.custom_minimum_size.x = width
 	return panel
 
+# Endast den lokala spelarens riktmärke. En kartmarkering ger varken
+# räckvidd eller utforskning. Den försvinner vid ankomst eller Esc.
+var destination := {}
+var _compass := Control.new()
+var _heading := Vector2.ZERO
+var _distance := 0
+var _searching := false
+var _badge: StyleBoxFlat
+
+# De tre långresorna beskrivs redan i uppdragen. Ge en grov
+# sökriktning först när spelaren själv valt den tillgängliga varan.
+func _search_deposit() -> void:
+	var s = hud.main.s
+	if not bearing_button.visible or ore not in s.item_catalog():
+		return
+	var nearest := {}
+	var best := INF
+	for field in hud._deposits(s):
+		if field.item == ore:
+			var d: float = s.player.distance_squared_to(field.at)
+			if d < best:
+				best = d
+				nearest = field
+	if not nearest.is_empty():
+		guide_to(nearest.at, ore)
+
+func guide_to(point: Vector2, item := "") -> void:
+	var main = hud.main
+	hud.show_map(false)
+	hud.end_flow()
+	main.stop_watch()
+	main.stop_remote()
+	if main.view == "bench":
+		main.toggle_bench()
+	destination = {"at": point, "item": item}
+	update_guide()
+
+func clear_guide() -> void:
+	destination = {}
+	_compass.hide()
+
+func update_guide() -> void:
+	if destination.is_empty():
+		return
+	var main = hud.main
+	var s = main.s
+	var delta: Vector2 = destination.at - s.player
+	var arrived: bool = s.near_workbench() if destination.item == "" else delta.length() <= 3.5
+	if main.view != "floor" or arrived or (s.mining != null and s.ore.get(s.mining.cell) == destination.item):
+		clear_guide()
+		return
+	_compass.visible = not (hud.window_visible() or hud.menu_visible() or main.is_remote() or main.watch_robot >= 0 or not main.issue_focus.is_empty() or hud.flow_id >= 0)
+	if not _compass.visible:
+		return
+	# Kameran lutar. Projicera en kort sträcka vid spelaren så att även
+	# mål bakom kameran pekar rätt efter en vridning.
+	var here: Vector3 = main._player_pos()
+	_searching = destination.item != "" and not s.exploration.known(destination.at)
+	var dir := delta.normalized()
+	if _searching:
+		dir = Vector2.from_angle(snappedf(dir.angle(), PI / 4.0))
+	var start: Vector2 = main.camera.unproject_position(here)
+	var end: Vector2 = main.camera.unproject_position(here + Vector3(dir.x, 0, dir.y))
+	_heading = start.direction_to(end)
+	_distance = ceili(delta.length())
+	_compass.position = Vector2(hud.root.size.x * 0.5, 96).round()
+	_compass.queue_redraw()
+
+func _draw_guide() -> void:
+	if destination.is_empty():
+		return
+	var label := B.item_name(destination.item) if destination.item != "" else B.t("Workbench")
+	if _searching:
+		label += "  ·  " + B.t("Approximate direction")
+	else:
+		label += "  ·  " + (B.t("1 tile") if _distance == 1 else B.t("%d tiles") % _distance)
+	var font: Font = hud.root.get_theme_default_font()
+	var width := ceilf(font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, 15).x) + 108
+	var x := -roundf(width * 0.5)
+	_compass.draw_style_box(_badge, Rect2(x, -19, width, 38))
+	var center := Vector2(x + 21, 0)
+	_compass.draw_circle(center, 13, Color("091421"), true, -1, true)
+	var side := _heading.orthogonal()
+	_compass.draw_colored_polygon(PackedVector2Array([center + _heading * 10, center - _heading * 7 + side * 7, center - _heading * 4, center - _heading * 7 - side * 7]), Color("ffb64f"))
+	var icon: Texture2D = hud.item_icon(destination.item) if destination.item != "" else hud.ui_icon("karta")
+	_compass.draw_texture_rect(icon, Rect2(x + 40, -12, 24, 24), false)
+	_compass.draw_string(font, Vector2(x + 68, 5), label, HORIZONTAL_ALIGNMENT_LEFT, -1, 15)
+	_compass.draw_string(font, Vector2(x + width - 31, 5), "Esc", HORIZONTAL_ALIGNMENT_LEFT, -1, 12, _faded)
+
 func setup(owner_hud) -> void:
 	hud = owner_hud
+	_badge = hud._flat(Color("102333f5"), Color("95703d"), 0, 0)
+	_compass.mouse_filter = MOUSE_FILTER_IGNORE
+	_compass.draw.connect(_draw_guide)
+	_compass.hide()
+	hud.root.add_child(_compass)
 	var v: VBoxContainer = hud._column(8)
 	add_child(v)
 	var top := _row()
@@ -92,6 +187,9 @@ func setup(owner_hud) -> void:
 	field_hint = hud._small("")
 	field_hint.add_theme_color_override("font_color", _faded)
 	info.add_child(field_hint)
+	bearing_button = hud._top(B.t("Show direction"), "karta", _search_deposit, B.t("Follow the compass to explore. Distance appears when you discover the deposit."))
+	bearing_button.hide()
+	info.add_child(bearing_button)
 	hud.map_relays_box = _row(5)
 	info.add_child(hud.map_relays_box)
 	top.add_child(links)
@@ -233,6 +331,7 @@ func _fit_hubs() -> void:
 func update_exploration(s) -> void:
 	var percent: float = s.exploration.fraction() * 100.0
 	meter.value = percent
+	bearing_button.visible = false
 	var amount := "%.1f" % percent
 	coverage.text = B.t("Explored %s%%") % (amount.replace(".", ",") if B.lang == "sv" else amount)
 	if ore.is_empty() and Game.Field.active(s):
@@ -254,14 +353,19 @@ func update_exploration(s) -> void:
 			if region.has_point(Vector2i(field.at.floor())):
 				nearby += 1
 	var hint := B.t("No known deposits yet")
+	if count == 0 and ore in ["is", "bauxit", "litium"] and ore in s.item_catalog():
+		bearing_button.visible = hud._deposits(s).any(func(f): return f.item == ore)
 	if count > 0:
 		hint = B.t("One known deposit") if count == 1 else B.t("%d known deposits") % count
 		if nearby == 0:
 			hint += "  ·  " + B.t("Zoom out")
+		elif s.relays().is_empty():
+			hint += "  ·  " + B.t("Click a deposit to get directions.")
 	field_hint.text = B.item_name(ore) + "  ·  " + hint
 
 func highlight_ore(item: String) -> void:
 	ore = item
+	bearing_button.hide()
 	for key in resources:
 		resources[key].set_pressed_no_signal(key == ore)
 	hud.map_t = 0.0

@@ -52,8 +52,9 @@ static func warm_at(t: float) -> float:
 	var k := 1.0 - sin(PI * t / DUSK)
 	return k * k
 
-func update(tick_n: int) -> void:
-	var t := time_of(tick_n)
+func update(tick_n: int, work_light := false) -> void:
+	# Bänken och ritbordet har en egen arbetsbelysning. Bara bilden byter ljus.
+	var t := STILL if work_light else time_of(tick_n)
 	if _applied >= 0.0 and absf(t - _applied) < 0.001:
 		return # ljuset ställs om ungefär en gång i sekunden, inte varje bild
 	_applied = t

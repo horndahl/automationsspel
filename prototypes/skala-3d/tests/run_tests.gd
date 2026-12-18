@@ -3888,7 +3888,58 @@ func _recovery_tests() -> void:
 	s.set_recipe(m.id, "kretskort")
 	check("receptbyte tar hand om insats, pågående jobb och resultat en gång", s.store == Grid.add_cost(before, {"plat":3,"trad":3,"motor":3}) and s.order_count == 3, s.store)
 
+func _garage_advice_tests() -> void:
+	var s = Game.new_game()
+	s.order_idx = 1
+	s.store = {"koppar": 15, "plat": 20}
+	var tip := Advisor.suggest(s, "bench")
+	check("tråd börjar med band från kopparluckan", tip.action == "Show stop" and tip.target == "koppar" and tip.gap.cell == Vector2i(0, 3), tip)
+	Demo.line(s, [Vector2i(0, 3), Vector2i(1, 3)], "bench")
+	tip = Advisor.suggest(s, "bench")
+	check("efter dragverkets ingång visas trådbandet till Förråd", tip.target == "trad" and tip.gap.cell == Vector2i(3, 3), tip)
+	Demo.line(s, [Vector2i(3, 3), Vector2i(8, 3)], "bench")
+	check("färdig trådlinje ber om påfyllning", Advisor.suggest(s, "bench").text.contains(B.item_name("koppar").to_lower()))
+	s.load_hatch(-1, 3)
+	check("fylld kopparlucka ger inget nytt påfyllningsråd", Advisor.suggest(s, "bench").text.contains(B.t("Stores")) and Advisor.suggest(s, "bench").action != "Show stop")
+	s = Demo.build("motorstopp")
+	var before: String = s.to_text()
+	tip = Advisor.suggest(s, "bench")
+	check("förbikopplad montering visar plåtbandets sväng", tip.action == "Show stop" and tip.target == "plat" and tip.gap.cell == Vector2i(5,1) and tip.gap.rot == 2 and tip.gap.turn and tip.text.contains(B.t("Stores")), tip)
+	check("rådet flyttar inga varor eller band", s.to_text() == before)
+	s.set_rot("bench", 5, 1, 2)
+	s.store.metall = 0
+	s.store.koppar = 0
+	tip = Advisor.suggest(s, "bench")
+	check("tjugo motorer kräver tjugo metall och trettio koppar trots byggmaterial i väskan", tip.target == "metall" and tip.text.contains("20") and tip.text.contains("30"), tip)
+	s.store.metall = 20
+	s.store.koppar = 29
+	check("bara koppar återstår när metall finns i ryggsäcken", Advisor.suggest(s, "floor").target == "koppar" and Advisor.suggest(s, "floor").text.contains("1 "))
+	s.store.koppar = 30
+	s.load_hatch(-1, 1)
+	s.load_hatch(-1, 3)
+	var interruptions := []
+	for i in 130 * B.TPS:
+		s.tick()
+		if s.order_idx == 3:
+			break
+		if i % (B.TPS / 2) == 0:
+			tip = Advisor.suggest(s, "bench")
+			if tip.action != "Recipes" or not tip.text.contains(B.t("Stores")):
+				interruptions.append(tip)
+	check("exakt mängd räcker genom hela motorordern utan falskt stopp", s.order_idx == 3 and interruptions.is_empty(), interruptions.slice(0, 2))
+	check("rättad linje går att försegla", s.seal().has("module_id"))
+	s = Demo.build("motorstopp")
+	var grid = s.bench.grid
+	grid.remove(grid.at(5,1).id)
+	tip = Advisor.suggest(s, "bench")
+	check("en saknad böj får riktningen mot monteringen", tip.gap.cell == Vector2i(5, 1) and tip.gap.rot == 2 and not tip.gap.turn)
+	grid.add(Grid.make_splitter(5,1,1))
+	check("en gren till monteringen räcker även när huvudbandet går vidare", grid.bench_route("plat", s.bench.frame, "motor").connected)
+	s.set_rot("bench", 5, 1, 3)
+	check("felvänd delare räknas inte som en anslutning", not grid.bench_route("plat", s.bench.frame, "motor").connected)
+
 func _advisor_tests() -> void:
+	_garage_advice_tests()
 	print("Rådgivaren")
 	var s = Game.new_game()
 	s.order_count = 6

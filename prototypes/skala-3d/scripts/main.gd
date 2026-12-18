@@ -667,6 +667,7 @@ func adopt(g, keep := false) -> void:
 	s = g
 	s.remember_stock()
 	hud.map_panel.highlight_ore("")
+	hud.map_panel.clear_guide()
 	if not s.item_catalog().has(inport_item):
 		inport_item = "metall"
 	if not s.item_catalog().has(sorter_filter):
@@ -4281,8 +4282,13 @@ func _update_ghost() -> void:
 			build_error = false
 			build_hint = B.t("Drag from here to extend the pipe")
 	else:
-		valid = _fits_at(hover)
-		if valid and s._pays_on(view):
+		var current = g.at(hover.x, hover.y) if view == "bench" and tool.kind == "belt" else null
+		if current != null and current.kind == "belt":
+			valid = true
+			build_hint = B.t("Click to set the belt direction · R to rotate")
+		else:
+			valid = _fits_at(hover)
+		if valid and current == null and s._pays_on(view):
 			var cost: Dictionary = s.tool_cost(tool)
 			if not s.can_pay(cost):
 				valid = false
@@ -4828,7 +4834,12 @@ func toggle_bench(from_tab := false) -> void:
 	elif s.near_workbench() or s.phase == "floor":
 		_enter_bench(true)
 	else:
+		guide_to_bench()
 		err(B.t("Walk up to the workbench in the garage first."))
+
+func guide_to_bench() -> void:
+	var wb: Dictionary = s.workbench()
+	hud.map_panel.guide_to(Vector2(wb.x + wb.w * 0.5, wb.y + wb.h * 0.5))
 
 func set_tool(t: Dictionary) -> void:
 	if not s.tool_unlocked(t):
@@ -4956,9 +4967,14 @@ func finish_plan(c) -> void:
 		hud.refresh_tool_hint()
 
 func belt_heading(c: Vector2i) -> int:
+	var grid = s.grid_of(view)
+	# På bänken ska pilen över ett befintligt band motsvara klickets riktning.
+	if view == "bench":
+		var part = grid.at(c.x, c.y)
+		if (part != null and part.kind == "belt") or hud.flow_overlay.guided_belt(c):
+			return rot
 	if c == _manual_cell:
 		return rot
-	var grid = s.grid_of(view)
 	var key := [grid.get_instance_id(), grid.rev, c, rot]
 	if key != _snap_key:
 		_snap_key = key
@@ -5118,6 +5134,8 @@ func _key(ev: InputEventKey) -> void:
 				stop_remote()
 			elif view == "bench":
 				_leave_bench()
+			elif not hud.map_panel.destination.is_empty():
+				hud.map_panel.clear_guide()
 			else:
 				hud.show_menu(true)
 		KEY_SPACE:
@@ -5774,6 +5792,7 @@ func _process(dt: float) -> void:
 	world_view.show_arrows = tool.kind != "select" and view == "floor" and (drag == null or drag.kind != "plan")
 	world_view.hide_port_names = hud.streamlined() or (drag != null and drag.kind == "plan")
 	bench_view.show_arrows = view == "bench"
+	bench_view.hide_recipes = view == "bench" and tool.kind in ["belt", "bridge", "splitter", "sorter"]
 	world_view.sync()
 	bench_view.sync()
 	_pf("sync")
@@ -5789,7 +5808,7 @@ func _process(dt: float) -> void:
 	_pf("grass")
 	_update_wear(dt)
 	_pf("wear")
-	daylight.update(s.tick_n)
+	daylight.update(s.tick_n, view == "bench")
 	for nl in night_lights:
 		if is_instance_valid(nl[0]):
 			nl[0].visible = daylight.night > 0.03
@@ -6374,8 +6393,34 @@ func _test_tool_unlocks() -> void:
 	hud.update(0.01)
 	_st("efter tråden är delaren valbar och förseglingen nästa mål", not buttons.get_child(2).disabled and buttons.get_child(4).tooltip_text.contains(B.t("Sealing")))
 
+func _test_garage_advice() -> void:
+	adopt(Demo.build("motorstopp"))
+	_enter_bench()
+	hud._update_texts()
+	var guide = hud.advisor
+	var bend := Vector2i(5, 1)
+	var before: Dictionary = s.store.duplicate()
+	guide.action.pressed.emit()
+	_st("visa stopp väljer band och riktning utan att bygga", tool.kind == "belt" and hud.flow_overlay.guided_belt(bend) and belt_heading(bend) == 2 and s.bench.grid.at(5,1).rot == 1)
+	left_press(bend)
+	cancel_pointer()
+	hud.flow_overlay.refresh(0.0)
+	_st("ett klick vrider plåtbandet gratis och släcker markeringen", s.store == before and s.bench.grid.at(5,1).rot == 2 and not hud.flow_overlay.guided_belt(bend))
+	undo_remove()
+	_st("den utpekade vridningen går att ångra", s.bench.grid.at(5,1).rot == 1)
+	var fixed := daylight.fixed
+	daylight.fixed = 0.81
+	daylight.update(s.tick_n, true)
+	_st("arbetsbelysningen håller även vid midnatt", daylight.night == 0.0 and daylight.time_of(s.tick_n) == 0.81)
+	daylight.update(s.tick_n)
+	_st("utanför bänken är det fortfarande natt", daylight.night > 0.95)
+	daylight.fixed = fixed
+	_leave_bench()
+	set_tool({"kind":"select"})
+
 func _test_advisor() -> void:
 	hud.compact = false
+	_test_garage_advice()
 	adopt(Game.new_game())
 	var guide = hud.advisor
 	_st("rådgivaren är på från start", advisor_on and guide.visible and guide.tip.target == "metall")
@@ -6384,6 +6429,26 @@ func _test_advisor() -> void:
 	hud._update_map()
 	_st("kartan i garaget visar bara kända fyndigheter", hud.map_panel.resources.metall.visible and hud.map_panel.resources.koppar.visible and not hud.map_panel.resources.litium.visible)
 	_st("första kartan är inzoomad och visar utforskad andel", hud.map_zoom and hud.map_panel.meter.value > 0 and hud.map_panel.meter.value < 2)
+	var region := Rect2(hud.map_region(s))
+	var rect := Rect2(0, 0, 640, 528)
+	var metal = hud.map_fields(s).filter(func(field): return field.item == "metall")[0]
+	var point: Vector2 = (metal.at - region.position) / region.size * rect.size
+	var field: Dictionary = hud._field_at(s, point, region, rect)
+	_st("känd malm ligger under sin ikon", field.get("at") == metal.at)
+	hud.map_panel.highlight_ore("koppar")
+	_st("bortfiltrerad metall har ingen osynlig träffyta", hud._field_at(s, point, region, rect).is_empty())
+	var origin: Vector2 = s.player
+	hud.map_panel.guide_to(metal.at, metal.item)
+	_st("vägvisning lämnar kartan men ger ingen fjärrbyggnad", not hud.map_visible() and hud.map_panel.destination.item == "metall" and not is_remote() and s.player == origin)
+	s.player = metal.at
+	hud.map_panel.update_guide()
+	_st("framme vid fältet slocknar pilen", hud.map_panel.destination.is_empty())
+	guide_to_bench()
+	s.player = Vector2(12.5, 17.0)
+	hud.map_panel.update_guide()
+	_st("vägen hem tar slut vid arbetsbänken", hud.map_panel.destination.is_empty())
+	s.player = origin
+	hud.show_map(true)
 	var surveyed: int = s.exploration.count
 	var frozen := Vector2(-6, -165)
 	hud.map_panel.highlight_ore("is")
@@ -6393,6 +6458,7 @@ func _test_advisor() -> void:
 	var before: Image = hud._map_image(s, 1, "", crop)
 	var far_color := before.get_pixel(10, 10)
 	_st("zoom och råvaruval avslöjar inte ett okänt isfält", surveyed == s.exploration.count and hud.map_fields(s).all(func(f): return f.item != "is") and hud.map_panel.field_hint.text.contains(B.t("No known deposits yet")))
+	_st("kartfilter ger ingen sökhjälp för resurser utanför varulistan", not hud.map_panel.bearing_button.visible)
 	var start_at: Vector2 = s.player
 	s.player = frozen
 	hud._update_map()
@@ -6438,6 +6504,34 @@ func _test_advisor() -> void:
 	s.order_idx = 4
 	hud._update_texts()
 	_st("en enda genväg när projektraden redan är synlig", hud.step_button.visible and guide.tip.target == "ugn" and not guide.action.visible)
+	s.order_idx = B.ORDERS.size() - 1
+	if not s.has_unlock("frostviken"):
+		s.unlocks.append("frostviken")
+	hud._update_texts()
+	guide.action.pressed.emit()
+	hud._update_map()
+	var panel = hud.map_panel
+	_st("en isorder utan kända fält har ett eget vägval", hud.map_visible() and panel.ore == "is" and panel.bearing_button.visible and not s.exploration.known(frozen))
+	var tiles: int = s.exploration.count
+	panel.bearing_button.pressed.emit()
+	_st("kompassen anger bara ungefärlig riktning i okänd terräng", not hud.window_visible() and panel._searching and panel.destination.get("item") == "is" and s.exploration.count == tiles and not is_remote())
+	s.player = frozen + Vector2(0, 8)
+	s.exploration.update(s)
+	panel.update_guide()
+	_st("när isfältet upptäcks går kompassen över till avstånd", not panel._searching and panel._distance > 0 and not panel.destination.is_empty())
+	panel.clear_guide()
+	s.player = frozen + Vector2(0.5, 0.5)
+	var found := Hud.Advisor.suggest(s, "floor")
+	_st("framme vid isen handlar rådet om transport till kajen", found.action == "Expedition" and found.target == "is")
+	var was_hover = hover
+	hover = Vector2i(frozen)
+	s.in_car = true
+	_st("vid isfältet ber både klick och infotext föraren att kliva ur", hud._inspect().contains(s.set_mining(hover)) and hud._inspect().contains("(G)"))
+	s.in_car = false
+	_st("till fots går det att bryta is", hud._inspect().contains(B.t("Hold the left mouse button to mine")) and s.set_mining(hover) == "")
+	s.set_mining(null)
+	hover = was_hover
+	s.player = start_at
 
 func _test_dock_receipts() -> void:
 	var factory = Demo.floor_phase()
@@ -7523,7 +7617,10 @@ func _selftest(f: int) -> void:
 				mp.board.pressed.emit()
 				_update_car(0.016)
 				_st("bil 2 väljs direkt och släpet stannar vid bil 1", s.in_car and s.car_no == 2 and not s.has_truck() and parking[1].has_node("Trailer") and not truck_bed.visible)
+				var driver_hint := B.t("W · Accelerate    A / D · Steer    S · Brake and reverse    G · Get out    M · Map")
+				_st("föraren ser bilens reglage på verktygsraden", hud.tools_info.text == driver_hint)
 				switch_car()
+				_st("till fots återkommer verktygstipsen", hud.tools_info.text != driver_hint)
 				s.player = Vector2(26.5, 30.5)
 				var gkey := InputEventKey.new()
 				gkey.keycode = KEY_G
@@ -7851,7 +7948,10 @@ func _selftest(f: int) -> void:
 				hud.show_expedition(true)
 				var cargo = hud.expedition_panel
 				_st("full last låser upp provytan", cargo.action.visible and cargo.action.text == B.t("Ten more plates"))
-				cargo.action.pressed.emit()
+				hud.close_window()
+				hud._update_texts()
+				_st("lastad landare har en genväg till provet", hud.step_target == "moon" and hud.step_button.visible and hud.step_text.text.contains(B.t("Prepare the lander")))
+				hud.step_button.pressed.emit()
 				var mission = cargo.finale
 				_st("Gryning förhandsvisas utan avfärd", s.flight == null and mission.stage.visible and mission._config.cost == 16)
 				mission.line.select(0)
@@ -7869,6 +7969,8 @@ func _selftest(f: int) -> void:
 				for i in 480:
 					s._tick_flight()
 				mission.refresh()
+				hud._update_texts()
+				_st("efter godkänt prov visar orderkortet vägen till uppskjutningen", hud.step_text.text.contains(B.t("Review launch")) and hud.order_label.text.contains(B.t("Trial passed")))
 				_st("provet väntar på ett eget klick", mission.primary.visible and mission.primary.text == B.t("Launch for the Moon") and s.first_landing.is_empty())
 				mission.primary.pressed.emit()
 				_st("landaren åker med två tomma lager", s.flight.lunar and s.flight.approach > 0 and mission.progress.value == 0)
@@ -7884,6 +7986,8 @@ func _selftest(f: int) -> void:
 				_st("bara kopian gör klart sista ordern", mission.progress.value == 10 and mission.latest.text.contains("Gryning") and mission.latest.text.contains(B.t("Apprentice %d") % 2) and s.first_landing.pilot == 2)
 				mission.primary.pressed.emit()
 				_st("fortsätt bygga stänger fönstret", not hud.window_visible())
+				hud._update_texts()
+				_st("målgång visas med rätt lärling och en väg tillbaka", hud.order_label.text.contains(B.t("Apprentice %d") % 2) and hud.order_label.text.contains(B.t("Order complete")) and hud.step_text.text.contains(B.t("View Moon outpost")))
 		414:
 			if not saving:
 				adopt(Demo.floor_phase())

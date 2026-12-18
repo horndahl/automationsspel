@@ -26,10 +26,13 @@ var _apprentice := -1
 var _route_tick := -1
 var _bench_gap := {}
 
-func show_bench_gap(gap: Dictionary) -> void:
-	_bench_gap = {"cell":gap.cell, "rot":gap.rot, "focus":true, "item":"motor", "path":[],
+func show_bench_gap(gap: Dictionary, item := "motor") -> void:
+	_bench_gap = {"cell":gap.cell, "rot":gap.rot, "focus":true, "item":item, "turn":gap.get("turn", false), "path":[],
 		"grid":main.s.bench.grid.get_instance_id(), "rev":main.s.bench.grid.rev}
 	queue_redraw()
+
+func guided_belt(cell: Vector2i) -> bool:
+	return _bench_gap.has("focus") and cell == _bench_gap.cell and _bench_gap.rev == main.s.bench.grid.rev and _bench_gap.grid == main.s.bench.grid.get_instance_id()
 
 func show_bench_port(port: Dictionary, wall: int) -> void:
 	var grid = main.s.bench.grid
@@ -386,4 +389,5 @@ func _draw_gap(gap: Dictionary) -> void:
 			draw_circle(dot, 4.0, Color("30261c"))
 			draw_circle(dot, 2.5, GOLD)
 		var lift := 82 if gap.has("grid") and pos.y > 168 else 30
-		_badge(pos - Vector2(0, lift), "starve", gap.item, GOLD, B.t("Missing belt · %s") % B.item_name(gap.item).to_lower())
+		var label := B.t("Turn belt · %s") if gap.get("turn", false) else B.t("Missing belt · %s")
+		_badge(pos - Vector2(0, lift), "starve", gap.item, GOLD, label % B.item_name(gap.item).to_lower())

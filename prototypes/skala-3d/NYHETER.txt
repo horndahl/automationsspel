@@ -2,6 +2,18 @@ SKALA 3D – NYHETER
 ==================
 18 december 2026
 ----------------
+- Välj Visa stopp på arbetsbänken för att hitta felvända
+  eller saknade band. Rådgivaren visar hur mycket malm du
+  behöver. Bänken och ritbordet har arbetsljus även på natten.
+- Klicka på ett känt fält på kartan för att få vägvisning.
+  E visar vägen tillbaka till bänken under de första uppdragen.
+  Visa riktning hjälper dig leta efter is, bauxit och litium.
+- I bilen visar nederkanten hur du gasar, styr och backar.
+- Efter lastningen visar uppdraget hur långt lärlingen kommit
+  i jordprovet och på månen, även när Expedition är stängd.
+- Prova\Prova-motorstopp.cmd öppnar en felkopplad motorlinje.
+  Välj Visa stopp och klicka på det markerade bandet. Tryck 1
+  och klicka på båda luckorna.
 - I garaget ser du startverktygen och nästa upplåsning.
   Visa alla tar fram hela raden. Dina egna rader finns kvar.
 - Öppna Expedition (O) och välj Förbered månbygget medan

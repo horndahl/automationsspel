@@ -20,6 +20,7 @@ var _workshop := false
 var hide_ports := false # insyn: luckor och förråd ritas inte
 var playback := false # insynens varurörelser är en modell, inte driftdata
 var show_arrows := false
+var hide_recipes := false
 var hide_port_names := false
 var small_stage := false # fast, avgränsad spelplan i expeditionsfönstret
 var game # Game, för containrarnas kort och etiketter
@@ -532,6 +533,7 @@ func _make(e: Dictionary, shape: int, links: Array, track := -1) -> Node3D:
 			elif big or e.recipe != B.MACHINES[e.mtype].fixed:
 				if Models.icons != null:
 					var board := Sprite3D.new()
+					board.name = "RecipeBoard"
 					board.texture = Models.icons.recipe_board(e.recipe)
 					board.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 					board.shaded = false
@@ -1088,6 +1090,7 @@ func _ensure_cache(changed = null) -> void:
 			"machine":
 				p["spin"] = n.find_child("Spin", true, false)
 				p["warn"] = n.get_node_or_null("Warn")
+				p["recipe_board"] = n.get_node_or_null("RecipeBoard")
 				if e.mtype == "smaltverk" or e.mtype == "ugn":
 					p["glow"] = n.find_child("Glow", true, false)
 				if e.mtype == "press":
@@ -1385,6 +1388,9 @@ func animate(dt: float, frac: float) -> void:
 						p["col"] = col
 						lm.albedo_color = col
 						lm.emission = col
+				var board: Sprite3D = p.get("recipe_board")
+				if board:
+					board.visible = not hide_recipes
 				var warn: Label3D = p.get("warn")
 				if warn:
 					var txt := stuck_text(e)

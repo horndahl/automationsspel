@@ -1170,6 +1170,9 @@ func _open_order_step() -> void:
 	var s = main.s
 	var o = s.current_order()
 	if o == null:
+		show_expedition(true)
+		if s.flight == null:
+			expedition_panel.show_finale(true)
 		return
 	if o.item == "motor":
 		show_book(true, "motor")
@@ -1189,6 +1192,57 @@ func _focus_research(project: String) -> void:
 	show_research(true)
 	if research_cards.has(project):
 		_restore_tree.call_deferred(research_scroll, Vector2i(-1, -1), research_cards[project])
+
+## När kajen är klar följer orderkortet samma körning som expeditionen.
+## Genvägen visar endast provytan. Avfärd kräver alltid ett eget klick.
+func _moon_step(s, tight: bool, full: bool) -> void:
+	var flight = s.flight
+	var headline := B.t("Ten more plates")
+	var status := B.t("Fully loaded")
+	var action := B.t("Prepare the lander")
+	if flight != null:
+		headline = B.t("Moon") if flight.lunar else B.t("Earth  /  Trial")
+		action = B.t("Follow the build")
+		if flight.finished():
+			if flight.lunar:
+				headline = B.t("Order complete")
+				action = B.t("View Moon outpost")
+			else:
+				headline = B.t("Trial passed")
+				action = B.t("Review launch")
+			status = B.t("10 plates from the copy") + "  ·  " + ExpeditionPanel.duration(flight.sim.tick_n)
+		elif flight.stalled():
+			status = B.t("Supply stopped") + "  ·  " + flight.supply_hint()
+			action = B.t("Check supply")
+		elif flight.approach > 0:
+			status = B.t("Landing in %d s") % ceili(float(flight.approach) / B.TPS)
+		elif not flight.built:
+			status = B.t("Built   %d / %d parts") % [flight.plan.parts.size() - flight.sim.sites.size(), flight.plan.parts.size()]
+			status += "  ·  " + dot("plat") + " %d/%d" % [mini(flight.plan.cost, flight.plates(0)), flight.plan.cost]
+		else:
+			status = B.t("B   ·   Copy   %d / 10") % flight.plates(1)
+			status += "  " + _bar(float(flight.plates(1)) / Game.Moon.GOAL, 96)
+		if flight.paused and not flight.finished() and not flight.stalled():
+			action = B.t("Paused · Open expedition")
+	elif not s.first_landing.is_empty():
+		headline = B.t("Order complete")
+		status = B.t("First Moon build") + "  ·  " + ExpeditionPanel.duration(s.first_landing.ticks)
+		action = B.t("New trial")
+	var crew: Dictionary = flight.plan if flight != null else s.first_landing
+	if not crew.is_empty():
+		var design := B.tname(crew.name).left(25).replace("[", "[lb]")
+		headline += "  ·  " + B.t("Apprentice %d") % crew.pilot
+		if full:
+			status += "\n%s  ·  v%d" % [design, crew.version]
+	order_label.text = "[b]%s[/b]\n%s" % [headline, status]
+	if full:
+		var r: Dictionary = s.records
+		order_label.text += "\n[color=#b8cbd9]" + B.t("Probe modules: %.0f/min\nRecords: best %.1f/min · smallest area %s · lowest cost %s") % [
+			s.flow_rate("sondmodul"), r.best_rate, str(r.min_area if r.min_area != null else "–"), str(r.min_cost if r.min_cost != null else "–")] + "[/color]"
+	step_target = "moon"
+	step_button.visible = not tight
+	step_text.text = dot("manlandare") + "  [b]" + action + "[/b]  ·  O"
+	step_button.tooltip_text = B.t("Open Expedition to see the lander and the apprentice.")
 
 func _order_step(s, o, tight: bool) -> void:
 	step_target = ""
@@ -4000,6 +4054,21 @@ func _update_mini_content(dt: float) -> void:
 func _map_draw_rect() -> Rect2:
 	return Rect2(Vector2.ZERO, map_rect.size)
 
+## Bara ikoner som faktiskt ritas får träff. Flera fält kan ligga
+## tätt i översikten, välj i så fall det närmaste under pekaren.
+func _field_at(s, pointer: Vector2, region: Rect2, dr: Rect2) -> Dictionary:
+	var best := {}
+	var radius := 16.5 if map_zoom else 12.5
+	for field in map_fields(s):
+		if not region.has_point(field.at) or (map_panel.ore != "" and field.item != map_panel.ore):
+			continue
+		var point: Vector2 = dr.position + (field.at - region.position) / region.size * dr.size
+		var distance := pointer.distance_to(point)
+		if distance <= radius:
+			radius = distance
+			best = field
+	return best
+
 func _on_map_input(ev: InputEvent) -> void:
 	if not (ev is InputEventMouseButton and ev.pressed):
 		return
@@ -4067,6 +4136,11 @@ func _on_map_input(ev: InputEvent) -> void:
 	if s.relay_covering(wx, wy) != null or s.relay_dark_covering(wx, wy) != null:
 		main.play("click", -10.0)
 		main.enter_remote(Vector2(wx + 0.5, wy + 0.5))
+		return
+	var field := _field_at(s, ev.position, Rect2(reg), dr)
+	if not field.is_empty():
+		main.play("click", -12.0)
+		map_panel.guide_to(field.at, field.item)
 		return
 	if Vector2(wx, wy).distance_to(s.player) <= maxf(s.reach(), 16.0):
 		main.play("click", -12.0)
@@ -5976,6 +6050,10 @@ func refresh_tool_hint() -> void:
 	var kind: String = main.tool.kind
 	var hint := tool_hint(kind, main.view == "floor", s.has_unlock("robot") and kind in main.SITE_KINDS)
 	var turns := Game.turns_with_tool(main.tool)
+	if s.in_car and main.view == "floor" and not main.is_remote():
+		turn_buttons.hide()
+		tools_info.text = B.t("W · Accelerate    A / D · Steer    S · Brake and reverse    G · Get out    M · Map")
+		return
 	turn_buttons.visible = turns
 	if tool_picker.garage and kind == "select":
 		tools_info.text = B.t("WASD · Move    Hold left · Mine    E · Workbench    H · Help") if main.view == "floor" else B.t("Click a hatch to fill it   ·   Right-click to remove   ·   Ctrl+Z to undo   ·   E to leave")
@@ -8022,6 +8100,7 @@ func update(dt: float) -> void:
 	flow_overlay.refresh(dt)
 	main._pf("h:trouble")
 	_update_watch()
+	map_panel.update_guide()
 	main._pf("h:watch")
 	_update_minimap(dt)
 	main._pf("h:minimap")
@@ -8211,14 +8290,7 @@ func _update_texts() -> void:
 		if order_btn.text != ob:
 			order_btn.text = ob
 	if o == null:
-		var r: Dictionary = s.records
-		var headline := B.t("Ten more plates")
-		if s.flight != null:
-			headline = (B.t("Moon") if s.flight.lunar else B.t("Earth  /  Trial")) + "  ·  %d/10" % s.flight.plates(1)
-		elif not s.first_landing.is_empty():
-			headline = B.t("Order complete")
-		order_label.text = B.t("[b]%s  ·  O[/b]\nProbe modules: %.0f/min\nRecords: best %.1f/min · smallest area %s · lowest cost %s") % [
-			headline, s.flow_rate("sondmodul"), r.best_rate, str(r.min_area if r.min_area != null else "–"), str(r.min_cost if r.min_cost != null else "–")]
+		_moon_step(s, tight, full)
 	else:
 		var prog := ""
 		var order_name := B.t(o.text)
@@ -8282,7 +8354,8 @@ func _update_texts() -> void:
 			details += "\n[color=#bbbbbb]%s[/color]" % B.t(io.short if both else io.flavor)
 	elif s.has_unlock("frostviken"):
 		details += B.t("\n\n[color=#aaaaaa]FROSTVIKEN DRIVMEDEL · all orders done[/color]")
-	_order_step(s, o, tight)
+	if o != null:
+		_order_step(s, o, tight)
 	assembly_plan.update_strip(s, tight)
 	advisor.refresh()
 	order_label.text = order_label.text.replace("#aaaaaa", "#95b8ce").replace("#bbbbbb", "#b8cbd9")
@@ -8375,6 +8448,19 @@ func _inspect_belt(e: Dictionary) -> String:
 	var tip := B.t("Click to pick up. Hold for more.") if item != "" else B.t("Hold left to catch the next item.")
 	return info + "\n[color=#57e3c2]" + tip + "[/color]"
 
+func _gather_hint(cell: Vector2i, item: String) -> String:
+	var s = main.s
+	if s.in_car:
+		return B.t("Get out of the vehicle to chop wood (G).") if item == "ved" else B.t("Get out of the car to mine (G).")
+	if not s.in_reach(cell.x, cell.y):
+		return B.t("Too far away – go closer.")
+	if s.bag_room(item) < 1:
+		return s.bag_full_text(item)
+	if item == "ved":
+		var left := int(B.CHOP_HITS[s.tree_at(cell.x, cell.y)]) - int(s.chop_hits.get(cell, 0))
+		return B.t("Hold the left mouse button to chop (%d strokes left)") % left
+	return B.t("Hold the left mouse button to mine")
+
 func _inspect() -> String:
 	var s = main.s
 	var h = main.hover
@@ -8388,13 +8474,14 @@ func _inspect() -> String:
 		if main.view == "floor":
 			var it = s.ore_at(h.x, h.y)
 			if it != null:
-				return B.t("%s [b]%s[/b] ore · %d left in the tile\nHold the left mouse button to mine%s") % [dot(it), B.item_name(it), s.ore_left(h.x, h.y), "" if s.in_reach(h.x, h.y) else B.t(" (go closer)")]
+				var deposit := B.t("%s [b]%s[/b] · %d left in the tile") % [dot(it), B.item_name(it), s.ore_left(h.x, h.y)]
+				return deposit + "\n" + _gather_hint(h, it)
 			elif s.ore.has(Vector2i(h.x, h.y)):
 				return B.t("[color=#aaaaaa]The ore has run out here.[/color]")
 			var tree: String = s.tree_at(h.x, h.y)
 			if tree != "":
-				var left: int = int(B.CHOP_HITS[tree]) - int(s.chop_hits.get(Vector2i(h.x, h.y), 0))
-				return B.t("%s [b]%s[/b] · gives %d wood\nHold the left mouse button to chop (%d strokes left)%s") % [dot("ved"), B.t("Big tree") if tree == "big" else B.t("Tree"), int(B.WOOD_YIELD[tree]), left, "" if s.in_reach(h.x, h.y) else B.t(" (go closer)")]
+				var timber := B.t("%s [b]%s[/b] · gives %d wood") % [dot("ved"), B.t("Big tree") if tree == "big" else B.t("Tree"), int(B.WOOD_YIELD[tree])]
+				return timber + "\n" + _gather_hint(h, "ved")
 			if s.felled.has(Vector2i(h.x, h.y)):
 				var mins: int = ceili(maxf(0.0, float(B.REGROW_TICKS - (s.tick_n - int(s.felled[Vector2i(h.x, h.y)]))) / B.TICKS_PER_MIN))
 				return B.t("[color=#aaaaaa]A stump. The tree grows back in about %d min.[/color]") % mins

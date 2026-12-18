@@ -9,6 +9,16 @@ Spelets regel: **en färdig fabrik blir en maskin.** Det du bygger i arbetsbänk
 
 ![Fabriken vid sjön med en rörbro över bandet och två markerade röranslutningar](screenshots/rorbro-bygg.png)
 
+## Hitta rätt i fabriken
+
+**Karta (M).** Klicka på en känd fyndighet för att få en pil med varusymbol och avstånd. Pilen följer kameran och försvinner när du kommer fram. Esc avbryter. Inom ett fältreläs cirkel har fjärrbygge företräde. För is, bauxit och litium kan du välja **Visa riktning** när varan är tillgänglig men fältet ännu okänt. Du får ett ungefärligt väderstreck tills du har utforskat platsen.
+
+**Arbetsbänken.** Om du är långt bort under de första beställningarna visar E vägen hem. På bänken kan du välja **Visa stopp** hos rådgivaren. En pil visar vilket band du behöver sätta dit eller vrida. Du gör ändringen med ett klick och kan ångra med Ctrl+Z.
+
+**[Prova motorstoppet](Prova/Prova-motorstopp.cmd).** Pressen skickar plåten förbi monteringen. Välj **Visa stopp**, klicka på [det markerade bandet](screenshots/motorstopp.png) och tryck **1** för att fylla metall- och kopparluckorna med ett klick på vardera. När 20 motorer nått Förråd kan du försegla arbetsbänken. Provet har autosparning avstängd.
+
+**Månbygget.** Efter lastningen följer uppdragsrutan lärlingens arbete även om du stänger Expedition. Klicka på knappen under uppdraget för att följa provet eller se månbasen. Du väljer själv när landaren ska lyfta.
+
 ## Egna byggrader
 
 [I garaget](screenshots/byggrad-start.png) visar första raden verktygen du kan använda och **Nästa**, med det som låses upp när beställningen är klar. Efter 10 plåt får du borren på plats 4 ute i världen. Efter 30 tråd får du delaren och monteringen. När 20 motorer har nått Förråd kan du försegla arbetsbänken.

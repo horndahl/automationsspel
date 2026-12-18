@@ -1,5 +1,16 @@
 # Från garaget till månen
 
+## Nytt spel utan extern guide · 18 december 2026
+
+Jag började i huvudmenyn med svenska standardinställningar och spelets inbyggda rådgivare. Jag styrde med simulerade tangenttryck och musklick i Godot och läste av spelbilden. Autosparning var avstängd i testkopian. Mitten av kampanjen kördes automatiskt. Jag använde dess sparpunkter för att spela vidare och kontrollera uppdrag och menyer. En förstagångsspelare återstår att observera.
+
+- **Garaget.** Ett klick på det kända metallfältet gav först ett fel om ett fältrelä. Nu går det att följa en pil dit och hitta hem med E. Jag bröt metall och koppar, fyllde luckorna och fick fram 10 plåtar och 30 tråd.
+- **[Motorstoppet](screenshots/motorstopp.png).** Trots 43 plåt och 36 tråd i ryggsäcken stod ordern kvar på 0/20. Pressen matade Förråd förbi monteringen. Jag öppnade samma sparning igen på natten. Arbetsljuset höll bänken ljus. Visa stopp pekade ut svängen och valde riktning. Efter mitt klick sa rådgivaren att 20 metall saknades. Påfyllningen gav 20/20 och jag kunde försegla linjen. [Prova stoppet](Prova/Prova-motorstopp.cmd) med all malm i ryggsäcken.
+- **Från första containern till navigatorer.** Jag ställde ut den fria kopian och anslöt vindkraft. Rådgivaren föreslog bandbron trots att råvarorna saknades. Nu kommer rådet om borr och rätt ingång först. Från senare sparpunkter öppnade jag kretskortets recept och kontrollerade att forskningsknapparna ledde till Sondmodul och Navigator.
+- **[Söka efter is](screenshots/sokriktning.png).** Rådgivaren öppnade en karta med noll kända isfält. Visa riktning gav ett ungefärligt väderstreck. Antalet utforskade rutor var oförändrat vid båda proven. Jag backade ut från kajen, styrde flakbilen runt sjön och berget och nådde [isfältet](screenshots/vid-isfaltet.png). Där bad infotexten mig först att bryta från förarsätet. I omprovet visade den G, rådgivaren förklarade transporten och jag kunde kliva ur och bryta fyra is till.
+- **[Månbasen](screenshots/uppdrag-manbas.png).** Från den färdiglastade landaren valde jag Plåt v1, två band och lärling 1. Jag startade jordprovet, inväntade godkänt resultat och valde uppskjutning. Kopian gjorde tio plåtar på månen. När jag stängde Expedition visades först gamla sondrekord. Efter ändringen gick det att följa provet och öppna månbasen direkt från uppdragsrutan.
+- **Automatisk kontroll.** Från nytt spel till tio plåtar på månen och tio till efter omladdning. 11 etapper, 29 projekt och 403 345 spelsteg. Därtill 1 772 speltester och 461 gränssnittskontroller per språk på svenska och engelska.
+
 ## Byggraden och månbygget · 18 december 2026
 
 - **Garaget.** I 1366 × 768 behöll [Välj och Rullband](screenshots/byggrad-start.png) sina platser genom de tre beställningarna. Plats 4 gav Borr ute och Press vid bänken. Visa alla, anpassad rad 1, radbyte och återställning kontrollerades på svenska och engelska.

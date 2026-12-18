@@ -670,34 +670,61 @@ static func machine_output_cell(m: Dictionary) -> Vector2i:
 		2: return Vector2i(m.x + (m.w - 1 if far else 0), m.y + m.h)
 	return Vector2i(m.x - 1, m.y + (m.h - 1 if far else 0))
 
-## Följ även fulla band på arbetsbänken enligt riktningarna i offer.
-## Alla maskiner som gör varan startar sökningen. En fungerande gren räcker.
+## Följ även fulla band enligt riktningarna i offer. En fungerande gren
+## räcker. Försegling behöver bara första luckan på vägen till Förråd.
 func output_gap(item: String, frame: Vector2i) -> Dictionary:
+	return bench_route(item, frame, "", false).gap
+
+## Rådgivaren kan även söka från en lucka till en maskin. Undersök
+## befintliga vägar först, därefter vägar med exakt en lagd eller
+## vriden bandruta. Ingen provbyggnad och ingen ändring av lasten.
+func bench_route(item: String, frame: Vector2i, product := "", try_turn := true) -> Dictionary:
 	var queue := []
 	for e in entities:
 		if e.kind == "machine" and e.recipe != null and B.RECIPES[e.recipe].output == item:
-			queue.append([machine_output_cell(e), e.rot])
+			queue.append([machine_output_cell(e), e.rot, {}])
+		elif e.kind == "source" and e.item == item and product != "":
+			queue.append([Vector2i(e.x + DX[e.rot], e.y + DY[e.rot]), e.rot, {}])
 	var seen := {}
 	var first := {}
+	var bypass := false
+	var alternatives := []
 	var i := 0
-	while i < queue.size():
+	while i < queue.size() or not alternatives.is_empty():
+		if i == queue.size():
+			queue = alternatives
+			alternatives = []
+			i = 0
 		var cell: Vector2i = queue[i][0]
 		var d: int = queue[i][1]
+		var fix: Dictionary = queue[i][2]
 		i += 1
 		var key := Vector3i(cell.x, cell.y, d)
-		if seen.has(key):
+		if seen.has(key) or fix.get("cell") == cell:
 			continue
 		seen[key] = true
 		var e = at(cell.x, cell.y)
+		var inside := Rect2i(Vector2i.ZERO, frame).has_point(cell)
+		if try_turn and fix.is_empty() and inside and (e == null or e.kind == "belt"):
+			for turn in [d, left(d), right(d)]:
+				if e == null or e.rot != turn:
+					var change := {"cell":cell, "rot":turn, "turn":e != null}
+					alternatives.append([cell + Vector2i(DX[turn], DY[turn]), turn, change])
 		if e == null or (e.kind == "belt" and d == opposite(e.rot)):
-			if first.is_empty() and Rect2i(Vector2i.ZERO, frame).has_point(cell):
+			if fix.is_empty() and first.is_empty() and inside:
 				first = {"cell":cell, "rot":d}
 			continue
 		var dirs := []
 		match e.kind:
 			"sink":
 				if e.get("port_id", "") != "":
-					return {}
+					if product == "":
+						return {"connected":fix.is_empty(), "gap":fix, "bypass":false}
+					if fix.is_empty():
+						bypass = true
+			"machine":
+				if e.recipe != null and B.RECIPES[e.recipe].output == product and B.RECIPES[e.recipe].inputs.has(item):
+					return {"connected":fix.is_empty(), "gap":fix, "bypass":bypass}
 			"belt": dirs = [e.rot]
 			"bridge": dirs = [d]
 			"splitter":
@@ -707,8 +734,8 @@ func output_gap(item: String, frame: Vector2i) -> Dictionary:
 				if d == e.rot:
 					dirs = [left(d) if e.filter == item else d]
 		for out in dirs:
-			queue.append([cell + Vector2i(DX[out], DY[out]), out])
-	return first
+			queue.append([cell + Vector2i(DX[out], DY[out]), out, fix])
+	return {"connected":false, "gap":first, "bypass":bypass}
 
 static func instance_ports(inst: Dictionary, ctx) -> Array:
 	var v = ctx.get_version(inst.module_id, inst.version) if ctx != null else null

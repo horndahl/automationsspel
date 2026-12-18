@@ -1504,7 +1504,7 @@ static func build(name: String):
 			s.store = {"metall": 30}
 			s.set_mining(Vector2i(27, 11))
 			return s
-		"motorstart", "motorfel":
+		"motorstart", "motorfel", "motorstopp":
 			# där en nybörjare står vid beställningen "Leverera 20 motorer": startpaketet plus en trådlinje.
 			# "motorfel": en montering som får plåt och tråd men saknar band vid utkastet.
 			var s = Game.new_game()
@@ -1517,6 +1517,17 @@ static func build(name: String):
 			for e in s.bench.grid.entities:
 				if e.kind == "source" and e.role == "hatch":
 					e.stock = 40
+			if name == "motorstopp":
+				# Genomspelningens felkoppling. Plåten fortsätter rakt fram
+				# förbi bandet ned till monteringen. Ingen last förbrukas i väntan.
+				for x in [5, 6]:
+					s.remove_at("bench", x, 3, false)
+				s.build("bench", {"kind": "machine", "mtype": "montering", "recipe": "motor"}, 5, 3, 1, false)
+				s.build("bench", {"kind": "belt"}, 5, 2, 2, false)
+				for e in s.bench.grid.entities:
+					if e.kind == "source":
+						e.stock = 0
+				s.store = {"plat": 21, "trad": 36, "metall": 20, "koppar": 30}
 			if name == "motorfel":
 				for c in [Vector2i(5, 1), Vector2i(6, 1), Vector2i(7, 1), Vector2i(8, 1), Vector2i(4, 3), Vector2i(5, 3), Vector2i(6, 3), Vector2i(7, 3), Vector2i(8, 3)]:
 					s.remove_at("bench", c.x, c.y, false)

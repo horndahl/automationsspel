@@ -92,18 +92,21 @@ func _open() -> void:
 			hud.show_map(true)
 			hud.map_zoom = main.s.exploration.fits_near(main.s.player, hud.MAP_NEAR)
 			hud.map_panel.highlight_ore(tip.target)
+		"Find bench": main.guide_to_bench()
 		"Workbench":
 			if main.view != "bench" and main.s.near_workbench():
 				main.toggle_bench()
 		"Show stop":
+			if main.s.phase != "bench":
+				return
 			if main.view != "bench" and main.s.near_workbench():
 				main.toggle_bench()
 			if main.view == "bench":
-				var gap: Dictionary = main.s.bench.grid.output_gap("motor", main.s.bench.frame)
-				if gap.has("cell"):
-					main.rot = gap.rot
+				var next := _garage(main.s, main.view)
+				if next.has("gap"):
+					main.rot = next.gap.rot
 					main.set_tool({"kind":"belt"})
-					hud.flow_overlay.show_bench_gap(gap)
+					hud.flow_overlay.show_bench_gap(next.gap, next.target)
 		"Library":
 			hud.lib_tab = "container"
 			hud.show_library(true)
@@ -128,6 +131,8 @@ func refresh() -> void:
 			tip = next
 			message.text = tip.get("text", "")
 			action.text = B.t(tip.action) if tip.get("action", "") != "" else ""
+			# Reservera plats även för pilen och den bredare ramen vid hovring.
+			action.custom_minimum_size.x = ceilf(action.get_theme_font("font").get_string_size(action.text, HORIZONTAL_ALIGNMENT_LEFT, -1, 13).x) + 52
 	# Kretskort och sondmoduler har redan en klickbar rad med material och takt.
 	action.visible = action.text != "" and (hud.step_target == "" or hud.step_target != tip.target)
 	visible = not tip.is_empty()
@@ -158,7 +163,7 @@ static func suggest(s, view: String) -> Dictionary:
 	if order == null:
 		if not s.first_landing.is_empty() or s.flight != null:
 			return {}
-		return _tip(B.t("Your lander is ready. Choose a plate line and an apprentice for a trial run."), "Expedition")
+		return _tip(B.t("Your lander is ready. Choose a plate line and an apprentice for a trial run."), "Expedition", "moon")
 	if order.kind == "expedition":
 		return _expedition(s)
 	if order.item == "motor" and s.containers().is_empty() and not s.library.is_empty():
@@ -173,6 +178,11 @@ static func suggest(s, view: String) -> Dictionary:
 		"motor":
 			if s.power_nets.is_empty() and not s.containers().is_empty():
 				return _tip(B.t("Start with two free turbines and five poles. Place turbines 8 tiles apart and connect the drills and container."))
+			if not s.first_motor_docked and s.containers().size() == 1:
+				for stop in s.troubles():
+					if stop.what == "instance" and stop.kind == "starve" and stop.item in ["metall", "koppar"]:
+						var ore := B.item_name(stop.item).to_lower()
+						return _tip(B.t("The container needs %s. Connect a powered drill to the matching input by belt.") % ore, "Map", stop.item)
 			for id in ["bro", "lager"]:
 				if not s.research_is_done(id):
 					return _project(s, id)
@@ -197,45 +207,103 @@ static func suggest(s, view: String) -> Dictionary:
 			return _tip(B.t("Choose New hall on the drawing board (Tab). Supply Final assembly with modules, navigators and frames."), "Recipes", order.item)
 	return {}
 
+## Följ varans faktiska väg. Endast en säker träff får en klickbar
+## bandmarkering. Spelaren sköter själva ändringen och kan ångra den.
+static func _connection(s, item: String, product: String, end: String) -> Dictionary:
+	var path: Dictionary = s.bench.grid.bench_route(item, s.bench.frame, product)
+	if path.connected:
+		return {}
+	var goods := B.item_name(item)
+	var text := B.t("Lead %s to %s by belt.") % [goods.to_lower(), end]
+	if path.bypass:
+		text = B.t("%s goes to Stores. Turn the belt towards %s.") % [goods, end]
+	elif path.gap.get("turn", false):
+		text = B.t("Turn the belt carrying %s towards %s.") % [goods.to_lower(), end]
+	elif not path.gap.is_empty():
+		text = B.t("Extend the %s belt towards %s.") % [goods.to_lower(), end]
+	if path.gap.is_empty():
+		return _tip(text, "Recipes", product if product != "" else item)
+	var tip := _tip(text, "Show stop", item)
+	tip.gap = path.gap
+	return tip
+
 static func _garage(s, view: String) -> Dictionary:
 	var at_bench := view == "bench"
+	var home := "Workbench" if s.near_workbench() else "Find bench"
 	if s.has_unlock("floor"):
-		if not s.bench.grid.output_gap("motor", s.bench.frame).is_empty():
-			var link := "Show stop" if at_bench or s.near_workbench() else "Map"
-			return _tip(B.t("%d motors complete. Connect the assembler to Stores with a belt before sealing.") % B.ORDERS[2].amount, link)
+		var gap: Dictionary = s.bench.grid.output_gap("motor", s.bench.frame)
+		if not gap.is_empty():
+			var tip := _tip(B.t("%d motors complete. Connect the assembler to Stores with a belt before sealing.") % B.ORDERS[2].amount, "Show stop" if at_bench or s.near_workbench() else home, "motor")
+			tip.gap = gap
+			return tip
 		if at_bench:
 			return _tip(B.t("Select Seal the bench to turn the whole line into a container. Your first copy is free."))
-		return _tip(B.t("Open the workbench in the garage (E). Choose Seal the bench to make your first container."), "Workbench" if s.near_workbench() else "Map")
-	var o = s.current_order()
-	if o.item == "motor":
-		if not at_bench and s.near_workbench():
-			return _tip(B.t("Open the workbench and add an assembler. Send its motors to Stores."), "Workbench")
-		return _tip(B.t("Feed plate and wire into an assembler. Belt the motors to Stores to unlock sealing."), "Recipes", o.item)
-	var metal: bool = o.item == "plat"
-	var ore := "metall" if metal else "koppar"
-	var stock := 0
-	var finished := 0
+		return _tip(B.t("Open the workbench in the garage (E). Choose Seal the bench to make your first container."), home)
+	var stock := {}
+	var machines := {}
 	for e in s.bench.grid.entities:
-		var goods := Grid.contents(e)
-		stock += int(goods.get(ore, 0))
-		finished += int(goods.get(o.item, 0))
-	var batch: int = B.RECIPES[o.item].count
-	# Färdiga varor i ryggsäcken ingår redan i order_count.
-	var remaining := ceili((o.amount - s.order_count - finished) / float(batch))
-	var needed := remaining - stock - int(s.store.get(ore, 0))
-	if needed > 0:
-		if needed == ceili(o.amount / float(batch)) and not at_bench:
-			if metal:
+		var cargo := Grid.contents(e)
+		for item in cargo:
+			stock[item] = stock.get(item, 0) + cargo[item]
+		if e.kind == "machine" and e.recipe != null:
+			machines[B.RECIPES[e.recipe].output] = true
+	var o = s.current_order()
+	var remaining: int = maxi(0, o.amount - s.order_count - int(stock.get(o.item, 0)))
+	if o.item == "motor" and not machines.has("motor"):
+		if not at_bench:
+			return _tip(B.t("Open the workbench and add an assembler. Send its motors to Stores."), home)
+		return _tip(B.t("Make room for a 2×2 assembler. Right-click to remove belts. Feed it from the press and wire drawer."), "Recipes", "motor")
+	var parts := ["plat", "trad"] if o.item == "motor" else [o.item]
+	var shortages := {}
+	var refill := ""
+	for part in parts:
+		var recipe: Dictionary = B.RECIPES[part]
+		var ore: String = recipe.inputs.keys()[0]
+		var machine := B.t("Press") if part == "plat" else B.t("Wire drawer")
+		if not machines.has(part):
+			return _tip(B.t("Add a machine for %s at the workbench.") % B.item_name(part).to_lower(), "Recipes" if at_bench else home, part)
+		if at_bench:
+			var feed := _connection(s, ore, part, machine)
+			if not feed.is_empty():
+				return feed
+			var out := _connection(s, part, "motor" if o.item == "motor" else "", B.t("Assembler") if o.item == "motor" else B.t("Stores"))
+			if not out.is_empty():
+				return out
+		# Delarna i en pågående körning ingår i Grid.contents. Plåt och tråd
+		# i ryggsäcken kan inte matas baklänges genom malmluckorna.
+		var count: int = remaining
+		if o.item == "motor":
+			count = maxi(0, remaining * B.RECIPES.motor.inputs[part] - int(stock.get(part, 0)))
+		var need := ceili(count / float(recipe.count)) * int(recipe.inputs[ore]) - int(stock.get(ore, 0))
+		var carried := int(s.store.get(ore, 0))
+		if need > carried:
+			shortages[ore] = need - carried
+		elif need > 0 and refill.is_empty():
+			refill = ore
+	if at_bench and o.item == "motor":
+		var output := _connection(s, "motor", "", B.t("Stores"))
+		if not output.is_empty():
+			return output
+	if not shortages.is_empty():
+		var ore: String = shortages.keys()[0]
+		var needed: int = shortages[ore]
+		if o.item == "motor":
+			var missing := PackedStringArray()
+			for it in shortages:
+				missing.append("%d %s" % [shortages[it], B.item_name(it).to_lower()])
+			return _tip(B.t("Still needed for the motors · %s. Mine the ore and fill the hatches.") % " + ".join(missing), "Map", ore)
+		if not at_bench and needed == ceili(o.amount / float(B.RECIPES[o.item].count)):
+			if ore == "metall":
 				return _tip(B.t("Hold the left mouse button on metal ore to mine 10 metal. The map highlights the deposits."), "Map", ore)
 			return _tip(B.t("Mine 15 copper for 30 wire. Take it back to the workbench in the garage."), "Map", ore)
 		return _tip(B.t("Mine %d more %s. Load the hatch at the workbench in the garage.") % [needed, B.item_name(ore).to_lower()], "Map", ore)
-	if not at_bench:
-		return _tip(B.t("Take your ore to the garage. Press E beside the workbench to open it."), "Workbench" if s.near_workbench() else "Map")
-	if metal:
-		if stock == 0 and s.order_count == 0:
+	if not refill.is_empty():
+		if not at_bench:
+			return _tip(B.t("Take your ore to the garage. Press E beside the workbench to open it."), home)
+		if o.item == "plat":
 			return _tip(B.t("Click the metal hatch. The press is already connected to Stores."), "Recipes", o.item)
-		return _tip(B.t("Keep the metal hatch supplied. Each plate that reaches Stores counts towards your order."), "Recipes", o.item)
-	return _tip(B.t("Run a belt from the copper hatch through the wire drawer to Stores. Click the hatch to load copper."), "Recipes", o.item)
+		return _tip(B.t("Choose tool 1 and click the %s hatch to load ore from your backpack.") % B.item_name(refill).to_lower(), "Recipes", o.item)
+	return _tip(B.t("The bench has enough material. %s counts when it reaches Stores.") % B.item_name(o.item), "Recipes", o.item)
 
 # Följ trädets egna krav i stället för att föreslå ett låst slutprojekt.
 static func _project(s, id: String) -> Dictionary:
@@ -287,5 +355,7 @@ static func _expedition(s) -> Dictionary:
 	if project != "" and not s.research_is_done(project) and s.depots_with(it).is_empty():
 		return _project(s, project)
 	if it == "is" and s.received(it) == 0 and s.depots_with(it).is_empty():
+		if s.exploration.known(B.ICE_FIELD):
+			return _tip(B.t("Ice discovered. Power a drill, fill a storage and haul the ice to a storage belted to the dock."), "Expedition" if s.player.distance_to(B.ICE_FIELD) <= B.SNOW_R else "Map", it)
 		return _tip(B.t("Find ice north of the garage. Connect the ice field to the dock to start loading."), "Map", it)
 	return _tip(B.t("%s %d/%d at the dock. Open Expedition to find the missing delivery.") % [B.item_name(it), s.received(it), s.payload_goal(it)], "Expedition")
