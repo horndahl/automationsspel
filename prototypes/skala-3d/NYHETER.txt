@@ -2,6 +2,14 @@ SKALA 3D – NYHETER
 ==================
 18 december 2026
 ----------------
+- Testa Ingenjörsprov i Forskning (F) efter första förseglingen.
+  Bygg en linje på 10 × 6 rutor som ger minst 24 motorer/min
+  med bara metall och koppar. Provkör och läs var flödet stannar.
+  Slå på Byggtips om du vill se ett sätt att dra banden.
+- Pausa och fortsätt när du vill. Ditt vanliga utkast finns kvar.
+  När du klarar provet hamnar din container i Bibliotek (B) och
+  du kan välja receptet Motorpar i alla monteringar.
+- Prova\Prova-ingenjorsprov.cmd startar provet utan autosparning.
 - Forska på Aluminium med en mobil provstation. Efter Vätskor och
   Godsfordon lämnar du 30 stål, 15 motorer och 10 kretskort till
   Uppfinnarverkstaden. Hämta stationen vid garaget med flakbil

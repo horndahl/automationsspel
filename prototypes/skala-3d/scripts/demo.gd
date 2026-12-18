@@ -863,6 +863,10 @@ static func build(name: String):
 			for i in 120:
 				s.tick()
 			return s
+		"ingenjorsprov":
+			var factory = floor_phase()
+			factory.engineering_board(true, "")
+			return factory
 		"faltforskning":
 			return field_research()
 		"ideer":

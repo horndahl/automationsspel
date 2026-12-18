@@ -1,5 +1,12 @@
 # Från garaget till månen
 
+## Ingenjörsprov · 18 december 2026
+
+- **[Motorpar](Prova/Prova-ingenjorsprov.cmd).** Starten gav 20 motorer/min. Dragverket gav 60 tråd/min och monteringen behövde 72. [Ett extra dragverk och fem banddelar](screenshots/ingenjorsprov.png) gav 24 motorer/min under åtta mätminuter. Avbrott på utbandet och en borttagen press gav olika råd vid omprov.
+- **[Färdig container](screenshots/motorpar.png).** Lösningen blev 5 × 3 rutor och kostade 36 plåt och 10 tråd. En kopia byggdes i demofabriken. Två kopior med full el och fri matning lämnade tillsammans 48 motorer under en minut efter uppvärmning.
+- **Utkast och äldre sparningar.** En sparfil från 10d6f81 med ett borttaget band i Motorlinje gick att ladda, starta provet i och spara igen. Efter laddning och paus var den ursprungliga ritningen identisk. Det gick att återuppta ett eget försök med ett nytt dragverk kvar.
+- **Hel kampanj utan ingenjörsprovet.** Testföraren klarade alla 11 etapper och 29 projekt på 403 345 spelsteg. Efter omladdning på månen gjorde lärlingen tio plåtar till.
+
 ## Fältforskning · 18 december 2026
 
 - **[Bauxitprovet](Prova/Prova-faltforskning.cmd).** Testföraren byggde en bil, kopplade på flaket och hämtade stationen vid garaget. En omladdning efter åtta borrprov bevarade arbetet. Föraren lämnade 20 borrprov med 40 bauxit vid garaget. Prototypen tillverkade tio tackor vid gruvan med vattenpump och vindkraft. Därefter fortsatte samma raffinaderi på malm från borrarna.

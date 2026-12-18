@@ -20,7 +20,7 @@ static func t(s: String) -> String:
 ## Namn som spelet har hittat på (Plate line, Chore 3, Template 2) lagras på engelska och översätts här.
 ## Namn som spelaren har skrivit finns inte i tabellen och visas som de är.
 ## Äldre sparningar har svenska standardnamn: på engelska översätts de tillbaka.
-const NAME_KEYS := ["Plate line", "Wire line", "Wafer line", "Motor line", "Frame line", "Lens line", "Circuit board line",
+const NAME_KEYS := ["Plate line", "Wire line", "Wafer line", "Motor line", "Motor pair", "Frame line", "Lens line", "Circuit board line",
 	"Sensor line", "Servo line", "Probe line", "Power module line", "Module", "Hall", "Chore %d", "Template %d"]
 
 static func tname(s: String) -> String:
@@ -185,6 +185,7 @@ const RECIPES := {
 	# ritningar (alternativa recept)
 	"trad_folie": {"inputs": {"folie": 1}, "output": "trad", "count": 3, "seconds": 2, "name": "Wire from foil"},
 	"servo_par": {"inputs": {"motor": 2, "kretskort": 1}, "output": "servo", "count": 2, "seconds": 6, "name": "Servo pair"},
+	"motor_par": {"inputs": {"plat": 2, "trad": 6}, "output": "motor", "count": 2, "seconds": 5, "name": "Motor pair"},
 	"motor_stal": {"inputs": {"stal": 1, "trad": 2}, "output": "motor", "count": 1, "seconds": 5, "name": "Motor (steel)"},
 }
 
@@ -203,7 +204,7 @@ const MACHINES := {
 	"slutmontering": {"name": "Final assembly", "w": 4, "h": 4, "fixed": "manlandare", "hall_only": true,
 		"cost": {"plat": 60, "stal": 40, "motor": 20, "kretskort": 10}},
 	"montering": {"name": "Assembler", "w": 2, "h": 2, "fixed": "",
-		"recipes": ["motor", "motor_stal", "ram", "kretskort", "kretskort_harts", "tryckkarl", "sensor", "servo", "servo_par", "sondmodul", "laser", "navigator", "batteri", "kraftmodul"], "cost": {"plat": 6, "trad": 6}},
+		"recipes": ["motor", "motor_par", "motor_stal", "ram", "kretskort", "kretskort_harts", "tryckkarl", "sensor", "servo", "servo_par", "sondmodul", "laser", "navigator", "batteri", "kraftmodul"], "cost": {"plat": 6, "trad": 6}},
 }
 
 const LOGISTICS_COST := {

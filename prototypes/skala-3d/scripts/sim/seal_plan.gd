@@ -20,10 +20,12 @@ var halls := []
 var error := ""
 var index := 0
 var test := {}
+var stalls := {}
+var _assemblers := []
 
 static func signature(s) -> int:
 	var b = s.bench
-	return hash([b.editing, b.frame, b.ports, s.bench_level(), Grid.clean_copy(b.grid.entities),
+	return hash([s.engineering.get("active", false), b.editing, b.frame, b.ports, s.bench_level(), Grid.clean_copy(b.grid.entities),
 		s.library.map(func(m): return [m.id, m.versions.size()]), s.research_done, s.unlocks])
 
 func _init(s) -> void:
@@ -35,6 +37,8 @@ func _init(s) -> void:
 	var b = s.bench
 	mid = b.editing
 	test = Grid.begin_measure(b.frame, Grid.clean_copy(b.grid.entities), b.ports.duplicate(true))
+	if s.engineering.get("active", false):
+		_assemblers = test.grid.entities.filter(func(e): return e.kind == "machine" and e.mtype == "montering")
 	_copy_cards(s, test.entities)
 	if mid == null:
 		return
@@ -87,6 +91,11 @@ func run() -> void:
 		test.grid.test_belt_step = _step
 		test.grid.test_locks = _locks
 		Grid.advance_measure(test, self, 64)
+		# Ta stickprov efter uppvärmningen. Mät väntan i testkopian, aldrig i den levande fabriken.
+		if not _assemblers.is_empty() and test.step > B.MEASURE_WARMUP:
+			for m in _assemblers:
+				var reason = m.missing if m.status == "starve" else m.status
+				stalls[reason] = stalls.get(reason, 0) + 1
 		if test.step == B.MEASURE_TICKS:
 			var result := Grid.measured_card(test, self)
 			var v := {"frame": test.frame, "entities": test.entities, "ports": test.ports,

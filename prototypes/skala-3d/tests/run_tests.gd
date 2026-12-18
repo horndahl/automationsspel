@@ -136,6 +136,7 @@ func _init() -> void:
 	_workshop_tests()
 	_prototype_tests()
 	_idea_tests()
+	_engineering_tests()
 	_field_tests()
 	_material_tests()
 	_recipe_board_tests()
@@ -5685,6 +5686,72 @@ func _fraktion_tests() -> void:
 	check("svenskan har namnen", B.fluid_name("tjarharts") == "Tjärharts" and B.fluid_name("naring") == "Näring" and B.t(B.FLUID_PARTS.ventil.name) == "Överflödesventil" and Hud.valve_mode_text(0) == "Överflöde: släpper fram det som ligger över 80 %" and Hud.valve_mode_text(2) == "Backventil: släpper fram allt")
 
 ## Kund för vätskorna: tappverket gör drivceller, och Frostviken beställer dem efter isen.
+## Från en flaskhals till en byggbar kopia, utan att förlora originalet.
+func _engineering_tests() -> void:
+	var start = Game.new_game()
+	check("ingenjörsprovet väntar på första förseglingen", start.engineering_board(true, "") != "")
+	var old = Demo.floor_phase().to_dict()
+	old.erase("engineering")
+	var s = Game.from_dict(old)
+	s.open_module("m1")
+	s.remove_at("bench", 2, 1)
+	var before := Game.Engineering.wiring(s)
+	var stock: Dictionary = s.store.duplicate()
+	var request := cmd("engineering_board", [true, ""], s.player)
+	check("äldre sparfil kan starta provet via spelkommandot", Game.valid_cmd(request) and s.exec_cmd(request) == "" and Game.Engineering.active(s))
+	check("inga dubbla starter eller genvägar till färdiga motorer", s.exec_cmd(request) != "" and s.set_frame(10, 8) != null and s.place_port(-1, 1, "in", "motor") != null and s.bench.frame == Vector2i(10, 6))
+	var machine = s.bench.grid.at(4, 1)
+	s.set_recipe(machine.id, "motor")
+	check("försöksreceptet finns bara i provet", machine.recipe == "motor_par" and not s.has_unlock("recipe:motor_par") and not s.recipe_known("motor_par"))
+	var first = s.seal()
+	check("ett dragverk ger 20 av 24 motorer och råd om tråd", first.has("report") and first.report.reason == "wire" and first.report.rate == 20.0, first)
+	check("omprov rör varken resurser eller bibliotek", s.store == stock and s.library.size() == 1 and s.library[0].versions.size() == 1)
+	s = Game.from_text(s.to_text())
+	var peer = Game.from_bytes(s.to_bytes())
+	ticks(s, 30)
+	ticks(peer, 30)
+	check("aktivt prov och resultat följer med i sparfil och nätspel", s.net_state() == peer.net_state() and s.engineering.report.wiring == Game.Engineering.wiring(s))
+	var stamp := Game.SealPlan.signature(s)
+	s.remove_at("bench", 7, 1)
+	check("avbrott vid utporten räknas inte som trådbrist", s.seal().report.reason == "exit")
+	check("en gammal bekräftelse får inte nollställa en nyare ritning", s.reset_engineering(stamp) != "")
+	check("återställ bara provet", s.reset_engineering(Game.SealPlan.signature(s)) == "" and not s.engineering.has("report") and s.bench.grid.at(7, 1) != null)
+	s.remove_at("bench", 1, 1)
+	check("utan press får man råd om plåt", s.seal().report.reason == "plate")
+	s.reset_engineering(Game.SealPlan.signature(s))
+	s.build("bench", {"kind":"machine", "mtype":"dragverk"}, 1, 5, 1)
+	check("det räcker inte att bara ställa dit dragverket", s.seal().report.reason == "feed")
+	check("paus återställer den pågående ändringen av m1", s.engineering_board(false, "") == "" and s.bench.editing == "m1" and Game.Engineering.wiring(s) == before and not s.assembler_recipe("motor_par"))
+	s = Game.from_text(s.to_text())
+	check("återuppta efter omladdning med dragverket kvar", s.engineering_board(true, "") == "" and s.bench.grid.at(1, 5) != null and s.engineering.report.reason == "feed")
+	for p in [[2,5,1], [3,5,1], [4,5,0], [4,4,0], [4,3,0]]:
+		s.build("bench", {"kind":"belt"}, p[0], p[1], p[2])
+	var job = s.begin_seal().job
+	job.run()
+	var result = s.seal("", job)
+	check("uppmätt 24/min låser upp Motorpar och förseglar en ny kopia", result.get("engineering", false) and result.module_id == "m2" and s.engineering.rate == 24 and s.library.size() == 2, result)
+	check("originalet är intakt och provet kan inte lösas in igen", Game.Engineering.wiring(s) == before and s.bench.editing == "m1" and s.seal("", job).has("error") and s.engineering_board(true, "") != "")
+	s = Game.from_text(s.to_text())
+	var v = s.get_version("m2", 1)
+	check("recept och riktig kapacitet finns kvar efter omladdning", s.assembler_recipe("motor_par") and s.recipe_known("motor_par") and v != null and v.card.outputs[0].rate == 24 and v.card.inputs.size() == 3)
+	check("ingen besparing av råvaror i motorprovet", v != null and v.card.inputs[0].rate == 24 and v.card.inputs[1].rate + v.card.inputs[2].rate == 36)
+	s.remove_at("floor", 38, 12)
+	check("nya containern kan byggas från biblioteket", s.place_copy("m2", 38, 12, 0, false) == null and s.world.at(38, 12).module_id == "m2")
+	var floor_grid := Grid.new()
+	var outputs := []
+	for y in [0, 5]:
+		floor_grid.add(Grid.make_instance("m2", 1, 0, y, 0, v.frame))
+		for row in 3:
+			floor_grid.add(Grid.make_source(-1, y + row, 1, "metall" if row == 0 else "koppar", "test", 0, 0, 0))
+		outputs.append(floor_grid.add(Grid.make_sink(5, y, 1, "test")))
+	for i in B.TICKS_PER_MIN * 2:
+		floor_grid.tick(s)
+	var n: int = outputs[0].counts.get("motor", 0) + outputs[1].counts.get("motor", 0)
+	for i in B.TICKS_PER_MIN:
+		floor_grid.tick(s)
+	var delivered: int = outputs[0].counts.get("motor", 0) + outputs[1].counts.get("motor", 0) - n
+	check("två matade containrar med full el lämnar 48 motorer på en minut", delivered == 48, delivered)
+
 ## Från betald station till ett färdigt raffinaderi.
 func _field_tests() -> void:
 	var start = Demo.floor_phase()

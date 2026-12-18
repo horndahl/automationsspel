@@ -16,6 +16,7 @@ const PackVan = preload("res://scripts/sim/pack_van.gd")
 const Distribution = preload("res://scripts/sim/distribution.gd")
 const Moon = preload("res://scripts/sim/moon.gd")
 const SealPlan = preload("res://scripts/sim/seal_plan.gd")
+const Engineering = preload("res://scripts/sim/engineering.gd")
 var flight: Moon
 var first_landing := {}
 var first_motor_docked := false
@@ -41,6 +42,7 @@ var flow_buckets := {}
 var flow_cur := {}
 var bench := {} # frame, grid, ports, editing, name, level (1 = container, 2 = hall)
 var bench_hist := []
+var engineering := {} # provutkast, pausad ritning och det senaste mätresultatet
 const Exploration = preload("res://scripts/sim/exploration.gd")
 var exploration := Exploration.new()
 var world: Grid
@@ -2399,6 +2401,8 @@ const CMD_ARGS := {
 	"refresh_part": [TYPE_STRING],
 	"retry_upgrade": [TYPE_INT],
 	"new_design": [],
+	"engineering_board": [TYPE_BOOL, TYPE_STRING],
+	"reset_engineering": [TYPE_INT],
 	"new_hall": [],
 	"buy_truck": [],
 	"buy_carrier": [TYPE_ARRAY],
@@ -2593,6 +2597,8 @@ static func _valid_tool(t: Dictionary) -> bool:
 ## Det av spelet som ska vara lika på alla datorer. Gubbarna, bilarna, loggen och meddelandena hör inte dit.
 func net_state() -> Dictionary:
 	var d := _net_state()
+	if not engineering.is_empty():
+		d["engineering"] = engineering
 	if not pack_vans.is_empty():
 		d["pack_vans"] = pack_vans
 	if flight != null:
@@ -5782,7 +5788,9 @@ func build(view: String, t: Dictionary, x: int, y: int, rot: int, check_reach :=
 			var recipe = t.get("recipe", null)
 			if d.fixed != "":
 				recipe = d.fixed
-			elif recipe != null and not has_unlock("recipe:" + recipe):
+			elif Engineering.active(self):
+				recipe = Engineering.RECIPE
+			elif recipe != null and not assembler_recipe(recipe):
 				recipe = null
 			e = Grid.make_machine(t.mtype, x, y, rot, recipe)
 		_:
@@ -5921,11 +5929,33 @@ func remove_at(view: String, x: int, y: int, check_reach := true):
 		log_event("remove", {"view": view, "kind": "matare" if e.kind == "source" else e.kind})
 	return null
 
+func bench_data() -> Dictionary:
+	return {"frame": bench.frame, "grid": bench.grid.to_data(), "ports": bench.ports, "editing": bench.editing, "name": bench.name, "level": bench_level()}
+
+func restore_bench(data: Dictionary) -> void:
+	bench = {"frame": data.frame, "grid": Grid.from_data(data.grid), "ports": data.ports, "editing": data.editing, "name": data.name, "level": int(data.get("level", 1))}
+	bench_hist = []
+
+func engineering_board(enter: bool, draft_name: String) -> String:
+	return Engineering.switch_board(self, enter, draft_name)
+
+func reset_engineering(stamp: int) -> String:
+	if not Engineering.active(self) or stamp != SealPlan.signature(self):
+		return B.t("The drawing board has already changed.")
+	engineering.erase("report")
+	Engineering.start(self)
+	return ""
+
+func assembler_recipe(recipe: String) -> bool:
+	if Engineering.active(self):
+		return recipe == Engineering.RECIPE
+	return has_unlock("recipe:" + recipe)
+
 func set_recipe(id: int, recipe: String) -> void:
 	var e = bench.grid.find_id(id)
 	if e == null or e.kind != "machine" or B.MACHINES[e.mtype].fixed != "":
 		return
-	if not has_unlock("recipe:" + recipe):
+	if not assembler_recipe(recipe):
 		return
 	if phase == "bench" and e.recipe != recipe:
 		_recover(Grid.contents(e), true, true)
@@ -6002,6 +6032,8 @@ func add_hall_inputs(signature: int):
 	return null
 
 func place_port(x: int, y: int, dir: String, item):
+	if Engineering.active(self) and dir == "in" and item not in Engineering.INPUTS:
+		return Engineering.advice("frame")
 	if phase != "floor":
 		return B.t("Ports can only be moved once the floor is open.")
 	var a = port_at_cell(x, y)
@@ -6022,6 +6054,8 @@ func remove_port(id: String):
 	return null
 
 func set_frame(w: int, h: int):
+	if Engineering.active(self):
+		return Engineering.advice("frame")
 	if phase != "floor":
 		return B.t("The frame can only be changed once the floor is open.")
 	w = clampi(w, 2, max_frame().x)
@@ -6149,12 +6183,19 @@ func seal(name := "", job = null) -> Dictionary:
 			return start
 		job = start.job
 		job.run()
+	var exam := Engineering.active(self)
+	if job.stamp != SealPlan.signature(self):
+		return {"error": B.t("The design or research changed. Seal again to run a new test.")}
+	if exam and not job.next.is_empty():
+		var report := Engineering.assess(self, job.next, job.stalls)
+		engineering.report = report
+		if report.reason != "":
+			return {"error":Engineering.advice(report.reason), "report":report}
+		name = "Motor pair"
 	if job.error != "":
 		if phase == "bench" and not job.next.is_empty() and job.next.card.outputs.is_empty() and not bench.grid.output_gap("motor", bench.frame).is_empty():
 			return {"error": B.t("No motors reached Stores in the test. Connect the assembler to Stores with a belt, then seal again.")}
 		return {"error": B.t(job.error)}
-	if job.stamp != SealPlan.signature(self):
-		return {"error": B.t("The design or research changed. Seal again to run a new test.")}
 	var v: Dictionary = job.next
 	var b := bench
 	if b.editing != null:
@@ -6165,6 +6206,9 @@ func seal(name := "", job = null) -> Dictionary:
 	library.append(dd)
 	var first := phase == "bench"
 	log_event("seal", {"module": id, "first": first})
+	if exam:
+		Engineering.complete(self, id)
+		return {"module_id":id, "engineering":true, "removed":job.removed}
 	if first:
 		var cargo := {}
 		for part in b.grid.entities:
@@ -6323,7 +6367,7 @@ func _clear_bench() -> void:
 			g.remove(e.id)
 
 func new_design() -> void:
-	if phase != "floor":
+	if phase != "floor" or Engineering.active(self):
 		return
 	_clear_bench()
 	bench.frame = Vector2i(B.BENCH_W, B.BENCH_H)
@@ -6336,6 +6380,8 @@ func new_design() -> void:
 
 ## Ett tomt utkast för en hall: större ram, och containrar i stället för maskiner.
 func new_hall():
+	if Engineering.active(self):
+		return B.t("Pause the engineering challenge first.")
 	if phase != "floor" or not has_unlock("hall"):
 		return B.t("Research the Hall first (F).")
 	if library.is_empty():
@@ -6351,6 +6397,8 @@ func new_hall():
 	return null
 
 func open_module(module_id: String) -> void:
+	if Engineering.active(self):
+		return
 	var d = get_module(module_id)
 	if d == null:
 		return
@@ -6379,7 +6427,7 @@ func bench_has_content() -> bool:
 # ---------- sparning ----------
 
 const FIELDS := ["first_landing", "first_motor_docked", "power_kit", "tick_n", "play_ms", "phase", "store", "unlocks", "order_idx", "order_count", "flow_hold", "payload", "flow_buckets",
-	"flow_cur", "side_idx", "side_count", "side_hold", "ice_idx", "ice_count", "ice_hold", "ore_used", "discoveries", "research_done", "trials", "ideas", "fieldwork", "research_active", "research_paid", "research_queue", "workshop", "workshop_haul", "library", "next_module_id", "player", "cars", "car_no", "in_car", "mined_total", "free_copies", "records", "log", "last_action_ms", "messages", "craft", "craft_prog", "crew", "tree", "robots", "chores", "next_robot_id", "next_chore_id",
+	"flow_cur", "side_idx", "side_count", "side_hold", "ice_idx", "ice_count", "ice_hold", "ore_used", "discoveries", "research_done", "trials", "ideas", "fieldwork", "engineering", "research_active", "research_paid", "research_queue", "workshop", "workshop_haul", "library", "next_module_id", "player", "cars", "car_no", "in_car", "mined_total", "free_copies", "records", "log", "last_action_ms", "messages", "craft", "craft_prog", "crew", "tree", "robots", "chores", "next_robot_id", "next_chore_id",
 	"templates", "next_template_id", "sites", "next_site_id", "beds", "carriers", "next_carrier_id", "lines", "couriers", "next_courier", "pack_vans", "felled", "chop_hits"]
 
 func to_text() -> String:
@@ -6409,7 +6457,7 @@ func to_dict() -> Dictionary:
 	var d := {"save_version": SAVE_VERSION, "building_rotation": true}
 	for f in FIELDS:
 		d[f] = get(f)
-	d.bench = {"frame": bench.frame, "grid": bench.grid.to_data(), "ports": bench.ports, "editing": bench.editing, "name": bench.name, "level": bench_level()}
+	d.bench = bench_data()
 	d.world = world.to_data()
 	d.production = production.data()
 	exploration.update(self)
@@ -6428,7 +6476,7 @@ static func from_dict(d):
 	for f in FIELDS:
 		if d.has(f):
 			s.set(f, d[f])
-	s.bench = {"frame": d.bench.frame, "grid": Grid.from_data(d.bench.grid), "ports": d.bench.ports, "editing": d.bench.editing, "name": d.bench.name, "level": int(d.bench.get("level", 1))}
+	s.restore_bench(d.bench)
 	s.world = Grid.from_data(d.world)
 	# Redan påbörjade och köade aluminiumprojekt behåller sitt avtal.
 	if not d.has("fieldwork") and (s.research_active == "aluminium" or "aluminium" in s.research_queue or s.research_is_done("aluminium")):

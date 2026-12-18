@@ -10,6 +10,8 @@ const FieldPanel = preload("res://scripts/field_panel.gd")
 const Grid = preload("res://scripts/sim/grid.gd")
 
 const MotorPlan = preload("res://scripts/motor_plan.gd")
+const Exam = preload("res://scripts/sim/engineering.gd")
+const EngineeringPanel = preload("res://scripts/engineering_panel.gd")
 const ProbePlan = preload("res://scripts/probe_plan.gd")
 const Advisor = preload("res://scripts/advisor.gd")
 const Graph = preload("res://scripts/supply_graph.gd")
@@ -1408,7 +1410,7 @@ func _fit_context() -> void:
 	var total := maxf(100.0, root.size.y - (135.0 if streamlined() else 208.0) - (y - 12.0))
 	var reserve := minf(want + 26.0, total * 0.54) if context_panel.visible else 0.0
 	# Ge biblioteket mer plats. Sidouppdragen finns kvar om man rullar i orderpanelen.
-	if port_search != null or (hall_picker != null and hall_picker.search.visible):
+	if port_search != null or (hall_picker != null and hall_picker.search.visible) or (main.view == "bench" and Exam.active(main.s)):
 		reserve = maxf(reserve, total - maxf(88, order_label.get_combined_minimum_size().y))
 	var orders := 0.0 if streamlined() else minf(order_scroll.get_child(0).get_combined_minimum_size().y, total - reserve)
 	order_scroll.custom_minimum_size = Vector2(372, orders)
@@ -3146,6 +3148,8 @@ func _update_research() -> void:
 	var key := "%d|%s|%s|%s|%d|%s" % [s.get_instance_id(), str(s.research_done), s.research_active, s.phase, s.item_stamp(), str(s.research_queue)]
 	if not s.ideas.is_empty():
 		key += "|ideas%d" % s.ideas.hash()
+	if not s.engineering.is_empty():
+		key += "|exam:" + str(Exam.active(s)) + str(s.engineering.has("module_id"))
 	if not s.trials.is_empty():
 		key += "|field:" + s.fieldwork.stage + str(s.in_car)
 	for id in s.trials:
@@ -3381,6 +3385,9 @@ func _rebuild_research() -> void:
 		chip.add_theme_constant_override("icon_max_width", 22)
 		qrow.add_child(chip)
 		trial_buttons[project] = chip
+	if Exam.available(s):
+		qs.visible = true
+		qrow.add_child(EngineeringPanel.shortcut(self))
 	research_box.add_child(qs)
 	var controls := HBoxContainer.new()
 	var info: Control
@@ -5059,6 +5066,8 @@ func _rebuild_book() -> void:
 		book_right.add_child(Models.icons.recipe_row(rid, 40, 20))
 		if item == "motor" and main.s.order_idx == 3 and main.s.phase == "floor":
 			motor_plan.build(self, book_right)
+		if item == "motor" and Exam.available(main.s):
+			book_right.add_child(EngineeringPanel.shortcut(self))
 		if item == "sondmodul" and recipe_known("servo_par"):
 			probe_plan.build(self, book_right)
 		# hela kedjan ner till råvarorna
@@ -5309,6 +5318,9 @@ var _replace_ok_ms := 0
 var _replace_what := ""
 
 func bench_free(what: String) -> bool:
+	if Exam.active(main.s) and what != "pause_exam":
+		push_message(B.t("Pause the engineering challenge first."))
+		return false
 	var mates: Array = main.bench_mates()
 	if mates.is_empty() or not main.s.bench_has_content():
 		return true
@@ -5421,7 +5433,7 @@ func palette() -> Array:
 		for mt in mts:
 			var t := {"kind": "machine", "mtype": mt}
 			if mt == "montering":
-				t.recipe = main.recipe
+				t.recipe = Exam.RECIPE if Exam.active(s) else main.recipe
 			out.append({"label": B.t(B.MACHINES[mt].name), "tool": t})
 		if s.phase == "floor":
 			out.append({"label": B.t("In port"), "tool": {"kind": "inport"}})
@@ -5731,7 +5743,7 @@ static func machine_about(mtype: String, s = null) -> String:
 	elif m.has("recipes"):
 		var names := []
 		for rid in m.recipes:
-			if s != null and not s.recipe_known(rid):
+			if s != null and not s.assembler_recipe(rid):
 				continue
 			var nm: String = B.item_name(B.RECIPES[rid].output).to_lower()
 			if not names.has(nm):
@@ -5992,6 +6004,8 @@ func refresh_context() -> void:
 		str(sel.id if sel else -1), str(sel.get("recipe", "") if sel else ""), kind, s.item_stamp(), str(s.bench.frame)]
 	if main.view == "bench":
 		key += "|servo%d" % ProbePlan.bench_servo(s)
+		if Exam.active(s):
+			key += "|exam:%s:%d:%d" % [main.motor_hints, s.bench.grid.rev, hash(s.engineering.get("report", {}))]
 		if main.tool.kind == "machine":
 			key += "|%s:%s" % [main.tool.mtype, main.recipe]
 		elif main.tool.kind == "inport":
@@ -6178,7 +6192,7 @@ func _recipe_options() -> Array:
 	var s = main.s
 	var items := []
 	for r in B.MACHINES.montering.recipes:
-		if s.has_unlock("recipe:" + r):
+		if s.assembler_recipe(r):
 			items.append([r, "%s  (%s)" % [B.recipe_name(r), recipe_text(r)]])
 	return items
 
@@ -6208,6 +6222,11 @@ func _item_options(only_raw := false) -> Array:
 			items.append([it, B.item_name(it)])
 	return items
 
+func _port_options() -> Array:
+	if Exam.active(main.s):
+		return Exam.INPUTS.map(func(it): return [it, B.item_name(it)])
+	return _item_options()
+
 func _context_bench(sel, query: String, port_query: String) -> void:
 	var s = main.s
 	if s.phase == "bench":
@@ -6217,6 +6236,12 @@ func _context_bench(sel, query: String, port_query: String) -> void:
 			context_box.add_child(_button(B.t("Seal the bench"), func(): main.do_seal(), B.t("Everything on the bench becomes a container")))
 		else:
 			context_box.add_child(_p(B.t("[color=#aaaaaa]Sealing is unlocked when 20 motors are delivered.[/color]")))
+	elif Exam.active(s):
+		EngineeringPanel.build(self)
+		if main.tool.kind == "inport":
+			context_box.add_child(product_options(_port_options(), main.inport_item, 0, func(v): main.inport_item = v))
+		elif sel != null and sel.kind == "source":
+			_input_picker(sel, port_query)
 	else:
 		var is_hall: bool = s.bench_level() >= 2
 		context_box.add_child(_h((B.t("Drawing board – hall: ") if is_hall else B.t("Drawing board – ")) + (B.tname(s.bench.name) if s.bench.editing != null else (B.t("new draft") if not is_hall else B.t("new")))))
@@ -6243,6 +6268,8 @@ func _context_bench(sel, query: String, port_query: String) -> void:
 				if bench_free("new_hall"):
 					main.act("new_hall"), B.t("A bigger drawing board where you place containers instead of machines")))
 		context_box.add_child(row)
+		if Exam.available(s):
+			context_box.add_child(EngineeringPanel.shortcut(self))
 		if is_hall:
 			for mid0 in s.old_parts({"entities": s.bench.grid.entities}):
 				var mid: String = mid0
@@ -6276,7 +6303,7 @@ func _context_bench(sel, query: String, port_query: String) -> void:
 			var pl := Label.new()
 			pl.text = B.t("Next input") if editing_input else B.t("In port:")
 			prow.add_child(pl)
-			var pick := product_options(_item_options(), main.inport_item, 0, func(v):
+			var pick := product_options(_port_options(), main.inport_item, 0, func(v):
 				main.inport_item = v
 				main.set_tool({"kind": "inport"}))
 			pick.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -6303,7 +6330,7 @@ func _context_bench(sel, query: String, port_query: String) -> void:
 		elif not editing_input:
 			context_box.add_child(_p(B.t("[color=#aaaaaa]Ports sit in the dark edge around the frame. The in port / out port tool places them; right-click removes. Click a port to change its item. The test run feeds the in ports without limit.[/color]")))
 	# recept för monteringsverktyget och filter för sorteraren
-	if main.tool.kind == "machine" and main.tool.mtype == "montering":
+	if main.tool.kind == "machine" and main.tool.mtype == "montering" and not Exam.active(s):
 		var r := HBoxContainer.new()
 		var l := Label.new()
 		l.text = B.t("Recipe:")
@@ -6352,7 +6379,7 @@ func _input_picker(sel: Dictionary, query: String) -> void:
 	grid.add_theme_constant_override("v_separation", 4)
 	context_box.add_child(grid)
 	var group := ButtonGroup.new()
-	for option in _item_options():
+	for option in _port_options():
 		var item: String = option[0]
 		var btn := _button(option[1], func():
 			port_search.release_focus()

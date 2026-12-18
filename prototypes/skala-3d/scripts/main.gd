@@ -117,6 +117,9 @@ var bench_view
 var bench_root: Node3D
 var bench_table: Node3D
 var bench_key := ""
+var motor_hints := false
+var _hint_root: Node3D
+var _hint_rev := -1
 var wb_markers: Node3D
 var chore_markers: Node3D # numrerade skyltar i världen: där den visade sysslans steg sker
 var chore_markers_key := ""
@@ -705,6 +708,7 @@ func adopt(g, keep := false) -> void:
 	undo_pending.clear()
 	selected_id = -1
 	bench_key = ""
+	motor_hints = false
 	wb_key = ""
 	wires_key = ""
 	grass_rev = -1
@@ -1529,6 +1533,28 @@ func _refresh_sites() -> void:
 	hud.refresh_context()
 
 ## Efter ett kört kommando: felmeddelanden och följder för den som gjorde det, och uppdaterad HUD för alla.
+## Ritbordets två utkast kan ha byggdelar med samma nummer. Låt aldrig
+## ångra eller en kvarhängande markering ändra fel ritning vid ett byte.
+func _bind_board() -> void:
+	cancel_pointer()
+	bench_view.setup(s.bench.grid, s, false)
+	motor_hints = false
+	hud.book_key = ""
+	hud.context_scroll.scroll_vertical = 0
+	if Game.Engineering.active(s) and inport_item not in Game.Engineering.INPUTS:
+		inport_item = "metall"
+	if view == "bench":
+		selected_id = -1
+		tool = {"kind":"select"}
+	for history in [undo, redo]:
+		for i in range(history.size() - 1, -1, -1):
+			var cmd: Dictionary = history[i].cmd
+			if cmd.op == "place_port" or (not cmd.a.is_empty() and is_same(cmd.a[0], "bench")):
+				history.remove_at(i)
+	for key in undo_pending.keys():
+		if undo_pending[key].view == "bench":
+			undo_pending.erase(key)
+
 func _done(c: Dictionary, r) -> void:
 	net.cmds_run += 1
 	if r == null or (typeof(r) == TYPE_STRING and r == "") or (typeof(r) == TYPE_BOOL and r) or (typeof(r) == TYPE_DICTIONARY and not r.has("error")):
@@ -1631,7 +1657,18 @@ func _done(c: Dictionary, r) -> void:
 					err(msg)
 				if msg == null:
 					play("click", -10.0)
+		"engineering_board", "reset_engineering":
+			if msg == "":
+				_bind_board()
+				if own and c.op == "engineering_board" and c.a[0]:
+					_enter_bench(true)
+				else:
+					hud.refresh_all()
+			elif own:
+				err(msg)
 		"seal":
+			if r.has("engineering"):
+				_bind_board()
 			if own:
 				_sealed(r)
 			else:
@@ -2640,16 +2677,28 @@ func _animate_landmarks(dt: float) -> void:
 func _rebuild_bench_table() -> void:
 	var fr: Vector2i = s.bench.frame
 	var key := str(fr)
-	if key == bench_key:
+	if key != bench_key:
+		bench_key = key
+		if bench_table:
+			bench_table.queue_free()
+		bench_table = Node3D.new()
+		bench_root.add_child(bench_table)
+		var board := MeshInstance3D.new()
+		board.mesh = Models.Shapes.bench_board(fr)
+		bench_table.add_child(board)
+		_hint_root = null
+		_hint_rev = -1
+	var rev: int = s.bench.grid.rev if motor_hints else -1
+	if _hint_rev == rev:
 		return
-	bench_key = key
-	if bench_table:
-		bench_table.queue_free()
-	bench_table = Node3D.new()
-	bench_root.add_child(bench_table)
-	var board := MeshInstance3D.new()
-	board.mesh = Models.Shapes.bench_board(fr)
-	bench_table.add_child(board)
+	_hint_rev = rev
+	if _hint_root:
+		_hint_root.queue_free()
+		_hint_root = null
+	if motor_hints:
+		_hint_root = Node3D.new()
+		bench_table.add_child(_hint_root)
+		Hud.EngineeringPanel.draw_hints(_hint_root, s.bench.grid)
 
 ## Röda blinkande plattor under portar som skulle hamna på samma ruta på lådan.
 var clash_root: Node3D = null
@@ -5549,6 +5598,16 @@ func _finish_seal() -> void:
 	_done({"op":"seal", "a":[_seal_name]}, s.seal(_seal_name, job))
 
 func _sealed(r: Dictionary) -> void:
+	if r.has("report"):
+		hud.context_scroll.scroll_vertical = 0
+		hud.refresh_all()
+		return
+	if r.has("engineering"):
+		if view == "bench":
+			_leave_bench()
+		set_tool({"kind":"copy", "module_id":r.module_id})
+		hud.push_message(B.t("Passed · %s motors/min. Motor pair unlocked. Your new container is in the library (B).") % Hud.MotorPlan.pace(s.engineering.rate))
+		return
 	if r.has("error"):
 		err(r.error)
 		return
@@ -5961,6 +6020,53 @@ func _test_wind_map() -> void:
 	set_tool({"kind": "select"})
 	_update_ghost()
 	_st("vindkartan försvinner med verktyget", not wind_overlay.visible)
+
+func _test_engineering() -> void:
+	adopt(Demo.floor_phase())
+	hud.show_book(true, "motor")
+	hud.update(0.01)
+	var link = hud.book_right.find_child("EngineeringChallenge", true, false)
+	if link:
+		link.pressed.emit()
+	var run = hud.context_box.find_child("TestMotorLine", true, false)
+	_st("motorreceptet öppnar provet på ritbordet", view == "bench" and Game.Engineering.active(s) and run != null)
+	if run == null:
+		hud.close_window()
+		return
+	run.pressed.emit()
+	if _seal_job != null: _finish_seal()
+	var score = hud.context_box.find_child("MotorScore", true, false)
+	var advice = hud.context_box.find_child("MotorAdvice", true, false)
+	_st("omprovet visar både 20/24 och trådbehovet", score != null and score.text.contains("20/24") and advice != null and advice.text.contains("72"))
+	hud.context_box.find_child("ResetChallenge", true, false).pressed.emit()
+	_st("återställ kräver bekräftelse", hud.confirm.visible and s.engineering.has("report"))
+	hud.confirm.hide()
+	hud._confirm_cb.call()
+	_st("återställt prov saknar gammalt mätvärde", not s.engineering.has("report") and Game.Engineering.active(s))
+	hud.context_box.find_child("BuildHints", true, false).pressed.emit()
+	_rebuild_bench_table()
+	hud.context_box.find_child("HintTool", true, false).pressed.emit()
+	left_press(Vector2i(1, 5))
+	cancel_pointer()
+	hud.refresh_context()
+	_st("byggtips placerar ett dragverk via vanliga verktyget", motor_hints and s.bench.grid.at(1, 5) != null)
+	hud.context_box.find_child("PauseChallenge", true, false).pressed.emit()
+	_st("paus återställer vanliga ritbordet", not Game.Engineering.active(s) and not motor_hints and s.bench.frame == Vector2i(10, 8))
+	hud.show_research(true)
+	hud.update(0.01)
+	var resume = hud.research_box.find_child("EngineeringChallenge", true, false)
+	if resume:
+		resume.pressed.emit()
+	_st("återuppta från forskning med dragverket kvar", Game.Engineering.active(s) and s.bench.grid.at(1, 5) != null)
+	if not Game.Engineering.active(s):
+		hud.close_window()
+		return
+	for p in [[2,5,1], [3,5,1], [4,5,0], [4,4,0], [4,3,0]]:
+		act("build", ["bench", {"kind":"belt"}, p[0], p[1], p[2]])
+	do_seal()
+	if _seal_job != null: _finish_seal()
+	_st("godkänt prov väljer den nya containern ute i världen", view == "floor" and tool.get("module_id") == "m2" and s.engineering.get("rate") == 24)
+	_st("Motorpar går att välja efter provet", hud._recipe_options().any(func(r): return r[0] == "motor_par"))
 
 func _test_fieldwork() -> void:
 	adopt(Demo.build("faltforskning"))
@@ -7696,6 +7802,7 @@ func _selftest(f: int) -> void:
 			_test_advisor()
 			_test_wind_map()
 			_test_tool_unlocks()
+			_test_engineering()
 			_test_fieldwork()
 			_test_apprentice_ideas()
 			_test_dock_receipts()

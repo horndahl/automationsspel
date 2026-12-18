@@ -42,6 +42,7 @@ Vanliga spel sparas automatiskt var tionde sekund och när fönstret stängs. Fi
 | [`Prova-prototyper.cmd`](Prova/Prova-prototyper.cmd) | [Prova Bandbro och Borr II](#prova-bandbro-och-borr-ii) med Lager i kö |
 | [`Prova-ideer.cmd`](Prova/Prova-ideer.cmd) | [Lärlingarnas idéer](#lärlingarnas-idéer) med två färdiga förslag och ett bygge som pågår |
 | [`Prova-faltforskning.cmd`](Prova/Prova-faltforskning.cmd) | [Fältforskning](#fältforskning) med provstationen vid bauxitfältet i nordväst |
+| [`Prova-ingenjorsprov.cmd`](Prova/Prova-ingenjorsprov.cmd) | [Ingenjörsprov](#ingenjörsprov) med en motorlinje att förbättra på 10 × 6 rutor |
 | [`Prova-bandbro.cmd`](Prova/Prova-bandbro.cmd) | visar två korsande band i närbild |
 | [`Prova-sortering.cmd`](Prova/Prova-sortering.cmd) | visar koppar och motorer på väg genom en sorterare och en delare |
 | [`Prova-insyn.cmd`](Prova/Prova-insyn.cmd) | öppnar två motorlinjer där den nedre saknar koppar |
@@ -97,7 +98,7 @@ Välj en inport för att se [varor med namn och ikon](screenshots/inportstabell.
 
 Klicka på **Motorplan** i fjärde beställningen eller välj Motor i receptboken (**K**). [Planen](screenshots/motorplan.png) visar hur många motorer ritningen gav i provkörningen, vad fabriken tillverkar per minut och vad som faktiskt nått kajen under de senaste 60 sekunderna. Kontrollera el, matning och den gröna utporten om siffrorna skiljer sig åt.
 
-- **Kör parallellt.** Med 12 motorer i minuten per kopia behöver du fyra kopior för 48/min. Planen räknar på din snabbaste sparade motorritning. Kapaciteten i världen räknas på de versioner som står ute.
+- **Kör parallellt.** Med 12 motorer i minuten per kopia behöver du fyra kopior för 48/min. Med [Motorpar](#ingenjörsprov) på 24/min räcker två fullt matade kopior med el. Planen räknar på din snabbaste sparade motorritning. Kapaciteten i världen räknas på de versioner som står ute.
 - **Samla i ett lager.** Forska fram Bandbro och Lager. Låt utgången vara utan band tills lagret har 138 motorer över lägsta saldo. Välj **Band ut → 45/min** och dra ett obrutet band till kajen. Första minuten fyller mätaren, sedan behöver du hålla takten i två minuter. Tre extra motorer ger lite marginal. Undvik andra uttag under tiden.
 
 ## Från kretskort till sondmoduler
@@ -527,6 +528,15 @@ Välj **Starta projekt**. Överst i forskningsfönstret ser du vilka delar som s
 Om du **avbryter eller byter projekt** stannar materialet i verkstaden. Nästa projekt kan återanvända det. Övriga delar får du tillbaka med **Hämta överskott** vid garaget. Det som inte ryms i ryggsäcken ligger kvar. En äldre sparning behåller det aktiva projektet, inbetalda delar och kön.
 
 **Prova på en minut.** Starta [Prova-verkstad.cmd](Prova/Prova-verkstad.cmd). Plåten kommer redan på band. Tryck **F** och lämna 20 tråd från ryggsäcken. Slå på lärlingarna så hämtar de motorerna till Ugn när Bilen är klar. Du kan också låta dem hämta tråden från början.
+
+### Ingenjörsprov
+
+**[Prova Motorpar](Prova/Prova-ingenjorsprov.cmd)** utan autosparning. I din egen fabrik hittar du **Ingenjörsprov · Motorpar** efter första förseglingen. Öppna **Forskning (F)**, välj **Motor** i receptboken (**K**) eller gå till ritbordet (**Tab**).
+
+1. Välj **Provkör**. Målet är minst **24 motorer i minuten** på **10 × 6 rutor**. Bara metall och koppar får komma in. Monteringen gör två motorer av två plåtar och sex trådar på fem sekunder.
+2. Läs vad som begränsar flödet. Ändra ritningen och välj **Prova igen**. [Byggtips](screenshots/ingenjorsprov.png) visar ett möjligt sätt att dra banden om du kör fast. Efter två simulerade minuters uppvärmning mäts det som faktiskt kommer ut under åtta minuter.
+3. **Pausa prov** tar dig tillbaka till ditt eget bygge. **Fortsätt provet** hämtar din senaste lösning. **Återställ** börjar om från startritningen efter att du har bekräftat.
+4. Klarar du provet får du [din lösning som container](screenshots/motorpar.png) i **Bibliotek (B)**. Den är vald direkt för placering. Du kan också välja **Motorpar** i andra monteringar. Det går att klara hela spelet utan provet.
 
 ### Fältforskning
 
