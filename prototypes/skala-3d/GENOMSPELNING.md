@@ -1,5 +1,7 @@
 # Från garaget till månen
 
+Se [genomgången av spelglädje](SPELGLADJE.md) för de elva etapperna, jämförelsen av servorecept, rådgivaren och prioriteringar inför 1.0.
+
 ## Kajen, elnäten och väntetiderna · 18 december 2026
 
 **Vid kajen.** När Norrsken gick över till kretskort [stannade motorn synligt på sista bandrutan](screenshots/kajstopp.png). Under kampanjen plockade testspelaren tillbaka sju olika varor från kajbandet vid orderbyten. På ett blandat band kan den första varan hålla kvar resten. Välj **Kaj · Behov** för att se kön, klicka på varan för att ta den eller använd en sorterare. Vid en full minutkvot kommer bandet i gång av sig självt när det finns plats igen. I ett separat prov tog Bergslaget emot exakt 68 aluminium över sina två beställningar. Efter ytterligare 65 sekunder låg nästa enhet fortfarande på bandet.

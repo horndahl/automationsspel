@@ -28,6 +28,7 @@ const ACTIONS := {"build": 1, "remove": 1, "load": 1, "seal": 1, "reseal": 1, "c
 
 var tick_n := 0
 var production := Production.new()
+var power_meter := preload("res://scripts/sim/power_meter.gd").new()
 var play_ms := 0.0
 var phase := "bench" # bench | floor
 var store := {}
@@ -912,7 +913,14 @@ func finish_research(id: String) -> void:
 		free_copies += int(r.fx.free_copies)
 	log_event("research_done", {"id": r.id})
 	events.append({"kind": "research_done", "id": r.id})
-	say(B.t("Research done: %s. %s") % [B.t(r.name), B.t(r.text)])
+	if id in ["lager", "lastbil"]:
+		var left := warehouse_requirement()
+		if left.is_empty():
+			say(B.t("Warehouse unlocked! Storage and Freight vehicles are complete. Pick Warehouse in the Storage group or in Research (F)."))
+		else:
+			say(B.t("%s complete. Research %s to unlock the warehouse.") % [B.t(r.name), B.t(B.research_def(left).name)])
+	else:
+		say(B.t("Research done: %s. %s") % [B.t(r.name), B.t(r.text)])
 	_research_next()
 
 func send_test_plates(uid: int) -> String:
@@ -2263,10 +2271,33 @@ func floor_cost() -> int:
 		t += c[k]
 	return t
 
+## Efter sista ordern stannar obeställda varor vid kajen. Räkna vid den
+## verkliga utporten, aldrig i provkörningen eller när varor bara leds vidare.
+func record_probe_output(grid: Grid, card: Dictionary) -> void:
+	if order_idx < B.ORDERS.size() or not is_same(world, grid):
+		return
+	if not card.inputs.any(func(p): return p.item == "sondmodul"):
+		records["pending"] = records.get("pending", 0) + 1
+
+func probe_output_rate() -> int:
+	var rate := 0
+	for count in records.get("samples", []):
+		rate += count
+	return rate
+
 func _tick_records() -> void:
 	if order_idx < B.ORDERS.size():
 		return
-	var rate := flow_rate("sondmodul")
+	var count: int = records.get("pending", 0)
+	if not records.has("samples"):
+		records["samples"] = []
+	records.samples.append(count)
+	if records.samples.size() > 60:
+		records.samples.pop_front()
+	if count == 0:
+		return
+	records.pending = 0
+	var rate := probe_output_rate()
 	if rate > records.best_rate:
 		records.best_rate = rate
 		log_event("record", {"kind": "best_rate", "value": rate})
@@ -4051,12 +4082,22 @@ func haul_status(e: Dictionary, item: String) -> Dictionary:
 	var workshop_target: bool = e.get("kind") == "workbench"
 	var amount := 0 if workshop_target else Distribution.incoming(self, e, item)
 	var by_vehicle := amount
+	var blocked := 0
+	var waiting := 0
 	for r in robots:
 		var h = r.get("haul")
 		if h != null and h.to == at and h.it == item:
+			if r.state == "no_path":
+				blocked = int(r.id)
+				continue
 			coming += 1
 			amount += int(h.n)
+		var miss: Dictionary = r.get("missed_pickup", {})
+		if miss.get("until", 0) > tick_n and miss.to == at and miss.it == item:
+			waiting = int(r.id)
 	var why := ""
+	if blocked > 0:
+		return {"coming":coming, "amount":amount, "why":"no_path", "robot":blocked}
 	if by_vehicle > 0:
 		return {"coming":coming, "amount":amount, "why":"vehicle", "vehicles":by_vehicle}
 	if coming == 0:
@@ -4094,6 +4135,8 @@ func haul_status(e: Dictionary, item: String) -> Dictionary:
 				why = "nosource"
 			elif nearest > B.HAUL_RANGE:
 				return {"coming":0, "amount":0, "why":"far", "distance":nearest}
+			elif waiting > 0:
+				return {"coming":0, "amount":0, "why":"no_path", "robot":waiting}
 			elif not robots.any(func(r): return str(r.get("chore", "")) == ""):
 				why = "noidle"
 			else:
@@ -4125,6 +4168,8 @@ func _find_haul(r: Dictionary):
 			for src in depots():
 				if is_same(src, d):
 					continue
+				if r.has("retry_pickup") and r.retry_pickup.get(src.id, 0) > tick_n:
+					continue
 				var sp := Grid.storage_center(src)
 				var leg := sp.distance_to(dp)
 				var walk := here.distance_to(sp)
@@ -4143,6 +4188,13 @@ func _tick_hauler(r: Dictionary, spd: float, quick: int) -> bool:
 	if h == null:
 		if carried(r) > 0 or (tick_n + int(r.id)) % 10 != 0:
 			return false
+		if r.has("retry_pickup"):
+			for id in r.retry_pickup.keys():
+				if r.retry_pickup[id] <= tick_n:
+					r.retry_pickup.erase(id)
+			if r.retry_pickup.is_empty():
+				r.erase("retry_pickup")
+				r.erase("missed_pickup")
 		h = _find_haul(r)
 		if h == null:
 			return false
@@ -4157,6 +4209,19 @@ func _tick_hauler(r: Dictionary, spd: float, quick: int) -> bool:
 	var cen := Grid.storage_center(e)
 	r.state = "haul" if h.got else "fetch"
 	if not RobotPath.walk(self, r, cen, Vector2i(e.x, e.y), spd, r.state):
+		# Släpp den tomma bokningen direkt så att en annan lärling kan
+		# ta över. Last som redan hämtats stannar hos sin bärare.
+		if r.state == "no_path" and h.got and haul_short(dst, h.it, h) <= 0:
+			_finish_haul(r, src)
+			return false
+		if r.state == "no_path" and not h.got:
+			if not r.has("retry_pickup"):
+				r["retry_pickup"] = {}
+			var retry := tick_n + 5 * B.TPS
+			r.retry_pickup[src.id] = retry
+			r["missed_pickup"] = {"until":retry, "to":h.to, "it":h.it}
+			_finish_haul(r, src)
+			return false
 		return true
 	r.prog = int(r.prog) + 1
 	if int(r.prog) < B.ROBOT_ACT_TICKS / quick:
@@ -5696,6 +5761,8 @@ func tick() -> void:
 		Field.tick(self)
 	sync_locks()
 	_tick_power() # före världen, så att borrar och containrar vet hur mycket el de har
+	if tick_n % B.TPS == 0 and power_required() and not lunar:
+		power_meter.sample(self)
 	world.production = production
 	bench.grid.production = production if phase == "bench" else null
 	bench.grid.tick(self)
@@ -5753,6 +5820,13 @@ func bench_rates() -> Dictionary:
 
 # ---------- bygga och riva ----------
 
+## Lager och Godsfordon kan forskas i valfri ordning. Äldre spel och
+## demofabriker kan ha fått upplåsningarna utan motsvarande forskningspost.
+func warehouse_requirement() -> String:
+	if not has_unlock("lager"):
+		return "lager"
+	return "" if has_unlock("lastbil") else "lastbil"
+
 func tool_unlocked(t: Dictionary) -> bool:
 	if t.has("prototype"):
 		return Trial.available(self, t)
@@ -5762,7 +5836,7 @@ func tool_unlocked(t: Dictionary) -> bool:
 		"lager":
 			return has_unlock("lager")
 		"central":
-			return has_unlock("lager") and has_unlock("lastbil")
+			return warehouse_requirement().is_empty()
 		"matare":
 			return has_unlock("matare")
 		"robot":
@@ -5829,6 +5903,10 @@ func starter_count(t: Dictionary) -> int:
 	return int(power_kit.get(t.ptype, 0)) if t.kind == "power" else 0
 
 func tool_lock_reason(t: Dictionary) -> String:
+	if t.kind == "central":
+		var left := warehouse_requirement()
+		if left != "":
+			return B.t("Warehouse requires Storage and Freight vehicles. Still needed · %s (F).") % B.t(B.research_def(left).name)
 	if t.get("ptype") == "vind" and has_unlock("floor"):
 		return B.t("Research Wind power (F) or move a starter turbine.")
 	return B.t("Not unlocked yet.")
@@ -6614,6 +6692,7 @@ func to_dict() -> Dictionary:
 	d.bench = bench_data()
 	d.world = world.to_data()
 	d.production = production.data()
+	d.power_meter = power_meter.data()
 	exploration.update(self)
 	d.exploration = exploration.data()
 	if flight != null:
@@ -6659,6 +6738,7 @@ static func from_dict(d):
 		else:
 			s.power_kit = STARTER_POWER.duplicate()
 	s.production.restore(d.get("production", {}), s.tick_n > 0)
+	s.power_meter.restore(d.get("power_meter", {}))
 	if not d.get("building_rotation", false):
 		# Äldre ritningar sparade verktygets riktning även för fasta modeller.
 		# Behåll deras läge och särskilt fraktionatorns gamla 3 × 2 rutor.

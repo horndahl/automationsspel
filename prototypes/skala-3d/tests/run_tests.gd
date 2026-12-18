@@ -77,11 +77,13 @@ func _init() -> void:
 	_car_tests()
 	_drive_tree_tests()
 	_delivery_tests()
+	_free_play_tests()
 	_fleet_tests()
 	_box_truck_tests()
 	_warehouse_tests()
 	_storage_gate_tests()
 	_power_tests()
+	_meter_tests()
 	_energy_tests()
 	_garage_power_tests()
 	_dock_filter_tests()
@@ -313,10 +315,18 @@ func _pack_van_tests() -> void:
 	var v = s.pack_van()
 	if v == null:
 		return
+	check("tom packbil får tips om stående behov", Advisor.pack_tip(s).contains("stående behov"))
+	v.state = "blocked"
+	check("blockerad packbil får förslag på ny väg", Advisor.pack_tip(s).contains("blockerad"))
+	v.paused = true
+	check("pausad packbil får arbeta i fred", Advisor.pack_tip(s).is_empty())
+	v.state = "idle"
+	v.paused = false
 	check("bara riktiga varor, heltalsmål och egna kommandon", Game.valid_cmd(cmd("pack_need",["plat",60],s.player)) and not Game.valid_cmd(cmd("pack_need",["?",1],s.player)) and not Game.valid_cmd(cmd("pack_command",["hack"],s.player)) and not Game.valid_cmd(cmd("pack_track",[true],s.player)))
 	check("stående mål ryms och en halv bunt tar en plats", s.pack_need("plat",60) == null and s.pack_need("motor",8) == null and s.pack_need("stal",161) != null and v.want == {"plat":60, "motor":8})
 	s.store.plat = 80
 	s.tick()
+	check("packbil på uppdrag får inget köpråd", Advisor.pack_tip(s).is_empty())
 	check("lasten bokas utan att tas på distans", v.to == a.id and v.booking == {"plat":40} and a.inv.plat == 70 and s.haul_spare(a,"plat") == 0 and v.carry.is_empty(), v)
 	check("packbilen kan beräkna om utan att dubbelboka", s.pack_command("reroute") == null and v.to == a.id and v.booking == {"plat":40} and not v.path.is_empty() and s.haul_spare(a,"plat") == 0)
 	s.pack_command("pause")
@@ -890,6 +900,31 @@ func _workshop_tests() -> void:
 	ticks(demo, 620)
 	check("verkstadsdemot går att spela till två klara projekt utan handinlämning", demo.research_done == ["bil", "ugn"] and demo.store.trad == 20)
 
+	# En äldre sparning kan redan ha en blockerad bokning av hela behovet.
+	var stuck = Game.new_game()
+	stuck.phase = "floor"
+	stuck.unlocks.append_array(["lager", "robot", "smaltverk"])
+	stuck.store = {"plat":20, "motor":4, "trad":20, "stal":200}
+	stuck.buy_robot(13,17)
+	stuck.buy_robot(14,17)
+	var steel = stuck.world.add(Grid.make_sink(21,16,0,"depot"))
+	steel.inv = {"stal":40}
+	stuck.start_research("tryck")
+	stuck.set_workshop_haul(true)
+	var r = stuck.robots[0]
+	r.x = 34.5
+	r.y = 31.5
+	for side in RobotPath.SIDES:
+		stuck.world.add(Grid.make_sink(34+side.x,31+side.y,0,"depot"))
+	r["haul"] = {"from":Vector2i(21,16),"to":B.WORKBENCH_POS,"it":"stal","got":false,"n":20}
+	r.state = "no_path"
+	stuck = Game.from_text(stuck.to_text())
+	check("blockerad hämtning markeras och visas inte som på väg",stuck.haul_status(stuck.workbench(),"stal").why=="no_path")
+	stuck.tick()
+	check("fast lärling släpper obearbetad bokning",stuck.robots[0].get("haul")==null and stuck._find_haul(stuck.robots[0])==null and stuck._find_haul(stuck.robots[1])!=null)
+	ticks(stuck,450)
+	check("annan lärling gör klart Tryckkärl utan dubbeluttag",stuck.research_is_done("tryck") and stuck.store.stal==200 and stuck.world.at(21,16).inv.stal==20 and stuck.haul_incoming(stuck.workbench(),"stal")==0)
+
 func _kol_tests() -> void:
 	print("kolgrenen")
 	Grid.locked = {}
@@ -1137,6 +1172,31 @@ func _delivery_tests() -> void:
 	s.world._tick_instance(s, unit)
 	check("avrundningsfel får inte låsa sista varan eller ge negativt saldo", dest.item=="motor" and unit.flow.outacc["1:3|motor"]==0.0)
 
+func _free_play_tests() -> void:
+	var s = Demo.probe_line()
+	check("inga rekord före sista ordern", s.probe_output_rate() == 0 and s.records.best_rate == 0)
+	s.order_idx = B.ORDERS.size()
+	s.record_probe_output(s.bench.grid, {"inputs":[]})
+	s.record_probe_output(s.world, {"inputs":[{"item":"sondmodul"}]})
+	s._tick_records()
+	check("provkörning, kajhistorik och genomströmning räknas inte", s.probe_output_rate() == 0)
+	var unit = s.world.at(42, 16)
+	var dest = s.world.at(46, 17)
+	var port = s.get_version(unit.module_id, unit.version).card.outputs[0].port
+	unit.flow.inbuf = {}
+	unit.flow.outacc[port + "|sondmodul"] = 6.0
+	for i in 6:
+		dest.item = null
+		s.world._tick_instance(s, unit)
+		s.world._tick_instance(s, unit)
+	s = Game.from_text(s.to_text())
+	s._tick_records()
+	check("sista ordern följs av riktiga fabriksrekord även med spärrad kaj", s.probe_output_rate() == 6 and s.records.best_rate == 6 and s.records.min_area != null and s.records.min_cost != null)
+	s = Game.from_bytes(s.to_bytes())
+	for i in 60:
+		s._tick_records()
+	check("rekordet ligger kvar när produktionen upphör", s.probe_output_rate() == 0 and s.records.best_rate == 6)
+
 func _fleet_tests() -> void:
 	print("bilparken och lärlingslistan")
 	var s = Demo.floor_phase()
@@ -1331,6 +1391,18 @@ func _warehouse_tests() -> void:
 	print("centrallager")
 	var s = Demo.floor_phase()
 	var tool := {"kind": "central"}
+	for order in [["lager", "lastbil"], ["lastbil", "lager"]]:
+		var f = Demo.floor_phase()
+		f.unlocks.erase("lager") # demot börjar annars med små lager
+		f.finish_research(order[0])
+		var target := B.t(B.research_def(order[1]).name)
+		check("centrallager visar saknat projekt " + target, not f.tool_unlocked(tool) and f.warehouse_requirement() == order[1] and f.tool_lock_reason(tool).contains(target) and f.messages.back().text.contains(target))
+		f = Game.from_dict(f.snapshot())
+		f.finish_research(order[1])
+		check("centrallager meddelas efter det andra projektet " + target, f.tool_unlocked(tool) and f.messages.back().text == B.t("Warehouse unlocked! Storage and Freight vehicles are complete. Pick Warehouse in the Storage group or in Research (F)."))
+		f.events.clear()
+		f.finish_research(order[1])
+		check("inget nytt besked för redan upplåst centrallager", f.events.is_empty() and Game.from_dict(f.snapshot()).tool_unlocked(tool))
 	s.unlocks.append("lager")
 	s.player = Vector2(40, 31.7)
 	s.store = {"plat": 150, "stal": 85, "motor": 30, "trad": 65}
@@ -1736,6 +1808,37 @@ func _energy_tests() -> void:
 	for x in [21, 23, 27]:
 		s.world.add(Grid.make_drill(x, 32, 0, "metall"))
 	check("ett tätt industriområde sänker grundvinden", s.wind.preview(s, Vector2i(25, 35)).base == 15)
+
+func _meter_tests() -> void:
+	var s = Game.new_game()
+	s.unlocks.append("floor")
+	var w := Grid.make_power("vind", 30, 6)
+	var d := Grid.make_drill(26, 8, 1, "metall")
+	var alone := Grid.make_drill(55, 10, 0, "metall")
+	for e in [w, d, alone]:
+		s.world.add(e)
+	ticks(s, B.TPS)
+	var meter = s.power_meter
+	var now: Dictionary = meter.read(s)
+	check("elöversikten skiljer behov och förbrukning även vid överskott", now[""] == Vector3(20,40,40) and now.drill == Vector3(20,40,0) and now["source/vind"].z == 40 and meter.counts.drill == 2, now)
+	s._empty_drill(d)
+	s._tick_power()
+	for i in 60:
+		meter.sample(s)
+	check("tömd borr slutar dra el och försvinner ur antal", meter.counts.drill == 1 and meter.trace("drill",60).average == Vector3(0,20,0))
+	var backup = Game.from_text(s.to_text())
+	check("historik och tillgång följer med sparningen", backup.power_meter.trace("",300).points[0] == Vector3(20,40,40) and backup.power_meter.trace("source/vind",0).average.z == 40)
+	var old: Dictionary = s.to_dict()
+	old.erase("power_meter")
+	check("äldre sparningar börjar mäta vid laddning", Game.from_dict(old).power_meter.seconds == 0)
+	for i in 604:
+		meter.sample(s)
+	var all: Dictionary = meter.trace("",0)
+	check("hela mätningen viktas efter tid även med påbörjat intervall", all.span == 665 and all.points.size() <= 120 and is_equal_approx(all.energy.x, 20.0/3600.0) and is_equal_approx(all.average.y, 20.0+20.0/665))
+	check("de senaste tio minuterna behåller sekundupplösning", meter.trace("",600).points.size() == 600 and meter.trace("drill",600).average.x == 0)
+	s = Demo.probe_line()
+	now = s.power_meter.read(s)
+	check("varje containerritning kan följas separat", now.has("copy/" + s.world.at(42,16).module_id) and now[""].y == s.power_summary().demand + s.power_summary().dark_kw, now)
 
 func _power_tests() -> void:
 	print("el")
@@ -4095,6 +4198,27 @@ func _garage_advice_tests() -> void:
 	check("felvänd delare räknas inte som en anslutning", not grid.bench_route("plat", s.bench.frame, "motor").connected)
 
 func _advisor_tests() -> void:
+	var guide = Game.new_game()
+	guide.store = {"motor":40,"stal":20}
+	check("inga extra forskningsråd i garaget", Advisor.ready_projects(guide).is_empty() and Advisor.pack_tip(guide).is_empty())
+	guide.phase = "floor"
+	guide.unlocks.append_array(["floor","lastbil","smaltverk"])
+	check("bara öppna projekt med hela kostnaden täckt", "tryck" in Advisor.ready_projects(guide) and "band1" in Advisor.ready_projects(guide) and "band2" not in Advisor.ready_projects(guide) and not Advisor.pack_tip(guide).is_empty())
+	guide.start_research("tryck")
+	guide.research_paid = {"stal": 4}
+	guide.workshop = {"stal": 6}
+	guide.store.stal = 9
+	var steel_store = guide.world.add(Grid.make_sink(21,16,0,"depot"))
+	steel_store.inv = {"stal": 40}
+	check("lager räknas inte som ryggsäck", "tryck" not in Advisor.ready_projects(guide))
+	guide.store.stal = 10
+	var saved_guide: String = guide.to_text()
+	check("pågående projekt har förtur när ryggsäcken räcker till resten", Advisor.ready_projects(guide) == ["tryck"] and Advisor._project(guide,"tryck").text.contains("resten") and "tryck" not in Advisor.ready_projects(guide,"tryck") and guide.to_text() == saved_guide)
+	guide.research_active = ""
+	guide.research_queue = ["tryck"]
+	guide.store = Game.PackVan.COST.duplicate()
+	guide.unlocks.append("barare")
+	check("köråd dubbleras inte och packbilen går att köpa", "tryck" not in Advisor.ready_projects(guide) and Advisor.pack_tip(guide).contains("Bygg en packbil"))
 	var steel = Demo.floor_phase()
 	check("inget ståltips före smältverket", Advisor.steel_tip(steel).is_empty())
 	steel.unlocks.append_array(["kol", "smaltverk"])
@@ -4198,6 +4322,31 @@ func _advisor_tests() -> void:
 	s.unlocks.append_array(B.research_def("batteri").unlocks)
 	storage.inv.laddat = 5
 	check("rådet om två laddare visar tillgängliga batterier", Advisor.suggest(s,"floor").text.contains("5 laddade"))
+	var advanced = Demo.floor_phase()
+	advanced.unlocks.append_array(["recipe:laser", "recipe:sensor", "recipe:kretskort", "recipe:ram", "slipverk", "smaltverk", "ugn"])
+	advanced.store = {"lins":4, "laser":3, "sensor":5, "kretskort":20, "stal":7}
+	var needed: Dictionary = advanced.research_cost("navigator")
+	var planned := Advisor._part_tip(advanced, B.t("Navigator"), needed)
+	check("råd räknar insatsvaror till återstående lasrar och visar båda delarna", planned.target == "lins" and planned.text.contains("4/7") and planned.text.contains("3/10") and planned.text.contains("5/10"), planned)
+	advanced.store.wafer = 5
+	planned = Advisor._part_tip(advanced, B.t("Navigator"), needed)
+	check("föreslår en möjlig sensorserie medan linser fattas", planned.target == "sensor" and planned.action == "Recipes", planned)
+	advanced.store.sensor = 10
+	advanced.workshop.lins = 3
+	planned = Advisor._part_tip(advanced, B.t("Navigator"), needed)
+	check("reserv i verkstaden räknas vid planering av laser", planned.target == "laser", planned)
+	advanced.store.laser = 10
+	check("färdiga delar ger plats för forskningsrådet", Advisor._part_tip(advanced, B.t("Navigator"), needed).is_empty())
+	advanced.unlocks.erase("recipe:laser")
+	check("okänt recept avslöjas inte som lösning", Advisor._part_tip(advanced, B.t("Navigator"), needed).is_empty())
+	advanced.unlocks.erase("recipe:sensor")
+	advanced.order_idx = 4
+	advanced.flow_hold = 1
+	advanced.store.kretskort = 8
+	var saving := Advisor.suggest(advanced, "floor")
+	advanced.store.kretskort = 20
+	var ready := Advisor.suggest(advanced, "floor")
+	check("under hålltiden föreslås reserv och sedan nästa projekt", saving.target == "sensor" and saving.text.contains("20") and ready.action == "Research" and ready.text != saving.text, [saving, ready])
 
 
 func _expedition_tests() -> void:

@@ -6357,6 +6357,14 @@ func _test_tool_unlocks() -> void:
 	factory.unlocks.erase("bridge")
 	factory.unlocks.erase("lager")
 	adopt(factory)
+	var option = hud._recipe_picker("motor", func(_r): pass)
+	var recipes: Array = hud._recipe_options()
+	var icons_ok: bool = option.item_count == recipes.size() and option.selected >= 0
+	for i in recipes.size():
+		var item: String = B.RECIPES[recipes[i][0]].output
+		icons_ok = icons_ok and option.get_item_icon(i) == hud.item_icon(item)
+	_st("receptväljaren visar varuikoner även för alternativa recept", icons_ok)
+	option.free()
 	var picker = hud.tool_picker
 	var slots: Array = picker.slots.map(func(p): return p.id)
 	var depot := slots.find("@store")
@@ -6423,9 +6431,27 @@ func _test_tool_unlocks() -> void:
 	_st("verktygsraden återanvänds när ingen ny rättighet tillkommit", hud.tools_box.get_child(depot) == button)
 	button.pressed.emit()
 	_st("lager kan väljas direkt efter forskningen", tool.kind == "lager")
-	s.unlocks.append("lastbil")
+	picker._toggle_group(depot)
+	var more = picker.list.find_child("WarehouseResearch", true, false)
+	_st("lagergruppen kan visa återstående forskning före centrallagret", more != null and not more.disabled and more.tooltip_text.contains(B.t("Freight vehicles")))
+	if more != null:
+		more.pressed.emit()
+		_st("länken öppnar Godsfordon utan att starta det", hud.research_visible() and hud.research_sel == "lastbil" and s.research_active == "")
+		hud._focus_research("lager")
+		var jump = hud.research_detail.find_child("WarehouseReward", true, false)
+		if jump != null:
+			jump.pressed.emit()
+		_st("färdigt lager leder till Godsfordon i en annan gren", jump != null and hud.research_sel == "lastbil")
+	s.finish_research("lastbil")
 	hud.update(0.01)
+	hud.show_research(false)
 	_st("centrallager finns i lagergruppen utan att något flyttas", picker.slots.map(func(p): return p.id) == slots and picker.slots[depot].options.any(func(p): return p.tool.kind == "central") and tool.kind == "lager")
+	hud._focus_research("lastbil")
+	var reward = hud.research_detail.find_child("WarehouseReward", true, false)
+	if reward != null:
+		reward.pressed.emit()
+	_st("båda projekten låser upp val av centrallager utan att bygga det", reward != null and not hud.research_visible() and tool.kind == "central" and not s.depots().any(func(d): return d.has("hub")))
+	_st("lagergruppen ligger över minikartan", picker.get_index() > hud.mini_panel.get_index())
 	picker.activate(1)
 	picker.activate(1)
 	_st("samma tangent öppnar bandgruppen", picker.visible and not picker.editing and not picker.list.get_child(1).disabled)
@@ -6717,6 +6743,25 @@ func _test_advisor_notices() -> void:
 	_st("stålrådet upprepas inte", not panel.visible)
 
 func _test_power_map() -> void:
+	var tools = Demo.floor_phase()
+	tools.unlocks.append("barare")
+	tools.store = {"plat":100, "trad":40, "motor":90, "stal":20, "kretskort":20}
+	adopt(tools)
+	var pref := advisor_on
+	advisor_on = true
+	var coach = hud.advisor
+	coach.refresh()
+	_st("flera råd kan visas och bläddras samtidigt", coach.visible and coach.projects.size() > 1 and coach.more.visible and coach.van_link.visible)
+	if coach.projects.size() > 1:
+		var old_id: String = coach.project_id
+		coach.more.pressed.emit()
+		coach.research_link.pressed.emit()
+		_st("forskningsrådet öppnar rätt projekt utan att starta det", hud.research_visible() and hud.research_sel == coach.project_id and hud.research_sel != old_id and tools.research_active == "")
+		hud.close_window()
+		coach.van_link.pressed.emit()
+		_st("packbilsrådet öppnar inköp utan att köpa", hud.pack_page.visible and tools.pack_van() == null)
+		hud.close_window()
+	advisor_on = pref
 	var factory = Game.new_game()
 	factory.phase = "floor"
 	factory.order_idx = 3
@@ -6732,6 +6777,20 @@ func _test_power_map() -> void:
 	var pm = hud.map_panel.power
 	var pos: Vector2 = s.player
 	var start: String = s.to_text()
+	hud.power_stats.pressed.emit()
+	var overview = hud.power_panel
+	_st("elöversikten visar även otillgänglig effekt", overview.visible and overview.rows.has("drill") and overview.rows.drill.number.text == "0 / 40" and overview._metrics[3].text == "40 kW")
+	overview.rows.drill.btn.pressed.emit()
+	overview.periods[600].pressed.emit()
+	_st("elgrafen kan följa en förbrukare", overview.selected == "drill" and overview.period == 600 and overview.chart.series == [0,1])
+	overview._tabs[1].pressed.emit()
+	_st("en källa kan granskas separat", overview.rows.has("source/garage") and overview.selected == "")
+	overview.networks[-1].pressed.emit()
+	_st("från elöversikten till frånkopplad maskin", pm.selected == pm.DARK and pm.target == alone.id)
+	hud.page_shortcut(KEY_F3)
+	hud.page_shortcut(KEY_F3)
+	_st("F3 stänger utan att ändra fabriken", not hud.window_visible() and s.to_text() == start)
+	pm.clear()
 	hud.power_link.pressed.emit()
 	_st("elraden öppnar nätet med underskott", hud.map_visible() and pm.visible and pm.selected == east.net and pm.rows.size() == 3)
 	_st("separata nät visar behov och ledig effekt", pm.rows[west.net].balance.text == "+240 kW" and pm.rows[east.net].balance.text == "-20 kW" and pm.projection.text.contains("+220 kW"))

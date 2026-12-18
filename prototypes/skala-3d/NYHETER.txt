@@ -2,6 +2,23 @@ SKALA 3D – NYHETER
 ==================
 18 december 2026
 ----------------
+- Elöversikt (F3) visar vad som drar el. Välj en maskintyp,
+  ritning eller elkälla och följ 1, 5 eller 10 minuter eller
+  hela mätningen. Välj ett nät för att se var det finns.
+- En lärling som inte når lagret släpper nu sin bokning så
+  att en annan kan ta över. Det gäller även äldre sparningar.
+- Rådgivaren kan visa flera råd. Se vilka forskningsprojekt
+  ryggsäcken räcker till och få tips om packbilen.
+- Monteringsrecepten visar en ikon för varan du tillverkar.
+- I fritt spel räknas sondmoduler vid fabrikens utportar.
+  Du kan slå rekord och behålla det du tillverkar.
+- Centrallager låses upp när både Lager och Godsfordon är
+  klara. Öppna lagergruppen för att se vilket projekt som
+  saknas. Under Forskning (F) kan du välja verktyget direkt
+  från båda projekten när du är klar.
+- Rådgivaren visar hur långt du kommit med båda delarna till
+  Sondmodul, Navigator och Slutmontering. Medan kajen håller
+  takten får du tips om vad du kan förbereda.
 - Kajen tar bara emot beställda varor. Överskott väntar på
   bandet, även i äldre fabriker. Välj Kaj · Behov för att se
   vilka varor som efterfrågas och vad som står i vägen.

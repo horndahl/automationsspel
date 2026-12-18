@@ -19,6 +19,12 @@ När du har förseglat fabriken känner du igen lastluckorna ute i världen. Tit
 
 ## Hitta rätt i fabriken
 
+**Elöversikt (F3).** När din första container är förseglad kan du öppna [elöversikten](screenshots/eloversikt.png) under ryggsäcken, i sidomenyn eller på elkartan. Välj en förbrukare eller elkälla för att följa en enskild ritning, maskintyp eller kraftkälla. Välj **Hela fabriken** för att återgå. Klicka på ett nät för att hitta det på kartan.
+
+- **Förbrukning** är effekten som näten fördelar. Maskiner som väntar på varor drar fortfarande el. En tömd borr slutar dra el.
+- **Behov** inkluderar maskiner utanför näten. **Tillgång** visar tillgänglig effekt just nu, inklusive aktiva reserver. **Elbrist** räknar ihop det som fattas i varje nät och till maskiner utan anslutning. Två nät kan samtidigt ha överskott och brist.
+- **1 min**, **5 min**, **10 min** och **Totalt** följer speltiden. För pekaren över grafen för att läsa av effekt i kW. Förbrukad energi i kWh uppskattas från en mätning per spelsekund. Äldre värden i totalvyn grupperas i tidsintervall. Mätningen sparas med fabriken och börjar vid första mätpunkten i äldre spel.
+
 **Karta (M).** Klicka på en känd fyndighet för att få en pil med varusymbol och avstånd. Pilen följer kameran och försvinner när du kommer fram. Esc avbryter. Inom ett fältreläs cirkel har fjärrbygge företräde. För is, bauxit och litium kan du välja **Visa riktning** när varan är tillgänglig men fältet ännu okänt. Du får ett ungefärligt väderstreck tills du har utforskat platsen.
 
 **Arbetsbänken.** Om du är långt bort under de första beställningarna visar E vägen hem. På bänken kan du välja **Visa stopp** hos rådgivaren. En pil visar vilket band du behöver sätta dit eller vrida. Du gör ändringen med ett klick och kan ångra med Ctrl+Z.
@@ -103,6 +109,8 @@ Vanliga spel sparas automatiskt var tionde sekund och när fönstret stängs. Fi
 - Under **Esc → Ladda spel** och **Spara spel** växer listan så länge det finns plats. Håll pekaren över ett förkortat namn för att läsa hela namnet.
 
 ### Ritbordet
+
+[Receptlistan för **Montering**](screenshots/recept-ikoner.png) visar produktens ikon och vilka ingredienser som går åt. Motorpar har samma motorikon som Motor. Läs namnet och mängderna för att jämföra recepten.
 
 Välj en inport för att se [varor med namn och ikon](screenshots/inportstabell.png). Den valda varan är markerad. **Ctrl+F** söker bland varorna och du kan byta vara direkt i träfflistan.
 
@@ -283,7 +291,14 @@ Du kan även [placera lagret vid befintliga band](screenshots/lager-placering.pn
 
 ### Bygg ett eget centrallager
 
-Forska fram **Lager** och **Godsfordon**. Ett centrallager kostar 30 plåt, 12 stål och 2 motorer. Det tar upp 2 × 2 rutor. Vrid med **R** och dra ett band rakt ut från varje port du vill använda. Vara och takt väljs separat för A och B.
+Centrallagret låses upp så fort du har forskat fram **både Lager och Godsfordon**. Du kan göra det i valfri ordning. [Lagergruppen på byggraden](screenshots/centrallager-krav.png) visar en länk till projektet som saknas när du har ett av dem. Tryck **F** för att följa grenarna.
+
+- Efter Bandbro kan du forska fram **Lager**.
+- Efter Bilen och Starkare motor kan du forska fram **Godsfordon**.
+
+När båda är klara kan du klicka på [Välj centrallager](screenshots/centrallager-klart.png) i något av projekten eller välja **Lager ▴ → Centrallager** på byggraden. Du får 100 platser och två bandutgångar.
+
+Ett centrallager kostar 30 plåt, 12 stål och 2 motorer. Det tar upp 2 × 2 rutor. Vrid med **R** och dra ett band rakt ut från varje port du vill använda. Vara och takt väljs separat för A och B.
 
 Varje centrallager har 100 platser, fem gånger så många som ett vanligt lager. En plats rymmer 20 av samma vara. En halvfull bunt tar också en plats. Panelen visar summan per vara och ett klick flyttar upp till en bunt.
 
@@ -535,7 +550,7 @@ Vid versionsbyte följer innehållet med till portar för samma vara även om po
 
 Öppna **Biblioteket (B)** och välj [Containrar](screenshots/bibliotek-containrar.png) eller [Hallar](screenshots/bibliotek-hallar.png). Tryck **Ctrl+F** och skriv namnet eller varan som tillverkas. Välj en ruta för att se ritningen, vad den ger och behöver samt byggkostnaden. Gröna portar tar emot varor och orange portar skickar ut dem. När du byter flik ligger sökningen och valet kvar i varje flik.
 
-Beställningarna 1–6 leder fram till sondmodulen. Den sjunde kräver månlandare och den åttonde fyller expeditionens lastfack. I fritt spel räknas rekord för takt, yta och kostnad.
+Beställningarna 1–6 leder fram till sondmodulen. Den sjunde kräver månlandare och den åttonde fyller expeditionens lastfack. I fritt spel räknas rekord för takt, yta och kostnad. Led sondmoduler från fabriken till ett lager. Vid minst sex färdiga sondmoduler den senaste minuten räknas också yta och kostnad. Bara utportar i världen på ritningar som inte själva tar in sondmoduler räknas.
 
 ### Recept och skyltar
 
@@ -560,9 +575,11 @@ Beställningarna 1–6 leder fram till sondmodulen. Den sjunde kräver månlanda
 
 ### Rådgivaren
 
-[Rådgivaren i orderpanelen](screenshots/radgivare.png) är på från start. Du får ett råd i taget. Öppna kartan från rådet för att markera rätt malm. När motorordern är klar visar rådgivaren hur du gör den första containern. Senare kan du gå direkt till rätt forskningsprojekt och se vad som saknas. Före projektstart räknas materialet i hela fabriken. Sedan tipsar rådgivaren om det som ännu saknas i verkstaden. Du väljer själv när forskningen ska starta.
+[Rådgivaren i orderpanelen](screenshots/radgivare.png) är på från start. [Flera råd kan visas samtidigt](screenshots/radgivare-flera.png). Du kan bläddra mellan projekt där ryggsäcken täcker de delar som återstår efter det som redan finns i verkstaden. Klicka på ett råd för att öppna projektet eller packbilen. Du bestämmer när du vill lämna in material eller köpa bilen. Öppna kartan från rådet för att markera rätt malm. När motorordern är klar visar rådgivaren hur du gör den första containern. Senare kan du gå direkt till rätt forskningsprojekt och se vad som saknas. Före projektstart räknas materialet i hela fabriken. Sedan tipsar rådgivaren om det som ännu saknas i verkstaden. Du väljer själv när forskningen ska starta.
 
 Ett kort tips kan också dyka upp utan att spelet pausas. **Visa borr** pekar ut en borr som tömt sitt fält. **Visa kajen** hjälper dig hitta en vara som väntar på en beställning. När du har forskat fram Smältverk kan du få tips om att spara en bunt stål till byggen. Har du redan en stållinje kan du gå direkt till den. Krysset i ett sådant tips stänger bara det tipset.
+
+**Om ingen lämnar in material.** Öppna **F** och kontrollera att lärlingarna är påslagna. De hämtar överskott från lager. När en lärling inte kan nå lagret släpps bokningen så att en annan kan ta över. Om vägen stängs efter lastning behåller lärlingen varan. Du kan också gå fram till verkstaden och lämna in delar från ryggsäcken.
 
 Krysset på rådgivarens fasta kort stänger av råden. Du kan alltid slå på eller av dem under **Esc → Inställningar → Rådgivaren**. Valet sparas lokalt i vanliga spel. I kompaktläge döljs hela orderpanelen tills du trycker **F2** igen.
 

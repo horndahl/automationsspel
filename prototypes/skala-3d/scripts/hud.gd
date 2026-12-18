@@ -404,6 +404,8 @@ var root: Control
 var top_bar: HBoxContainer
 var pack_label: RichTextLabel
 var power_link: Button
+var power_stats: Button
+var power_panel := preload("res://scripts/power_panel.gd").new()
 var power_label: RichTextLabel
 var order_label: RichTextLabel
 const HallPicker = preload("res://scripts/hall_picker.gd")
@@ -479,6 +481,7 @@ func _ready() -> void:
 	_build_log()
 	production_panel = ProductionPanel.new()
 	production_panel.setup(self)
+	power_panel.setup(self)
 	distribution_panel = PanelContainer.new()
 	expedition_panel = ExpeditionPanel.new()
 	expedition_panel.hud = self
@@ -486,6 +489,8 @@ func _ready() -> void:
 	_build_minimap()
 	_build_book()
 	_build_net()
+	# Gruppmenyn ska kunna ta emot klick även ovanpå minikartan.
+	root.add_child(tool_picker)
 	_build_windows()
 	_build_menu()
 	confirm = ConfirmationDialog.new()
@@ -883,6 +888,10 @@ func product_options(items: Array, current, first_item: int, cb: Callable) -> Op
 		items = items.duplicate()
 		items.append([current, B.item_name(current)])
 	var o := _options(items, current, cb)
+	_product_icons(o, items, first_item)
+	return o
+
+func _product_icons(o: OptionButton, items: Array, first_item: int, recipes := false) -> void:
 	o.fit_to_longest_item = false
 	var menu := o.get_popup()
 	menu.max_size.y = 476 # 16 rader samt panelens kanter
@@ -890,8 +899,8 @@ func product_options(items: Array, current, first_item: int, cb: Callable) -> Op
 	menu.about_to_popup.connect(func():
 		RenderingServer.frame_post_draw.connect(menu.scroll_to_item.bind(o.selected), CONNECT_ONE_SHOT))
 	for i in range(first_item, items.size()):
-		o.set_item_icon(i, item_icon(items[i][0]))
-	return o
+		var id: String = items[i][0]
+		o.set_item_icon(i, item_icon(B.RECIPES[id].output if recipes else id))
 
 ## Varans märke i löpande text: dess ikon, eller en färgad ruta innan ikonerna är ritade.
 static func dot(it) -> String:
@@ -1024,6 +1033,9 @@ func _build_pack() -> void:
 	power_link.icon_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	power_link.hide()
 	v.add_child(power_link)
+	power_stats = _top(B.t("Power overview") + "   F3", "bolt", func(): show_power(true), B.t("Power use and supply over time"))
+	power_stats.hide()
+	v.add_child(power_stats)
 	power_label = _rich(0)
 	power_link.add_child(power_label)
 	power_label.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT, Control.PRESET_MODE_MINSIZE, 6)
@@ -1296,8 +1308,8 @@ func _moon_step(s, tight: bool, full: bool) -> void:
 	order_label.text = "[b]%s[/b]\n%s" % [headline, status]
 	if full:
 		var r: Dictionary = s.records
-		order_label.text += "\n[color=#b8cbd9]" + B.t("Probe modules: %.0f/min\nRecords: best %.1f/min · smallest area %s · lowest cost %s") % [
-			s.flow_rate("sondmodul"), r.best_rate, str(r.min_area if r.min_area != null else "–"), str(r.min_cost if r.min_cost != null else "–")] + "[/color]"
+		order_label.text += "\n[color=#b8cbd9]" + B.t("Factory output · Probe modules %.0f/min\nBest %.1f/min · area %s · cost %s") % [
+			s.probe_output_rate(), r.best_rate, str(r.min_area if r.min_area != null else "–"), str(r.min_cost if r.min_cost != null else "–")] + "\n" + B.t("Send probe modules to storage. At 6/min your area and cost count too.") + "[/color]"
 	step_target = "moon"
 	step_button.visible = not tight
 	step_text.text = dot("manlandare") + "  [b]" + action + "[/b]  ·  O"
@@ -1634,7 +1646,6 @@ func _build_tools() -> void:
 	p.add_child(vb)
 	root.add_child(p)
 	p.minimum_size_changed.connect(_place_tools, CONNECT_DEFERRED)
-	root.add_child(tool_picker)
 
 func _build_messages() -> void:
 	msg_box = VBoxContainer.new()
@@ -1864,6 +1875,7 @@ func _build_windows() -> void:
 		[lib_panel, "bibliotek", B.t("Library"), "B", show_library],
 		[rob_panel, "larlingar", B.t("Apprentices"), "L", show_robots],
 		[production_panel, "produktion", B.t("Production"), "T", show_production, B.t("Overview")],
+		[power_panel, "bolt", B.t("Power overview"), "F3", show_power],
 		[distribution_panel, "distribution", B.t("Distribution"), "U", show_distribution],
 		[expedition_panel, "expedition", B.t("Expedition"), "O", show_expedition],
 		[map_panel, "karta", B.t("Map"), "M", show_map],
@@ -1939,6 +1951,8 @@ func page_shortcut(k: Key) -> bool:
 	var entry = page_keys.get(KEY_H if k == KEY_F1 else k)
 	if entry == null:
 		return false
+	if entry.panel == power_panel and (not main.s.power_required() or main.s.lunar):
+		return false
 	if entry.panel == distribution_panel and not main.s.has_unlock("barare"):
 		return false
 	if entry.panel == expedition_panel and not main.s.expedition_open():
@@ -1978,6 +1992,7 @@ func _set_window(panel: Control, v: bool) -> void:
 	for p in page_tabs:
 		page_tabs[p].set_pressed_no_signal(p == panel)
 	page_tabs[distribution_panel].visible = main.s.has_unlock("barare")
+	page_tabs[power_panel].visible = main.s.power_required() and not main.s.lunar
 	page_tabs[rob_panel].visible = main.s.has_unlock("robot") or panel == rob_panel
 	page_tabs[expedition_panel].visible = main.s.expedition_open()
 	page_title.text = B.t("Production overview") if panel == production_panel else page_tabs[panel].get_meta("caption")
@@ -2079,6 +2094,7 @@ func _build_help() -> void:
 		["I", B.t("Look inside a container")],
 		["V", B.t("Trace a container or pipe network")],
 		["T", B.t("Production, use and deliveries over time")],
+		["F3", B.t("Power use and supply over time")],
 		["U", B.t("Distribution between storages")],
 		["O", B.t("Earth's final order")],
 		["F2", B.t("Toggle compact interface")],
@@ -2596,7 +2612,7 @@ func _build_bag() -> void:
 
 ## Fönstret som är öppet, eller "".
 func open_window() -> String:
-	var names := {"ryggsäck": bag_panel, "forskning": research_panel, "bibliotek": lib_panel, "lärlingar": rob_panel, "logg": log_panel, "karta": map_panel, "recept": book_panel, "nät": net_panel, "hjälp": help_panel, "produktion": production_panel, "distribution": distribution_panel, "expedition": expedition_panel}
+	var names := {"ryggsäck": bag_panel, "forskning": research_panel, "bibliotek": lib_panel, "lärlingar": rob_panel, "logg": log_panel, "karta": map_panel, "recept": book_panel, "nät": net_panel, "hjälp": help_panel, "produktion": production_panel, "el": power_panel, "distribution": distribution_panel, "expedition": expedition_panel}
 	var out := []
 	for k in names:
 		if names[k] != null and names[k].visible:
@@ -2610,6 +2626,11 @@ func show_expedition(v: bool) -> void:
 	if v:
 		var current = expedition_panel.finale
 		expedition_panel.show_finale(main.s.flight != null or (current != null and current.visible and current.owns_plan(main.s)))
+
+func show_power(v: bool) -> void:
+	_set_window(power_panel, v)
+	if v:
+		power_panel.refresh(true)
 
 func show_production(v: bool) -> void:
 	_set_window(production_panel, v)
@@ -3238,6 +3259,7 @@ func _update_workshop(s) -> void:
 				if why.is_empty():
 					match state.why:
 						"minimum": why = _protected_text(state)
+						"no_path": why = B.t("Apprentice %d cannot get through.") % state.robot
 						"nosource": why = B.t("No surplus of %s") % B.item_name(it).to_lower()
 						"far": why = B.t("%s beyond %d tiles") % [B.item_name(it), B.HAUL_RANGE]
 						"noidle": why = B.t("No free apprentice")
@@ -3298,6 +3320,8 @@ func _update_research_btn(dt: float) -> void:
 func _update_research() -> void:
 	var s = main.s
 	var key := "%d|%s|%s|%s|%d|%s" % [s.get_instance_id(), str(s.research_done), s.research_active, s.phase, s.item_stamp(), str(s.research_queue)]
+	if s.has_unlock("lager") and s.has_unlock("lastbil"):
+		key += "|driving:" + str(s.in_car)
 	if not s.ideas.is_empty():
 		key += "|ideas%d" % s.ideas.hash()
 	if not s.engineering.is_empty():
@@ -3633,6 +3657,8 @@ func _rebuild_research() -> void:
 			_research_cost(card, cost)
 		cards[r.id] = card
 		card.tooltip_text = project.name + ("  ·  " + B.cost_label(cost) if project.ready else "") + "\n" + project.text
+		if r.id in ["lager", "lastbil"] and open_now:
+			card.tooltip_text += "\n" + (B.t("Warehouse unlocked · Storage + Freight vehicles") if s.tool_unlocked({"kind":"central"}) else B.t("Warehouse · Storage + Freight vehicles"))
 		if s.ideas.has(r.id) and st != "done":
 			var idea = s.ideas[r.id]
 			var bulb := IdeaPanel.lamp(self, IdeaPanel.GREEN if idea.used else IdeaPanel.GOLD)
@@ -3662,6 +3688,56 @@ func _rebuild_research() -> void:
 	var fit := _fit_tree.bind(sc, tree, cards, pos, int(next[0]), int(depth) + 1, controls)
 	sc.resized.connect(fit)
 	fit.call()
+
+## Båda forskningsgrenarna ger samma byggnad. Länken går till den andra
+## grenen eller väljer verktyget direkt, även med personliga byggrader.
+func _warehouse_reward(project: String) -> Button:
+	var s = main.s
+	var other := "lastbil" if project == "lager" else "lager"
+	var caption := B.t("Warehouse · Storage + Freight vehicles")
+	var unlocked: bool = s.tool_unlocked({"kind":"central"})
+	var jump: bool = not s.has_unlock(other)
+	var line: String
+	if unlocked:
+		caption = B.t("Warehouse unlocked · Storage + Freight vehicles")
+		line = B.t("Get out of the car to build (G).") if s.in_car else B.t("Select warehouse · %d slots, two outputs") % B.HUB_SLOTS
+	elif jump:
+		line = B.t("Show %s in Research") % B.t(B.research_def(other).name) + "  →"
+	else:
+		line = B.t("Unlocks when %s is complete") % B.t(B.research_def(project).name)
+	var cb := _select_warehouse if unlocked else _focus_research.bind(other)
+	var b := _button(caption + "\n" + line, cb)
+	b.name = "WarehouseReward"
+	b.disabled = s.in_car if unlocked else not jump
+	b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	b.add_theme_font_size_override("font_size", 14)
+	b.add_theme_constant_override("h_separation", 10)
+	b.custom_minimum_size.y = 52
+	b.expand_icon = true
+	b.add_theme_constant_override("icon_max_width", 38)
+	b.icon = tool_picker.icon({"kind":"central"})
+	b.tooltip_text = tool_about({"kind":"central"}, s)
+	if unlocked:
+		b.tooltip_text += "\n" + B.t("Cost") + "  " + B.cost_label(B.LOGISTICS_COST.central)
+		b.add_theme_color_override("font_color", Color("acf0c4"))
+	elif not jump:
+		b.add_theme_color_override("font_disabled_color", MUTED)
+	if b.disabled:
+		b.mouse_default_cursor_shape = Control.CURSOR_ARROW
+	return b
+
+func _select_warehouse() -> void:
+	if main.s.in_car or not main.s.tool_unlocked({"kind":"central"}):
+		return
+	close_window()
+	end_flow()
+	if main.view == "bench":
+		main._leave_bench()
+	main.stop_watch()
+	main.selected_robot = -1
+	main.selected_carrier = -1
+	main.selected_id = -1
+	main.set_tool({"kind":"central"})
 
 func _research_details() -> void:
 	_workshop_stamp.clear()
@@ -3699,6 +3775,8 @@ func _research_details() -> void:
 		dh.add_child(txt)
 		var description := _column(6)
 		description.add_child(dh)
+		if r.id in ["lager", "lastbil"] and s.research_open():
+			description.add_child(_warehouse_reward(r.id))
 		idea_progress = IdeaPanel.detail(self, description, r.id, project.ready)
 		flow.add_child(description)
 		if not project.ready:
@@ -4612,6 +4690,8 @@ static func _protected_text(hs: Dictionary) -> String:
 	return B.t("%s is protected at (%d, %d). Stock must exceed %d.") % [B.item_name(hs.item), hs.x, hs.y, hs.limit]
 
 static func haul_status_text(hs: Dictionary) -> String:
+	if hs.why == "no_path":
+		return "[color=#ffb347]" + B.t("Apprentice %d cannot get through.") % hs.robot + "[/color]"
 	if hs.why == "minimum":
 		return "[color=#ffb347]" + _protected_text(hs) + "[/color]"
 	if hs.why == "vehicle":
@@ -5605,7 +5685,7 @@ func palette() -> Array:
 		if s.has_unlock("biokraft"):
 			out.append({"label": B.t("Bio plant"), "tool": {"kind": "power", "ptype": "biokraft"}})
 		out.append({"label": B.t("Storage"), "tool": {"kind": "lager"}})
-		if s.tool_unlocked({"kind": "central"}):
+		if s.has_unlock("lager") or s.has_unlock("lastbil"):
 			out.append({"label": B.t("Warehouse"), "tool": {"kind": "central"}})
 		if s.has_unlock("matare"):
 			out.append({"label": B.t("Feeder"), "tool": {"kind": "matare"}})
@@ -6156,7 +6236,7 @@ func refresh_tools() -> void:
 		b.tooltip_text = tool_tip(p.label, tool_about(p.tool, main.s), full_cost if unlocked and s.starter_count(p.tool) == 0 else "", {}, unlocked)
 		if s.starter_count(p.tool) > 0:
 			b.tooltip_text += "\n" + cost
-		elif p.tool.get("ptype") == "vind" and not unlocked:
+		elif not unlocked and (p.tool.kind == "central" or p.tool.get("ptype") == "vind"):
 			b.tooltip_text = p.label + "\n" + s.tool_lock_reason(p.tool)
 		tool_picker.decorate(b, i, mini)
 		tools_box.add_child(b)
@@ -6422,6 +6502,27 @@ func _verbs_text(mtype: String) -> String:
 		return ""
 	return B.t("\n[color=#aaaaaa]Retools itself for the raw material: %s[/color]") % ", ".join(parts)
 
+func _recipe_picker(current: String, cb: Callable) -> OptionButton:
+	var items := _recipe_options()
+	var picker := _options(items, current, cb)
+	_product_icons(picker, items, 0, true)
+	picker.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	picker.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	picker.ready.connect(_reveal_recipe.bind(picker), CONNECT_ONE_SHOT)
+	return picker
+
+## Vänta in både orderkortets och rullistens layout. En maskin som redan
+## syns ska inte flytta sig när vi byter recept eller uppdaterar panelen.
+func _reveal_recipe(picker: OptionButton) -> void:
+	for i in 2:
+		await get_tree().process_frame
+		if not is_instance_valid(picker) or not picker.is_visible_in_tree():
+			return
+	var edge := context_scroll.get_global_rect()
+	var box := picker.get_global_rect()
+	if context_scroll.is_ancestor_of(picker) and not edge.encloses(box):
+		context_scroll.scroll_vertical += roundi(box.position.y - edge.position.y - 36)
+
 func _recipe_options() -> Array:
 	var s = main.s
 	var items := []
@@ -6569,7 +6670,7 @@ func _context_bench(sel, query: String, port_query: String) -> void:
 		var l := Label.new()
 		l.text = B.t("Recipe:")
 		r.add_child(l)
-		r.add_child(_options(_recipe_options(), main.recipe, func(v):
+		r.add_child(_recipe_picker(main.recipe, func(v):
 			main.recipe = v
 			main.set_tool({"kind": "machine", "mtype": "montering", "recipe": v})))
 		context_box.add_child(r)
@@ -6652,7 +6753,7 @@ func _sorter_row(sel) -> HBoxContainer:
 	l.text = B.t("The sorter's filter:")
 	r.add_child(l)
 	var cur = sel.filter if sel != null else main.sorter_filter
-	r.add_child(_options(_item_options(), cur, func(v):
+	r.add_child(product_options(_item_options(), cur, 0, func(v):
 		if sel != null:
 			main.act("set_sorter_filter", [main.view, sel.id, v])
 		else:
@@ -6748,7 +6849,7 @@ func _selected_block(sel: Dictionary) -> void:
 				var l := Label.new()
 				l.text = B.t("Recipe:")
 				r.add_child(l)
-				r.add_child(_options(_recipe_options(), sel.recipe, func(v):
+				r.add_child(_recipe_picker(sel.recipe, func(v):
 					main.act("set_recipe", [sel.id, v])))
 				context_box.add_child(r)
 			_recipe_block(sel.recipe)
@@ -8257,8 +8358,11 @@ func update(dt: float) -> void:
 			expedition_panel.refresh()
 		if production_panel.visible:
 			production_panel.refresh()
+		if power_panel.visible:
+			power_panel.refresh()
 		_refresh_recipe_plan()
 		page_tabs[distribution_panel].visible = main.s.has_unlock("barare")
+		page_tabs[power_panel].visible = main.s.power_required() and not main.s.lunar
 		page_tabs[rob_panel].visible = main.s.has_unlock("robot") or robots_visible()
 	t_acc = 0.0
 	if confirm.visible and _offer and _offer.visible:
@@ -8400,6 +8504,7 @@ func _update_texts() -> void:
 	if pw.dark > 0:
 		parts.append(B.t("[color=#ff947c][b]%d off grid[/b] · %d kW[/color]") % [pw.dark, pw.dark_kw])
 	power_link.visible = s.power_required() and not s.lunar and main.view == "floor"
+	power_stats.visible = power_link.visible
 	if power_link.visible:
 		if parts.is_empty():
 			parts.append(B.t("Power grids"))

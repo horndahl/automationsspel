@@ -11,6 +11,11 @@ var hud
 var action: Button
 var dismiss: Button
 var message: Label
+var research_link: Button
+var more: Button
+var van_link: Button
+var projects := []
+var project_id := ""
 var tip := {}
 var _stamp := []
 
@@ -52,7 +57,44 @@ func setup(view) -> void:
 	message = hud._small("")
 	message.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	body.add_child(message)
+	var options := HBoxContainer.new()
+	body.add_child(options)
+	research_link = _extra("forskning", func(): hud._focus_research(project_id))
+	options.add_child(research_link)
+	more = hud._top("", "hoger", _next_project, B.t("Next project you can supply"))
+	more.icon_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	more.add_theme_font_size_override("font_size", 12)
+	options.add_child(more)
+	van_link = _extra("bil", hud.show_pack)
+	body.add_child(van_link)
 	hide()
+
+func _extra(icon: String, cb: Callable) -> Button:
+	var btn: Button = hud._top("", icon, cb)
+	btn.size_flags_horizontal = SIZE_EXPAND_FILL
+	btn.add_theme_font_size_override("font_size", 13)
+	btn.add_theme_constant_override("icon_max_width", 22)
+	btn.add_theme_stylebox_override("normal", hud._flat(Color("204552"), Color("31646e"), 7, 4))
+	btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	btn.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	btn.hide()
+	return btn
+
+func _next_project() -> void:
+	if not projects.is_empty():
+		project_id = projects[(projects.find(project_id) + 1) % projects.size()]
+		_show_project()
+
+func _show_project() -> void:
+	more.visible = projects.size() > 1
+	research_link.get_parent().visible = not projects.is_empty()
+	research_link.visible = not projects.is_empty()
+	if projects.is_empty():
+		return
+	var project := B.t(B.research_def(project_id).name)
+	research_link.text = (B.t("%s · Your backpack covers the rest. Deliver at the workshop.") if hud.main.s.research_active == project_id else B.t("%s · You have the remaining parts in your backpack.")) % project
+	research_link.tooltip_text = B.t("Show %s in Research") % project
+	more.text = "%d/%d" % [projects.find(project_id)+1, projects.size()]
 
 # En liten verkstadsrobot. Ritas bara när kortet behöver ritas om.
 static func _portrait(c: Control) -> void:
@@ -127,7 +169,8 @@ func refresh() -> void:
 	var s = main.s
 	# Högst två avläsningar i sekunden vid normal fart, även med många lager.
 	var key := [s.get_instance_id(), s.tick_n / (B.TPS / 2), main.view, s.phase, s.order_idx,
-		s.research_active, s.free_copies, s.world.power_rev, s.bench.editing, s.bench.level, s.order_count, s.bench.grid.rev]
+		s.research_active, s.free_copies, s.world.power_rev, s.bench.editing, s.bench.level, s.order_count, s.bench.grid.rev,
+		s.store.hash(), s.workshop.hash(), s.research_done.size(), s.pack_vans.size(), s.in_car]
 	if key != _stamp:
 		_stamp = key
 		var next := suggest(s, main.view, hud.motor_plan)
@@ -137,9 +180,81 @@ func refresh() -> void:
 			action.text = B.t(tip.action) if tip.get("action", "") != "" else ""
 			# Reservera plats även för pilen och den bredare ramen vid hovring.
 			action.custom_minimum_size.x = ceilf(action.get_theme_font("font").get_string_size(action.text, HORIZONTAL_ALIGNMENT_LEFT, -1, 13).x) + 52
+		var show_extra: bool = s.research_open() and main.view == "floor" and not s.lunar
+		var primary: String = tip.target if tip.get("action") == "Research" else ""
+		projects = ready_projects(s, primary) if show_extra else []
+		if project_id not in projects:
+			project_id = projects.front() if not projects.is_empty() else ""
+		_show_project()
+		var van := pack_tip(s) if show_extra else ""
+		if not s.has_unlock("barare") and primary == "barare":
+			van = ""
+		van_link.visible = van != ""
+		if van_link.visible:
+			van_link.text = van
+			van_link.icon = hud.pack_icon()
+			van_link.tooltip_text = B.t("Supply van") + "  ·  Q"
 	# Kretskort och sondmoduler har redan en klickbar rad med material och takt.
 	action.visible = action.text != "" and (hud.step_target == "" or hud.step_target != tip.target or tip.action == "Show stop")
-	visible = not tip.is_empty()
+	message.visible = not tip.is_empty()
+	visible = message.visible or research_link.visible or van_link.visible
+
+## Endast konkreta delar i ryggsäcken och på verkstadens hylla.
+## Material för ett pågående projekt får aldrig lovas till nästa.
+static func _can_supply(s, id: String) -> bool:
+	var active: bool = id == s.research_active
+	var cost: Dictionary = s.research_cost(id)
+	var deliver := false
+	for it in cost:
+		var need: int = s.workshop_missing(it) if active else maxi(0, cost[it] - s.workshop_spare(it))
+		if need <= 0:
+			continue
+		var free: int = s.store.get(it, 0)
+		if not active:
+			free -= s.workshop_missing(it)
+		if free < need:
+			return false
+		if not active or not s.workshop_haul or s.haul_incoming(s.workbench(),it) < need:
+			deliver = true
+	return deliver
+
+static func ready_projects(s, primary := "") -> Array:
+	var result := []
+	if not s.research_open() or s.lunar:
+		return result
+	if s.research_active != "" and s.research_active != primary and _can_supply(s, s.research_active):
+		return [s.research_active]
+	for r in B.RESEARCH:
+		if r.id != primary and s.research_state(r.id) == "open" and _can_supply(s, r.id):
+			result.append(r.id)
+	return result
+
+static func pack_tip(s) -> String:
+	if not s.has_unlock("barare"):
+		if s.has_unlock("lastbil") and s.research_state("barare") == "open":
+			return B.t("Research Carrier + van for deliveries to your backpack.")
+		return ""
+	var v = s.pack_van()
+	if v == null:
+		return B.t("Build a supply van to pick up surplus from storage.") if not s.in_car and s.can_pay(s.PackVan.COST) else ""
+	if v.paused:
+		return ""
+	if v.state == "blocked":
+		return B.t("Supply van blocked. Clear the way or recalculate the route.")
+	if v.state == "ready" and not v.carry.is_empty():
+		if not s.PackVan.nearby(s, v):
+			return B.t("Call your supply van to collect its cargo.")
+		for it in v.carry:
+			if s.bag_room(it) > 0:
+				return B.t("Your supply van is here. Take the supplies you need.")
+		return B.t("Make room in your backpack for the supply van's cargo.")
+	if v.want.is_empty():
+		return B.t("Set standing needs for your supply van, such as plates and wire.")
+	if v.state == "missing":
+		for it in v.want:
+			if s.PackVan.gap(v, it) > 0:
+				return B.t("The supply van needs spare %s in storage.") % B.item_name(it).to_lower()
+	return ""
 
 static func _tip(text: String, link := "", target := "") -> Dictionary:
 	return {"text": text, "action": link, "target": target}
@@ -182,7 +297,7 @@ static func suggest(s, view: String, motors: MotorPlan = null) -> Dictionary:
 	if s.research_active != "" and s.research_waiting():
 		return _project(s, s.research_active)
 	if s.flow_hold > 0:
-		return _tip(B.t("The dock is on pace. Keep this line running until the timer finishes."), "Production")
+		return _on_pace(s, order.item)
 	if order.kind == "flow" and order.item != "motor" and s.flow_rate(order.item) == 0:
 		# Ett valfritt första lager räcker. Delar i flera lager behöver inte vara sammankopplade.
 		for depot in s.depots_with(order.item):
@@ -428,6 +543,51 @@ static func _garage(s, view: String) -> Dictionary:
 	return _tip(B.t("The bench has enough material. %s counts when it reaches Stores.") % B.item_name(o.item), "Recipes", o.item)
 
 # Följ trädets egna krav i stället för att föreslå ett låst slutprojekt.
+## Medan leveranstakten håller finns tid att förbereda nästa steg.
+## Rekommendera aldrig att ta varor från ett pågående kajband.
+static func _on_pace(s, item: String) -> Dictionary:
+	if item == "motor" and s.research_state("ugn") == "open":
+		return _tip(B.t("Motors are on pace. You can research the Furnace for the first circuit boards while the line runs."), "Research", "ugn")
+	if item == "kretskort" and s.research_state("sensor") == "open":
+		var goal: int = s.research_cost("sensor").kretskort
+		if s.research_stock(item) >= goal:
+			return _tip(B.t("Boards are on pace. You already have the boards for Sensor research. Deliver them to the workshop."), "Research", "sensor")
+		return _tip(B.t("Boards are on pace. Set aside %d spare boards for Sensor research.") % goal, "Research", "sensor")
+	if item == "sondmodul" and not s.has_unlock("slutmontering"):
+		var goal: int = s.research_cost("slutmontering").sondmodul
+		if s.research_stock(item, "slutmontering") < goal:
+			return _tip(B.t("Keep this rate. Save %d probe modules for Final assembly.") % goal, "Recipes", item)
+	return _tip(B.t("The dock is on pace. Keep this line running until the timer finishes."), "Production")
+
+## Välj en del i taget. Föredra den vars insatsvaror redan räcker till
+## en hel serie. Saldo är en planeringshjälp, inga delar flyttas här.
+static func _part_tip(s, project: String, cost: Dictionary) -> Dictionary:
+	var parts: Array[String] = []
+	var first := {}
+	for it in cost:
+		if not s.recipe_known(it) or it not in B.MACHINES.montering.recipes:
+			return {}
+		var have: int = mini(cost[it], s.research_stock(it))
+		parts.append("%s %d/%d" % [B.item_name(it), have, cost[it]])
+		if have == cost[it] or (not first.is_empty() and first.ready):
+			continue
+		var recipe: Dictionary = B.RECIPES[it]
+		var batches := ceili(float(cost[it] - have) / recipe.count)
+		var step := {}
+		for raw in recipe.inputs:
+			var need: int = batches * recipe.inputs[raw]
+			var stock: int = s.research_stock(raw)
+			if stock < need:
+				step = {"ready":false, "target":raw, "text":B.t("For %s · %s %d/%d. Open the recipe for the missing part.") % [B.item_name(it), B.item_name(raw), stock, need]}
+				break
+		if step.is_empty():
+			first = {"ready":true, "target":it, "text":B.t("You have the parts for %s. Feed them to an assembler.") % B.item_name(it)}
+		elif first.is_empty():
+			first = step
+	if first.is_empty():
+		return {}
+	return _tip(project + "  ·  " + "  ·  ".join(parts) + "\n" + first.text, "Recipes", first.target)
+
 static func _project(s, id: String) -> Dictionary:
 	var r = B.research_def(id)
 	while r.has("needs") and not s.research_is_done(r.needs):
@@ -441,6 +601,16 @@ static func _project(s, id: String) -> Dictionary:
 	if state == "queued":
 		return _tip(B.t("%s is already queued. Check its materials before it starts.") % project, "Research", r.id)
 	if state == "active":
+		if s.workshop_haul:
+			var gaps: Dictionary = s.workshop_gaps()
+			for it in gaps:
+				var state_now: Dictionary = s.haul_status(s.workbench(), it)
+				if state_now.why == "no_path":
+					var covers := gaps.keys().all(func(k): return s.store.get(k, 0) >= gaps[k])
+					var text := B.t("Apprentice %d cannot reach %s. You can deliver the rest from your backpack.") if covers else B.t("Apprentice %d is blocked. Open a path for %s.")
+					return _tip(text % [state_now.robot, B.item_name(it).to_lower()], "Research", r.id)
+		if _can_supply(s, r.id):
+			return _tip(B.t("%s · Your backpack covers the rest. Deliver at the workshop.") % project, "Research", r.id)
 		# Tipsa först om det spelaren redan kan lämna. Räkna av bokade hämtningar.
 		var first := ""
 		for it in r.cost:
@@ -457,14 +627,18 @@ static func _project(s, id: String) -> Dictionary:
 			return _tip(B.t("Apprentices are fetching the remaining parts for %s.") % project, "Research", r.id)
 		return _tip(B.t("%s is underway. You have all the materials it needs.") % project, "Research", r.id)
 	var cost: Dictionary = s.research_cost(r.id)
+	if r.id in ["sond", "navigator", "slutmontering"]:
+		var tip := _part_tip(s, project, cost)
+		if not tip.is_empty():
+			return tip
 	for it in cost:
 		var n: int = s.research_stock(it, r.id)
 		if n < cost[it]:
-			if r.id in ["sond", "navigator", "slutmontering"] and s.recipe_known(it) and it in B.MACHINES.montering.recipes:
-				return _tip(B.t("%s %d/%d for %s. Feed an assembler with %s.") % [B.item_name(it), n, cost[it], project, B.cost_label(B.RECIPES[it].inputs)], "Recipes", it)
 			return _tip(B.t("%s %d/%d for %s. Start the project and supply the workshop at the garage.") % [B.item_name(it), n, cost[it], project], "Research", r.id)
 	if s.research_active != "":
 		return _tip(B.t("You can queue %s while your current project runs.") % project, "Research", r.id)
+	if _can_supply(s, r.id):
+		return _tip(B.t("%s · Your backpack has the parts. Open Research to start.") % project, "Research", r.id)
 	match r.id:
 		"bro": return _tip(B.t("Research Belt bridge to cross two belts and open the way to Storage."), "Research", r.id)
 		"lager": return _tip(B.t("Research Storage to save materials for new projects before they reach the dock."), "Research", r.id)

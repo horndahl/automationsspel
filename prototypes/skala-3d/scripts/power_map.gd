@@ -137,6 +137,7 @@ func setup(ui) -> void:
 	side.add_child(column)
 	title = hud._group_label("")
 	column.add_child(title)
+	column.add_child(hud._top(B.t("Power overview") + "   F3", "produktion", func(): hud.show_power(true)))
 	var sc: ScrollContainer = hud._scroll(0, 76)
 	column.add_child(sc)
 	list = hud._column(5)

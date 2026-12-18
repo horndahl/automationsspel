@@ -347,6 +347,13 @@ func _place() -> void:
 	show()
 	_mark()
 	reset_size()
+	# Även ett direkt kortkommando efter radbyte ska fästa vid den nya knappen.
+	_position_menu()
+	_position_menu.call_deferred()
+
+func _position_menu() -> void:
+	if not visible or slot < 0 or slot >= hud.tools_box.get_child_count():
+		return
 	var root_size: Vector2 = hud.root.size
 	var target: Rect2 = hud.tools_box.get_child(slot).get_global_rect()
 	var cx := root_size.x / 2.0 if editing else target.get_center().x
@@ -416,6 +423,9 @@ func _choices(choices: Array, cols: int) -> void:
 	for p in choices:
 		var id: String = p.group if p.has("group") else Rows.key(p.tool, s)
 		var cb: Callable = assign.bind(id) if editing else hud.main.set_tool.bind(p.tool)
+		var research_link: bool = not editing and id == "central" and not s.tool_unlocked(p.tool)
+		if research_link:
+			cb = hud._focus_research.bind(s.warehouse_requirement())
 		var b: Button = hud._button(p.label, cb)
 		b.custom_minimum_size = Vector2(220, 46)
 		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
@@ -436,9 +446,17 @@ func _choices(choices: Array, cols: int) -> void:
 			b.disabled = not unlocked and not editing
 			var cost: Dictionary = s.tool_cost(p.tool) if s._pays_on(hud.main.view) else {}
 			b.tooltip_text = hud.tool_tip(p.label, hud.tool_about(p.tool, s), B.cost_label(cost) if not cost.is_empty() else "", {}, unlocked)
-			if not unlocked:
+			if research_link:
+				b.disabled = false
+				b.toggle_mode = false
+				b.name = "WarehouseResearch"
+				b.text += "\n" + B.t("Show %s") % B.t(B.research_def(s.warehouse_requirement()).name) + " →"
+				b.add_theme_font_size_override("font_size", 12)
+				b.add_theme_color_override("font_color", Color("ffcd83"))
+				b.tooltip_text = s.tool_lock_reason(p.tool)
+			elif not unlocked:
 				b.text += "  ·  " + B.t("locked")
-				if p.tool.get("ptype") == "vind":
+				if p.tool.kind == "central" or p.tool.get("ptype") == "vind":
 					b.tooltip_text = p.label + "\n" + s.tool_lock_reason(p.tool)
 			elif s.starter_count(p.tool) > 0:
 				b.text += "  ·  " + B.t("Starter · %d left") % s.starter_count(p.tool)
