@@ -29,7 +29,11 @@ När du har förseglat fabriken känner du igen lastluckorna ute i världen. Tit
 
 ## Egna byggrader
 
-[I garaget](screenshots/byggrad-start.png) visar första raden verktygen du kan använda och **Nästa**, med det som låses upp när beställningen är klar. Efter 10 plåt får du borren på plats 4 ute i världen. Efter 30 tråd får du delaren och monteringen. När 20 motorer har nått Förråd kan du försegla arbetsbänken.
+Ett nytt spel börjar på **Rad 1**. Håll pekaren över en radknapp för att se vilka verktyg du kan välja med siffertangenterna. När du fortsätter spela används senast valda rad. Dina egna verktygsplatser finns kvar även när du startar om från garaget.
+
+[I garaget](screenshots/byggrad-start.png) visar första raden verktygen du kan använda och **Nästa**, med det som låses upp när beställningen är klar. Efter 10 plåt kan du [välja borren från beställningen](screenshots/forsta-borren.png). Ute i världen är standardvalet **Rad 1, tangent 4**. På arbetsbänken väljer samma tangent pressen. Klicka på **Gå ut och välj borr** för att lämna bänken med rätt verktyg i handen.
+
+Genvägen följer borren om du flyttar den och fungerar även om du tagit bort alla dess verktygsplatser. Knappen visar vad som saknas till borren. Du väljer själv var du placerar den på malmen. Efter 30 tråd får du delaren och monteringen. När 20 motorer har nått Förråd kan du försegla arbetsbänken.
 
 - **Visa alla** öppnar hela raden. **Visa färre** återgår till startverktygen. När du förseglar för första gången visas alla platser automatiskt. Egna rader och rad 2 och 3 visas alltid i sin helhet.
 - Klicka på **Band**, **Sortera** eller **El** över verktyget för att se gruppens innehåll. Klicka på verktygets bild för att använda det. Gruppen kommer ihåg ditt senaste val under spelet.

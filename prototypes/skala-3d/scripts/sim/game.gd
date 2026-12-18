@@ -1979,6 +1979,9 @@ func _catalog() -> Dictionary:
 	_catalog_size = world.entities.size()
 	return _groups
 
+func has_drill() -> bool:
+	return _catalog().equipment.any(func(e): return e.kind == "drill")
+
 func containers() -> Array:
 	return _catalog().instances
 

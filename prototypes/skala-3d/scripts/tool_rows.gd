@@ -63,6 +63,24 @@ static func group(tool: Dictionary) -> String:
 func _init() -> void:
 	rows = DEFAULTS.duplicate(true)
 
+## Nytt spel börjar med startverktygen. Behåll alla egna platser.
+func start_game() -> void:
+	last.clear()
+	for view in rows:
+		if index(view) != 0:
+			switch(view, 0)
+
+## Föredra den synliga raden om samma verktyg har flera genvägar.
+## Sista platsen motsvarar tangenten 0.
+func shortcut(view: String, id: String) -> Dictionary:
+	var current := index(view)
+	for i in rows[view].size():
+		var row := posmod(current + i, rows[view].size())
+		var slot: int = rows[view][row].find(id)
+		if slot >= 0:
+			return {"row": row, "key": (slot + 1) % 10}
+	return {}
+
 func read_file(path := PATH) -> void:
 	var cfg := ConfigFile.new()
 	if cfg.load(path) != OK:
@@ -102,7 +120,7 @@ func reset(view: String, slot: int) -> void:
 
 ## En grupp kommer ihåg det senaste valet under spelet. Oupplåsta delar
 ## flyttar aldrig andra kort, och en låst del väljs inte framför en öppen.
-func resolve(view: String, catalog: Array, s, selected: Dictionary) -> Array:
+func resolve(view: String, catalog: Array, s, selected: Dictionary, row := -1) -> Array:
 	var entries := {}
 	var groups := {}
 	var current := key(selected, s)
@@ -111,13 +129,13 @@ func resolve(view: String, catalog: Array, s, selected: Dictionary) -> Array:
 		entries[id] = p
 		var g := group(p.tool)
 		if g != "":
-			if id == current:
+			if row == -1 and id == current:
 				last[view + g] = current
 			if not groups.has(g):
 				groups[g] = []
 			groups[g].append(p)
 	var slots := []
-	var line: Array = rows[view][index(view)]
+	var line: Array = rows[view][index(view) if row == -1 else row]
 	for id in line:
 		var options: Array = groups.get(id, [])
 		var choice: Dictionary = entries.get(id, {})

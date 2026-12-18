@@ -419,6 +419,18 @@ func _toolbar_tests() -> void:
 	var restored = model.new()
 	restored.read_file(path)
 	check("tre oberoende rader utan att tappa Välj", restored.index("floor") == 2 and restored.rows.floor[2].slice(0,3) == ["select","@power",""] and restored.rows.bench == model.DEFAULTS.bench and restored.rows.hall[0][2] == "copy:m1:Test" and restored.rows.floor[0] == model.DEFAULTS.floor[0])
+	check("rad tre pekar på borren på första raden och skiljer på rad och tangent", restored.shortcut("floor","drill") == {"row":0,"key":4})
+	restored.assign("floor",9,"drill")
+	check("dubbel genväg föredrar aktiv rad och visar noll för sista platsen", restored.shortcut("floor","drill") == {"row":2,"key":0})
+	restored.switch("bench",1)
+	restored.switch("hall",2)
+	var personal = restored.rows.duplicate(true)
+	restored.last["floor@belt"] = "bridge"
+	restored.start_game()
+	check("nytt spel väljer rad ett i alla vyer och sparar de egna verktygen", restored.index("floor") == 0 and restored.index("bench") == 0 and restored.index("hall") == 0 and restored.rows == personal and restored.last.is_empty())
+	var fresh = model.new()
+	fresh.start_game()
+	check("nya standardrader behöver inte sparas om", not fresh.dirty)
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
 
 func _road_tests() -> void:

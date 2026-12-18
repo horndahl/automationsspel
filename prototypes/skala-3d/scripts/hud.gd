@@ -1157,6 +1157,7 @@ var order_scroll: ScrollContainer
 var order_open := false # uppdragstexterna utfällda
 var order_btn: Button
 var _order_init := false
+var drill_button: Button
 var step_button: Button
 var step_target := ""
 var step_text: RichTextLabel
@@ -1165,6 +1166,43 @@ var motor_plan := MotorPlan.new()
 var probe_plan := ProbePlan.new()
 var assembly_plan := AssemblyPlan.new()
 var advisor: Advisor
+
+## Första borren hör till världen, även om plåten blev klar inne på
+## arbetsbänken. Låt spelaren välja när det är dags att lämna bänken.
+func _first_drill() -> bool:
+	var s = main.s
+	return s.order_idx <= 3 and s.has_unlock("drill") and not s.has_drill() and not s.in_car \
+		and main.selected_robot < 0 and main.selected_carrier < 0
+
+func _update_drill_button() -> void:
+	drill_button.visible = _first_drill() and main.tool.kind != "drill"
+	if not drill_button.visible:
+		return
+	var bench: bool = main.view == "bench"
+	var shortcut: Dictionary = main.tool_rows.shortcut("floor", "drill")
+	var label := B.t("Go outside and select drill") if bench else B.t("Select drill")
+	if not shortcut.is_empty():
+		label += "   ·   " + B.t("Row %d") % (shortcut.row + 1)
+		# På bänken är samma tangent kopplad till en annan maskin.
+		if not bench:
+			label += "   ·   " + B.t("Key %d") % shortcut.key
+	var cost: Dictionary = B.LOGISTICS_COST.drill
+	var missing := B.missing_text(main.s.payment_missing(cost))
+	if not missing.is_empty():
+		label += "\n" + missing
+	drill_button.text = label
+	drill_button.tooltip_text = B.t("Place the drill on ore. Connect its output to a belt.") + "\n" + B.t("Cost") + "   " + B.cost_label(cost)
+
+func _select_first_drill() -> void:
+	if not _first_drill():
+		return
+	if main.view == "bench":
+		main.toggle_bench()
+	var shortcut: Dictionary = main.tool_rows.shortcut("floor", "drill")
+	if not shortcut.is_empty() and shortcut.row != main.tool_rows.index("floor"):
+		tool_picker.switch_to(shortcut.row)
+	# Fungerar även om spelaren tagit bort alla genvägar till borren.
+	main.set_tool({"kind": "drill"})
 
 func _open_order_step() -> void:
 	var s = main.s
@@ -1367,6 +1405,15 @@ func _build_order() -> void:
 	advisor = Advisor.new()
 	advisor.setup(self)
 	ovb.add_child(advisor)
+	drill_button = _button("", _select_first_drill)
+	drill_button.icon = Models.icons.tool_icon({"kind":"drill"})
+	drill_button.add_theme_constant_override("icon_max_width", 30)
+	drill_button.add_theme_constant_override("h_separation", 10)
+	drill_button.add_theme_font_size_override("font_size", 14)
+	drill_button.custom_minimum_size = Vector2(356, 40)
+	drill_button.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	drill_button.hide()
+	ovb.add_child(drill_button)
 	step_button = _button("", _open_order_step)
 	step_button.icon = ui_icon("hoger")
 	step_button.icon_alignment = HORIZONTAL_ALIGNMENT_RIGHT
@@ -6040,6 +6087,7 @@ func refresh_tools() -> void:
 			b.tooltip_text = p.label + "\n" + s.tool_lock_reason(p.tool)
 		tool_picker.decorate(b, i, mini)
 		tools_box.add_child(b)
+	_update_drill_button()
 	refresh_tool_hint()
 
 ## När bandet svänger räcker det att ändra riktningen i tipsraden.
@@ -6055,6 +6103,9 @@ func refresh_tool_hint() -> void:
 		tools_info.text = B.t("W · Accelerate    A / D · Steer    S · Brake and reverse    G · Get out    M · Map")
 		return
 	turn_buttons.visible = turns
+	if kind == "drill" and _first_drill() and not main.is_remote():
+		tools_info.text = B.t("Place the drill on ore. Connect its output to a belt.") + "   ·   " + B.t("Esc to finish")
+		return
 	if tool_picker.garage and kind == "select":
 		tools_info.text = B.t("WASD · Move    Hold left · Mine    E · Workbench    H · Help") if main.view == "floor" else B.t("Click a hatch to fill it   ·   Right-click to remove   ·   Ctrl+Z to undo   ·   E to leave")
 		return
@@ -8356,6 +8407,7 @@ func _update_texts() -> void:
 		details += B.t("\n\n[color=#aaaaaa]FROSTVIKEN DRIVMEDEL · all orders done[/color]")
 	if o != null:
 		_order_step(s, o, tight)
+	_update_drill_button()
 	assembly_plan.update_strip(s, tight)
 	advisor.refresh()
 	order_label.text = order_label.text.replace("#aaaaaa", "#95b8ce").replace("#bbbbbb", "#b8cbd9")

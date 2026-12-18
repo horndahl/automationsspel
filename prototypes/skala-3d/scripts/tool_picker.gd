@@ -48,7 +48,7 @@ func _garage_view(s, width: int) -> void:
 	if not garage:
 		return
 	# Förankra raden kring mitten av bänkfasen. Nya verktyg växer åt höger.
-	anchor_width = 128 + (4 if view == "floor" else 6) * (width + hud.tools_box.get_theme_constant("separation"))
+	anchor_width = buttons[0].get_parent().get_combined_minimum_size().x + 24 + (4 if view == "floor" else 6) * (width + hud.tools_box.get_theme_constant("separation"))
 	for i in slots.size():
 		if skip(i):
 			next_slot = i
@@ -155,10 +155,16 @@ func setup(ui) -> VBoxContainer:
 	line.add_theme_constant_override("separation", 3)
 	side.add_child(line)
 	for i in Rows.DEFAULTS.floor.size():
-		var b: Button = hud._button(str(i + 1), switch_to.bind(i))
-		b.tooltip_text = B.t("Row %d  ·  Shift+wheel") % (i + 1)
-		b.custom_minimum_size = Vector2(32, 29)
-		b.add_theme_stylebox_override("normal", hud._flat(Color("203548"), hud.EDGE, 3, 2))
+		var b: Button = hud._button(B.t("Row %d") % (i + 1), switch_to.bind(i))
+		b.add_theme_font_size_override("font_size", 12)
+		b.mouse_entered.connect(_row_tip.bind(i))
+		b.custom_minimum_size = Vector2(46, 29)
+		# Behåll plats för siffran också när knappen är nedtryckt.
+		for state in ["normal", "hover", "pressed", "hover_pressed"]:
+			var style: StyleBoxFlat = hud.root.get_theme_stylebox(state, "Button").duplicate()
+			style.content_margin_left = 3
+			style.content_margin_right = 3
+			b.add_theme_stylebox_override(state, style)
 		b.toggle_mode = true
 		line.add_child(b)
 		buttons.append(b)
@@ -184,6 +190,17 @@ func refresh(items: Array, width: int) -> Array:
 	for i in buttons.size():
 		buttons[i].set_pressed_no_signal(i == layout.index(view))
 	return slots
+
+## Visa kortkommandona utan att byta rad eller ändra senaste gruppval.
+func _row_tip(i: int) -> void:
+	var lines := [B.t("Row %d  ·  Shift+wheel") % (i + 1)]
+	var s = hud.main.s
+	var preview := layout.resolve(view, catalog, s, hud.main.tool, i)
+	for k in preview.size():
+		var entry: Dictionary = preview[k].choice
+		if not entry.is_empty() and s.tool_unlocked(entry.tool):
+			lines.append("%d    %s" % [(k + 1) % 10, entry.label])
+	buttons[i].tooltip_text = "\n".join(lines)
 
 func step(delta: int) -> void:
 	switch_to(layout.index(view) + delta)

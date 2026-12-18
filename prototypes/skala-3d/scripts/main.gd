@@ -263,7 +263,7 @@ func _ready() -> void:
 		var lf := FileAccess.open(args.load, FileAccess.READ)
 		s = Game.from_text(lf.get_as_text()) if lf != null else null
 		if s == null:
-			s = Game.new_game()
+			s = _fresh_game()
 	elif args.has("demo"):
 		s = Demo.build(args.demo if args.demo != "1" else "golv")
 		# Demot startar i en färdig fabrik. Visa bara händelser som sker medan man spelar.
@@ -273,13 +273,13 @@ func _ready() -> void:
 	elif args.has("save"):
 		s = _load()
 		if s == null:
-			s = Game.new_game()
+			s = _fresh_game()
 	elif args.has("new") or args.has("selftest") or args.has("shot") or args.has("host") or args.has("join"):
-		s = Game.new_game()
+		s = _fresh_game()
 	else:
 		s = _load()
 		if s == null:
-			s = Game.new_game()
+			s = _fresh_game()
 	if args.has("at"):
 		# för skärmbilder: ställ gubben på en plats, t.ex. --at=55,18
 		var xy: PackedStringArray = str(args.at).split(",")
@@ -571,12 +571,17 @@ func set_language(l: String, store := true) -> void:
 	hud.refresh_all()
 	hud.show_menu(true, "installningar")
 
+func _fresh_game():
+	tool_rows.start_game()
+	_save_tool_rows()
+	return Game.new_game()
+
 func new_game() -> void:
 	if net.active:
 		err(B.t("Leave the network game first (Play together, P)."))
 		return
 	keep_current()
-	adopt(Game.new_game())
+	adopt(_fresh_game())
 	paused = false
 	_save()
 	hud.refresh_all()
@@ -6414,6 +6419,54 @@ func _test_tool_unlocks() -> void:
 	hud.update(0.01)
 	_st("efter tråden är delaren valbar och förseglingen nästa mål", not buttons.get_child(2).disabled and buttons.get_child(4).tooltip_text.contains(B.t("Sealing")))
 
+func _test_first_drill() -> void:
+	var picker = hud.tool_picker
+	var shortcut = hud.drill_button
+	tool_rows.switch("floor", 1)
+	tool_rows.switch("bench", 2)
+	adopt(_fresh_game())
+	_st("nytt spel börjar med startverktygen på rad ett", picker.garage and picker.buttons[0].button_pressed and not shortcut.visible)
+	_enter_bench(true)
+	_st("starten på bänken har också första raden", picker.garage and picker.buttons[0].button_pressed)
+	_leave_bench()
+	picker.switch_to(1)
+	var old_world = s
+	adopt(old_world)
+	_st("en omladdning behåller aktiv rad", picker.buttons[1].button_pressed)
+	_enter_bench(true)
+	s.store.plat = 10
+	s.order_count = s.current_order().amount
+	s._tick_orders()
+	hud.refresh_all()
+	_st("bänken erbjuder vägen ut och visar trådbrist, inte pressens tangent", shortcut.visible and shortcut.text.contains(B.t("Go outside and select drill")) and shortcut.text.contains(B.missing_text({"trad":4})) and not shortcut.text.contains(B.t("Key %d") % 4))
+	_leave_bench()
+	picker.buttons[0].mouse_entered.emit()
+	_st("rad två visar rätt genväg efter upplåsning", picker.buttons[1].button_pressed and picker.buttons[0].tooltip_text.contains(B.t("Drill")) and shortcut.text.contains(B.t("Row %d") % 1) and shortcut.text.contains(B.t("Key %d") % 4))
+	s.store.trad = 4
+	_enter_bench(true)
+	var stock = s.store.duplicate()
+	shortcut.pressed.emit()
+	_st("ett klick väljer borren ute i världen utan att bygga", view == "floor" and tool.kind == "drill" and picker.buttons[0].button_pressed and hud.tools_box.get_child(3).button_pressed and not shortcut.visible and s.store == stock and not s.has_drill())
+	set_tool({"kind":"select"})
+	tool_rows.assign("floor", 3, "")
+	picker.switch_to(2)
+	tool_rows.assign("floor", 9, "drill")
+	picker.switch_to(1)
+	_st("flyttad borr visar den egna raden och tangenten", shortcut.text.contains(B.t("Row %d") % 3) and shortcut.text.contains(B.t("Key %d") % 0))
+	shortcut.pressed.emit()
+	_st("genvägen följer den egna raden", tool.kind == "drill" and picker.buttons[2].button_pressed and hud.tools_box.get_child(9).button_pressed)
+	tool_rows.reset("floor", 9)
+	set_tool({"kind":"select"})
+	_st("utan genväg visas inget felaktigt radnummer", shortcut.text == B.t("Select drill"))
+	shortcut.pressed.emit()
+	_st("utan genväg går borren att välja utan att skriva över en plats", tool.kind == "drill" and not tool_rows.rows.floor[2].has("drill"))
+	set_tool({"kind":"select"})
+	s.world.add(Grid.make_drill(23, 14, 1, "metall"))
+	hud._update_texts()
+	_st("hjälpen försvinner med första utplacerade borren", not shortcut.visible)
+	picker.switch_to(0)
+	tool_rows.reset("floor", 3)
+
 func _test_garage_advice() -> void:
 	adopt(Demo.build("motorstopp"))
 	_enter_bench()
@@ -8057,6 +8110,7 @@ func _selftest(f: int) -> void:
 			_test_advisor()
 			_test_wind_map()
 			_test_tool_unlocks()
+			_test_first_drill()
 			_test_order_pace()
 			_test_preflight()
 			_test_engineering()

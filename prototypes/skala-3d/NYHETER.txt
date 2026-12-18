@@ -2,6 +2,10 @@ SKALA 3D – NYHETER
 ==================
 18 december 2026
 ----------------
+- Ett nytt spel börjar på rad 1. Håll pekaren över en
+  radknapp för att se vilka verktyg och tangenter raden har.
+- Efter 10 plåt visas Välj borr vid beställningen. Knappen
+  hittar rätt rad och visar vad som saknas till första borren.
 - Följ ritningen från garaget till arbetsbänken. Vid sidan
   av byggytan ligger penna, linjal och ritpapper.
 - Lastluckorna på bänken, containrarna och hallarna har
