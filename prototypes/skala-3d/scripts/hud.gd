@@ -2,6 +2,8 @@ extends CanvasLayer
 ## HUD: verktygsrad, ryggsäck, beställning, bänk/ritbord, bibliotek, granskare, meddelanden, hjälp och förhandsvisning.
 
 const B = preload("res://scripts/sim/balance.gd")
+const IdeaPanel = preload("res://scripts/idea_panel.gd")
+const Ideas = preload("res://scripts/sim/apprentice_ideas.gd")
 const Trial = preload("res://scripts/sim/prototype.gd")
 const Grid = preload("res://scripts/sim/grid.gd")
 
@@ -658,6 +660,13 @@ static func ui_icon(name: String) -> ImageTexture:
 			dot.call(c + Vector2.from_angle(j * TAU / 120.0) * r, w * 0.5)
 	var clear := Color(1, 1, 1, 0)
 	match name:
+		"idea":
+			ring.call(Vector2(12, 10), 5.2, 2.0)
+			box.call(9.4, 14, 14.6, 16.4)
+			line.call([Vector2(9.8, 18.4), Vector2(14.2, 18.4)], 1.8)
+			line.call([Vector2(11.0, 21), Vector2(13.0, 21)], 1.8)
+			for ray in [Vector2.LEFT, Vector2.UP, Vector2.RIGHT, Vector2(-1, -1).normalized(), Vector2(1, -1).normalized()]:
+				line.call([Vector2(12, 10) + ray * 7.6, Vector2(12, 10) + ray * 9.0], 1.8)
 		"lake":
 			for y in [7, 12, 17]:
 				line.call([Vector2(2, y + 1), Vector2(6, y - 1), Vector2(12, y + 1), Vector2(18, y - 1), Vector2(22, y + 1)], 2.3)
@@ -1201,10 +1210,11 @@ func _order_step(s, o, tight: bool) -> void:
 		elif project in s.research_queue:
 			status = B.t("Queued · %d") % (s.research_queue.find(project) + 1)
 		parts.append("[b]%s[/b] · %s" % [B.t(r.name), status])
-		for it in r.cost:
-			var n: int = mini(r.cost[it], s.research_stock(it, project))
-			var color := ProbePlan.GOOD if n >= r.cost[it] else ProbePlan.LOW
-			parts.append("%s [color=#%s]%d/%d[/color]" % [dot(it), color.to_html(false), n, r.cost[it]])
+		var cost: Dictionary = s.research_cost(project)
+		for it in cost:
+			var n: int = mini(cost[it], s.research_stock(it, project))
+			var color := ProbePlan.GOOD if n >= cost[it] else ProbePlan.LOW
+			parts.append("%s [color=#%s]%d/%d[/color]" % [dot(it), color.to_html(false), n, cost[it]])
 		step_button.tooltip_text = B.t("Total in the factory, including the workshop. Open Research to see what still needs delivery.")
 	else:
 		step_target = o.item
@@ -2558,6 +2568,7 @@ var research_displayed := ""
 var research_start = null
 var research_bar: ProgressBar
 var research_paid_label: RichTextLabel
+var idea_progress: Label
 
 func _build_research() -> void:
 	research_panel = PanelContainer.new()
@@ -2904,8 +2915,9 @@ func research_visible() -> bool:
 func _paid_text(r: Dictionary) -> String:
 	var s = main.s
 	var parts := []
-	for it in r.cost:
-		parts.append("%s %d/%d" % [dot(it), int(r.cost[it]) - s.workshop_missing(it), int(r.cost[it])])
+	var cost: Dictionary = s.research_cost(r.id)
+	for it in cost:
+		parts.append("%s %d/%d" % [dot(it), int(cost[it]) - s.workshop_missing(it), int(cost[it])])
 	return B.t("Delivered") + "   " + "   ".join(parts)
 
 # Samma leveransrad finns kvar när spelaren tittar på ett annat kort i trädet.
@@ -3118,6 +3130,8 @@ func _update_research_btn(dt: float) -> void:
 func _update_research() -> void:
 	var s = main.s
 	var key := "%d|%s|%s|%s|%d|%s" % [s.get_instance_id(), str(s.research_done), s.research_active, s.phase, s.item_stamp(), str(s.research_queue)]
+	if not s.ideas.is_empty():
+		key += "|ideas%d" % s.ideas.hash()
 	for id in s.trials:
 		key += "|%s:%d" % [id, s.trials[id].unit]
 	if key != research_key:
@@ -3140,6 +3154,9 @@ func _update_research() -> void:
 	if s.research_open():
 		_update_workshop(s)
 		_update_trials(s)
+		if idea_progress != null:
+			var work := Ideas.progress(s, research_sel)
+			idea_progress.text = B.t("Optional idea · −%d%%  ·  %s") % [Ideas.DISCOUNT, IdeaPanel.counter(research_sel, work)]
 
 func _research_icon(spec: String) -> Texture2D:
 	if spec == "vehicle:pack":
@@ -3326,6 +3343,10 @@ func _rebuild_research() -> void:
 	var qrow := HBoxContainer.new()
 	qrow.add_theme_constant_override("separation", 6)
 	qs.add_child(qrow)
+	for id in Ideas.GOALS:
+		if Ideas.available(s, id):
+			qs.visible = true
+			qrow.add_child(IdeaPanel.shortcut(self, id))
 	for key in s.trials:
 		var project: String = key
 		var chip := _cta(_trial_line(s, project), func():
@@ -3426,10 +3447,17 @@ func _rebuild_research() -> void:
 				bg = Color(0.11, 0.13, 0.16)
 		var project := _project_info(r, st)
 		var card := _research_card(project.name, " " if sub.is_empty() else sub, project.icon, bg, r.id == research_sel, st == "locked" or not open_now)
+		var cost: Dictionary = s.research_cost(r.id)
 		if sub.is_empty() and project.ready:
-			_research_cost(card, r.cost)
+			_research_cost(card, cost)
 		cards[r.id] = card
-		card.tooltip_text = project.name + ("  ·  " + B.cost_label(r.cost) if project.ready else "") + "\n" + project.text
+		card.tooltip_text = project.name + ("  ·  " + B.cost_label(cost) if project.ready else "") + "\n" + project.text
+		if s.ideas.has(r.id) and st != "done":
+			var idea = s.ideas[r.id]
+			var bulb := IdeaPanel.lamp(self, IdeaPanel.GREEN if idea.used else IdeaPanel.GOLD)
+			bulb.position = Vector2(6, 6)
+			card.add_child(bulb)
+			card.tooltip_text += "\n" + IdeaPanel.story(r.id, idea.author)
 		var rid: String = r.id
 		card.pressed.connect(func():
 			research_sel = rid
@@ -3461,6 +3489,7 @@ func _research_details() -> void:
 	trial_readout = null
 	research_bar = null
 	research_paid_label = null
+	idea_progress = null
 	var det := _surface(Color("0e1e2e"), 12, 10, EDGE)
 	research_detail = det
 	# Beskrivning och kostnad bredvid varandra när de får plats.
@@ -3486,8 +3515,10 @@ func _research_details() -> void:
 		txt.text = "[b]%s[/b]\n[color=#cccccc]%s[/color]" % [project.name, project.text]
 		txt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		dh.add_child(txt)
-		dh.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		flow.add_child(dh)
+		var description := _column(6)
+		description.add_child(dh)
+		idea_progress = IdeaPanel.detail(self, description, r.id, project.ready)
+		flow.add_child(description)
 		if not project.ready:
 			research_box.add_child(det)
 			return
@@ -3506,9 +3537,10 @@ func _research_details() -> void:
 		var crow := HBoxContainer.new()
 		crow.add_theme_constant_override("separation", 4)
 		crow.add_child(_small(B.t("Costs")))
-		for it in r.cost:
+		var cost: Dictionary = s.research_cost(r.id)
+		for it in cost:
 			crow.add_child(Models.icons._icon_rect(it, 26))
-			crow.add_child(_small("%d %s   " % [r.cost[it], B.item_name(it).to_lower()]))
+			crow.add_child(_small(IdeaPanel.quantity(it, cost[it]) + "   "))
 		dv.add_child(crow)
 		var rid2: String = r.id
 		if st == "done":
@@ -5924,6 +5956,8 @@ func refresh_context() -> void:
 				_input_check = check
 				_suggested_inputs = s.missing_hall_inputs()
 			key += "|imports%d" % hash(_suggested_inputs)
+	if main.selected_robot >= 0:
+		key += "|ideas%d|%d" % [s.ideas.hash(), s.research_done.size()]
 	if main.tool.has("prototype"):
 		key += "|trial:" + main.tool.prototype
 	if sel != null and sel.has("prototype"):
@@ -7118,6 +7152,11 @@ func _update_robot_readout() -> void:
 	var hint := robot_hint(r)
 	if hint != "":
 		caption += "\n[color=#ffd19b]" + hint + "[/color]"
+	if r.has("experience"):
+		for project in r.experience:
+			if not s.ideas.has(project) and not s.research_is_done(project):
+				var count := IdeaPanel.counter(project, Vector2i(0, r.experience[project]))
+				caption += "\n[color=#a9c7d9]" + B.t("Idea · %s") % B.t(B.research_def(project).name) + "  ·  " + count + "[/color]"
 	if _robot_readout.text != caption:
 		_robot_readout.text = caption
 
@@ -7161,6 +7200,9 @@ func _context_robot() -> void:
 	card.add_child(_robot_readout)
 	context_box.add_child(card)
 	_update_robot_readout()
+	for project in Ideas.GOALS:
+		if Ideas.available(s, project) and s.ideas[project].author == id:
+			context_box.add_child(IdeaPanel.shortcut(self, project))
 	var ch = s.chore_by_id(rb.chore) if rb.chore != "" else null
 	var paused = s.chore_by_id(rb.paused_chore) if rb.has("paused_chore") else null
 	if paused != null:
@@ -7198,7 +7240,7 @@ func _context_robot() -> void:
 			affected if affected != "" else B.t("Replaces the steps with what you show now")))
 	var others: Array = s.chores.filter(func(o): return o.id != rb.chore and o.id != rb.get("paused_chore", ""))
 	if not others.is_empty():
-		context_box.add_child(_grey(B.t("Or give it a chore that already exists. Point at a row to see where in the world it happens.")))
+		context_box.add_child(_p("[color=#abbac9]" + B.t("Or give it a chore that already exists. Point at a row to see where in the world it happens.") + "[/color]"))
 	for other in others:
 		var oid: String = other.id
 		var osteps: Array = other.steps

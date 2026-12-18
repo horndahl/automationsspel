@@ -4,6 +4,10 @@ extends PanelContainer
 const B = preload("res://scripts/sim/balance.gd")
 const Models = preload("res://scripts/models.gd")
 
+const IdeaPanel = preload("res://scripts/idea_panel.gd")
+var idea_panel: IdeaPanel
+var idea_toggle: Button
+
 enum Filter { ALL, FREE, ASSIGNED, TROUBLE, LOADED }
 
 var hud
@@ -55,6 +59,14 @@ func setup(owner_hud) -> void:
 		tab.add_theme_font_size_override("font_size", 14)
 		tabs.add_child(tab)
 		filters.append(tab)
+	idea_panel = IdeaPanel.new()
+	idea_panel.setup(hud)
+	box.add_child(idea_panel)
+	idea_toggle = hud._top(B.t("Ideas"), "idea", func(): idea_panel.visible = idea_toggle.button_pressed,
+		B.t("Show or hide apprentice ideas. Work is counted separately for each apprentice."))
+	idea_toggle.toggle_mode = true
+	idea_toggle.button_pressed = true
+	tabs.add_child(idea_toggle)
 	var none := hud._column(12) as VBoxContainer
 	none.name = "Empty"
 	empty = hud._small("")
@@ -168,6 +180,11 @@ func refresh(dt: float, refilter := false) -> void:
 		mode = Filter.ALL
 		refilter = true
 		scroll.scroll_vertical = 0
+	idea_toggle.visible = s.has_unlock("robot")
+	idea_panel.visible = idea_toggle.visible and idea_toggle.button_pressed
+	var ready := idea_panel.refresh(hud) if idea_toggle.visible else 0
+	idea_toggle.text = B.t("Ideas") + ("  %d" % ready if ready else "")
+	idea_toggle.add_theme_color_override("icon_normal_color", IdeaPanel.GOLD if ready else IdeaPanel.BLUE)
 	var rows: Array = hud.robot_rows(s, s.player, hud.main.ROBOT_STATE)
 	var counts := [rows.size(), 0, 0, 0, 0]
 	var alive := {}

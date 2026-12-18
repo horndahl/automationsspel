@@ -262,10 +262,11 @@ static func _project(s, id: String) -> Dictionary:
 		if s.workshop_needs_parts():
 			return _tip(B.t("Apprentices are fetching the remaining parts for %s.") % project, "Research", r.id)
 		return _tip(B.t("%s is underway. You have all the materials it needs.") % project, "Research", r.id)
-	for it in r.cost:
+	var cost: Dictionary = s.research_cost(r.id)
+	for it in cost:
 		var n: int = s.research_stock(it, r.id)
-		if n < r.cost[it]:
-			return _tip(B.t("%s %d/%d for %s. Start the project and supply the workshop at the garage.") % [B.item_name(it), n, r.cost[it], project], "Research", r.id)
+		if n < cost[it]:
+			return _tip(B.t("%s %d/%d for %s. Start the project and supply the workshop at the garage.") % [B.item_name(it), n, cost[it], project], "Research", r.id)
 	if s.research_active != "":
 		return _tip(B.t("You can queue %s while your current project runs.") % project, "Research", r.id)
 	match r.id:

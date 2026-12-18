@@ -4,6 +4,7 @@ extends RefCounted
 const B = preload("res://scripts/sim/balance.gd")
 const Grid = preload("res://scripts/sim/grid.gd")
 const Trial = preload("res://scripts/sim/prototype.gd")
+const Ideas = preload("res://scripts/sim/apprentice_ideas.gd")
 const Energy = preload("res://scripts/sim/energy.gd")
 const Game = preload("res://scripts/sim/game.gd")
 const RobotPath = preload("res://scripts/sim/robot_path.gd")
@@ -95,6 +96,7 @@ var tree := 1 # forskningsträdets version; sparningar utan fältet är från f�
 var research_done := []
 var research_active := ""
 var trials := {} # projekt -> provexemplar i världen och dess framsteg
+var ideas := {} # projekt -> lärlingens nummer och om rabatten valts
 var research_paid := {}
 var workshop := {} # mottagna delar i garaget som ännu inte använts
 var workshop_haul := false # lediga lärlingar får hämta delar till det aktiva projektet
@@ -686,23 +688,30 @@ func stop_research() -> void:
 	research_paid = {}
 	_research_next()
 
+func apply_idea(id: String) -> String:
+	return Ideas.apply(self, id)
+
+func research_cost(id: String) -> Dictionary:
+	if ideas.has(id) and ideas[id].used:
+		return Ideas.price(id)
+	var r = B.research_def(id)
+	return r.cost if r != null else {}
+
 ## Leveranser begränsas till projektet som är igång. En ny beställning
 ## räknar även av de delar som redan finns på hyllan efter ett avbrott.
 func _workshop_left(it: String) -> int:
-	var r = B.research_def(research_active)
-	return 0 if r == null else maxi(0, int(r.cost.get(it, 0)) - int(research_paid.get(it, 0)))
+	var cost := research_cost(research_active)
+	return maxi(0, int(cost.get(it, 0)) - int(research_paid.get(it, 0)))
 
 func workshop_missing(it: String) -> int:
 	return maxi(0, _workshop_left(it) - int(workshop.get(it, 0)))
 
 func workshop_gaps() -> Dictionary:
 	var gaps := {}
-	var r = B.research_def(research_active)
-	if r != null:
-		for it in r.cost:
-			var n := workshop_missing(it)
-			if n > 0:
-				gaps[it] = n
+	for it in research_cost(research_active):
+		var n := workshop_missing(it)
+		if n > 0:
+			gaps[it] = n
 	return gaps
 
 func workshop_delivery_hint() -> String:
@@ -715,11 +724,9 @@ func workshop_spare(it: String) -> int:
 	return maxi(0, int(workshop.get(it, 0)) - _workshop_left(it))
 
 func workshop_hand() -> int:
-	var r = B.research_def(research_active)
 	var n := 0
-	if r != null:
-		for it in r.cost:
-			n += mini(workshop_missing(it), int(store.get(it, 0)))
+	for it in research_cost(research_active):
+		n += mini(workshop_missing(it), int(store.get(it, 0)))
 	return n
 
 func deliver_research(id: String) -> String:
@@ -729,7 +736,7 @@ func deliver_research(id: String) -> String:
 		return B.t("Walk up to the invention workshop in the garage.")
 	if workshop_hand() <= 0:
 		return workshop_delivery_hint()
-	for it in B.research_def(id).cost:
+	for it in research_cost(id):
 		var n := mini(workshop_missing(it), int(store.get(it, 0)))
 		if n > 0:
 			store[it] -= n
@@ -751,19 +758,17 @@ func set_workshop_haul(enabled: bool) -> void:
 		workshop_haul = enabled
 
 func workshop_needs_parts() -> bool:
-	var r = B.research_def(research_active)
-	if r != null:
-		for it in r.cost:
-			if workshop_missing(it) > 0:
-				return true
+	for it in research_cost(research_active):
+		if workshop_missing(it) > 0:
+			return true
 	return false
 
 func research_waiting() -> bool:
-	var r = B.research_def(research_active)
-	if r == null:
+	var cost := research_cost(research_active)
+	if cost.is_empty():
 		return false
 	var pending := false
-	for it in r.cost:
+	for it in cost:
 		if _workshop_left(it) > 0:
 			if int(workshop.get(it, 0)) > 0:
 				return false
@@ -788,23 +793,23 @@ func _workshop_take(it: String, n: int) -> int:
 	return k
 
 func research_progress() -> float:
-	var r = B.research_def(research_active)
-	if r == null:
+	var cost := research_cost(research_active)
+	if cost.is_empty():
 		return 0.0
 	var need := 0
 	var paid := 0
-	for it in r.cost:
-		need += int(r.cost[it])
+	for it in cost:
+		need += int(cost[it])
 		paid += int(research_paid.get(it, 0))
 	return float(paid) / maxf(1.0, need)
 
 func _tick_research() -> void:
-	var r = B.research_def(research_active)
-	if r == null:
+	var cost := research_cost(research_active)
+	if cost.is_empty():
 		return
 	var done := true
-	for it in r.cost:
-		var left: int = int(r.cost[it]) - int(research_paid.get(it, 0))
+	for it in cost:
+		var left: int = int(cost[it]) - int(research_paid.get(it, 0))
 		if left <= 0:
 			continue
 		var n: int = _workshop_take(it, mini(left, 2))
@@ -813,13 +818,14 @@ func _tick_research() -> void:
 		if left - n > 0:
 			done = false
 	if done:
+		var id := research_active
 		research_active = ""
 		research_paid = {}
-		if Trial.TOOLS.has(r.id):
-			Trial.issue(self, r.id)
+		if Trial.TOOLS.has(id):
+			Trial.issue(self, id)
 			_research_next() # andra grenar får arbeta medan provet pågår
 		else:
-			finish_research(r.id)
+			finish_research(id)
 
 func finish_research(id: String) -> void:
 	var r = B.research_def(id)
@@ -2340,6 +2346,7 @@ const CMD_ARGS := {
 	"queue_craft": [TYPE_STRING, TYPE_INT],
 	"clear_craft": [TYPE_STRING],
 	"start_research": [TYPE_STRING],
+	"apply_idea": [TYPE_STRING],
 	"stop_research": [],
 	"deliver_research": [TYPE_STRING],
 	"send_test_plates": [TYPE_INT],
@@ -2486,6 +2493,7 @@ static func valid_cmd(c) -> bool:
 		"set_site_rot": return a[2] >= 0 and a[2] <= 3
 		"set_rot": return a[0] in VIEWS and a[3] >= 0 and a[3] <= 3
 		"queue_craft": return a[1] > 0
+		"apply_idea": return Ideas.GOALS.has(a[0])
 		"start_research", "queue_research", "unqueue_research", "deliver_research": return B.research_def(a[0]) != null
 		"set_recipe": return B.RECIPES.has(a[1])
 		"set_sorter_filter": return a[0] in VIEWS and a[2] in B.ITEMS
@@ -2585,7 +2593,7 @@ func net_state() -> Dictionary:
 func _net_state() -> Dictionary:
 	return {"tick": tick_n, "phase": phase, "store": store, "unlocks": unlocks, "power_kit": power_kit,
 		"orders": [order_idx, order_count, flow_hold, payload, side_idx, side_count, side_hold, ice_idx, ice_count, ice_hold],
-		"ore_used": ore_used, "research": [research_done, research_active, research_paid, workshop, workshop_haul, trials],
+		"ore_used": ore_used, "research": [research_done, research_active, research_paid, workshop, workshop_haul, trials, ideas],
 		"library": library.map(func(m): return [m.id, m.name, m.versions.size()]), "next_module": next_module_id,
 		"free_copies": free_copies, "craft": [craft, craft_prog], "robots": [robots, chores, next_robot_id, next_chore_id],
 		"flak": beds, "barare": [carriers, next_carrier_id, lines], "distribution": [couriers, next_courier],
@@ -3921,7 +3929,7 @@ func _find_haul(r: Dictionary):
 	if workshop_haul and research_active != "" and not targets.is_empty():
 		targets = targets + [workbench()]
 	for d in targets:
-		var want: Dictionary = B.research_def(research_active).cost if d.kind == "workbench" else d.get("want", {})
+		var want: Dictionary = research_cost(research_active) if d.kind == "workbench" else d.get("want", {})
 		if want.is_empty() or not Distribution.enabled(d, "walk"):
 			continue
 		var dp := Grid.storage_center(d)
@@ -3991,6 +3999,8 @@ func _tick_hauler(r: Dictionary, spd: float, quick: int) -> bool:
 			workshop[h.it] = int(workshop.get(h.it, 0)) + k
 		else:
 			Grid.inv_add(dst, h.it, k)
+		if k == B.ROBOT_CARRY:
+			Ideas.record(self, r, "sele")
 		r.carry[h.it] = int(r.carry[h.it]) - k
 		if int(r.carry[h.it]) <= 0:
 			r.carry.erase(h.it)
@@ -4227,6 +4237,8 @@ func _robot_unload(r: Dictionary, c: Vector2i, stand: Vector2, spd: float, quick
 	if int(r.prog) < B.ROBOT_ACT_TICKS / quick:
 		return false
 	r.prog = 0
+	# Returer från en avbruten körning och överblivna byggdelar är inga leveranser.
+	var full: bool = r.chore != "" and carried(r) == B.ROBOT_CARRY
 	if depot:
 		for it in r.carry.keys():
 			if not accepts_drop(e, it):
@@ -4252,6 +4264,8 @@ func _robot_unload(r: Dictionary, c: Vector2i, stand: Vector2, spd: float, quick
 			r.state = "wait"
 			return false
 		r.carry.erase(e.item)
+	if full and carried(r) == 0:
+		Ideas.record(self, r, "sele")
 	return true
 
 static func robot_stuck(r: Dictionary) -> bool:
@@ -4301,6 +4315,7 @@ func _tick_robots() -> void:
 				production.made(st.it)
 				r.carry[st.it] = int(r.carry.get(st.it, 0)) + 1
 				r.n = int(r.n) + 1
+				Ideas.record(self, r, "robot2")
 				events.append({"kind": "robot_mined", "cell": c, "item": st.it})
 				if int(r.n) >= int(st.n):
 					_robot_next(r, ch)
@@ -4326,6 +4341,8 @@ func _tick_robots() -> void:
 						if int(r.carry["kol"]) <= 0:
 							r.carry.erase("kol")
 						e.fuel += k
+						if k == B.ROBOT_CARRY:
+							Ideas.record(self, r, "sele")
 				_robot_next(r, ch)
 
 # ---------- godsfordon: flak och skåp ----------
@@ -5483,6 +5500,7 @@ func _tick_builder(r: Dictionary, spd: float, quick: int) -> bool:
 	in_car = keep_car
 	sites.erase(q) # byggt, eller omöjligt att bygga: platsen är borta
 	if msg == null:
+		Ideas.record(self, r, "mall")
 		events.append({"kind": "robot_built_site", "cell": Vector2i(q.x, q.y)})
 	return true
 
@@ -6334,7 +6352,7 @@ func bench_has_content() -> bool:
 # ---------- sparning ----------
 
 const FIELDS := ["first_landing", "first_motor_docked", "power_kit", "tick_n", "play_ms", "phase", "store", "unlocks", "order_idx", "order_count", "flow_hold", "payload", "flow_buckets",
-	"flow_cur", "side_idx", "side_count", "side_hold", "ice_idx", "ice_count", "ice_hold", "ore_used", "discoveries", "research_done", "trials", "research_active", "research_paid", "research_queue", "workshop", "workshop_haul", "library", "next_module_id", "player", "cars", "car_no", "in_car", "mined_total", "free_copies", "records", "log", "last_action_ms", "messages", "craft", "craft_prog", "crew", "tree", "robots", "chores", "next_robot_id", "next_chore_id",
+	"flow_cur", "side_idx", "side_count", "side_hold", "ice_idx", "ice_count", "ice_hold", "ore_used", "discoveries", "research_done", "trials", "ideas", "research_active", "research_paid", "research_queue", "workshop", "workshop_haul", "library", "next_module_id", "player", "cars", "car_no", "in_car", "mined_total", "free_copies", "records", "log", "last_action_ms", "messages", "craft", "craft_prog", "crew", "tree", "robots", "chores", "next_robot_id", "next_chore_id",
 	"templates", "next_template_id", "sites", "next_site_id", "beds", "carriers", "next_carrier_id", "lines", "couriers", "next_courier", "pack_vans", "felled", "chop_hits"]
 
 func to_text() -> String:

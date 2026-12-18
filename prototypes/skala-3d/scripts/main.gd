@@ -1269,6 +1269,10 @@ const ROBOT_STATE := {"idle": "waiting for a chore", "walk": "walking", "mine": 
 
 func _update_robots(dt: float) -> void:
 	var seen := {}
+	var authors := {}
+	for project in s.ideas:
+		if Game.Ideas.available(s, project):
+			authors[s.ideas[project].author] = true
 	var visible_area: Rect2 = world_view.view_rect
 	var bounded := visible_area.size.x > 0.0
 	visible_area = visible_area.grow(4.0)
@@ -1347,6 +1351,20 @@ func _update_robots(dt: float) -> void:
 			tag.text = txt
 		tag.modulate = Color("ff9c75") if Game.robot_stuck(r) else (Color("73ffd8") if id == selected_robot else Color.WHITE)
 		tag.visible = zoom < GridView.FAR_ZOOM or id == selected_robot # på håll bara den valda
+		var idea := n.get_node_or_null("Idea") as Sprite3D
+		if idea == null and authors.has(id):
+			idea = Sprite3D.new()
+			idea.name = "Idea"
+			idea.texture = Hud.ui_icon("idea")
+			idea.modulate = Color("ffbe51")
+			idea.fixed_size = true
+			idea.pixel_size = 0.00057
+			idea.no_depth_test = true
+			idea.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+			idea.position.y = 2.77
+			n.add_child(idea)
+		if idea != null:
+			idea.visible = tag.visible and authors.has(id)
 	for id in robot_nodes.keys():
 		if not seen.has(id):
 			robot_nodes[id].queue_free()
@@ -5933,6 +5951,44 @@ func _test_wind_map() -> void:
 	_update_ghost()
 	_st("vindkartan försvinner med verktyget", not wind_overlay.visible)
 
+func _test_apprentice_ideas() -> void:
+	adopt(Demo.build("ideer"))
+	hud.show_robots(true)
+	var panel = hud.rob_panel.idea_panel
+	_st("idéerna visar upphov och pågående arbete", panel.visible and panel.cards.robot2.progress.text.contains("20/20") and panel.cards.sele.progress.text.contains("3/3") and panel.cards.mall.progress.text.contains("0/5"))
+	panel.cards.mall.button.pressed.emit()
+	hud.update(0.01)
+	_st("en idé på väg är frivillig och kan inte användas i förväg", hud.idea_progress != null and hud.idea_progress.text.contains("0/5") and hud.research_detail.find_child("ApplyIdea", true, false) == null)
+	hud.show_robots(true)
+	panel.cards.robot2.button.pressed.emit()
+	hud.update(0.01)
+	var use = hud.research_detail.find_child("ApplyIdea", true, false)
+	_st("idén öppnar rätt projekt med besparingen i delar", hud.research_sel == "robot2" and use != null and use.text.contains("6") and use.text.contains("2"))
+	if use != null:
+		use.pressed.emit()
+	hud.update(0.01)
+	_st("valt pris på kortet och inget nytt erbjudande", s.ideas.robot2.used and hud.research_cards.robot2.tooltip_text.contains("24") and hud.research_detail.find_child("ApplyIdea", true, false) == null)
+	s.start_research("robot2")
+	hud.update(0.01)
+	hud.workshop_deliver.pressed.emit()
+	hud.update(0.01)
+	_st("leveransknappen och mätaren använder samma pris", s.workshop == {"motor":24, "kretskort":8} and hud.research_paid_label.text.contains("24/24") and hud.research_paid_label.text.contains("8/8"))
+	hud.close_window()
+	for i in 200:
+		s.tick()
+		if s.robots[0].experience.has("mall"):
+			break
+	selected_robot = 1
+	hud.refresh_context()
+	_st("lärlingens egen räknare visar första färdiga bygget", hud._robot_readout.text.contains("1/5"))
+	var chip = hud.context_box.find_child("Idea_sele", true, false)
+	if chip != null:
+		chip.pressed.emit()
+	hud.update(0.01)
+	_st("genvägen hos lärlingen öppnar förslaget även när förkunskapen saknas", chip != null and hud.research_sel == "sele" and hud.research_detail.find_child("ApplyIdea", true, false) != null)
+	hud.close_window()
+	selected_robot = -1
+
 func _test_tool_unlocks() -> void:
 	var factory = Demo.floor_phase()
 	factory.unlocks.erase("bridge")
@@ -7595,6 +7651,7 @@ func _selftest(f: int) -> void:
 			_test_advisor()
 			_test_wind_map()
 			_test_tool_unlocks()
+			_test_apprentice_ideas()
 			_test_dock_receipts()
 			_test_distribution()
 			_test_belt_pickup()

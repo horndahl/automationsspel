@@ -2,6 +2,14 @@ SKALA 3D – NYHETER
 ==================
 18 december 2026
 ----------------
+- Lärlingar får idéer av arbetet de gör. Öppna Lärlingar (L) och
+  följ hur långt de har kommit. En gul glödlampa visar en färdig idé.
+- Klicka på idén och välj Använd idén i Forskning (F) för att spara
+  20 % av materialet. Överskottet stannar i verkstaden. Du kan alltid
+  forska till ordinarie pris.
+- Prova\Prova-ideer.cmd öppnar två färdiga förslag utan autosparning.
+  Följ Lärling 1 medan den bygger bandet till verkstaden. Efter fem
+  banddelar får du också en idé för Ritningsstämpeln.
 - Prova Bandbro och Borr II i fabriken. När Uppfinnarverkstaden
   är klar med delarna väljer du Placera prototyp gratis i Forskning (F).
   Låt en vara passera på varje bana eller bryt 50 enheter med borren.

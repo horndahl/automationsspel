@@ -40,6 +40,7 @@ Vanliga spel sparas automatiskt var tionde sekund och när fönstret stängs. Fi
 | [`Prova-el.cmd`](Prova/Prova-el.cmd) | två motorlinjer inför skymningen. Täck nattens sista 20 kW med den kvarvarande startsnurran. |
 | [`Prova-verkstad.cmd`](Prova/Prova-verkstad.cmd) | öppnar [Uppfinnarverkstaden](#forskning) med Bilen på vridbordet och Ugn i kö |
 | [`Prova-prototyper.cmd`](Prova/Prova-prototyper.cmd) | [Prova Bandbro och Borr II](#prova-bandbro-och-borr-ii) med Lager i kö |
+| [`Prova-ideer.cmd`](Prova/Prova-ideer.cmd) | [Lärlingarnas idéer](#lärlingarnas-idéer) med två färdiga förslag och ett bygge som pågår |
 | [`Prova-bandbro.cmd`](Prova/Prova-bandbro.cmd) | visar två korsande band i närbild |
 | [`Prova-sortering.cmd`](Prova/Prova-sortering.cmd) | visar koppar och motorer på väg genom en sorterare och en delare |
 | [`Prova-insyn.cmd`](Prova/Prova-insyn.cmd) | öppnar två motorlinjer där den nedre saknar koppar |
@@ -525,6 +526,24 @@ Välj **Starta projekt**. Överst i forskningsfönstret ser du vilka delar som s
 Om du **avbryter eller byter projekt** stannar materialet i verkstaden. Nästa projekt kan återanvända det. Övriga delar får du tillbaka med **Hämta överskott** vid garaget. Det som inte ryms i ryggsäcken ligger kvar. En äldre sparning behåller det aktiva projektet, inbetalda delar och kön.
 
 **Prova på en minut.** Starta [Prova-verkstad.cmd](Prova/Prova-verkstad.cmd). Plåten kommer redan på band. Tryck **F** och lämna 20 tråd från ryggsäcken. Slå på lärlingarna så hämtar de motorerna till Ugn när Bilen är klar. Du kan också låta dem hämta tråden från början.
+
+### Lärlingarnas idéer
+
+Tryck **L** och välj **Idéer**. Varje kort visar den lärling som har kommit längst. Klicka på en lärling ute i fabriken för att se hur långt just den har kommit. En gul glödlampa betyder att du har ett förslag att ta ställning till.
+
+| När en och samma lärling har … | … kan du använda idén för | Du sparar |
+|---|---|---|
+| brutit 20 enheter malm | Snabbare lärlingar | 6 motorer och 2 kretskort |
+| lämnat tre fulla lass | Bärsele | 2 linser och 4 motorer |
+| byggt klart fem byggplatser | Ritningsstämpeln | 8 motorer och 4 kretskort |
+
+Klicka på kortet för att öppna projektet i **Forskning (F)**. Där ser du hur idén uppstod. Välj **Använd idén** för att sänka materialkostnaden med **20 %**. Du kan välja rabatten redan innan du har forskat fram Snabbare lärlingar, som krävs för att starta Bärsele. Du kan också starta och slutföra alla tre projekten till ordinarie pris.
+
+Du kan tacka ja medan projektet pågår. Blir det delar över ligger de kvar i verkstaden. Hämta dem där eller låt nästa projekt använda dem. Fabriken behåller färdiga idéer även om du byter syssla eller skrotar lärlingen. I en äldre sparfil börjar lärlingarnas räknare på noll.
+
+**[Prova idéerna](Prova/Prova-ideer.cmd)** utan autosparning. Välj **Snabbare lärlingar** och använd idén från Lärling 2. Kostnaden sjunker från 30 motorer och 10 kretskort till 24 motorer och 8 kretskort. Låt spelet gå medan Lärling 1 bygger bandet till verkstaden. Efter fem banddelar får du också en idé för Ritningsstämpeln.
+
+![Lärling 2 har hittat ett snabbare sätt att svinga hackan. Knappen visar vad idén sparar.](screenshots/larlingsideer.png)
 
 ### Prova Bandbro och Borr II
 

@@ -1,5 +1,12 @@
 # Från garaget till månen
 
+## Lärlingarnas idéer · 18 december 2026
+
+- **[Två lärlingar och tre idéer](Prova/Prova-ideer.cmd).** Lärling 1 levererade tre fulla lass plåt. Lärling 2 bröt 20 metall. Efter en omladdning mellan fjärde och femte banddelen blev även idén till Ritningsstämpeln klar. Med de tre idéerna räckte 52 motorer, 24 kretskort och 8 linser i ryggsäcken samt 20 motorer från bandet till hela kön.
+- **Sen rabatt.** Verkstaden hade bearbetat 26 motorer och 10 kretskort. Fyra motorer väntade. När spelaren använde idén för Snabbare lärlingar gick 24 motorer och 8 kretskort åt. Resterande 6 motorer och 2 kretskort gick att hämta en gång.
+- **Äldre spel.** En sparfil från b902d43 behöll tre lärlingar, tio bearbetade motorer, tio bearbetade kretskort och tjugo väntande motorer. Verkstaden gjorde klart Snabbare lärlingar till ordinarie pris och startade Bärsele från kön.
+- **Hel kampanj.** Den automatiska genomspelningen gick från garaget till tio plåtar på månen utan att använda någon idé. Den klarade 11 etapper och 29 projekt på 397 905 spelsteg.
+
 ## Prototyper i fabriken · 18 december 2026
 
 Hela kampanjen gick från garaget till tio plåtar på månen med 29 forskningsprojekt och 213 byggdelar. Det blev 397 905 spelsteg, 11 401 rutor till fots och 891 rutor med bil.

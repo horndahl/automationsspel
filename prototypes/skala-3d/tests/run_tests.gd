@@ -135,6 +135,7 @@ func _init() -> void:
 	_lager_filter_tests()
 	_workshop_tests()
 	_prototype_tests()
+	_idea_tests()
 	_material_tests()
 	_recipe_board_tests()
 	_pack_van_tests()
@@ -594,6 +595,105 @@ func _material_tests() -> void:
 	g.store.plat = 33
 	g.deliver_research("bro")
 	check("full hylla begär inte nya delar", g.workshop_gaps().is_empty() and g.deliver_research("bro") == B.t("All parts delivered"))
+
+func _idea_tests() -> void:
+	var s = Demo.build("ideer")
+	check("tre hela leveranser från samma lärling ger bärselen", s.world.at(17, 18).inv.plat == 30 and Game.Ideas.progress(s, "sele") == Vector2i(1, 3))
+	check("20 brutna enheter ger en egen idé", Game.Ideas.progress(s, "robot2") == Vector2i(2, 20) and s.ideas.size() == 2)
+	check("forskningen behåller ordinarie kostnad tills spelaren tackat ja", s.research_cost("robot2") == {"motor":30, "kretskort":10} and s.apply_idea("mall") != "")
+	var cmd := {"op":"apply_idea", "a":["sele"], "pos":s.player, "car":false}
+	check("en idé kan väljas i förväg men ger ingen genväg förbi förkunskaperna", Game.valid_cmd(cmd) and s.exec_cmd(cmd) == "" and s.start_research("sele") != "")
+	check("rabatten dras bara en gång", s.apply_idea("sele") != "" and s.research_cost("sele") == {"lins":8, "motor":16})
+	cmd.a = ["bro"]
+	check("andra projekt kan inte få rabatt via nätet", not Game.valid_cmd(cmd) and s.apply_idea("bro") != "")
+	ticks(s, 300)
+	check("bara färdiga byggen räknas", not s.ideas.has("mall") and Game.Ideas.progress(s, "mall") == Vector2i(1, 4))
+	s = Game.from_text(s.to_text())
+	ticks(s, 300)
+	check("sista bygget efter omladdning ger idén och tidigare val ligger kvar", Game.Ideas.available(s, "mall") and s.ideas.mall.author == 1 and s.ideas.sele.used and s.research_cost("sele").lins == 8)
+	var copy = Game.from_bytes(s.to_bytes())
+	check("nätets omstart bevarar upphov, framsteg och rabatter", copy.net_state() == s.net_state() and copy.ideas == s.ideas)
+	copy.scrap_robot(1)
+	check("fabriken behåller färdiga idéer när lärlingen försvinner", copy.apply_idea("mall") == "" and copy.ideas.mall.author == 1)
+	for id in ["robot2", "sele", "mall"]:
+		s.queue_research(id)
+	s.apply_idea("robot2")
+	s.apply_idea("mall")
+	check("även projekt i kön får rätt kostnad", s.workshop_gaps() == {"motor":24, "kretskort":8} and s.research_queue == ["sele", "mall"] and s.research_cost("mall") == {"motor":32, "kretskort":16})
+	for i in 500:
+		if i % 50 == 0 and s.research_active != "":
+			s.deliver_research(s.research_active)
+		s.tick()
+	check("band och handleveranser räcker till alla tre projekten", s.research_is_done("robot2") and s.research_is_done("sele") and s.research_is_done("mall") and s.robot_carry_max() == 20 and s.workshop.is_empty())
+	check("inga nya erbjudanden efter avslutad forskning", not Game.Ideas.available(s, "sele") and s.apply_idea("robot2") != "")
+
+	var late = Demo.build("ideer")
+	late.start_research("robot2")
+	late.deliver_research("robot2")
+	for i in 13:
+		late._tick_research()
+	var bag: Dictionary = late.store.duplicate()
+	check("verkstaden har redan bearbetat mer än det nya priset", late.research_paid == {"motor":26, "kretskort":10} and late.workshop.motor == 4)
+	late.apply_idea("robot2")
+	check("överskottet stannar i garaget även om delarna bearbetats", late.store == bag and late.research_progress() == 1.0 and late.workshop == {"motor":6, "kretskort":2} and late.workshop_spare("motor") == 6)
+	var paused = Game.from_text(late.to_text())
+	paused.stop_research()
+	paused.start_research("robot2")
+	check("avbrott och omstart behåller exakt antal delar och valt pris", paused.workshop == {"motor":30, "kretskort":10} and paused.workshop_spare("kretskort") == 2)
+	late._tick_research()
+	late.collect_research()
+	late.collect_research()
+	check("spelaren kan hämta överskottet en gång", late.research_is_done("robot2") and late.store.motor == bag.motor + 6 and late.store.kretskort == bag.kretskort + 2 and late.workshop.is_empty())
+
+	var normal = Game.new_game()
+	normal.phase = "floor"
+	normal.unlocks.append("robot")
+	normal.store = {"motor":30, "kretskort":10}
+	normal.start_research("robot2")
+	normal.deliver_research("robot2")
+	ticks(normal, 160)
+	check("vanlig forskning fungerar utan lärlingar och grundpriset är oförändrat", normal.research_is_done("robot2") and normal.workshop.is_empty() and B.research_def("robot2").cost.motor == 30)
+
+	var team = Demo.floor_phase()
+	team.unlocks.append("robot")
+	team.store.motor = 10
+	team.player = Vector2(25.5, 15.5)
+	Demo._depot(team, Vector2i(25, 18), 0, "metall")
+	team.buy_robot(25, 16)
+	team.buy_robot(26, 16)
+	team.teach_robot(1, [{"k":"mine", "c":Vector2i(25, 11), "p":Vector2(25.5, 13.3), "n":10},
+		{"k":"feed", "c":Vector2i(25, 18), "p":Vector2(25.5, 17.5)}])
+	team.assign_chore(2, "s1")
+	for i in 2000:
+		team.tick()
+		if team.world.at(25, 18).inv.get("metall", 0) >= 20:
+			break
+	check("två lärlingar delar syssla men samlar varsin erfarenhet", team.ideas.is_empty() and team.robots[0].experience.sele == 1 and team.robots[1].experience.sele == 1 and Game.Ideas.progress(team, "robot2").y < 20)
+	for i in 2000:
+		team.tick()
+		if team.ideas.has("sele"):
+			break
+	check("ett visat arbete ger också idéer för brytning och fulla lass", team.ideas.has("robot2") and team.ideas.has("sele") and team.world.at(25, 18).inv.metall >= 50)
+
+	var haul = Demo.floor_phase()
+	haul.unlocks.append("robot")
+	haul.player = B.PLAYER_START
+	haul.store.motor = 10
+	Demo._depot(haul, Vector2i(7, 18), 0, "plat", 35)
+	Demo._depot(haul, Vector2i(17, 18), 0, "plat")
+	haul.lager_want(17, 18, "plat", 5)
+	haul.buy_robot(8, 18)
+	ticks(haul, 200)
+	check("ett halvt lass är ingen full leverans", haul.world.at(17, 18).inv.get("plat") == 5 and not haul.robots[0].has("experience"))
+	haul.lager_want(17, 18, "plat", 15)
+	for step in 200:
+		if Game.carried(haul.robots[0]) == 10:
+			break
+		haul.tick()
+	check("lärlingen bär ett fullt lass", Game.carried(haul.robots[0]) == 10)
+	haul.lager_want(17, 18, "plat", 5)
+	ticks(haul, 250)
+	check("en avbruten leverans som lämnas tillbaka räknas inte", Game.carried(haul.robots[0]) == 0 and not haul.robots[0].has("experience"))
 
 func _prototype_tests() -> void:
 	var s = Game.new_game()

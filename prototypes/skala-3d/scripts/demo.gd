@@ -245,6 +245,34 @@ static func fraction_setup() -> Array:
 	s.world.at(o.x + 7, o.y + 5).rc = 2 # spjälkaren gör fast harts av tjärhartsen
 	return [s, o]
 
+## Två förslag kommer ur arbetet på plats. När demon öppnas bygger den
+## första lärlingen den sista sträckan från motorlagret till verkstaden.
+static func apprentice_ideas():
+	var s = floor_phase()
+	s.unlocks.append("robot")
+	s.player = B.PLAYER_START
+	s.store = {"plat":100, "motor":10, "trad":40}
+	_depot(s, Vector2i(7, 18), 0, "plat", 35)
+	_depot(s, Vector2i(17, 18), 0, "plat")
+	_depot(s, Vector2i(4, 13), 1, "motor", 20)
+	s.lager_want(17, 18, "plat", 30)
+	s.buy_robot(8, 18)
+	s.player = Vector2(25.5, 15.5)
+	_depot(s, Vector2i(25, 18), 0, "metall")
+	s.buy_robot(25, 16)
+	s.teach_robot(2, [{"k":"mine", "c":Vector2i(25, 11), "p":Vector2(25.5, 13.3), "n":5},
+		{"k":"feed", "c":Vector2i(25, 18), "p":Vector2(25.5, 17.5)}])
+	s.player = B.PLAYER_START
+	for i in B.TICKS_PER_MIN * 2:
+		s.tick()
+		if s.ideas.has("sele") and s.ideas.has("robot2"):
+			break
+	for x in range(5, 10):
+		s.place_site({"kind":"belt"}, x, 13, 1)
+	s.store = {"motor":52, "kretskort":24, "lins":8}
+	s.events.clear()
+	return s
+
 static func floor_phase(power := true):
 	var s = bench_phase()
 	s.order_idx = 3
@@ -803,6 +831,8 @@ static func build(name: String):
 			for i in 120:
 				s.tick()
 			return s
+		"ideer":
+			return apprentice_ideas()
 		"prototyp":
 			var s = floor_phase()
 			s.unlocks.erase("bridge")
