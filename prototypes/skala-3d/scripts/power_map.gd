@@ -37,31 +37,94 @@ var _terrain := []
 var _preview_key := []
 var _preview_text := ""
 
-## Förhandsbesked bara när pekaren byter ruta eller elnätet ändras.
+var contacts: Array[Dictionary] = []
+var cables := {}
+var near_miss := {}
+
+## Nätets nummer kommer från simuleringen. Använd de faktiska stolparna
+## även under paus, när en nybyggd stolpe ännu inte fått sitt nätnummer.
 func preview(s, pos: Vector2i, size_cells: Vector2i) -> String:
-	var stamp := [s.get_instance_id(), s.power_rev, s.phase, pos, size_cells]
+	var stamp := [s.get_instance_id(), s.power_rev, s.world.power_rev, s.phase, pos, size_cells]
 	if _preview_key == stamp:
 		return _preview_text
 	_preview_key = stamp
+	contacts.clear()
+	cables.clear()
+	near_miss = {}
 	var part := {"x":pos.x, "y":pos.y, "w":size_cells.x, "h":size_cells.y}
-	var hits := PackedStringArray()
-	for i in s.power_nets.size():
-		for node in s.power_nets[i].nodes:
-			if Grid.gap(part, node) <= B.POWER_WIRE:
-				hits.append(str(i + 1))
-				break
+	var nodes: Array = s.power_nodes()
+	var socket = s.garage_socket()
+	if socket != null:
+		nodes = nodes + [socket]
+	var closest := 3
+	var distances := {}
+	var hits: Array[int] = []
+	for node in nodes:
+		var extra := Grid.gap(part, node) - B.POWER_WIRE
+		if extra > 0:
+			if extra < closest:
+				closest = extra
+				near_miss = node
+			continue
+		contacts.append(node)
+		var grid: int = s.garage_net if node.kind == "workbench" else node.get("net", -1)
+		# En ledning till närmaste kontakt i varje nät. Markera även övriga fästen.
+		var dist := Vector2(pos * 2 + size_cells).distance_squared_to(Vector2(2 * node.x + node.w, 2 * node.y + node.h))
+		if dist < distances.get(grid, INF):
+			if grid >= 0 and not cables.has(grid):
+				hits.append(grid + 1)
+			distances[grid] = dist
+			cables[grid] = node
 	_preview_text = ""
+	if not contacts.is_empty():
+		near_miss = {}
 	if hits.size() > 1:
-		_preview_text = B.t("Joins grids %s") % ", ".join(hits)
+		hits.sort()
+		_preview_text = B.t("Joins grids %s") % ", ".join(hits.map(func(i): return str(i)))
 	elif hits.size() == 1:
-		_preview_text = B.t("Connects to grid %d") % int(hits[0])
+		_preview_text = B.t("Connects to grid %d") % hits[0]
 	if s.reaches_garage(part):
 		if _preview_text != "":
 			_preview_text += "  ·  "
 		_preview_text += B.t("Garage connection · %d kW") % B.GARAGE_KW
-	elif hits.is_empty() and not s.power_nets.is_empty():
+	elif not contacts.is_empty() and hits.is_empty():
+		_preview_text = B.t("Within wire reach")
+	elif not near_miss.is_empty():
+		_preview_text = B.t("1 tile out of wire reach") if closest == 1 else B.t("%d tiles out of wire reach") % closest
+	elif contacts.is_empty() and not nodes.is_empty():
 		_preview_text = B.t("Separate grid")
 	return _preview_text
+
+## Ritning på skärmen håller både kabel och fästen läsbara även utzoomat.
+func draw_preview(layer: Control, game) -> void:
+	var start: Vector3 = game.ghost.position + game._wire_offset(game.tool).rotated(Vector3.UP, game.GridView.rot_y(game.rot))
+	var cam: Camera3D = game.camera
+	var a := cam.unproject_position(start)
+	var ok := not contacts.is_empty()
+	var color := Color("a6f491") if ok else Color("ffbf60")
+	if ok:
+		for node in cables.values():
+			var end: Vector3 = game._wire_point(node)
+			var sag := minf(0.55, start.distance_to(end) * 0.055)
+			var path := PackedVector2Array()
+			for i in 9:
+				var t := i / 8.0
+				path.append(cam.unproject_position(start.lerp(end, t) - Vector3.UP * sag * 4.0 * t * (1.0 - t)))
+			layer.draw_polyline(path, INK, 5, true)
+			layer.draw_polyline(path, color, 2.5, true)
+		for node in contacts:
+			_pin(layer, cam.unproject_position(game._wire_point(node)), color)
+	else:
+		var b := cam.unproject_position(game._wire_point(near_miss))
+		layer.draw_dashed_line(a, b, INK, 5, 9)
+		layer.draw_dashed_line(a, b, color, 2.5, 9)
+		_pin(layer, b, color)
+	_pin(layer, a, color)
+
+func _pin(layer: Control, pt: Vector2, color: Color) -> void:
+	layer.draw_circle(pt, 7, INK, true, -1, true)
+	layer.draw_arc(pt, 5, 0, TAU, 20, color, 2.5, true)
+	layer.draw_circle(pt, 1.8, Color.WHITE, true, -1, true)
 
 func setup(ui) -> void:
 	hud = ui

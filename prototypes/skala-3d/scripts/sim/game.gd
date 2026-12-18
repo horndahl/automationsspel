@@ -40,8 +40,6 @@ var flow_hold := 0
 var payload := {}
 var flow_buckets := {}
 var flow_cur := {}
-var dock_orders_only := false
-var dock_extra := {} # senaste leverans utan beställning per vara, bara för lokala råd
 var bench := {} # frame, grid, ports, editing, name, level (1 = container, 2 = hall)
 var bench_hist := []
 var engineering := {} # provutkast, pausad ritning och det senaste mätresultatet
@@ -296,41 +294,58 @@ func have(item: String) -> int:
 		n += int(bed().inv.get(item, 0))
 	return n
 
-func set_dock_orders_only(enabled: bool) -> void:
-	dock_orders_only = enabled
-	dock_extra.clear()
+## Positivt tal anger en taktorder, -1 en efterfrågad enhet i en fast
+## leverans och 0 att varan ska stanna före kajen. Landaren har förtur.
+static func _order_limit(order, item: String, count: int) -> int:
+	if order == null or order.item != item:
+		return 0
+	if order.kind == "flow":
+		return order.amount
+	return -1 if order.kind == "count" and count < order.amount else 0
 
-static func _wants(order, item: String, count: int) -> bool:
-	return order != null and order.item == item and (order.kind == "flow" or
-		(order.kind == "count" and count < order.amount))
-
-## Samma efterfrågan styr stoppet på bandet och rådgivarens varning.
-## Taktorder är öppna under hela mätningen. Landaren tar bara sin återstående last.
-func dock_wants(item: String) -> bool:
+func _dock_limit(item: String) -> int:
+	if phase != "floor" or lunar:
+		return 0
 	if expedition_open() and not loaded() and B.EXPEDITION.has(item) and received(item) < payload_goal(item):
-		return true
-	return _wants(current_order(), item, order_count) or _wants(current_side_order(), item, side_count) or _wants(current_ice_order(), item, ice_count)
+		return -1
+	var limit := _order_limit(current_order(), item, order_count)
+	if limit == 0:
+		limit = _order_limit(current_side_order(), item, side_count)
+	if limit == 0:
+		limit = _order_limit(current_ice_order(), item, ice_count)
+	return limit
+
+## Visa även en taktorder som fått nog för den här minuten.
+func dock_wants(item: String) -> bool:
+	return _dock_limit(item) != 0
 
 func is_dock(sink: Dictionary) -> bool:
-	return phase == "floor" and not lunar and is_same(sink, world.at(B.DELIVERY.position.x, B.DELIVERY.position.y))
+	return not lunar and is_same(sink, world.at(B.DELIVERY.position.x, B.DELIVERY.position.y))
 
+## Räkna med leveranser under den pågående sekunden. Ge plats för det
+## som faller ur fönstret vid nästa avläsning så att klockan inte nollas.
 func dock_blocks(sink: Dictionary, item: String) -> bool:
-	return dock_orders_only and is_dock(sink) and not dock_wants(item)
+	if not is_dock(sink):
+		return false
+	var limit := _dock_limit(item)
+	if limit <= 0:
+		return limit == 0
+	var history: Array = flow_buckets.get(item, [])
+	var leaves := int(history[0]) if history.size() >= 60 else 0
+	return int(flow_rate(item)) - leaves + int(flow_cur.get(item, 0)) >= limit
 
 func on_deliver(sink: Dictionary, item: String) -> void:
 	if sink.role == "depot": # lagret har eget innehåll (Grid.offer) och räknas inte som levererat
 		return
 	if sink.role != "store":
 		return
-	# Förrådet på arbetsbänken lägger varan i ryggsäcken. Det som når lastkajen är sålt och borta.
+	# Förrådet på arbetsbänken lägger varan i ryggsäcken. Lastkajen lagrar inga varor åt spelaren.
 	if sink.get("port_id", "") != "":
 		store[item] = store.get(item, 0) + 1
 		if phase == "bench" and bag_room(item) == 0:
 			say(bag_full_text(item))
 	else:
 		production.shipped(item)
-		if not dock_orders_only and is_dock(sink) and not dock_wants(item):
-			dock_extra[item] = tick_n
 		if item == "motor" and not first_motor_docked and phase == "floor" and order_idx == 3:
 			first_motor_docked = true
 			say(B.t("First motor at the dock! Keep them coming."))
@@ -339,7 +354,7 @@ func on_deliver(sink: Dictionary, item: String) -> void:
 				payload[item] = []
 			if payload[item].size() < payload_goal(item):
 				payload[item].append(tick_n)
-				return # reserverat för landaren. Bara överskott säljs till Frostviken.
+				return # reserverat för landaren. Först därefter kan Frostviken ta emot varan.
 	var o = B.ORDERS[order_idx] if order_idx < B.ORDERS.size() else null
 	if o != null and o.kind == "count" and o.item == item:
 		order_count += 1
@@ -577,6 +592,7 @@ func _empty_drill(e: Dictionary) -> void:
 	if e.get("empty", false):
 		return
 	e["empty"] = true
+	e["depleted_at"] = tick_n
 	world.power_rev += 1
 	_trouble_key.clear()
 	events.append({"kind": "drill_empty", "id": e.id, "item": e.item})
@@ -1945,6 +1961,9 @@ func _complete_side_order() -> void:
 	side_count = 0
 	side_hold = 0
 	var nxt = current_side_order()
+	if nxt != null and nxt.item == o.item and o.kind == "count":
+		flow_buckets.erase(o.item)
+		flow_cur.erase(o.item)
 	if nxt != null:
 		say(B.t("Bergslaget: done, %s. %s") % [B.t(o.text).to_lower(), B.t(nxt.flavor)])
 	else:
@@ -2141,6 +2160,9 @@ func _complete_ice_order() -> void:
 	ice_count = 0
 	ice_hold = 0
 	var nxt = current_ice_order()
+	if nxt != null and nxt.item == o.item and o.kind == "count":
+		flow_buckets.erase(o.item)
+		flow_cur.erase(o.item)
 	if nxt != null:
 		say(B.t("Frostviken: done, %s. %s") % [B.t(o.text).to_lower(), B.t(nxt.flavor)])
 	else:
@@ -2448,7 +2470,6 @@ const CMD_ARGS := {
 	"detach_drill": [TYPE_INT],
 	"collect_research": [],
 	"set_workshop_haul": [TYPE_BOOL],
-	"set_dock_orders_only": [TYPE_BOOL],
 	"queue_research": [TYPE_STRING],
 	"unqueue_research": [TYPE_STRING],
 	"load_coal": [TYPE_INT, TYPE_INT],
@@ -2465,6 +2486,7 @@ const CMD_ARGS := {
 	"hub_output": [TYPE_INT, TYPE_INT, TYPE_INT, TYPE_STRING, TYPE_INT],
 	"hub_name": [TYPE_INT, TYPE_INT, TYPE_STRING],
 	"tend": [TYPE_INT, TYPE_INT],
+	"mulch_bed": [TYPE_INT, TYPE_INT],
 	"fluid_load": [TYPE_INT, TYPE_INT],
 	"fluid_flush": [TYPE_INT, TYPE_INT],
 	"fluid_take": [TYPE_INT, TYPE_INT],
@@ -2693,7 +2715,7 @@ func net_state() -> Dictionary:
 
 func _net_state() -> Dictionary:
 	return {"tick": tick_n, "phase": phase, "store": store, "unlocks": unlocks, "power_kit": power_kit,
-		"orders": [order_idx, order_count, flow_hold, dock_orders_only, payload, side_idx, side_count, side_hold, ice_idx, ice_count, ice_hold],
+		"orders": [order_idx, order_count, flow_hold, payload, side_idx, side_count, side_hold, ice_idx, ice_count, ice_hold],
 		"ore_used": ore_used, "research": [research_done, research_active, research_paid, workshop, workshop_haul, trials, ideas, fieldwork],
 		"library": library.map(func(m): return [m.id, m.name, m.versions.size()]), "next_module": next_module_id,
 		"free_copies": free_copies, "craft": [craft, craft_prog], "robots": [robots, chores, next_robot_id, next_chore_id],
@@ -2737,6 +2759,9 @@ static func _power_near(zones: Dictionary, nodes: Array, e: Dictionary) -> Array
 
 ## Verkstadens fasta anslutning är en enda källa även när flera ledningar når den.
 ## Den matar bara elnoder. Borrar behöver fortfarande en stolpe eller ett kraftverk.
+func power_nodes() -> Array:
+	return _catalog().power
+
 func garage_socket():
 	if lunar or not power_required() or not research_open():
 		return null
@@ -3534,7 +3559,7 @@ func _bed_harvest(e: Dictionary, into: Dictionary, room: int) -> int:
 	return n
 
 ## Planterar skott på tomma platser och myllar ner resten så länge jorden tar emot. Returnerar [planterade, myllade].
-func _bed_plant(e: Dictionary, from: Dictionary) -> Array:
+func _bed_plant(e: Dictionary, from: Dictionary, compost := true) -> Array:
 	var have: int = int(from.get("savskott", 0))
 	var planted := 0
 	for i in e.plots.size():
@@ -3542,7 +3567,7 @@ func _bed_plant(e: Dictionary, from: Dictionary) -> Array:
 			e.plots[i] = 0
 			have -= 1
 			planted += 1
-	var mulch: int = mini(have, (B.FERT_MAX - int(e.fert)) / B.FERT_COMPOST)
+	var mulch: int = mini(have, (B.FERT_MAX - int(e.fert)) / B.FERT_COMPOST) if compost else 0
 	e.fert = int(e.fert) + mulch * B.FERT_COMPOST
 	have -= mulch
 	if have > 0:
@@ -3562,7 +3587,7 @@ func tend(x: int, y: int):
 		return B.t("Too far away – go closer.")
 	var ripe := bed_ripe(e)
 	var cut := _bed_harvest(e, store, bag_room("savbark"))
-	var put: Array = _bed_plant(e, store)
+	var put: Array = _bed_plant(e, store, false)
 	if cut + int(put[0]) + int(put[1]) == 0:
 		if ripe > 0:
 			return bag_full_text("savbark")
@@ -3572,6 +3597,29 @@ func tend(x: int, y: int):
 	last_action_ms = play_ms
 	events.append({"kind": "bed_tended", "cell": Vector2i(e.x, e.y), "cut": cut, "planted": put[0], "mulch": put[1]})
 	log_event("tend", {"cut": cut, "planted": put[0], "mulch": put[1]})
+	return null
+
+## Vid handplantering sparas resterande skott till nästa bädd.
+func mulch_bed(x: int, y: int):
+	var e = _bed_at(x, y)
+	if e == null:
+		return B.t("That is not a planter bed.")
+	if not in_reach(e.x, e.y, e.w, e.h):
+		return B.t("Too far away – go closer.")
+	var n := mini(B.BED_PLOTS, (B.FERT_MAX - int(e.fert)) / B.FERT_COMPOST)
+	if n == 0:
+		return B.t("This soil is already fertile.")
+	n = mini(n, int(store.get("savskott", 0)))
+	if n == 0:
+		return B.t("You have no saplings. Fell a tree, or let a nursery make saplings from sap bark.")
+	e.fert += n * B.FERT_COMPOST
+	store.savskott -= n
+	if store.savskott == 0:
+		store.erase("savskott")
+	production.used("savskott", n)
+	last_action_ms = play_ms
+	events.append({"kind":"bed_tended", "cell":Vector2i(e.x, e.y), "mulch":n})
+	log_event("tend", {"cut":0, "planted":0, "mulch":n})
 	return null
 
 func _tick_beds() -> void:
@@ -6532,7 +6580,7 @@ func bench_has_content() -> bool:
 
 # ---------- sparning ----------
 
-const FIELDS := ["first_landing", "first_motor_docked", "dock_orders_only", "power_kit", "tick_n", "play_ms", "phase", "store", "unlocks", "order_idx", "order_count", "flow_hold", "payload", "flow_buckets",
+const FIELDS := ["first_landing", "first_motor_docked", "power_kit", "tick_n", "play_ms", "phase", "store", "unlocks", "order_idx", "order_count", "flow_hold", "payload", "flow_buckets",
 	"flow_cur", "side_idx", "side_count", "side_hold", "ice_idx", "ice_count", "ice_hold", "ore_used", "discoveries", "research_done", "trials", "ideas", "fieldwork", "engineering", "research_active", "research_paid", "research_queue", "workshop", "workshop_haul", "library", "next_module_id", "player", "cars", "car_no", "in_car", "mined_total", "free_copies", "records", "log", "last_action_ms", "messages", "craft", "craft_prog", "crew", "tree", "robots", "chores", "next_robot_id", "next_chore_id",
 	"templates", "next_template_id", "sites", "next_site_id", "beds", "carriers", "next_carrier_id", "lines", "couriers", "next_courier", "pack_vans", "felled", "chop_hits"]
 
@@ -6584,6 +6632,14 @@ static func from_dict(d):
 			s.set(f, d[f])
 	s.restore_bench(d.bench)
 	s.world = Grid.from_data(d.world)
+	# Äldre fabriker kan redan ha lämnat fler delar än den nya kostnaden.
+	if s.research_active == "slutmontering":
+		var price := s.research_cost(s.research_active)
+		for it in price:
+			var extra := int(s.research_paid.get(it, 0)) - int(price[it])
+			if extra > 0:
+				s.research_paid[it] = price[it]
+				s.workshop[it] = int(s.workshop.get(it, 0)) + extra
 	# Redan påbörjade och köade aluminiumprojekt behåller sitt avtal.
 	if not d.has("fieldwork") and (s.research_active == "aluminium" or "aluminium" in s.research_queue or s.research_is_done("aluminium")):
 		s.fieldwork.stage = "legacy"

@@ -242,7 +242,7 @@ func refresh() -> void:
 	if finale != null and finale.visible:
 		finale.refresh()
 		return
-	var key := [s.get_instance_id(), s.tick_n / 4, s.world.rev, s.order_idx, s.flight != null, s.flight != null and s.flight.lunar]
+	var key := [s.get_instance_id(), s.tick_n / 4, s.world.rev, s.order_idx, s.ice_idx, s.flight != null, s.flight != null and s.flight.lunar]
 	if _stamp == key:
 		return
 	_stamp = key
@@ -264,9 +264,12 @@ func refresh() -> void:
 		r.follow.visible = carrier != null
 		var buffer := B.t("%d on board · %d queued") % [aboard, total - aboard]
 		if total == need:
-			var sold: float = s.flow_rate(it)
-			r.rate.text = B.t("Sold  %.0f/min") % sold if sold > 0 else B.t("Target met")
-			r.detail.text = B.t("Orders only. Other goods stay on the belt.") if s.dock_orders_only else B.t("All received. Extra items are sold.")
+			var extra: float = s.flow_rate(it)
+			r.rate.text = B.t("Delivered  %.0f/min") % extra if extra > 0 else B.t("Target met")
+			if s.dock_wants(it):
+				r.detail.text = B.t("All received. Further deliveries go to Frostviken.")
+			else:
+				r.detail.text = B.t("Orders only. Other goods stay on the belt.")
 			r.rate.tooltip_text = r.detail.text
 		else:
 			r.rate.text = "%d / %d %s" % [s.arrival_rate(it), B.EXPEDITION[it], B.t("per min")]

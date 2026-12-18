@@ -483,7 +483,7 @@ static func probe_line(navigation := false):
 		s.side_idx = 3
 		s.unlocks.append_array(["kol", "kristall", "smaltverk", "slipverk", "sol", "recipe:laser", "recipe:navigator", "recipe:tryckkarl"])
 		s.store.plat = 260
-		s.store.sondmodul = 40
+		s.store.sondmodul = s.research_cost("slutmontering").sondmodul
 		recipes = ["laser", "sensor", "tryckkarl", "navigator"]
 	for job in [[recipes[0], 34, 12], [recipes[1], 34, 16], [recipes[2], 34, 20], [recipes[3], 42, 16]]:
 		var recipe: String = job[0]
@@ -913,13 +913,13 @@ static func build(name: String):
 				for i in 200:
 					s.tick()
 			s.queue_research("lager")
-			# Motorlinjerna tar bara 12 metall/min. Led överskott från båda
-			# borrarna runt fabriken till kajens nordsida utan fler broar.
+			# Snabbare provborrning än motorlinjen förbrukar. Spara metallen i ett övningslager.
 			for p in [Vector2i(31, 11), Vector2i(32, 9)]:
 				s.remove_at("floor", p.x, p.y, false)
 				s.build("floor", {"kind":"splitter"}, p.x, p.y, 1, false)
 			s.build("floor", {"kind":"belt"}, 31, 10, 0, false)
-			line(s, [Vector2i(32, 8), Vector2i(32, 6), Vector2i(52, 6), Vector2i(52, 16)])
+			s.world.add(Grid.make_sink(37, 6, 1, "depot"))
+			line(s, [Vector2i(32, 8), Vector2i(32, 6), Vector2i(37, 6)])
 			s.player = Vector2(28.5, 15.5)
 			s.build("floor", Game.Trial.tool("borr1"), 27, 11, 1)
 			s.build("floor", Game.Trial.tool("bro"), 29, 16, 0)

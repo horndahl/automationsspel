@@ -1,5 +1,33 @@
 # Från garaget till månen
 
+## Kajen, elnäten och väntetiderna · 18 december 2026
+
+**Vid kajen.** När Norrsken gick över till kretskort [stannade motorn synligt på sista bandrutan](screenshots/kajstopp.png). Under kampanjen plockade testspelaren tillbaka sju olika varor från kajbandet vid orderbyten. På ett blandat band kan den första varan hålla kvar resten. Välj **Kaj · Behov** för att se kön, klicka på varan för att ta den eller använd en sorterare. Vid en full minutkvot kommer bandet i gång av sig självt när det finns plats igen. I ett separat prov tog Bergslaget emot exakt 68 aluminium över sina två beställningar. Efter ytterligare 65 sekunder låg nästa enhet fortfarande på bandet.
+
+**Vid elbygget.** En stolpe mellan en vindsnurra och en annan stolpe [kopplar ihop två nät](screenshots/elnat-ledningar.png). Flyttar man den [en ruta för långt bort](screenshots/elnat-avstand.png) ersätts den gröna ledningen av en orange streckad linje med avståndet som fattas. Det gula fältet visar vilka maskiner stolpen når.
+
+### Ett nytt spel med samma byggstrategi före och efter ändringarna
+
+| Mätpunkt i spelet | Före | Efter |
+|---|---:|---:|
+| Från garaget till tio plåtar på månen | 5 h 36 min 02 s | 4 h 55 min 44 s |
+| Etapp 6, optik och navigering | 96 min 56 s | 70 min 33 s |
+| Etapp 8, odling och biodrivmedel | 72 min 14 s | 57 min 16 s |
+| Uttrycklig väntan under alla elva etapper | 4 h 58 min 20 s | 4 h 18 min 26 s |
+| Rådgivaren visade en tom borr | 1 060 av 2 016 avläsningar | 9 av 1 774 avläsningar |
+
+- Slutmontering kostar nu 20 sondmoduler och 10 navigatorer. Spelaren behöver fortfarande konstruera linjen och klara samma kundorder. Vid handplantering sparas skott till nästa bädd. Spelaren kan välja att mylla ner dem separat.
+- I sista leveransetappen ökade tiden med ungefär en minut. Leveranser till en fast beställning ger inte längre försprång i nästa taktbeställning för samma vara.
+- En tömd borr finns kvar bland driftstoppen. Efter 30 spelsekunder kan rådgivaren gå vidare och exempelvis visa vilka delar som behövs till nästa forskningsprojekt.
+
+[Testspelaren](tests/campaign.gd) återanvände samma yta för flera serier och klarade 29 forskningsprojekt i båda körningarna. Den sista körningen tog 354 984 spelsteg inklusive kontrollen av sparning och återkomst till jorden. Väntan omfattar tid då testspelaren inväntade ett mål eller en tillverkningsserie. Gång och manuellt arbete räknas separat. En människa kan bygga flera linjer parallellt och behöver också tid för beslut. Mätningen säger därför hur den här strategin påverkades av ändringarna.
+
+Kör från projektmappen med en befintlig separat katalog för sparpunkterna. Med `--timings` och `--capture` skrivs rådgivarens förslag var tionde spelsekund till `advice-00.tsv`.
+
+```text
+godot --headless --path . -s res://tests/campaign.gd -- --timings --capture=<katalog>
+```
+
 ## Nytt spel utan extern guide · 18 december 2026
 
 Jag började i huvudmenyn med svenska standardinställningar och spelets inbyggda rådgivare. Jag styrde med simulerade tangenttryck och musklick i Godot och läste av spelbilden. Autosparning var avstängd i testkopian. Mitten av kampanjen kördes automatiskt. Jag använde dess sparpunkter för att spela vidare och kontrollera uppdrag och menyer. En förstagångsspelare återstår att observera.

@@ -10,7 +10,6 @@ var message: Label
 var icon: TextureRect
 var locate: Button
 var link: Button
-var toggle: Button
 var close: Button
 var kind := ""
 var item := ""
@@ -60,10 +59,7 @@ func setup(ui) -> void:
 	col.add_child(actions)
 	locate = hud._top("", "karta", _show_target)
 	actions.add_child(locate)
-	toggle = hud._cta("", _change, "", true)
-	toggle.add_theme_font_size_override("font_size", 14)
-	toggle.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	actions.add_child(toggle)
+	locate.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	hide()
 
 func dismiss() -> void:
@@ -87,11 +83,6 @@ func _show_target() -> void:
 		main.focus_issue(_focus)
 	if kind in ["drill", "steel"]:
 		dismiss()
-
-func _change() -> void:
-	if _world == hud.main.s.get_instance_id() and kind in ["extra", "dock"]:
-		hud.main.act("set_dock_orders_only", [not hud.main.s.dock_orders_only])
-	dismiss()
 
 func _sync_world() -> void:
 	var id: int = hud.main.s.get_instance_id()
@@ -133,35 +124,57 @@ func _dock(extra: String) -> void:
 	_update_dock()
 	_remaining = 14.0
 
+## Läs bara de tolv grannrutorna. Ett försök från en delare som sedan
+## väljer en annan utgång är inget stopp på bandet.
+func _waiting() -> Array[String]:
+	var s = hud.main.s
+	var result: Array[String] = []
+	for d in 4:
+		var step := Vector2i(Grid.DX[d], Grid.DY[d])
+		var edge := B.DELIVERY.position
+		if d == 0:
+			edge.y = B.DELIVERY.end.y - 1
+		elif d == 3:
+			edge.x = B.DELIVERY.end.x - 1
+		for i in (B.DELIVERY.size.x if step.x == 0 else B.DELIVERY.size.y):
+			var cell := edge - step + (Vector2i.RIGHT if step.x == 0 else Vector2i.DOWN) * i
+			var e = s.world.at(cell.x, cell.y)
+			if e == null or e.kind not in ["belt", "bridge"]:
+				continue
+			var lane: int = d % 2 if e.kind == "bridge" else -1
+			var cargo := Grid.belt_item(e, lane)
+			if cargo == "" or cargo in result or s.dock_wants(cargo):
+				continue
+			var dir: int = e.rot if lane < 0 else e.lanes[lane].dir
+			if dir == d:
+				result.append(cargo)
+	return result
+
 func _update_dock() -> void:
 	var s = hud.main.s
-	var warning := B.t("Other goods stay on the belt and can block a mixed line.")
-	toggle.text = B.t("Accept all items") if s.dock_orders_only else B.t("Orders only")
-	toggle.tooltip_text = B.t("Sell all items delivered to the dock.") if s.dock_orders_only else warning
 	if kind == "extra":
 		title.text = B.t("Advisor") + "  ·  " + B.item_name(item)
-		message.text = B.t("The dock is selling this item without an order. Filtering keeps it on the belt and can block other goods behind it.")
+		message.text = B.t("No current order. The item stays on the belt. Pick it up to let other goods through or use a sorter.")
 		return
 	var wanted := PackedStringArray()
 	for it in B.ITEMS:
 		if s.dock_wants(it):
 			wanted.append(B.item_name(it))
-	title.text = B.t("Loading dock") + "  ·  " + (B.t("Orders only") if s.dock_orders_only else B.t("All items"))
+	title.text = B.t("Loading dock")
 	var demand := B.t("In demand now · %s") % ", ".join(wanted) if not wanted.is_empty() else B.t("No active orders.")
-	message.text = demand + "\n" + (warning if s.dock_orders_only else B.t("Extra items are sold.") + " " + B.t("With orders only, other goods stay on the belt and can block a mixed line."))
+	var held := _waiting()
+	if not held.is_empty():
+		demand += "\n" + B.t("Waiting on the belt · %s") % ", ".join(held.map(func(it): return B.item_name(it)))
+	message.text = demand + "\n" + B.t("Other goods stay on the belt and can block a mixed line.")
 
 func _offer() -> void:
 	var s = hud.main.s
-	# Högst ett råd per vara och beställning. En ny sparning börjar utan gamla tips.
-	if not s.dock_orders_only:
-		for it in s.dock_extra:
-			if s.tick_n - s.dock_extra[it] > 15 * B.TPS or s.dock_wants(it):
-				continue
-			var key := [s.order_idx, s.side_idx, s.ice_idx, s.loaded(), it]
-			if not _seen.has(key):
-				_seen[key] = true
-				_dock(it)
-				return
+	for it in _waiting():
+		var key := [s.order_idx, s.side_idx, s.ice_idx, s.loaded(), it]
+		if not _seen.has(key):
+			_seen[key] = true
+			_dock(it)
+			return
 	if _drill < 0:
 		# Kontrollera reserven en gång per spelvärld, när smältverket har låsts upp.
 		if s.has_unlock("smaltverk") and not _seen.has("steel") and not s.lunar:
@@ -224,7 +237,7 @@ func refresh(dt: float) -> void:
 	if _poll > 0.0:
 		return
 	_poll = 0.4
-	if kind == "extra" and (s.dock_orders_only or s.dock_wants(item)):
+	if kind == "extra" and item not in _waiting():
 		dismiss()
 	elif kind in ["drill", "steel"] and not _focus.is_empty() and s.world.find_id(_focus.id) == null:
 		dismiss()

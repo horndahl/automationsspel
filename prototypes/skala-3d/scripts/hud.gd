@@ -1383,10 +1383,11 @@ static func order_guide(s, o: Dictionary, plan = null) -> String:
 			return B.t("Mine a purple crystal by hand to unlock the Grinder (F). Use the lenses for lasers and navigators.")
 		if not s.research_is_done("navigator"):
 			return B.t("Research Grinder, Solar panel, Laser and Navigator (F). Assemble a laser, a sensor and a pressure vessel into a navigator.")
+		var price: Dictionary = s.research_cost("slutmontering")
 		if not s.has_unlock("hall"):
-			return B.t("Research Bigger frame I and II, then The Hall (F). Reserve 40 probe modules and 20 navigators for Final assembly.")
+			return B.t("Research Bigger frame I and II, then The Hall (F). Reserve %d probe modules and %d navigators for Final assembly.") % [price.sondmodul, price.navigator]
 		if not s.has_unlock("slutmontering"):
-			return B.t("Research Final assembly (F) with 40 probe modules and 20 navigators.")
+			return B.t("Research Final assembly (F) with %d probe modules and %d navigators.") % [price.sondmodul, price.navigator]
 	if o.kind == "expedition":
 		match s.waiting_for():
 			"is":
@@ -1463,7 +1464,7 @@ func _build_order() -> void:
 	options.add_theme_constant_override("separation", 6)
 	ovb.add_child(options)
 	options.add_child(order_btn)
-	dock_button = _top("", "bil", func(): notice.open_dock(), B.t("Choose which goods the dock accepts."))
+	dock_button = _top("", "bil", func(): notice.open_dock(), B.t("See what the dock needs now."))
 	dock_button.add_theme_font_size_override("font_size", 13)
 	options.add_child(dock_button)
 	# det som står still, i klartext. Ett klick öppnar kartan, där felen är utmärkta.
@@ -1664,6 +1665,7 @@ func _build_hint() -> void:
 	joint_dots.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	joint_dots.draw.connect(_draw_contacts)
 	root.add_child(joint_dots)
+	root.move_child(joint_dots, flow_overlay.get_index() + 1)
 	hint_panel = _panel()
 	hint_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	hint_text = Label.new()
@@ -1675,6 +1677,8 @@ func _build_hint() -> void:
 
 ## Samma markering för varje verklig anslutning, också bakom höga maskiner.
 func _draw_contacts() -> void:
+	if main.preview_power:
+		map_panel.power.draw_preview(joint_dots, main)
 	for p in main.build_contacts:
 		var pt: Vector2 = main.camera.unproject_position(p)
 		joint_dots.draw_circle(pt, 6, INK, true, -1, true)
@@ -1682,7 +1686,7 @@ func _draw_contacts() -> void:
 		joint_dots.draw_circle(pt, 1.7, Color.WHITE, true, -1, true)
 
 func _update_hint() -> void:
-	joint_dots.visible = not main.build_contacts.is_empty()
+	joint_dots.visible = (main.preview_power or not main.build_contacts.is_empty()) and not window_visible() and not menu_visible()
 	if joint_dots.visible:
 		joint_dots.queue_redraw()
 	var planning: bool = main.drag != null and main.drag.kind == "plan"
@@ -6863,7 +6867,8 @@ func _selected_block(sel: Dictionary) -> void:
 			var by: int = sel.y
 			var brow := HBoxContainer.new()
 			brow.add_theme_constant_override("separation", 8)
-			brow.add_child(_cta(B.t("Harvest and plant"), func(): main.act("tend", [bx, by]), B.t("Ripe trees become bark in the backpack. Saplings from the backpack are planted, and the rest are dug into the soil."), true))
+			brow.add_child(_cta(B.t("Harvest and plant"), func(): main.act("tend", [bx, by]), B.t("Harvest ripe trees and fill empty plots. Spare saplings stay in your backpack."), true))
+			brow.add_child(_cta(B.t("Mulch"), func(): main.act("mulch_bed", [bx, by]), B.t("Improve the soil with up to %d saplings from your backpack.") % B.BED_PLOTS))
 			context_box.add_child(brow)
 			context_box.add_child(_p("[color=#aaaaaa]" + B.t("A tree gives %d bark. The press makes resin from bark, and the nursery makes 2 saplings from 1 bark: part of the harvest has to go back. Show an apprentice the bed and a storage, and it fetches saplings from storages by itself.") % B.BARK_YIELD + "[/color]"))
 		"rela":
@@ -8419,7 +8424,7 @@ func _update_texts() -> void:
 	if order_btn != null:
 		order_btn.visible = not tight
 		dock_button.visible = not tight and main.view == "floor" and s.phase == "floor" and not s.lunar
-		dock_button.text = B.t("Dock · Orders only") if s.dock_orders_only else B.t("Dock · All items")
+		dock_button.text = B.t("Dock · Demand")
 		var ob := B.t("Hide the mission text ▴") if order_open else B.t("Show the mission text ▾")
 		if order_btn.text != ob:
 			order_btn.text = ob
@@ -8558,11 +8563,8 @@ func _dock_receipts(s, detailed: bool) -> String:
 		else:
 			lines.append(dot(it) + " " + count)
 	if detailed:
-		lines.append(B.t("Orders only. Other goods stay on the belt.") if s.dock_orders_only else B.t("Extra items are sold."))
+		lines.append(B.t("Orders only. Other goods stay on the belt."))
 	return ("\n" if detailed else "   ").join(lines)
-
-func _dock_rule(s) -> String:
-	return B.t("Orders only. Other goods stay on the belt.") if s.dock_orders_only else B.t("Extra items are sold.")
 
 func _inspect_belt(e: Dictionary) -> String:
 	var info: String = B.t("[b]Belt bridge[/b]\nTwo belts cross without mixing.") if e.kind == "bridge" else B.t("[b]Belt[/b]  ·  %d items/min") % (B.TICKS_PER_MIN / Grid.belt_step)
@@ -8576,11 +8578,12 @@ func _inspect_belt(e: Dictionary) -> String:
 		if e.kind == "bridge":
 			cargo = B.t("\nUpper belt  ·  %s %s") if lane == 1 else B.t("\nLower belt  ·  %s %s")
 		info += cargo % [dot(item), B.item_name(item)]
-		if main.view == "floor" and main.s.dock_orders_only:
+		if main.view == "floor":
 			var dir: int = e.rot if e.kind == "belt" else e.lanes[lane].dir
 			var dest = main.s.world.at(e.x + Grid.DX[dir], e.y + Grid.DY[dir])
 			if dest != null and main.s.dock_blocks(dest, item):
-				info += "\n[color=#ffc374]" + B.t("No order for this item. Change the dock setting or pick it up.") + "[/color]"
+				var why := B.t("The dock has enough this minute. This item will move when needed.") if main.s.dock_wants(item) else B.t("No order. Pick up the item or wait for a new order.")
+				info += "\n[color=#ffc374]" + why + "[/color]"
 	if main.teach != null:
 		return info
 	var why: String = main.s.belt_pickup_error(main.view, cell)
@@ -8681,8 +8684,8 @@ func _inspect() -> String:
 				if s.expedition_open():
 					if not s.loaded():
 						return _dock_receipts(s, true)
-					return B.t("[b]Expedition dock[/b]  ·  O") + "\n" + _dock_rule(s)
-				return "[b]" + B.t("Loading dock · Norrsken Rymdteknik") + "[/b]\n" + _dock_rule(s) + "\n" + B.t("Click to change what the dock accepts.") + (B.t("\n%s: %.0f/min") % [B.item_name(o.item), s.flow_rate(o.item)] if o != null else "")
+					return B.t("[b]Expedition dock[/b]  ·  O") + "\n" + B.t("Orders only. Other goods stay on the belt.")
+				return "[b]" + B.t("Loading dock · Norrsken Rymdteknik") + "[/b]\n" + B.t("Orders only. Other goods stay on the belt.") + "\n" + B.t("Click to see current demand.") + (B.t("\n%s: %.0f/min") % [B.item_name(o.item), s.flow_rate(o.item)] if o != null else "")
 			return B.t("[b]Stores[/b] → the backpack") if e.role == "store" else B.t("[b]Out port[/b] (test run)")
 		"workbench":
 			if s.research_open():

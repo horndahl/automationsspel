@@ -1500,6 +1500,11 @@ func _factory_start_tests() -> void:
 	check("under målet föreslås ett riskfritt prov", plan.advice(state).contains("sandlådan"))
 	state.capacity = 48.0
 	check("tillräcklig kapacitet ger råd om matningen", plan.advice(state).contains("material"))
+	state.made = 12
+	state.capacity = 12
+	state.delivered = 0
+	state.stock = 54
+	check("motorrådet visar hur långt bufferten räcker", plan.advice(state).contains("54/138") and plan.advice(state).contains("45/min"))
 	state.stock = plan.BUFFER
 	check("färdigt lager ger hjälp att ansluta till kajen", plan.advice(state).contains("45/min"))
 	state.delivered = 45
@@ -1555,6 +1560,8 @@ func _garage_power_tests() -> void:
 	help = Advisor.suggest(s, "floor")
 	check("sista malmen finns kvar i utloppet och uttömd borr slutar dra el", drill.out == 1 and drill.get("empty",false) and s.power_summary().demand == 0 and s.power_summary().dark == 0)
 	check("rådet kan visa rätt borr trots annan forskning", help.action == "Show drill" and help.focus.id == drill.id and help.text.contains("metall"),help)
+	ticks(s, 31 * B.TPS)
+	check("en gammal borrvarning ger plats åt nästa råd men finns kvar bland stoppen", Advisor.suggest(s,"floor").action != "Show drill" and s.troubles().any(func(t): return t.kind == "empty" and t.id == drill.id))
 	var old := s.to_dict()
 	for e in old.world.entities:
 		if e.kind == "drill":
@@ -1583,13 +1590,10 @@ func _dock_filter_tests() -> void:
 	s.order_idx = 3
 	var p := B.DELIVERY.position
 	var dock = s.world.at(p.x,p.y)
-	check("gammalt läge säljer som vanligt och varnar bara för varor utan beställning", not s.dock_orders_only and
-		s.world.offer(s,p.x,p.y,"motor",1) and s.world.offer(s,p.x,p.y,"plat",1) and s.dock_extra.keys() == ["plat"])
-	var cmd := {"op":"set_dock_orders_only","a":[true],"pos":s.player,"car":false}
-	check("kajläge kräver ett aktivt val", Game.valid_cmd(cmd) and not Game.valid_cmd({"op":cmd.op,"a":[1],"pos":s.player,"car":false}))
-	s.exec_cmd(cmd)
+	check("kajen vägrar gods utan order från början", not s.world.offer(s,p.x,p.y,"plat",1) and not dock.counts.has("plat"))
+	check("inget gammalt kommando kan öppna kajen för allt", not Game.valid_cmd({"op":"set_dock_orders_only","a":[false],"pos":s.player,"car":false}))
 	check("huvudkund och båda sidokunder får varor", s.world.offer(s,p.x,p.y,"motor",1) and s.world.offer(s,p.x,p.y,"is",1)
-		and s.world.offer(s,p.x,p.y,"stal",1) and s.ice_count == 1 and s.side_count == 1 and s.dock_extra.is_empty())
+		and s.world.offer(s,p.x,p.y,"stal",1) and s.ice_count == 1 and s.side_count == 1)
 	s.side_count = 19
 	check("sista enheten räknas exakt en gång före orderbytet", s.world.offer(s,p.x,p.y,"stal",1) and not s.world.offer(s,p.x,p.y,"stal",1) and s.side_count == 20)
 	s._complete_side_order()
@@ -1598,8 +1602,12 @@ func _dock_filter_tests() -> void:
 	belt.item = "kretskort"
 	ticks(s, 30)
 	check("inget tappas eller bokförs när bandet stoppas", belt.item == "kretskort" and not dock.counts.has("kretskort") and not s.flow_cur.has("kretskort"))
-	s = Game.from_bytes(s.to_bytes())
-	check("filtret sparas och gäller inte lager eller arbetsbänken", s.dock_orders_only and not s.dock_blocks(Grid.make_sink(3,3,1,"depot"),"plat") and not s.dock_blocks(Grid.make_sink(1,1,1,"store","bench"),"plat"))
+	var legacy := s.to_dict()
+	legacy.dock_orders_only = false
+	s = Game.from_dict(legacy)
+	ticks(s,30)
+	check("äldre fabriker behåller också kön", s.world.at(p.x-1,p.y).item == "kretskort" and not s.world.offer(s,p.x,p.y,"plat",1))
+	check("stoppet gäller inte lager eller arbetsbänken", not s.dock_blocks(Grid.make_sink(3,3,1,"depot"),"plat") and not s.dock_blocks(Grid.make_sink(1,1,1,"store","bench"),"plat"))
 	s._complete_order()
 	ticks(s,30)
 	check("bandet går igen när kort efterfrågas, motorer väntar", s.world.at(p.x-1,p.y).item == null and s.world.at(p.x,p.y).counts.get("kretskort",0) == 1 and not s.dock_wants("motor"))
@@ -1610,9 +1618,17 @@ func _dock_filter_tests() -> void:
 		check("landarens last före överskott "+it, s.received(it) == s.payload_goal(it))
 	check("bara aktuell sidokund får överskott av is", s.dock_wants("is") and not s.dock_wants("drivcell") and not s.dock_wants("kraftmodul"))
 	s.ice_idx = B.ICE_ORDERS.size()
-	check("efter sista beställningen ligger resten kvar tills man väljer alla varor", not s.world.offer(s,p.x,p.y,"is",1))
-	s.set_dock_orders_only(false)
-	check("går att återgå till alla varor",s.world.offer(s,p.x,p.y,"is",1))
+	check("efter sista beställningen stannar alla tre varorna", B.EXPEDITION.keys().all(func(it): return not s.world.offer(s,p.x,p.y,it,1)))
+	s.order_idx = 6
+	s.flow_buckets.clear()
+	s.flow_cur.clear()
+	check("bara en landare tas emot även med två samtidiga leveranser", s.world.offer(s,p.x,p.y,"manlandare",1) and not s.world.offer(s,p.x,p.y+1,"manlandare",1))
+	var line = s.world.at(p.x-1,p.y)
+	check("nästa månlandare går ut på matningsbandet", s.world.offer(s,p.x-1,p.y,"manlandare",1))
+	ticks(s, 55 * B.TPS)
+	check("nästa månlandare står kvar under den första minuten", line.item == "manlandare" and s.flow_hold > 0)
+	ticks(s, 6 * B.TPS)
+	check("bandet går igen utan att takten bryts", line.item == null and s.flow_hold >= 60 * B.TPS and s.flow_rate("manlandare") == 1, [line, s.flow_hold, s.flow_rate("manlandare")])
 
 func _energy_tests() -> void:
 	print("Vindkraft och solenergi")
@@ -4168,6 +4184,21 @@ func _advisor_tests() -> void:
 	advice = Advisor.suggest(s, "floor")
 	check("saknad drivcell leder via vätskor och odling till ett skott", advice.text == s.research_block("odling"))
 	check("råd ändrar inget i fabriken", before == s.to_text())
+	s.unlocks.append_array(["odling", "vatska", "recipe:laser"])
+	var bed := Grid.make_bed(39, 31)
+	s.world.add(bed)
+	s.player = Grid.storage_center(bed)
+	s.payload.clear()
+	check("vid odlingen går skottrådet före en avlägsen isleverans", Advisor.suggest(s,"floor").target == "savskott")
+	bed.plots = [0,0,0,0]
+	check("växande bäddar ger ett val om automatisk skörd", Advisor.suggest(s,"floor").target == "skordare")
+	storage.inv.drivcell = 30
+	check("färdiga drivceller kan gå före isen", Advisor.suggest(s,"floor").action == "Expedition")
+	s.payload = {"is":[0], "drivcell":[0]}
+	s.unlocks.append_array(B.research_def("batteri").unlocks)
+	storage.inv.laddat = 5
+	check("rådet om två laddare visar tillgängliga batterier", Advisor.suggest(s,"floor").text.contains("5 laddade"))
+
 
 func _expedition_tests() -> void:
 	print("Jordens sista order")
@@ -4211,7 +4242,7 @@ func _expedition_tests() -> void:
 		s.world.offer(s, 53, 19, "drivcell", 0)
 	ticks(s, B.TPS)
 	check("två flöden kan komma i förväg men lastningen inväntar det tredje", s.received("is") == 50 and s.received("drivcell") == 30 and s.waiting_for() == "kraftmodul" and s.loading_ticks() == 0)
-	check("bara den överflödiga isen säljs till Frostviken och inget dubbelräknas", s.ice_count == 1 and is_equal_approx(s.production.rates(1)["is"].z, 51.0 * 60.0) and s.arrival_rate("is") == 50, [s.ice_count, s.production.rates(1)["is"], s.arrival_rate("is")])
+	check("bara den efterfrågade isen går vidare till Frostviken och inget dubbelräknas", s.ice_count == 1 and is_equal_approx(s.production.rates(1)["is"].z, 51.0 * 60.0) and s.arrival_rate("is") == 50, [s.ice_count, s.production.rates(1)["is"], s.arrival_rate("is")])
 	s.world.offer(s, 52, 18, "kraftmodul", 1)
 	ticks(s, 15 * B.TPS + 13)
 	check("en modul ger exakt femton sekunder, sedan står klockan still", s.loading_ticks() == 15 * B.TPS and s.aboard("is") == 3 and s.aboard("drivcell") == 2 and s.aboard("kraftmodul") == 1)
@@ -4236,7 +4267,7 @@ func _expedition_tests() -> void:
 	check("efter fem aktiva minuter är tre laster säkrade en gång", s.loaded() and s.current_order() == null and s.loading_ticks() == B.LOAD_TICKS and s.aboard("is") == 50 and s.aboard("drivcell") == 30 and s.aboard("kraftmodul") == 20 and s.log.filter(func(e): return e.type == "goal_reached").size() == 1)
 	var finished = Game.from_bytes(s.to_bytes())
 	finished.world.offer(finished, 52, 17, "is", 1)
-	check("fritt spel efter omladdning behåller full last och nya varor säljs", finished.loaded() and finished.received("is") == 50 and finished.ice_count == 2)
+	check("fritt spel efter omladdning behåller full last och Frostviken tar emot beställd is", finished.loaded() and finished.received("is") == 50 and finished.ice_count == 2)
 	for it in B.EXPEDITION:
 		var paced = Game.from_bytes(resumed.to_bytes())
 		for other in B.EXPEDITION:
@@ -5683,7 +5714,10 @@ func _odling_tests() -> void:
 	check("jorden återhämtar sig långsamt av sig själv", bed.fert == B.FERT_MAX - 4 * B.FERT_HARVEST + 5 * B.FERT_REGEN, bed.fert)
 	bed.fert = 300
 	s.store["savskott"] = 20
-	check("skott som blir över myllas ner och höjer bördigheten", s.tend(bed.x, bed.y) == null and bed.plots == [0, 0, 0, 0] and bed.fert == 300 + 14 * B.FERT_COMPOST and int(s.store.savskott) == 2, [bed, s.store])
+	check("handplantering sparar skott till nästa bädd", s.tend(bed.x, bed.y) == null and bed.plots == [0, 0, 0, 0] and bed.fert == 300 and s.store.savskott == 16)
+	check("mylla ner skott är ett eget val", s.mulch_bed(bed.x, bed.y) == null and bed.fert == 300 + 4 * B.FERT_COMPOST and s.store.savskott == 12)
+	bed.fert = B.FERT_MAX
+	check("bördig jord tar inga skott", s.mulch_bed(bed.x, bed.y) != null and s.store.savskott == 12)
 	bed.fert = 100
 	bed.plots = [0, 0, -1, -1]
 	ticks(s, 200)
@@ -6063,6 +6097,11 @@ func _order_pace_tests() -> void:
 	demo.workshop.sondmodul = 7
 	demo.research_paid.sondmodul = 8
 	check("slutmontering räknar både kvarvarande och redan bearbetade delar", plan._stock(demo).sondmodul == 40)
+	demo.research_paid = {"sondmodul":35, "navigator":18}
+	var old = Game.from_text(demo.to_text())
+	check("äldre slutmontering lämnar överskjutande delar i verkstaden", old.workshop.sondmodul == 22 and old.workshop.navigator == 8 and old.research_progress() == 1.0)
+	old._tick_research()
+	check("betald forskning slutförs utan förlust", old.research_is_done("slutmontering") and old.workshop.sondmodul == 22 and old.workshop.navigator == 8)
 	demo.unlocks.erase("recipe:navigator")
 	check("okänt recept saknar räknare", not plan._stock(demo).has("navigator"))
 
@@ -6323,8 +6362,15 @@ func _outpost_tests() -> void:
 	check("första aluminiumlasten doseras i stället för att tömmas direkt", freight.side_count > 0 and dock.inv.get("aluminium", 0) > 0 and freight.side_count < 12)
 	var resume = Game.from_bytes(freight.to_bytes())
 	check("inställning och väntetid bevaras vid laddning", resume.world.at(52, 23).cooldown == dock.cooldown and resume.world.at(52, 23).per_min == 12)
-	ticks(freight, 420 * B.TPS)
-	check("verkliga transporter klarar båda beställningarna utan handpåläggning", freight.side_idx == 6 and freight.flow_rate("aluminium") == 12)
+	# Mängdorderns 20 tackor räknas inte längre som första minuten på nästa order.
+	for i in 480 * B.TPS:
+		freight.tick()
+		if freight.side_idx == 6:
+			break
+	check("verkliga transporter klarar båda beställningarna utan handpåläggning", freight.side_idx == 6 and freight.flow_rate("aluminium") == 12 and freight.world.at(52, 16).counts.aluminium == 68, [freight.side_idx, freight.flow_rate("aluminium"), freight.world.at(52, 16).counts])
+	var total: int = freight.world.at(52, 16).counts.aluminium
+	ticks(freight, 65 * B.TPS)
+	check("efter Bergslagets sista last väntar aluminium före kajen", freight.flow_rate("aluminium") == 0 and freight.world.at(52, 16).counts.aluminium == total and freight.world.at(52, 20).item == "aluminium")
 	check("full fart kan återställas", freight.lager_rate(52, 23, 0) == null and dock.cooldown == 0 and dock.per_min == 0)
 	var models_ok := true
 	for item in B.ITEMS:
@@ -6434,7 +6480,7 @@ func _production_tests() -> void:
 	rates = meter.rates(300)
 	check("en och fem minuter avläser varsin period även efter varvning", meter.rates(60).motor.is_equal_approx(Vector3(120, 60, 60)) and rates.motor.is_equal_approx(Vector3(24, 12, 12)) and rates.metall.x == 0 and rates.metall.y > 0, rates)
 	var series := meter.trend("motor", 300)
-	check("diagrammet summerar förbrukning och försäljning i rätt tidsordning", series.size() == 12 and series[0] == Vector2.ZERO and series[9].is_equal_approx(Vector2(48, 48)) and series[11].is_equal_approx(Vector2(120, 120)), series)
+	check("diagrammet summerar förbrukning och leveranser i rätt tidsordning", series.size() == 12 and series[0] == Vector2.ZERO and series[9].is_equal_approx(Vector2(48, 48)) and series[11].is_equal_approx(Vector2(120, 120)), series)
 	meter.made("motor", 10)
 	ticks(meter, 300 * B.TPS)
 	check("tio minuter behåller äldre aktivitet när fem minuter gått", meter.rates(600).motor.is_equal_approx(Vector3(13, 6, 6)) and meter.rates(300).motor.x == 2 and meter.rates(60).is_empty())
@@ -6646,7 +6692,7 @@ func _probe_tests() -> void:
 	check("en redan uppgraderad ritning föreslås inte igen", Plan.bench_servo(restored) < 0 and Plan.servo_module(restored) == "" and orig.card.outputs[0].rate == 10.0)
 	ticks(restored, 2 * B.TICKS_PER_MIN)
 	plan.sample(restored)
-	check("kopian når 6/min efter omförsegling", plan.rate("servo") >= 12 and restored.flow_rate("sondmodul") == 6 and restored.flow_hold > 0 and plan.guide(restored).contains("40"))
+	check("kopian når 6/min efter omförsegling", plan.rate("servo") >= 12 and restored.flow_rate("sondmodul") == 6 and restored.flow_hold > 0 and plan.guide(restored).contains("20"))
 	var loaded = Game.from_text(restored.to_text())
 	ticks(loaded, 3 * B.TICKS_PER_MIN)
 	check("ordern går i mål efter omladdning med samma band och byggnader", loaded.order_idx == 6 and loaded.world.entities.size() == factory.world.entities.size() and loaded.unlocks.count("recipe:servo_par") == 1)

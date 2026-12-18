@@ -36,7 +36,7 @@ func guide(s) -> String:
 		"servo": return B.t("Keep making sensors. Research Servo and combine a motor with a circuit board.")
 		"sond": return B.t("Deliver 10 servos and 10 sensors to the workshop for research. This also unlocks Servo pair.")
 	if s.flow_hold > 0:
-		return B.t("Keep this rate. Save the next 40 modules for Final assembly.")
+		return B.t("Keep this rate. Save %d probe modules for Final assembly.") % s.research_cost("slutmontering").sondmodul
 	sample(s)
 	if _sample >= 60 and rate(ORDER.item) >= target(ORDER.item):
 		return B.t("The factory makes enough modules. Check the belt to the dock or set storage output to 6/min.")

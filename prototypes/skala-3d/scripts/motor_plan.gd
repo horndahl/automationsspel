@@ -79,6 +79,8 @@ static func advice(d: Dictionary) -> String:
 		return B.t("Try the sample line to see how to get a motor out of the assembler.")
 	if d.capacity == 0:
 		return B.t("Place a motor container from the library (B) near your drills.")
+	if d.stock > 0 and d.made > 0 and d.delivered == 0 and d.capacity < ORDER.amount:
+		return B.t("%d/%d motors in storage. A second line can fill it faster. Connect the output to the dock at %d/min when ready.") % [d.stock, BUFFER, ORDER.amount]
 	if d.made >= ORDER.amount or (d.made > 0 and d.delivered == 0):
 		return B.t("Follow the motors from the green output. Does the belt reach the dock?")
 	if d.capacity >= ORDER.amount:

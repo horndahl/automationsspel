@@ -117,7 +117,7 @@ func setup(owner_hud) -> void:
 	table_head.add_theme_constant_override("separation", 0)
 	left.add_child(table_head)
 	var titles := [B.t("Item"), B.t("Produced"), B.t("Consumed"), B.t("Delivered"), B.t("Net")]
-	var tips := [B.t("Sort by item"), B.t("Extracted or made"), B.t("Ingredients and fuel used"), B.t("Sold at the dock"), B.t("Produced minus consumed and delivered")]
+	var tips := [B.t("Sort by item"), B.t("Extracted or made"), B.t("Ingredients and fuel used"), B.t("Delivered to the dock"), B.t("Produced minus consumed and delivered")]
 	for i in titles.size():
 		var b: Button = hud._button(titles[i], func():
 			_descending = not _descending if _sort == i else i > 0
@@ -159,7 +159,7 @@ func setup(owner_hud) -> void:
 	_scope = _label("", 13, MUTED)
 	_scope.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_scope.mouse_filter = Control.MOUSE_FILTER_PASS
-	_scope.tooltip_text = B.t("Counts actual work, harvesting, crafting, fuels and sales. Transfers, construction costs and test runs are excluded. Minute views restart on load. Totals are saved with the factory.")
+	_scope.tooltip_text = B.t("Counts actual work, harvesting, crafting, fuels and deliveries. Transfers, construction costs and test runs are excluded. Minute views restart on load. Totals are saved with the factory.")
 	body.add_child(_scope)
 
 func _setup_detail() -> void:
@@ -432,7 +432,7 @@ func _show_detail(row: Report.Row) -> void:
 		_hint.text = B.t("The curves show cumulative quantities. Choose a minute view to see current rates.")
 	elif row.net < 0:
 		_state.text = B.t("Deficit")
-		_hint.text = B.t("More is used or sold than is produced. Check the supply before the buffers run out.")
+		_hint.text = B.t("More is used or delivered than is produced. Check the supply before the buffers run out.")
 	elif row.net > 0:
 		_state.text = B.t("Surplus")
 		_hint.text = B.t("More liquid enters the pipes than is used. Check the available tank capacity.") if row.liquid else B.t("Production exceeds use and deliveries. Check for stock building up in buffers or on belts.")

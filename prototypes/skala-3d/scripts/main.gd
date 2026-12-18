@@ -145,6 +145,7 @@ var site_mat: StandardMaterial3D
 var ghost_key := ""
 var build_hint := ""
 var build_contacts := PackedVector3Array()
+var preview_power := false
 var build_error := false
 var build_risk := false
 var _road_area := Rect2i()
@@ -1579,9 +1580,6 @@ func _done(c: Dictionary, r) -> void:
 					hud.push_message(B.t("Demolished. Ctrl+Z puts back what you last demolished."))
 			undo_pending.erase(uk)
 	match c.op:
-		"set_dock_orders_only":
-			hud._update_texts()
-			hud.push_message(B.t("Orders only. Other goods stay on the belt.") if s.dock_orders_only else B.t("The dock accepts all items again."))
 		"buy_pack_van", "pack_need", "pack_command", "pack_take":
 			if own:
 				err(msg)
@@ -4167,6 +4165,7 @@ func _update_ghost() -> void:
 	build_frame.visible = false
 	build_hint = ""
 	build_contacts.clear()
+	preview_power = false
 	build_error = false
 	build_risk = false
 	var g = s.grid_of(view)
@@ -4353,8 +4352,11 @@ func _update_ghost() -> void:
 		elif valid and tool.ptype in ["vind", "sol"]:
 			var info: String = s.wind.wind_info(s, hover) if show_wind else Game.Energy.solar_status(s.tick_n)
 			build_hint = info if build_hint.is_empty() else info + "\n" + build_hint
-		if valid and not s.lunar:
-			var link: String = hud.map_panel.power.preview(s, hover, sz)
+		if valid and ghost.visible and not build_error and not s.lunar:
+			var pm = hud.map_panel.power
+			var link: String = pm.preview(s, hover, sz)
+			preview_power = not pm.contacts.is_empty() or not pm.near_miss.is_empty()
+			build_risk = build_risk or not pm.near_miss.is_empty() or link == B.t("Separate grid")
 			if not link.is_empty():
 				build_hint = link if build_hint.is_empty() else build_hint + "\n" + link
 	if ghost.visible:
@@ -6065,18 +6067,19 @@ func _test_wind_map() -> void:
 	hud.update(0.01)
 	hover = Vector2i(30, 16)
 	_update_ghost()
+	_st("stolpar och verk ser snurran även före nästa simuleringstick", preview_power and hud.map_panel.power.contacts.has(s.world.at(26, 16)))
 	_st("vindskugga räknar även tappet hos grannen", build_hint.contains("20 kW") and build_hint.contains(B.t("Net change %+d kW") % 0))
 	s.build("floor", turbine, 26, 24, 0)
 	hud.update(0.01)
 	_update_ghost()
-	_st("två startverk följs av hänvisning till forskning", not wind_overlay.visible and build_error and build_hint.contains(B.t("Wind power")))
+	_st("två startverk följs av hänvisning till forskning", not wind_overlay.visible and build_error and build_hint.contains(B.t("Wind power")) and not preview_power)
 	s.remove_at("floor", 26, 16)
 	hud.update(0.01)
 	_update_ghost()
 	_st("rivning ger direkt tillbaka startsnurran", wind_overlay.visible and s.starter_count(turbine) == 1)
 	set_tool({"kind": "select"})
 	_update_ghost()
-	_st("vindkartan försvinner med verktyget", not wind_overlay.visible)
+	_st("vindkartan försvinner med verktyget", not wind_overlay.visible and not preview_power)
 
 func _test_preflight() -> void:
 	hud.close_window()
@@ -6137,7 +6140,7 @@ func _test_order_pace() -> void:
 	adopt(Demo.build("navigator"))
 	hud._update_texts()
 	var plan = hud.assembly_plan
-	_st("materialet till slutmontering syns utan uppdragstext", plan.strip.visible and plan.counters.sondmodul.text == "40/40" and plan.counters.navigator.text == "0/20")
+	_st("materialet till slutmontering syns utan uppdragstext", plan.strip.visible and plan.counters.sondmodul.text == "20/20" and plan.counters.navigator.text == "0/10")
 	plan.counters.navigator.pressed.emit()
 	_st("navigatorns plan visar bristen på linser", hud.book_item == "navigator" and plan.locate.visible and plan.hint.text.to_lower().contains(B.item_name("lins").to_lower()))
 	plan.locate.pressed.emit()
@@ -6170,7 +6173,7 @@ func _test_order_pace() -> void:
 	hud._update_texts()
 	_st("endast upplåsta produkter visas i räknaren", not plan.counters.navigator.visible and plan.counters.sondmodul.visible)
 	plan.counters.sondmodul.pressed.emit()
-	_st("spara moduler utan att avslöja nästa recept", plan.stock.text.contains("40/40") and not plan.stock.text.contains(B.item_name("navigator")))
+	_st("spara moduler utan att avslöja nästa recept", plan.stock.text.contains("20/20") and not plan.stock.text.contains(B.item_name("navigator")))
 	plan.warehouse.pressed.emit()
 	_st("välj lager väljer verktyget utan att bygga", tool.kind == "lager" and not hud.window_visible())
 	s.unlocks.append("slutmontering")
@@ -6677,19 +6680,22 @@ func _test_advisor_notices() -> void:
 	var p := B.DELIVERY.position
 	var panel = hud.notice
 	var before: Vector2 = s.player
-	s.world.offer(s, p.x, p.y, "motor", 1)
+	var belt: Dictionary = s.world.at(p.x - 1, p.y)
+	belt.item = "motor"
+	belt.prog = Grid.belt_step
+	var waiting: Vector3 = world_view.cargo_position(belt, -1, 0)
+	_st("väntande motor går att se och plocka upp framför luckan", is_equal_approx(waiting.x, p.x - 0.5))
 	panel.refresh(1.0)
-	_st("kajrådet ändrar inget utan ett val", panel.visible and panel.kind == "extra" and not s.dock_orders_only)
+	_st("en obeställd motor väntar framför kajen", panel.visible and panel.kind == "extra" and panel.item == "motor")
 	panel.locate.pressed.emit()
 	_st("Visa kajen flyttar bara kameran", issue_focus.get("id") == s.world.at(p.x, p.y).id and s.player == before)
 	stop_watch()
-	panel.toggle.pressed.emit()
-	_st("kajrådet kan slå på filtret", not panel.visible and s.dock_orders_only)
+	panel.dismiss()
 	set_advisor(false)
 	hud.dock_button.pressed.emit()
-	_st("manuellt kajval fungerar utan rådgivare", panel.visible and panel.kind == "dock")
-	panel.toggle.pressed.emit()
-	_st("det går att öppna kajen för alla varor igen", not s.dock_orders_only)
+	_st("kajen visar efterfrågan även utan rådgivare", panel.visible and panel.kind == "dock" and panel.message.text.contains(B.item_name("kretskort")))
+	_st("kajen visar varan som blockerar bandet", panel.message.text.contains(B.item_name("motor")) and belt.item == "motor")
+	panel.close.pressed.emit()
 	set_advisor(true)
 	panel.refresh(12.5)
 	_st("samma överskott ger inget nytt råd", not panel.visible)
@@ -6730,7 +6736,10 @@ func _test_power_map() -> void:
 	_st("elraden öppnar nätet med underskott", hud.map_visible() and pm.visible and pm.selected == east.net and pm.rows.size() == 3)
 	_st("separata nät visar behov och ledig effekt", pm.rows[west.net].balance.text == "+240 kW" and pm.rows[east.net].balance.text == "-20 kW" and pm.projection.text.contains("+220 kW"))
 	_st("förhandsvisningen varnar för nytt nät", pm.preview(s, Vector2i(49, 12), Vector2i.ONE) == B.t("Separate grid"))
-	_st("placerad stolpe skulle koppla ihop båda näten", pm.preview(s, Vector2i(29, 12), Vector2i.ONE) == B.t("Joins grids %s") % "1, 2")
+	_st("sista diagonala rutan når stolpen", pm.preview(s, Vector2i(46, 21), Vector2i.ONE) == B.t("Connects to grid %d") % 2 and pm.contacts == [east] and pm.near_miss.is_empty())
+	_st("en ruta utanför ger bara avståndsbesked", pm.preview(s, Vector2i(47, 12), Vector2i.ONE) == B.t("1 tile out of wire reach") and pm.contacts.is_empty() and pm.near_miss == east)
+	_st("storleken räknas vid en snurras högra kant", pm.preview(s, Vector2i(27, 21), Vector2i(2, 2)) != "" and pm.contacts.has(east))
+	_st("placerad stolpe skulle koppla ihop båda näten", pm.preview(s, Vector2i(29, 12), Vector2i.ONE) == B.t("Joins grids %s") % "1, 2" and pm.cables.size() == 2)
 	pm.rows[pm.DARK].btn.pressed.emit()
 	_st("maskin utan ledning ligger utanför näten", pm.target == alone.id and pm.members[pm.DARK].size() == 1)
 	pm.jump.pressed.emit()
@@ -6786,7 +6795,7 @@ func _test_dock_receipts() -> void:
 	var page = hud.expedition_panel
 	var ice = page.rows["is"]
 	_st("lastkortet visar alla 50 is, fyra ombord och 46 i kö", ice.count.text == "50 / 50" and ice.bar.value == 50 and ice.buffer.text == B.t("%d on board · %d queued") % [4, 46])
-	_st("nästa is säljs och klockan väntar på drivceller", ice.rate.text == B.t("Sold  %.0f/min") % 1 and page.clock.text == "0:20  /  5:00" and page.rows.drivcell.bar.value == 2)
+	_st("extra is redovisas och klockan väntar på drivceller", ice.rate.text == B.t("Delivered  %.0f/min") % 1 and page.clock.text == "0:20  /  5:00" and page.rows.drivcell.bar.value == 2)
 	_st("bara ledigt lager föreslås vid en brist", page.action.text == B.t("Show storage") and page.stock_id == spare.id)
 	var previous: Vector2 = s.player
 	page.action.pressed.emit()

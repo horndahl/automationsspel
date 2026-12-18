@@ -965,7 +965,7 @@ var _c_rev := -2
 var _c_grid = null
 var _anim: Array = [] # [entitet, nod, delar] för det som rör sig eller lyser
 const BRIDGE_TRACK := 2 # anslutning på övre eller undre nivån, skilt från rakt (0) och böjar (±1)
-var _belts: Array = [] # [entitet, form, x, y, geometrin för formen …, om varan redan tog ett steg vid överlämningen]
+var _belts: Array = [] # [entitet, form, x, y, geometri …, går till kaj, tog steg vid överlämningen]
 var _others: Array = [] # broar, delare och sorterare
 var _c_ent := {} # id -> [nod, bandpost, är bro/delare/sorterare, animeringspost]
 
@@ -1083,6 +1083,7 @@ func _ensure_cache(changed = null) -> void:
 					var din: int = (r + 3) % 4 if shape == 1 else (r + 1) % 4
 					var dinv := Vector3(DX[din], 0, DY[din])
 					rec[1] = [e, shape, int(e.x), int(e.y), c - dinv * 0.5 + dout * 0.5, dout, dinv, rot_y(din), rot_y(r)]
+				rec[1].append(_to_dock(e, r))
 				rec[1].append(Bridge.early(grid, e, Bridge.inlet(r, shape)))
 				lists[0].append(rec[1])
 			"bridge", "splitter", "sorter":
@@ -1630,16 +1631,30 @@ func pickup_cell(ground: Vector3, ray: Vector3, frac: float):
 			return cell
 	return found
 
+func _to_dock(e: Dictionary, dir: int) -> bool:
+	return is_world and B.DELIVERY.has_point(Vector2i(e.x + DX[dir], e.y + DY[dir]))
+
+## Håll kön synlig framför luckan. Samma punkt gäller när spelaren
+## siktar på en väntande vara för att plocka upp den.
+func _dock_progress(t: float, item: String) -> float:
+	if t > 0.5 and game.dock_blocks(grid.at(B.DELIVERY.position.x, B.DELIVERY.position.y), item):
+		return 0.5
+	return t
+
 func cargo_position(e: Dictionary, lane: int, frac: float) -> Vector3:
 	var center := cell_center(e.x, e.y)
 	if lane >= 0:
 		var cargo = e.lanes[lane]
 		var t := Bridge.progress(cargo.prog, frac, Grid.belt_step, Bridge.early(grid, e, cargo.dir))
+		if _to_dock(e, cargo.dir):
+			t = _dock_progress(t, cargo.item)
 		var height := Bridge.DECK_Y if lane == 1 else Bridge.FLOOR_Y
 		return center + Vector3(DX[cargo.dir], 0, DY[cargo.dir]) * (t - 0.5) + Vector3.UP * height
 	var shape: int = shapes.get(e.id, 0)
 	var early := Bridge.early(grid, e, Bridge.inlet(e.rot, shape))
 	var t := Bridge.progress(grid.belt_prog(e), frac, Grid.belt_step, early)
+	if _to_dock(e, e.rot):
+		t = _dock_progress(t, e.item)
 	var flags := maxi(0, Bridge.track(grid, e, shape))
 	return center + Bridge.pose(shape, flags, t).origin.rotated(Vector3.UP, rot_y(e.rot))
 
@@ -1676,6 +1691,8 @@ func _update_items(frac: float, margin := 0) -> void:
 			break
 		var prog: int = grid.belt_prog(e)
 		var t := Bridge.progress(prog, frac, bs, b[-1])
+		if b[-2]:
+			t = _dock_progress(t, item)
 		var tr: Transform3D
 		if has_passes and _passes.has(e.id):
 			var path := _active_path(e.id, item, now, prog)
@@ -1722,6 +1739,8 @@ func _update_items(frac: float, margin := 0) -> void:
 					continue
 				var early: int = _c_ent[e.id][4]
 				var t := Bridge.progress(l.prog, frac, bs, (early & (1 << l.dir)) != 0)
+				if _to_dock(e, l.dir):
+					t = _dock_progress(t, l.item)
 				var key: int = e.id if k == 0 else -e.id
 				var path := _active_path(key, l.item, now, l.prog)
 				if path != null:

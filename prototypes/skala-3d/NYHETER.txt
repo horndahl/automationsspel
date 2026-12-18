@@ -2,6 +2,19 @@ SKALA 3D – NYHETER
 ==================
 18 december 2026
 ----------------
+- Kajen tar bara emot beställda varor. Överskott väntar på
+  bandet, även i äldre fabriker. Välj Kaj · Behov för att se
+  vilka varor som efterfrågas och vad som står i vägen.
+- När du placerar en elstolpe visar en grön ledning vilka nät
+  den når. En streckad orange linje betyder att det fattas
+  en eller två rutor. Den gula ytan visar maskinernas räckvidd.
+- Slutmontering kräver 20 sondmoduler och 10 navigatorer.
+  Har du redan lämnat mer, finns resten kvar i verkstaden.
+- När du planterar för hand sparas skott till nästa bädd.
+  Välj Mylla ner skott för att förbättra jorden.
+- Rådgivaren följer motorlagret, odlingen och laddningen.
+  En tom borr syns fortfarande i listan över driftstopp
+  när rådgivaren har gått vidare till nästa tips.
 - Klicka på elraden till vänster eller välj Karta → Elnät.
   Varje nät har en egen färg och ett nummer. Röda kryss
   visar vilka maskiner som saknar anslutning. Se vad som
@@ -16,9 +29,6 @@ SKALA 3D – NYHETER
   för att se var den står.
 - När smältverket är upplåst kan du få tips om att samla
   en bunt stål i ett lager för dina nästa byggen.
-- Rådgivaren varnar när kajen säljer varor utan beställning.
-  Välj Kaj · Alla varor och sedan Bara beställda varor för
-  att stoppa överskottet. Skilda band minskar risken för kö.
 - Vid första motorbeställningen kan du välja Prova motorlinjen.
   Tryck på Provkör och följ varorna genom maskinerna. Du kan
   lägga till fler linjer för att se hur många motorer som

@@ -169,6 +169,8 @@ static func suggest(s, view: String, motors: MotorPlan = null) -> Dictionary:
 			return {}
 		return _tip(B.t("Your lander is ready. Choose a plate line and an apprentice for a trial run."), "Expedition", "moon")
 	if order.kind == "expedition":
+		if s.research_active != "" and s.research_waiting():
+			return _project(s, s.research_active)
 		return _expedition(s)
 	if order.item == "motor" and s.containers().is_empty() and not s.library.is_empty():
 		if s.free_copies > 0:
@@ -181,6 +183,12 @@ static func suggest(s, view: String, motors: MotorPlan = null) -> Dictionary:
 		return _project(s, s.research_active)
 	if s.flow_hold > 0:
 		return _tip(B.t("The dock is on pace. Keep this line running until the timer finishes."), "Production")
+	if order.kind == "flow" and order.item != "motor" and s.flow_rate(order.item) == 0:
+		# Ett valfritt första lager räcker. Delar i flera lager behöver inte vara sammankopplade.
+		for depot in s.depots_with(order.item):
+			var stock := Grid.stock_free(depot, order.item)
+			if stock >= order.amount * (order.minutes + 1):
+				return _tip(B.t("%s · %d in storage. Set the belt output to %d/min and connect it to the dock.") % [B.item_name(order.item), stock, order.amount], "Recipes", order.item)
 	match order.item:
 		"motor":
 			if not s.first_motor_docked and s.containers().size() == 1:
@@ -201,7 +209,7 @@ static func suggest(s, view: String, motors: MotorPlan = null) -> Dictionary:
 			var id := ProbePlan.next_project(s)
 			if id != "":
 				return _project(s, id)
-			return _tip(B.t("Each probe needs two servos. Use the servo pair recipe or add a second line."), "Recipes", order.item)
+			return _tip(ProbePlan.new().guide(s), "Recipes", order.item)
 		"manlandare":
 			for id in ["tryck", "navigator", "slutmontering"]:
 				if not s.research_is_done(id):
@@ -291,8 +299,11 @@ static func factory_tip(s) -> Dictionary:
 	for t in s.troubles():
 		var d: float = s.player.distance_squared_to(Vector2(t.x, t.y))
 		if t.kind == "empty" and d < distance:
-			local = t
-			distance = d
+			# Behåll kartans markering och listan över stopp även efter det första rådet.
+			var drill = s.world.find_id(t.id)
+			if drill != null and drill.has("depleted_at") and s.tick_n - drill.depleted_at < 30 * B.TPS:
+				local = drill
+				distance = d
 		elif t.kind == "noel" and dark == null and d < 20.0 * 20.0:
 			dark = t
 	var idx := -1
@@ -309,9 +320,7 @@ static func factory_tip(s) -> Dictionary:
 			tip.text += " " + (B.t("A nearby drill is out of %s.") % B.item_name(local.item).to_lower())
 		return tip
 	if local != null:
-		var drill = s.world.find_id(local.id)
-		if drill != null:
-			return drill_tip(drill)
+		return drill_tip(local)
 	if s.power_nets.is_empty() and not s.containers().is_empty():
 		return _garage_power(s, 0)
 	if dark != null:
@@ -451,6 +460,8 @@ static func _project(s, id: String) -> Dictionary:
 	for it in cost:
 		var n: int = s.research_stock(it, r.id)
 		if n < cost[it]:
+			if r.id in ["sond", "navigator", "slutmontering"] and s.recipe_known(it) and it in B.MACHINES.montering.recipes:
+				return _tip(B.t("%s %d/%d for %s. Feed an assembler with %s.") % [B.item_name(it), n, cost[it], project, B.cost_label(B.RECIPES[it].inputs)], "Recipes", it)
 			return _tip(B.t("%s %d/%d for %s. Start the project and supply the workshop at the garage.") % [B.item_name(it), n, cost[it], project], "Research", r.id)
 	if s.research_active != "":
 		return _tip(B.t("You can queue %s while your current project runs.") % project, "Research", r.id)
@@ -463,10 +474,41 @@ static func _project(s, id: String) -> Dictionary:
 static func _expedition(s) -> Dictionary:
 	var it: String = s.waiting_for()
 	if it == "":
+		if B.EXPEDITION.keys().all(func(k): return s.received(k) >= s.payload_goal(k)):
+			return _tip(B.t("The lander has everything. Prepare the plate line and choose an apprentice in Expedition (O) while the crew loads."), "Expedition")
 		return _tip(B.t("All three supplies are available. Check the queues to see how long they will last."), "Expedition")
+	# Lasten får komma i valfri ordning. Vid bäddarna hjälper vi med drivceller
+	# även om nästa vara i landarens lastschema är is.
+	if not s.in_car and it == "is" and s.received("drivcell") < s.payload_goal("drivcell"):
+		for bed in s.odlingar():
+			if s.player.distance_squared_to(Grid.storage_center(bed)) > 12 * 12:
+				continue
+			if not s.has_unlock("vatska"):
+				return _project(s, "vatskor")
+			if s.depots_with("drivcell").any(func(d): return s.haul_spare(d, "drivcell") >= s.payload_goal("drivcell") - s.received("drivcell")):
+				return _tip(B.t("Fuel cells are ready in storage. You can deliver them before the ice. Connect the storage to the dock."), "Expedition")
+			if s.bed_empty(bed) > 0:
+				return _tip(B.t("Replant right after harvest. Spare saplings stay in your backpack. Use them on the next bed or mulch worn soil."), "Recipes", "savskott")
+			if not s.has_unlock("skordare"):
+				return _tip(B.t("Research the Harvester to tend several beds. Feed it saplings by belt and collect bark for the fuel cells."), "Research", "skordare")
+			return _tip(B.t("The fuel cells need biofuel. Distil raw sap from bark and supply pressure vessels to the bottling plant."), "Recipes", "drivcell")
+	if s.arrival_rate(it) >= B.EXPEDITION[it]:
+		return _tip(B.t("Keep the %s delivery running. The dock has received %d/%d. All three supplies can arrive in any order.") % [B.item_name(it).to_lower(), s.received(it), s.payload_goal(it)], "Expedition")
+	var spare := 0
+	for depot in s.depots_with(it):
+		spare += s.haul_spare(depot, it)
+	if spare > 0:
+		return _tip(B.t("%s · %d available in storage. Send them to the dock by belt or vehicle. The lander still needs %d.") % [B.item_name(it), spare, s.payload_goal(it) - s.received(it)], "Expedition")
 	var project: String = {"drivcell": "vatskor", "kraftmodul": "batteri"}.get(it, "")
 	if project != "" and not s.research_is_done(project) and s.depots_with(it).is_empty():
 		return _project(s, project)
+	if it == "kraftmodul" and s.has_unlock("batteri") and s.received(it) == 0 and s.research_stock(it) == 0:
+		var batteries: int = s.research_stock("laddat")
+		if batteries < s.payload_goal(it):
+			var charger: Dictionary = B.FLUID_PARTS.laddare
+			if batteries > 0:
+				return _tip(B.t("%d charged batteries available. One charger makes %d/min. Two can keep one power module line running.") % [batteries, 60 / int(charger.seconds)], "Recipes", "kraftmodul")
+			return _tip(B.t("Power modules need charged batteries, aluminium and boards. Feed empty batteries to a charger with %d kW.") % charger.kw, "Recipes", "batteri")
 	if it == "is" and s.received(it) == 0 and s.depots_with(it).is_empty():
 		if s.exploration.known(B.ICE_FIELD):
 			return _tip(B.t("Ice discovered. Power a drill, fill a storage and haul the ice to a storage belted to the dock."), "Expedition" if s.player.distance_to(B.ICE_FIELD) <= B.SNOW_R else "Map", it)

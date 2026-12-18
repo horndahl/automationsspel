@@ -619,7 +619,7 @@ const RESEARCH := [
 		"text": "New building: the field relay. Gives remote control within 40 tiles when powered (20 kW). Jump there on the map and lay build sites for apprentices on location.", "fx": {}, "unlocks": ["rela"]},
 	{"id": "hall", "name": "The Hall", "icon": "tool:copy", "cost": {"motor": 60, "kretskort": 30}, "needs": "ram2",
 		"text": "New level: the hall. On the drawing board you place containers in a frame of up to 30 × 24 and seal them into a single building. If you change a container, the halls follow.", "fx": {}, "unlocks": ["hall"]},
-	{"id": "slutmontering", "name": "Final assembly", "icon": "item:manlandare", "cost": {"sondmodul": 40, "navigator": 20}, "needs": "hall",
+	{"id": "slutmontering", "name": "Final assembly", "icon": "item:manlandare", "cost": {"sondmodul": 20, "navigator": 10}, "needs": "hall",
 		"text": "The hall's own machine. It puts together a moon lander from 2 probe modules, 1 navigator and 4 frames, and can only be placed in a hall next to the containers that feed it.", "fx": {}, "unlocks": ["slutmontering"]},
 	{"id": "frikopior", "name": "Two free copies", "icon": "tool:copy", "cost": {"motor": 60}, "needs": "ram1",
 		"text": "You may place two containers without paying.", "fx": {"free_copies": 2}},

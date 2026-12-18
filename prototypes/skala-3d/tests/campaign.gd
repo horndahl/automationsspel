@@ -3,6 +3,9 @@ extends SceneTree
 ## tidsteg eller spelarkoordinater. Spelaren går, bär, bygger och forskar.
 ## --capture=<befintlig katalog> skriver frivilliga kontrollpunkter utanför
 ## spelarens sparfiler. --resume=N fortsätter därifrån vid felsökning.
+## --timings mäter uttrycklig väntan, skild från gång och manuellt arbete.
+## Med --capture sparas också rådgivarens förslag var tionde spelsekund.
+const Advisor = preload("res://scripts/advisor.gd")
 const B = preload("res://scripts/sim/balance.gd")
 const Game = preload("res://scripts/sim/game.gd")
 const Grid = preload("res://scripts/sim/grid.gd")
@@ -17,6 +20,9 @@ var driven := 0.0
 var walked := 0.0
 var actions := 0
 var last_order := 0
+var timings := OS.get_cmdline_user_args().has("--timings")
+var advice: FileAccess
+var idle_ticks := 0
 # Kontrollomgång med samma leveranser och samma slutlager men enbart grundreceptet.
 var paired := not OS.get_cmdline_user_args().has("--single-servos")
 
@@ -59,6 +65,9 @@ func _init() -> void:
 		s = Game.new_game()
 		check(s.store.is_empty() and s.order_idx == 0 and s.research_done.is_empty() and s.library.is_empty(), "nytt garage")
 	last_order = s.order_idx
+	if timings and not capture.is_empty():
+		advice = FileAccess.open(capture.path_join("advice-%02d.tsv" % stage), FileAccess.WRITE)
+		check(advice != null, "Kan inte skriva rådgivarloggen")
 	note("start")
 	var chapters := [
 		["Garaget", garage],
@@ -74,7 +83,13 @@ func _init() -> void:
 		["Tio plåtar till", landing],
 	]
 	while stage < mini(until, chapters.size()) and not failed:
+		var begin: int = s.tick_n
+		idle_ticks = 0
 		chapters[stage][1].call()
+		if timings:
+			note("Etapp %d  %.1f s varav %.1f s väntan" % [stage + 1, (s.tick_n - begin) / float(B.TPS), idle_ticks / float(B.TPS)])
+		if advice != null:
+			advice.flush()
 		if failed:
 			break
 		stage += 1
@@ -120,16 +135,31 @@ func tick(n := 1) -> void:
 	for i in n:
 		s.tick()
 		s.events.clear()
+		if advice != null and s.tick_n % (10 * B.TPS) == 0:
+			var tip := Advisor.suggest(s, "bench" if s.phase == "bench" else "floor")
+			advice.store_csv_line(PackedStringArray([str(s.tick_n / B.TPS), str(stage + 1), str(s.order_idx + 1),
+					s.research_active, tip.get("action", ""), str(tip.get("target", "")), tip.get("text", "").replace("\n", " ")]), "\t")
 		if s.order_idx != last_order:
 			last_order = s.order_idx
 			note("Order %d klar" % last_order)
 
+func waiting(begin: int, why: String) -> void:
+	if not timings or failed:
+		return
+	var duration: int = s.tick_n - begin
+	idle_ticks += duration
+	if duration >= 30 * B.TPS:
+		note("Väntan %.1f s  %s" % [duration / float(B.TPS), why])
+
 func wait_for(predicate: Callable, seconds: int, why: String) -> void:
+	var begin: int = s.tick_n
 	for i in seconds * 4:
 		if failed or predicate.call():
+			waiting(begin, why)
 			return
 		tick(B.TPS / 4)
 	check(predicate.call(), "Väntar på " + why)
+	waiting(begin, why)
 
 func walk(goal: Vector2i) -> void:
 	if failed:
@@ -512,8 +542,11 @@ func batch(it: String, n: int, recipe := "") -> void:
 		deposit(FEEDS[i], raw, cycles * int(inputs[raw]))
 		i += 1
 	var deadline: int = s.tick_n + (cycles * int(r.seconds) + 35) * B.TPS
+	var begin: int = s.tick_n
 	while not failed and stock(OUT, it)<n and s.tick_n<deadline:
 		tick(5)
+	if timings:
+		waiting(begin, "%d %s" % [n, B.item_name(it)])
 	if not failed and stock(OUT, it) != n:
 		var inst = s.world.at(WORK.x, WORK.y)
 		print("Stannad ", inst, " kort ", s.get_module(recipes[it]).versions[-1].card)
@@ -527,6 +560,19 @@ func ship(p: Vector2i, it: String, n: int, rate: int) -> void:
 	if failed:
 		return
 	near(p)
+	# En gemensam bana. Plocka tillbaka föregående orders marginal
+	# ur lagret och från sista bandrutan innan vi byter vara.
+	var inv: Dictionary = s.world.at(p.x, p.y).inv
+	for rest in inv.keys():
+		check(not s.dock_wants(rest), "Föregående beställning pågår")
+		fetch(p, rest, int(inv[rest]))
+	var last := p + Vector2i.RIGHT
+	var extra := Grid.belt_item(s.world.at(last.x, last.y), -1)
+	if extra != "":
+		near(last)
+		check(not s.dock_wants(extra) and s.take_belt("floor", last, -1, extra) == true, "Ta tillbaka " + extra)
+		actions += 1
+		note("Tog tillbaka " + extra + " från kajbandet")
 	check(Grid.inv_total(s.world.at(p.x, p.y)) == 0, "Kajen har kvar gods")
 	expect(s.lager_rate(p.x, p.y, rate), "Leveranstakt")
 	deposit(p, it, n)
@@ -631,29 +677,33 @@ func probes() -> void:
 	note("Lager " + str(s.store))
 
 func navigation() -> void:
-	# 40 till Slutmontering, 10 till fem landare. Samma servoritning som till kajen.
-	batch("wafer", 75 if paired else 90)
-	batch("kretskort", 75 if paired else 90)
-	batch("wafer", 50)
-	batch("sensor", 50)
-	batch("wafer", 50 if paired else 85)
-	batch("kretskort", 50 if paired else 85)
-	batch("servo", 100, "servo_par" if paired else "servo")
-	batch("ram", 70)
-	batch("sondmodul", 50)
-	check(bag("sondmodul") == 50, "Moduler till forskning och fem landare")
-	batch("stal", 90)
-	batch("wafer", 90)
-	batch("kretskort", 90)
-	batch("wafer", 48)
-	batch("sensor", 48)
-	supply("kristall", 100)
-	batch("lins", 50)
-	batch("laser", 48)
+	# Behåll samma reserv och leveranser när forskningskostnaden ändras.
+	var price: Dictionary = s.research_cost("slutmontering")
+	var modules := int(price.sondmodul) + 10
+	var nav := int(price.navigator) + 5 + 13 # Fem landare och Bergslaget
+	var second := modules if paired else 2 * modules
+	batch("wafer", modules + 25)
+	batch("kretskort", modules + 25)
+	batch("wafer", modules)
+	batch("sensor", modules)
+	batch("wafer", second)
+	batch("kretskort", second)
+	batch("servo", 2 * modules, "servo_par" if paired else "servo")
+	batch("ram", modules + 20)
+	batch("sondmodul", modules)
+	check(bag("sondmodul") == modules, "Moduler till forskning och fem landare")
+	batch("stal", 90 - 3 * (38 - nav))
+	batch("wafer", 2 * nav + 14)
+	batch("kretskort", 2 * nav + 14)
+	batch("wafer", nav + 10)
+	batch("sensor", nav + 10)
+	supply("kristall", 2 * (nav + 12))
+	batch("lins", nav + 12)
+	batch("laser", nav + 10)
 	research("navigator")
-	batch("kolfiber", 68)
-	batch("tryckkarl", 38)
-	batch("navigator", 38)
+	batch("kolfiber", nav + 30)
+	batch("tryckkarl", nav)
+	batch("navigator", nav)
 	ship(DOCK, "navigator", 13, 4)
 	research("hall")
 	research("slutmontering")
@@ -753,7 +803,6 @@ func cultivate() -> void:
 			belt(Vector2i(38, 38), 0)
 		if cycle < 13:
 			craft("savskott", 16)
-			wait_for(func(): return s.odlingar().all(func(e): return e.fert == B.FERT_MAX), 110, "jorden återhämtar sig")
 			for p in beds:
 				near(p + Vector2i.ONE)
 				expect(s.tend(p.x, p.y), "Återplantera")

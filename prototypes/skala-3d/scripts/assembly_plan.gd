@@ -283,7 +283,7 @@ func refresh(ui) -> void:
 		parts.append("%s %d/%d" % [B.item_name(it), count[it], cost[it]])
 	var item: String = ui.book_item
 	var buyer = s.current_order() if item == "sondmodul" else s.current_side_order()
-	var tip := B.t("The dock sells every delivery. Keep the rest in storage or take it to the workshop.")
+	var tip := B.t("Keep parts for research in storage or take them to the workshop before they reach the dock.")
 	var key := [s.get_instance_id(), item, s.tick_n / B.TPS, s.world.rev]
 	if key != _buffer_stamp:
 		_buffer_stamp = key
