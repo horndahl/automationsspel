@@ -244,7 +244,7 @@ const HAND_NEEDS := {"savskott": "odling", "harts": "odling", "wafer": "ugn", "f
 const POWER := {
 	"batteribank": {"name": "Battery bank", "w": 2, "h": 2, "kw": 120, "cost": {"aluminium": 8, "trad": 8, "kretskort": 2}, "fuel_ticks": 15 * TPS},
 	"pole": {"name": "Power pole", "w": 1, "h": 1, "kw": 0, "cost": {"trad": 4}},
-	"vind": {"name": "Wind turbine", "w": 2, "h": 2, "kw": 40, "cost": {"plat": 2, "motor": 4, "trad": 10}},
+	"vind": {"name": "Wind turbine", "w": 2, "h": 2, "kw": 40, "cost": {"plat": 12, "motor": 6, "trad": 12}},
 	# vedpannan finns från det att golvet öppnas: billig el som måste matas med ved för hand
 	"vedpanna": {"name": "Wood boiler", "w": 2, "h": 2, "kw": 80, "cost": {"plat": 12, "trad": 6}, "wood_ticks": 200, "wood_cap": 30},
 	"kolkraft": {"name": "Coal plant", "w": 2, "h": 2, "kw": 240, "cost": {"plat": 20, "stal": 10, "motor": 4, "trad": 20}},
@@ -524,6 +524,8 @@ const RESEARCH := [
 		"text": "New building: the storage. It has 20 slots with a stack of 20 of the same item in each. Belts and apprentices leave items there, and you take out and put in by hand. If a belt leads away from the front of the storage, it hands the items out onto the belt.", "fx": {}, "unlocks": ["lager"]},
 	{"id": "sorterare", "name": "Sorter", "icon": "tool:sorter", "cost": {"kretskort": 20}, "needs": "lager",
 		"text": "New building: the sorter. One item goes left, everything else straight ahead.", "fx": {}, "unlocks": ["sorter"]},
+	{"id": "vind", "name": "Wind power", "icon": "power:vind", "cost": {"plat": 20, "trad": 20, "motor": 12},
+		"text": "Build more wind turbines. Check the wind map and leave 8 tiles between towers.", "fx": {}, "unlocks": ["vind"]},
 	{"id": "borr1", "name": "Drill II", "icon": "tool:drill", "cost": {"motor": 30},
 		"text": "The drills give 45/min instead of 30.", "fx": {"drill_rate": 45}},
 	{"id": "borr2", "name": "Drill III", "icon": "tool:drill", "cost": {"motor": 60, "stal": 40}, "needs": "borr1",
@@ -547,7 +549,7 @@ const RESEARCH := [
 		"when_text": "Put coal in your backpack. Mine it or collect it from storage.",
 		"text": "New building: the smelter, which makes steel from 2 metal and 1 coal.", "fx": {}, "unlocks": ["smaltverk"]},
 	{"id": "kolkraft", "name": "Coal plant", "icon": "power:kolkraft", "cost": {"stal": 20, "motor": 10}, "needs": "smaltverk",
-		"text": "New building: the coal plant. It is fired with coal and gives 240 kW, six times as much as a wind turbine.", "fx": {},
+		"text": "Burn coal or wood for up to 240 kW when wind and sun fall short.", "fx": {},
 		"unlocks": ["kolkraft"]},
 	{"id": "tryck", "name": "Pressure vessel", "icon": "item:tryckkarl", "cost": {"stal": 20}, "needs": "smaltverk",
 		"text": "New recipe in the assembler: pressure vessel = 2 steel + 1 carbon fibre.", "fx": {}, "unlocks": ["recipe:tryckkarl"]},
@@ -598,7 +600,7 @@ const RESEARCH := [
 	{"id": "sele", "name": "Carrying harness", "icon": "tool:robot", "cost": {"lins": 10, "motor": 20}, "needs": "robot2",
 		"text": "The apprentices carry 20 at a time instead of 10.", "fx": {"robot_carry": 20}},
 	{"id": "sol", "name": "Solar panel", "icon": "power:sol", "cost": {"lins": 20}, "needs": "slipverk",
-		"text": "New building: the solar panel. It gives 100 kW without fuel.", "fx": {}, "unlocks": ["sol"]},
+		"text": "Up to 100 kW in daylight and 0 at night. Connect a backup plant or battery bank.", "fx": {}, "unlocks": ["sol"]},
 	{"id": "laser", "name": "Laser", "icon": "item:laser", "cost": {"lins": 20, "kretskort": 10}, "needs": "sol",
 		"text": "New recipe in the assembler: laser = 1 lens + 1 circuit board + 1 steel.", "fx": {}, "unlocks": ["recipe:laser"]},
 	{"id": "navigator", "name": "Navigator", "icon": "item:navigator", "cost": {"laser": 10, "sensor": 10}, "needs": "laser",
@@ -679,7 +681,7 @@ const UNLOCK_NAMES := {
 	"smaltverk": "Smelter", "kol": "Coal",
 	"belt": "Belt", "drill": "Drill", "montering": "Assembler", "splitter": "Splitter", "floor": "Sealing",
 	"ugn": "Furnace", "sorter": "Sorter", "bridge": "Belt bridge", "el": "Power supply",
-	"bil": "The Car", "lager": "Storage", "kolkraft": "Coal plant", "robot": "Apprentice",
+	"vind": "Wind power", "bil": "The Car", "lager": "Storage", "kolkraft": "Coal plant", "robot": "Apprentice",
 	"kristall": "Crystal", "slipverk": "Grinder", "matare": "Feeder", "sol": "Solar panel", "hall": "The Hall", "mall": "Blueprint stamp", "rela": "Field relay", "odling": "Planter bed", "skordare": "Harvester", "vatska": "Liquids", "fraktion": "Fractionation", "biokraft": "Bio plant", "plantskola": "Nursery", "savskott": "Sapling", "lastbil": "Freight vehicles", "barare": "Carrier + van", "lastdronare": "Cargo drones", "slutmontering": "Final assembly", "frostviken": "Frostviken",
 }
 

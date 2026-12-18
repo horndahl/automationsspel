@@ -1554,6 +1554,14 @@ func _update_hint() -> void:
 	var over_message := msg_box.visible and msg_box.get_child_count() > 0 and msg_box.get_rect().intersects(Rect2(x, y, w, h).grow(6))
 	if over_message or y + h > root.size.y - (100 if streamlined() else 164):
 		y = pos.y - h - 54
+	# Låt vindkortet ligga bredvid tornet så att både rotor och byggyta syns.
+	if main.tool.get("ptype") == "vind" and not main.build_error:
+		var gap := 72.0
+		if pos.x + gap + w < right - 8:
+			x = pos.x + gap
+		elif pos.x - gap - w > 16:
+			x = pos.x - gap - w
+		y = clampf(pos.y - h * 0.5, 72.0, maxf(72, root.size.y - h - (108 if streamlined() else 180)))
 	hint_panel.position = Vector2(x, maxf(72, y))
 
 # ---------- Gemensam ram för fabriksfönstren ----------
@@ -1899,7 +1907,7 @@ func _build_help() -> void:
 		["J / P", B.t("Read messages or play together")],
 		["H / F1", B.t("Show these shortcuts")],
 		["Esc", B.t("Close a window, put away a tool or open the main menu")]])
-	var note := _p(B.t("Yellow arrows show the direction of flow. Connect drills and containers to a wind turbine, boiler or power plant with power poles."))
+	var note := _p(B.t("Yellow arrows show the direction of flow. Connect drills and containers to a wind turbine, boiler or power plant with power poles.") + "\n" + B.t("Poles connect within 8 tiles. You start with two movable wind turbines and five poles. Research Wind power (F) to build more. Solar panels stop at night. Keep fuel or charged batteries on the same grid."))
 	note.modulate = MUTED
 	vb.add_child(note)
 
@@ -2170,7 +2178,7 @@ func _settings_box() -> VBoxContainer:
 	vb.add_child(mute)
 	vb.add_child(_h(B.t("Picture")))
 	var dygn := CheckBox.new()
-	dygn.text = B.t("Day and night: the sun rises and sets")
+	dygn.text = B.t("Day and night lighting (solar power always follows the clock)")
 	dygn.button_pressed = main.daylight.enabled
 	dygn.focus_mode = Control.FOCUS_NONE
 	dygn.toggled.connect(func(on): main.daylight.set_enabled(on))
@@ -4423,7 +4431,7 @@ func _power_text(e: Dictionary) -> String:
 		return B.t("\n[color=#ff7a6a][b]No power – standing still.[/b] Wants %d kW. Place a power pole or a power plant within %d tiles.[/color]") % [kw, B.POWER_REACH]
 	var p: float = e.get("pw", 0.0)
 	if p <= 0.0:
-		return B.t("\n[color=#ff7a6a][b]The grid has no power – standing still.[/b] Wants %d kW. Build a wind turbine or put coal in the plant.[/color]") % kw
+		return B.t("\n[color=#ff7a6a][b]The grid has no power – standing still.[/b] Wants %d kW. Connect a generator or supply fuel or batteries.[/color]") % kw
 	if p < 0.999:
 		return B.t("\n[color=#ffb060]Power: %d kW, but the grid only covers %d %% of the speed.[/color]") % [kw, roundi(p * 100)]
 	return B.t("\n[color=#ffe14a]Power: %d kW[/color]") % kw
@@ -5267,7 +5275,8 @@ static func tool_about(t: Dictionary, s = null) -> String:
 			var d: Dictionary = B.POWER[t.ptype]
 			match t.ptype:
 				"pole": return B.t("Supplies drills and containers within %d tiles. Connects to poles and power plants within %d tiles.") % [B.POWER_REACH, B.POWER_WIRE]
-				"vind", "sol": return B.t("Gives %d kW. Always runs and needs no fuel.") % d.kw
+				"vind": return B.t("10–50 kW. Open ground gives 40 kW. Leave 8 tiles between towers. Demolish starter equipment to move it.")
+				"sol": return B.t("Up to 100 kW in daylight and 0 at night. Connect a backup plant or battery bank.")
 				"batteribank": return B.t("Supplies up to %d kW when other generators fall short. Feed charged batteries in and take empties out by belt.") % d.kw
 				"biokraft": return B.t("Gives %d kW. Burns biofuel from a pipe or a tank next to it.") % d.kw
 				"vedpanna": return B.t("Gives %d kW. Fired with wood, by hand or by belt.") % d.kw
@@ -5600,6 +5609,7 @@ func _update_tool_costs(dt: float) -> void:
 # Upplåsningar läggs bara till under spel. Vid byte av värld kör adopt()
 # alltid refresh_all(), även om de två världarna har lika många upplåsningar.
 var _tool_unlock_count := -1
+var _tool_kit := {}
 var _tool_free_copy := false
 var _tool_library_count := -1
 
@@ -5624,6 +5634,7 @@ func refresh_tools() -> void:
 	_tool_have_t = 0.0
 	var s = main.s
 	_tool_unlock_count = s.unlocks.size()
+	_tool_kit = s.power_kit.duplicate()
 	_tool_free_copy = s.free_copies > 0
 	_tool_library_count = s.library.size()
 	var slots := tool_picker.refresh(palette())
@@ -5639,7 +5650,9 @@ func refresh_tools() -> void:
 		var cdict := {}
 		if unlocked:
 			var c: Dictionary = s.tool_cost(p.tool)
-			if p.tool.kind == "copy" and (s.free_copies > 0 or main.view == "bench"):
+			if s.starter_count(p.tool) > 0:
+				cost = B.t("Starter · %d left") % s.starter_count(p.tool)
+			elif p.tool.kind == "copy" and (s.free_copies > 0 or main.view == "bench"):
 				cost = B.t("free") if main.view != "bench" else ""
 			elif not c.is_empty():
 				cost = B.cost_label(c)
@@ -5710,7 +5723,11 @@ func refresh_tools() -> void:
 		if not unlocked:
 			b.modulate = Color(0.84, 0.92, 1.0, 0.78)
 			b.add_theme_color_override("font_disabled_color", MUTED)
-		b.tooltip_text = tool_tip(p.label, tool_about(p.tool, main.s), full_cost if unlocked else "", {}, unlocked)
+		b.tooltip_text = tool_tip(p.label, tool_about(p.tool, main.s), full_cost if unlocked and s.starter_count(p.tool) == 0 else "", {}, unlocked)
+		if s.starter_count(p.tool) > 0:
+			b.tooltip_text += "\n" + cost
+		elif p.tool.get("ptype") == "vind" and not unlocked:
+			b.tooltip_text = p.label + "\n" + s.tool_lock_reason(p.tool)
 		tool_picker.decorate(b, i, mini)
 		tools_box.add_child(b)
 	refresh_tool_hint()
@@ -5731,7 +5748,9 @@ func refresh_tool_hint() -> void:
 			var box := Grid.rotated_size(m.w, m.h, step)
 			tools_info.text = B.t("Template  ·  %d°  ·  %d × %d  ·  Click to stamp  ·  Esc to finish") % [step * 90, box.x, box.y]
 			return
-	if kind == "mall":
+	if main.tool.get("ptype") == "vind":
+		hint = B.t("Wind map · Orange 10–39 · Green 40 · Blue 45–50 kW") + " · " + B.t("8 tiles apart")
+	elif kind == "mall":
 		hint = B.t("Drag to mark an area, then rotate the template with R or Shift+R")
 	elif kind in ["inport", "outport"]:
 		hint = B.t("Click on the frame. The port follows the edge.")
@@ -7616,7 +7635,7 @@ func update(dt: float) -> void:
 		end_flow()
 	if streamlined() != _short_layout:
 		_refresh_layout()
-	elif _tool_unlock_count != main.s.unlocks.size() or _tool_free_copy != (main.s.free_copies > 0) or _tool_library_count != main.s.library.size():
+	elif _tool_unlock_count != main.s.unlocks.size() or _tool_kit != main.s.power_kit or _tool_free_copy != (main.s.free_copies > 0) or _tool_library_count != main.s.library.size():
 		# Forskning och order kan bli klara utan att spelaren byter verktyg.
 		refresh_tools()
 	routing.refresh(flow_id)
@@ -7799,8 +7818,10 @@ func _update_texts() -> void:
 			parts.append(B.t("[color=#aaaaaa]By hand: %d %s left[/color]") % [q * int(B.RECIPES[k].count), B.item_name(k).to_lower()])
 	var pw: Dictionary = s.power_summary()
 	if pw.nodes > 0:
-		parts.append(B.t("[color=#ffe14a]Power:[/color] [b]%d[/b] of %d kW in use") % [minf(pw.demand, pw.supply), pw.supply]
-			+ (B.t("\n[color=#ff9a6a]Not enough power: %d kW needed[/color]") % pw.demand if pw.demand > pw.supply else ""))
+		parts.append(B.t("[color=#ffe14a]Power:[/color] [b]%d[/b] of %d kW in use") % [pw.demand - pw.short_kw, pw.supply]
+			+ ("\n[color=#ff9a6a]" + B.t("Power shortfall in %d grids · %d kW") % [pw.short_grids, ceili(pw.short_kw)] + "[/color]" if pw.short_grids > 0 else ""))
+	if pw.panels > 0:
+		parts.append(Game.Energy.solar_status(s.tick_n, pw.panels))
 	if pw.dark > 0:
 		parts.append(B.t("[color=#ff7a6a][b]%d without power[/b] (drills and containers, %d kW) standing still[/color]") % [pw.dark, pw.dark_kw])
 	pack_label.text = "\n".join(parts)
@@ -7927,7 +7948,9 @@ func _inspect_site(q: Dictionary) -> String:
 	var cost: Dictionary = s._site_cost(q)
 	var miss: Dictionary = s.site_missing(q)
 	var lines := [B.t("[b]Build site: %s[/b]") % _part_name(q.t), B.t("Costs: %s") % (Game.cost_text(cost) if not cost.is_empty() else B.t("nothing"))]
-	if miss.is_empty():
+	if q.get("starter", false):
+		lines.append(B.t("Reserved from the starter kit."))
+	elif miss.is_empty():
 		lines.append(B.t("[color=#8fe0a0]Everything is in the storages.[/color]"))
 	else:
 		lines.append(B.t("[color=#ff9a7a][b]Missing in the storages: %s[/b][/color]") % Game.cost_text(miss))
@@ -8119,13 +8142,17 @@ func _inspect() -> String:
 				nt = B.t("\nThe grid: %d kW available, %d kW needed · %d consumers") % [net.supply, net.demand, net.cons.size()]
 				if net.supply <= 0.0:
 					nt += B.t("\n[color=#ffb060]The grid has no power plant running.[/color]")
+			if e.get("starter", false):
+				nt = "\n" + B.t("Starter equipment · dismantle to move") + nt
+			if e.get("legacy_power", false):
+				return "[b]%s[/b] · %d kW\n%s%s" % [B.t(d.name), d.kw, B.t("Original output until moved."), nt]
 			match e.ptype:
 				"pole":
 					return B.t("[b]Power pole[/b]\nSupplies drills and containers within %d tiles. Connects to poles and power plants within %d tiles.%s") % [B.POWER_REACH, B.POWER_WIRE, nt]
 				"vind":
-					return B.t("[b]Wind turbine[/b] · %d kW\nAlways runs and needs no fuel.%s") % [d.kw, nt]
+					return "[b]%s[/b]\n%s%s" % [B.t(d.name), s.wind.wind_info(s, Vector2i(e.x, e.y), e.id), nt]
 				"sol":
-					return B.t("[b]Solar panel[/b] · %d kW\nAlways runs and needs no fuel.%s") % [d.kw, nt]
+					return "[b]%s[/b]\n%s%s" % [B.t(d.name), Game.Energy.solar_status(s.tick_n), nt]
 				"batteribank":
 					var empty := int(e.get("out", {}).get("batteri", 0))
 					var charge := ceili(100.0 * float(e.burn) / float(d.fuel_ticks))

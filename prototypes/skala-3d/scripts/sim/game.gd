@@ -3,6 +3,7 @@ extends RefCounted
 
 const B = preload("res://scripts/sim/balance.gd")
 const Grid = preload("res://scripts/sim/grid.gd")
+const Energy = preload("res://scripts/sim/energy.gd")
 const Game = preload("res://scripts/sim/game.gd")
 const RobotPath = preload("res://scripts/sim/robot_path.gd")
 const Production = preload("res://scripts/sim/production.gd")
@@ -101,7 +102,11 @@ var net_mode := false # nätspel: allt som ändrar den delade världen går som 
 var me := 0 # mitt nummer i nätspelet. 0 när jag spelar ensam.
 var outbox := [] # nätspel: kommandon som reglerna själva vill skicka (brytningen)
 var crew := {} # namn -> {pos, cars, car_no, in_car}. Värden sparar gästernas fordon.
-var power_nets := [] # elnäten: {nodes, gens, cons, demand, supply, sat}. Räknas fram, sparas inte.
+const STARTER_POWER := {"vind": 2, "pole": 5}
+var power_kit := {}
+var wind := Energy.new()
+var lunar := false
+var power_nets := [] # lokala nät och vindlägen räknas fram, sparas inte
 var _power_key := ""
 var power_links := [] # [från, till, är_anslutning]: ledningar mellan noder och ner till förbrukare
 var power_rev := 0
@@ -1774,8 +1779,9 @@ func _complete_order() -> void:
 	flow_hold = 0
 	var nxt = current_order()
 	if "floor" in o.unlocks:
+		power_kit = STARTER_POWER.duplicate()
 		say(B.t("The bench is no longer enough. Go into it (E) and press Seal – what you have built becomes a container you can place in the world."))
-		say(B.t("From now on drills and containers need power. Place a wind turbine next to them, or run power poles there."))
+		say(B.t("You have 2 wind turbines and 5 poles. Demolish to move them. Research Wind power (F) for more turbines."))
 		say(B.t("Research opens when you have sealed (F). There you unlock new buildings, vehicles and upgrades."))
 	elif nxt != null:
 		say(B.t("Done: %s. %s") % [B.t(o.text), B.t(nxt.flavor)])
@@ -2535,7 +2541,7 @@ func net_state() -> Dictionary:
 	return d
 
 func _net_state() -> Dictionary:
-	return {"tick": tick_n, "phase": phase, "store": store, "unlocks": unlocks,
+	return {"tick": tick_n, "phase": phase, "store": store, "unlocks": unlocks, "power_kit": power_kit,
 		"orders": [order_idx, order_count, flow_hold, payload, side_idx, side_count, side_hold, ice_idx, ice_count, ice_hold],
 		"ore_used": ore_used, "research": [research_done, research_active, research_paid, workshop, workshop_haul],
 		"library": library.map(func(m): return [m.id, m.name, m.versions.size()]), "next_module": next_module_id,
@@ -2583,6 +2589,7 @@ func _rebuild_power() -> void:
 	power_nets = []
 	power_links = []
 	power_rev += 1
+	wind.sync(self)
 	var nodes: Array = _catalog().power
 	var cons: Array = _groups.users
 	var pw0 := 0.0 if power_required() else 1.0
@@ -2605,19 +2612,27 @@ func _rebuild_power() -> void:
 		if start.net >= 0:
 			continue
 		var idx := power_nets.size()
-		var net := {"nodes": [], "gens": [], "cons": [], "demand": 0.0, "supply": 0.0, "sat": 0.0}
+		var net := {"nodes": [], "burners": [], "cons": [], "demand": 0.0, "supply": 0.0, "sat": 0.0,
+			"base_kw": 0, "panels": 0}
 		var queue := [start]
 		start.net = idx
 		while not queue.is_empty():
 			var n: Dictionary = queue.pop_back()
 			net.nodes.append(n)
-			if B.POWER[n.ptype].kw > 0:
-				if n.ptype == "batteribank":
+			match n.ptype:
+				"vind":
+					net.base_kw += wind.output(n)
+				"sol":
+					if lunar or n.get("legacy_power", false):
+						net.base_kw += B.POWER.sol.kw
+					else:
+						net.panels += 1
+				"batteribank":
 					if not net.has("banks"):
 						net["banks"] = []
 					net.banks.append(n)
-				else:
-					net.gens.append(n)
+				"kolkraft", "vedpanna", "biokraft":
+					net.burners.append(n)
 			for o in _power_near(zones, nodes, n):
 				if o.net < 0 and Grid.gap(n, o) <= B.POWER_WIRE:
 					o.net = idx
@@ -2666,19 +2681,16 @@ func _tick_power() -> void:
 	if key != _power_key:
 		_power_key = key
 		_rebuild_power()
+	var sun := Energy.solar_kw(tick_n)
 	for net in power_nets:
-		var wind := 0.0
-		var coal := []
-		for g in net.gens:
-			if g.ptype in B.BURNERS or g.ptype == "biokraft":
-				coal.append(g)
-			else:
-				wind += B.POWER[g.ptype].kw
-		# kolkraftverken tänds bara när vinden inte räcker
-		var need: float = net.demand - wind
-		var coal_kw := 0.0
-		for g in coal:
-			if g.burn <= 0.0 and need > 0.0:
+		net.supply = float(net.base_kw + net.panels * sun)
+		# Tänd bara så många reserver som behövs. Resten sparar även påbörjat bränsle.
+		for g in net.burners:
+			var need: float = net.demand - net.supply
+			g.lit = false
+			if need <= 0.0:
+				continue
+			if g.burn <= 0.0:
 				# veden eldas först, så att kolet sparas
 				if int(g.get("wood", 0)) > 0:
 					g.wood -= 1
@@ -2690,12 +2702,9 @@ func _tick_power() -> void:
 					g.burn = float(B.POWER[g.ptype].get("fuel_ticks", B.COAL_BURN_TICKS))
 			g.lit = g.burn > 0.0
 			if g.lit:
-				coal_kw += B.POWER[g.ptype].kw
-		var load := clampf(need / coal_kw, B.COAL_IDLE, 1.0) if coal_kw > 0.0 else 0.0
-		for g in coal:
-			if g.lit:
-				g.burn -= load
-		net.supply = wind + coal_kw
+				var kw: float = B.POWER[g.ptype].kw
+				g.burn -= clampf(need / kw, B.COAL_IDLE, 1.0)
+				net.supply += kw
 		if net.has("banks"):
 			for bank in net.banks:
 				net.supply += _battery_supply(bank, net.demand - net.supply)
@@ -2708,7 +2717,8 @@ func _tick_power() -> void:
 var _dark_key := []
 var _dark := [0, 0.0]
 func power_summary() -> Dictionary:
-	var out := {"supply": 0.0, "demand": 0.0, "nodes": 0, "cons": 0, "dark": 0, "dark_kw": 0.0}
+	var out := {"supply": 0.0, "demand": 0.0, "nodes": 0, "cons": 0, "dark": 0, "dark_kw": 0.0, "panels": 0,
+			"short_grids": 0, "short_kw": 0.0}
 	if power_required():
 		# vilka som står utan nät ändras bara när elnätet byggs om: räkna inte om hela världen varje gång
 		var dkey := [_power_key, world.power_rev]
@@ -2722,6 +2732,10 @@ func power_summary() -> Dictionary:
 		out.dark = _dark[0]
 		out.dark_kw = _dark[1]
 	for net in power_nets:
+		out.panels += net.panels
+		if net.supply < net.demand:
+			out.short_grids += 1
+			out.short_kw += net.demand - net.supply
 		out.supply += net.supply
 		out.demand += net.demand
 		out.nodes += net.nodes.size()
@@ -4883,9 +4897,12 @@ func template_by_id(id: String):
 ## Vad det kostar att bygga hela mallen i dag (containrar kostar sin senaste version).
 func template_cost(m: Dictionary) -> Dictionary:
 	var c := {}
+	var stock := power_kit.duplicate()
 	for q in m.parts:
-		var one: Dictionary = B.LOGISTICS_COST.bridge if q.t.kind == "bridge" else tool_cost(q.t)
-		c = Grid.add_cost(c, one)
+		if q.t.kind == "power" and stock.get(q.t.ptype, 0) > 0:
+			stock[q.t.ptype] -= 1
+			continue
+		c = Grid.add_cost(c, _site_cost(q))
 	return c
 
 ## Sparar det som står helt inom området som en mall. null om det gick, annars ett besked.
@@ -4954,7 +4971,33 @@ func site_at(x: int, y: int):
 func _drop_sites_under(x: int, y: int, w: int, h: int) -> void:
 	if sites.is_empty():
 		return
-	sites = sites.filter(func(q): return q.x + q.w <= x or x + w <= q.x or q.y + q.h <= y or y + h <= q.y)
+	for i in range(sites.size() - 1, -1, -1):
+		var q: Dictionary = sites[i]
+		if q.x + q.w <= x or x + w <= q.x or q.y + q.h <= y or y + h <= q.y:
+			continue
+		_release_starter(q)
+		sites.remove_at(i)
+
+func _add_site(q: Dictionary) -> void:
+	if starter_count(q.t) > 0:
+		q.starter = true
+		power_kit[q.t.ptype] -= 1
+	sites.append(q)
+	next_site_id += 1
+
+func _release_starter(q: Dictionary) -> void:
+	if q.erase("starter"):
+		power_kit[q.t.ptype] += 1
+
+func _finish_site(q: Dictionary, check_reach: bool):
+	var reserved: bool = q.get("starter", false)
+	_release_starter(q)
+	var msg = build("floor", q.t, int(q.x), int(q.y), int(q.rot), check_reach)
+	if msg != null and reserved and check_reach:
+		# Ett misslyckat handbygge lämnar platsen och dess reservation kvar.
+		q.starter = true
+		power_kit[q.t.ptype] -= 1
+	return msg
 
 ## Samma golvverktyg i fjärrvyn, mallarna och nätkommandona.
 static func site_kind(kind: String) -> bool:
@@ -4965,7 +5008,7 @@ func _site_block(tl: Dictionary, x: int, y: int, rot: int, taken: Dictionary) ->
 	if not site_kind(tl.kind):
 		return B.t("Unknown tool.")
 	if not tool_unlocked(tl) or (tl.kind == "copy" and get_module(tl.module_id) == null):
-		return B.t("Not unlocked yet.")
+		return tool_lock_reason(tl)
 	var sz := tool_size(tl, rot, self)
 	var ground := ground_error(x, y, sz.x, sz.y)
 	if ground != "":
@@ -5026,6 +5069,7 @@ func turned_template(m: Dictionary, turns: int) -> Dictionary:
 ## Samma resultat i förhandsvisningen och vid klick, även vid reläets kant.
 func stamp_layout(m: Dictionary, x: int, y: int) -> Dictionary:
 	var taken := site_cells()
+	var available := int(power_kit.get("vind", 0))
 	var parts := []
 	var error := ""
 	var local := in_reach(x, y, int(m.w), int(m.h))
@@ -5044,6 +5088,11 @@ func stamp_layout(m: Dictionary, x: int, y: int) -> Dictionary:
 			continue
 		if _site_block(q.t, px, py, int(q.rot), taken) != "":
 			continue
+		if q.t.get("ptype") == "vind" and not has_unlock("vind"):
+			if available <= 0:
+				error = tool_lock_reason(q.t)
+				continue
+			available -= 1
 		parts.append({"t": q.t, "x": px, "y": py, "rot": int(q.rot), "w": sz.x, "h": sz.y})
 		for dy in sz.y:
 			for dx in sz.x:
@@ -5069,8 +5118,7 @@ func stamp(id: String, x: int, y: int, turns := 0):
 		part.t = part.t.duplicate(true)
 		part.id = next_site_id
 		part.by = 0
-		sites.append(part)
-		next_site_id += 1
+		_add_site(part)
 	if placed < m.parts.size():
 		if layout.error != "":
 			say(B.t("%d of %d parts placed. %s") % [placed, m.parts.size(), layout.error])
@@ -5138,8 +5186,7 @@ func place_site(t: Dictionary, x: int, y: int, rot: int):
 	var tl := t.duplicate(true)
 	tl.erase("site")
 	var sz := tool_size(tl, rot, self)
-	sites.append({"id": next_site_id, "t": tl, "x": x, "y": y, "rot": rot, "w": sz.x, "h": sz.y, "by": 0})
-	next_site_id += 1
+	_add_site({"id": next_site_id, "t": tl, "x": x, "y": y, "rot": rot, "w": sz.x, "h": sz.y, "by": 0})
 	log_event("site", {"kind": tl.kind})
 	return null
 
@@ -5158,15 +5205,18 @@ func build_site(x: int, y: int):
 		return B.t("There is no build site here.")
 	if not in_reach(int(q.x), int(q.y), int(q.w), int(q.h)) and in_relay(int(q.x), int(q.y), int(q.w), int(q.h)):
 		return B.t("Apprentices build this site on location from local storages.")
-	return build("floor", q.t, int(q.x), int(q.y), int(q.rot))
+	return _finish_site(q, true)
 
 func remove_site(x: int, y: int):
 	var q = site_at(x, y)
 	if q != null:
+		_release_starter(q)
 		sites.erase(q)
 	return null
 
 func clear_sites():
+	for q in sites:
+		_release_starter(q)
 	sites = []
 	return null
 
@@ -5210,6 +5260,8 @@ func _depot_with(from: Vector2, need: Dictionary):
 	return best
 
 func _site_cost(q: Dictionary) -> Dictionary:
+	if q.t.kind == "power":
+		return {} if q.get("starter", false) else B.POWER[q.t.ptype].cost
 	return B.LOGISTICS_COST.bridge if q.t.kind == "bridge" else tool_cost(q.t)
 
 ## En ledig lärling bygger byggplatser: hämtar materialet i ett eller flera lager, går dit och bygger.
@@ -5305,7 +5357,7 @@ func _tick_builder(r: Dictionary, spd: float, quick: int) -> bool:
 	store = r.carry
 	in_car = false
 	player = Vector2(-9999, -9999) # gubben står aldrig i vägen för lärlingens räckvidd
-	var msg = build("floor", q.t, int(q.x), int(q.y), int(q.rot), false)
+	var msg = _finish_site(q, false)
 	player = keep_player
 	r.carry = store
 	for it in r.carry.keys():
@@ -5410,6 +5462,8 @@ func tool_unlocked(t: Dictionary) -> bool:
 			if t.mtype == "slutmontering": return has_unlock("slutmontering")
 			return true
 		"power":
+			if t.ptype == "vind":
+				return has_unlock("floor") and (starter_count(t) > 0 or has_unlock("vind"))
 			return has_unlock(t.ptype) if t.ptype in ["kolkraft", "sol", "biokraft", "batteribank"] else has_unlock("floor")
 		"inport", "outport", "copy":
 			return phase == "floor"
@@ -5449,12 +5503,20 @@ static func tool_size(t: Dictionary, rot: int, s = null) -> Vector2i:
 					return Grid.rotated_size(b.x, b.y, rot)
 	return Vector2i(1, 1)
 
+func starter_count(t: Dictionary) -> int:
+	return int(power_kit.get(t.ptype, 0)) if t.kind == "power" else 0
+
+func tool_lock_reason(t: Dictionary) -> String:
+	if t.get("ptype") == "vind" and has_unlock("floor"):
+		return B.t("Research Wind power (F) or move a starter turbine.")
+	return B.t("Not unlocked yet.")
+
 func tool_cost(t: Dictionary) -> Dictionary:
 	match t.kind:
 		"belt", "splitter", "sorter", "drill", "bridge", "lager", "central", "matare", "rela", "odling": return B.LOGISTICS_COST[t.kind]
 		"machine": return B.MACHINES[t.mtype].cost
 		"vatska": return B.FLUID_PARTS[t.vt].cost
-		"power": return B.POWER[t.ptype].cost
+		"power": return {} if starter_count(t) > 0 else B.POWER[t.ptype].cost
 		"robot": return B.ROBOT_COST
 		"copy":
 			var m = get_module(t.module_id)
@@ -5465,7 +5527,7 @@ func tool_cost(t: Dictionary) -> Dictionary:
 ## null om bygget lyckas, annars ett felmeddelande.
 func build(view: String, t: Dictionary, x: int, y: int, rot: int, check_reach := true):
 	if not tool_unlocked(t):
-		return B.t("Not unlocked yet.")
+		return tool_lock_reason(t)
 	if view == "floor" and in_car:
 		return B.t("Get out of the car to build (G).")
 	if t.kind == "copy":
@@ -5568,6 +5630,8 @@ func build(view: String, t: Dictionary, x: int, y: int, rot: int, check_reach :=
 			return B.t("The supply van is in the way. Call it from a clear spot.")
 		if SOLID.has(e.kind) and covers_player(e.x, e.y, e.w, e.h):
 			return B.t("Your character is in the way.")
+	if view == "floor" and starter_count(t) > 0:
+		e.starter = true
 	var cost := Grid.entity_cost(e)
 	if _pays_on(view):
 		var payment := try_pay(cost)
@@ -5581,6 +5645,8 @@ func build(view: String, t: Dictionary, x: int, y: int, rot: int, check_reach :=
 		grid.remove(under.id)
 	grid.add(e)
 	if view == "floor":
+		if e.get("starter", false):
+			power_kit[e.ptype] -= 1
 		_drop_sites_under(e.x, e.y, e.w, e.h)
 	log_event("build", {"view": view, "kind": e.kind, "mtype": e.get("mtype", "")})
 	return null
@@ -5653,6 +5719,8 @@ func remove_at(view: String, x: int, y: int, check_reach := true):
 		if not _deposit_to_relay(Grid.add_cost(back, cargo), remote_rel, ecen, skip):
 			return B.t("Place a storage with room at the outpost to demolish remotely.")
 		grid.remove(e.id)
+		if e.get("starter", false):
+			power_kit[e.ptype] += 1
 		if e.kind == "instance":
 			log_event("copy_removed", {"module": e.module_id, "version": e.version})
 		elif e.kind == "source" and e.role == "feeder":
@@ -5664,6 +5732,8 @@ func remove_at(view: String, x: int, y: int, check_reach := true):
 		refund(Grid.entity_cost(e, self))
 		_recover(cargo, view == "bench")
 	grid.remove(e.id)
+	if e.get("starter", false):
+		power_kit[e.ptype] += 1
 	if e.kind == "instance":
 		log_event("copy_removed", {"module": e.module_id, "version": e.version})
 	else:
@@ -6127,7 +6197,7 @@ func bench_has_content() -> bool:
 
 # ---------- sparning ----------
 
-const FIELDS := ["first_landing", "tick_n", "play_ms", "phase", "store", "unlocks", "order_idx", "order_count", "flow_hold", "payload", "flow_buckets",
+const FIELDS := ["first_landing", "power_kit", "tick_n", "play_ms", "phase", "store", "unlocks", "order_idx", "order_count", "flow_hold", "payload", "flow_buckets",
 	"flow_cur", "side_idx", "side_count", "side_hold", "ice_idx", "ice_count", "ice_hold", "ore_used", "discoveries", "research_done", "research_active", "research_paid", "research_queue", "workshop", "workshop_haul", "library", "next_module_id", "player", "cars", "car_no", "in_car", "mined_total", "free_copies", "records", "log", "last_action_ms", "messages", "craft", "craft_prog", "crew", "tree", "robots", "chores", "next_robot_id", "next_chore_id",
 	"templates", "next_template_id", "sites", "next_site_id", "beds", "carriers", "next_carrier_id", "lines", "couriers", "next_courier", "pack_vans", "felled", "chop_hits"]
 
@@ -6179,6 +6249,19 @@ static func from_dict(d):
 			s.set(f, d[f])
 	s.bench = {"frame": d.bench.frame, "grid": Grid.from_data(d.bench.grid), "ports": d.bench.ports, "editing": d.bench.editing, "name": d.bench.name, "level": int(d.bench.get("level", 1))}
 	s.world = Grid.from_data(d.world)
+	if not d.has("power_kit") and s.has_unlock("floor"):
+		# Äldre fabriker behåller sin effekt fram till rivning. Redan köpta
+		# verk ger vanlig återbetalning. Gamla byggplatser är också betalda med varor.
+		var had_wind := false
+		for e in s.world.entities:
+			if e.kind == "power" and e.ptype in ["vind", "sol"]:
+				e.legacy_power = true
+				had_wind = had_wind or e.ptype == "vind"
+		if had_wind or s.sites.any(func(q): return q.t.get("ptype") == "vind"):
+			if not s.has_unlock("vind"):
+				s.unlocks.append("vind")
+		else:
+			s.power_kit = STARTER_POWER.duplicate()
 	s.production.restore(d.get("production", {}), s.tick_n > 0)
 	if not d.get("building_rotation", false):
 		# Äldre ritningar sparade verktygets riktning även för fasta modeller.

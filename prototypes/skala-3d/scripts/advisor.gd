@@ -160,10 +160,14 @@ static func suggest(s, view: String) -> Dictionary:
 	match order.item:
 		"motor":
 			if s.power_nets.is_empty() and not s.containers().is_empty():
-				return _tip(B.t("Place a wind turbine near the container. Use power poles to reach distant drills."))
+				return _tip(B.t("Start with two free turbines and five poles. Place turbines 8 tiles apart and connect the drills and container."))
 			for id in ["bro", "lager"]:
 				if not s.research_is_done(id):
 					return _project(s, id)
+			if not s.has_unlock("vind") and s.power_kit.get("vind", 0) == 0:
+				var power: Dictionary = s.power_summary()
+				if power.short_grids > 0 or power.dark > 0:
+					return _tip(B.t("Research Wind power for more turbines or feed a wood boiler for 80 kW."), "Research", "vind")
 			return _tip(B.t("Store motors and set the output to %d/min. Run a belt to the dock.") % order.amount, "Production")
 		"kretskort":
 			if not s.research_is_done("ugn"):

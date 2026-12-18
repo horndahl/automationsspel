@@ -1,5 +1,21 @@
 SKALA 3D – NYHETER
 ==================
+18 december 2026
+----------------
+- Prova\Prova-el.cmd börjar före skymningen. Hitta en plats där
+  den andra vindsnurran täcker nattens underskott på 20 kW.
+- När du har levererat 20 motorer får du två vindsnurror och fem
+  elstolpar. Riv dem för att flytta dem. För fler snurror behöver
+  du forska fram Vindkraft på uppfinnarverkstaden (F).
+- Välj Vindsnurra i gruppen El. Vindkartan visar bra lägen och
+  hur mycket el du vinner eller förlorar. Håll minst åtta rutor
+  mellan tornen. På öppen mark ger två snurror 80 kW.
+- Solpaneler ger upp till 100 kW på dagen och stannar på natten.
+  Koppla in en vedpanna, ett annat kraftverk eller en batteribank
+  på samma nät. Fyll på bränsle eller laddade batterier i förväg.
+- I äldre sparningar behåller befintliga snurror och solpaneler
+  sin gamla effekt tills du river dem.
+
 17 december 2026
 ----------------
 - Peka på ? vid Lärlingar lämnar, Terminal eller hallens containrar.

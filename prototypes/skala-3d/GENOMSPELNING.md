@@ -1,5 +1,13 @@
 # Från garaget till månen
 
+## Med vindkraft och dygn · 18 december 2026
+
+Kampanjprovet gick från ett nytt garage till tio plåtar på månen med 29 forskningsprojekt och 213 byggdelar. Det blev 398 122 spelsteg, 11 349 rutor till fots och 891 rutor med bil.
+
+Först fick plåt och tråd varsin startsnurra. Spelaren flyttade sedan snurrorna till borrarna på motorlinjen och band ihop nätet med tre av fem startstolpar. Två borrar och tre maskiner gick på full fart innan verkstaden fick materialen för Vindkraft. Vid bauxitgruvan och batteriladdaren behövde snurrorna stå längre isär och lämna vägen till lastplatsen fri.
+
+I [eldemot](Prova/Prova-el.cmd) delar två motorlinjer på ett nät. På dagen ger en snurra och en solpanel tillsammans 140 kW. I mörker ger snurran och vedpannan bara 120 kW. Välj den sista startsnurran och leta upp en plats där nätet vinner minst 20 kW. Vid fyrdubbel fart tar det ungefär 25 sekunder till solnedgången.
+
 ## Med Uppfinnarverkstaden · 16 december 2026
 
 Testspelaren i `tests/campaign.gd` hämtar nu delar, går tillbaka till garaget och lämnar dem till varje projekt. I omgången med Servopar nådde den månen och tillverkade tio plåtar. Den klarade 28 forskningsprojekt, 211 byggdelar och 393 203 spelsteg. Resorna blev 10 689 rutor till fots och 886 med bil. Det är 940 fler rutor till fots än i den tidigare omgången med Servopar nedan.

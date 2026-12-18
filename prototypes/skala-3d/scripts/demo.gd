@@ -77,7 +77,7 @@ static func load_bench(s, extra := false, line_def = null) -> void:
 ## Bänkfasen med motorlinjen och fyllda luckor.
 static func bench_phase():
 	var s = Game.new_game()
-	s.unlocks.append_array(["drill", "montering", "recipe:motor", "splitter", "floor", "bridge", "bil", "lager", "kolkraft"])
+	s.unlocks.append_array(["drill", "montering", "recipe:motor", "splitter", "floor", "bridge", "bil", "lager", "kolkraft", "vind"])
 	s.store = {"plat": 200, "trad": 120}
 	load_bench(s)
 	for e in s.bench.grid.entities:
@@ -264,7 +264,12 @@ static func floor_phase(power := true):
 	line(s, [Vector2i(43, 13), Vector2i(48, 13), Vector2i(48, 16), Vector2i(52, 16)])
 	line(s, [Vector2i(43, 20), Vector2i(47, 20), Vector2i(47, 17), Vector2i(52, 17)])
 	if power:
-		power_all(s)
+		# Ett sammanhängande nät på 160 kW för 140 kW last. Fria vändplatser söderut.
+		s.store = {"plat": 48, "trad": 52, "motor": 24}
+		for p in [Vector2i(25, 5), Vector2i(35, 8), Vector2i(43, 15), Vector2i(25, 22)]:
+			s.build("floor", {"kind": "power", "ptype": "vind"}, p.x, p.y, 0, false)
+		s.build("floor", {"kind": "power", "ptype": "pole"}, 24, 13, 0, false)
+		s._tick_power()
 	s.store = {"plat": 160, "trad": 90}
 	s.player = Vector2(36.5, 16.5)
 	return s
@@ -282,12 +287,19 @@ static func power_all(s) -> void:
 		if c == null:
 			break
 		s.store = B.POWER.vind.cost.duplicate()
-		var done := false
+		# Välj ett läge som tillför effekt även när nätet redan har andra snurror.
+		var best := Vector2i.ZERO
+		var gain := -10000
 		for dy in range(-4, int(c.h) + 3):
 			for dx in range(-4, int(c.w) + 3):
-				if not done and s.build("floor", {"kind": "power", "ptype": "vind"}, c.x + dx, c.y + dy, 0, false) == null:
-					done = true
-		if not done:
+				var p := Vector2i(c.x + dx, c.y + dy)
+				if not s.world.is_free(p.x, p.y, 2, 2) or Game.ground_error(p.x, p.y, 2, 2) != "" or s.covers_player(p.x, p.y, 2, 2):
+					continue
+				var sample: Dictionary = s.wind.preview(s, p)
+				if sample.kw - sample.others > gain:
+					best = p
+					gain = sample.kw - sample.others
+		if gain < 1 or s.build("floor", {"kind": "power", "ptype": "vind"}, best.x, best.y, 0, false) != null:
 			break
 	s.store = keep
 
@@ -320,6 +332,13 @@ static func outpost(freight := true, network := false):
 	line(s, [Vector2i(-507, -163), Vector2i(-512, -163)])
 	s.build("floor", {"kind": "lager"}, -513, -163, 3, false)
 	if network:
+		# Laddaren behöver även el under natten. Eget kolnät i reserv på solsidan.
+		s.build("floor", {"kind": "power", "ptype": "kolkraft"}, -471, -162, 0, false)
+		s.build("floor", {"kind": "lager"}, -467, -162, 3, false)
+		line(s, [Vector2i(-468, -162), Vector2i(-469, -162)])
+		var bunker = s.world.at(-467, -162)
+		if bunker != null and bunker.kind == "sink":
+			Grid.inv_add(bunker, "kol", 100)
 		# Fyra separata terminaler. Ett helt varv med stopp även för returen.
 		s.unlocks.append_array(["lastbil", "barare"])
 		for t in [[-498, -162, 3, "laddat", 4], [-498, -161, 1, "batteri", 0],
@@ -789,6 +808,21 @@ static func build(name: String):
 			for i in B.TICKS_PER_MIN * 2:
 				s.tick()
 			return s
+		"energi":
+			# Två motorlinjer behöver 140 kW. Sista startsnurran kan täcka nattens sista 20.
+			var s = floor_phase(false)
+			s.unlocks.erase("vind")
+			s.unlocks.append("sol")
+			s.power_kit = Game.STARTER_POWER.duplicate()
+			s.store = {"plat": 160, "motor": 30, "trad": 100, "lins": 8, "kretskort": 4, "ved": 30}
+			for p in [["vind", 25, 22], ["sol", 35, 8], ["vedpanna", 43, 15], ["pole", 26, 7], ["pole", 24, 13]]:
+				s.build("floor", {"kind": "power", "ptype": p[0]}, p[1], p[2], 0, false)
+			s.world.at(43, 15).wood = B.POWER.vedpanna.wood_cap
+			s.player = Vector2(31.5, 16.5)
+			s.tick_n = roundi((0.56 - Game.Energy.START) * Game.Energy.DAY_TICKS) - 20 * B.TPS
+			for i in 20 * B.TPS:
+				s.tick()
+			return s
 		"el":
 			# en vindsnurra, ett kolkraftverk och stolpar till borrarna och containrarna
 			var s = floor_phase(false)
@@ -867,9 +901,6 @@ static func build(name: String):
 			# Tre lärlingar delar ett malmfält. Solpanelen står mitt i gångvägen.
 			var s = floor_phase()
 			s.unlocks.append_array(["robot", "lager", "sol"])
-			var wind = s.world.at(25, 20)
-			if wind != null and wind.kind == "power" and wind.ptype == "vind":
-				s.world.remove(wind.id) # fri sikt till lagret
 			s.store = Grid.add_cost(s.store, {"plat": 80, "motor": 12, "trad": 60, "lins": 10, "kretskort": 6})
 			s.build("floor", {"kind": "power", "ptype": "sol"}, 24, 14, 0, false)
 			s.build("floor", {"kind": "lager"}, 25, 18, 1, false)
@@ -1314,7 +1345,7 @@ static func build(name: String):
 			s.store = {"plat": 400, "stal": 200, "kretskort": 120, "motor": 80, "trad": 400}
 			s.build("floor", {"kind": "rela"}, ix + 4, iy + 9, 0, false)
 			s.build("floor", {"kind": "power", "ptype": "vind"}, ix + 7, iy + 9, 0, false)
-			s.build("floor", {"kind": "power", "ptype": "vind"}, ix + 10, iy + 9, 0, false)
+			s.build("floor", {"kind": "power", "ptype": "vind"}, ix + 15, iy + 9, 0, false)
 			s.build("floor", {"kind": "power", "ptype": "pole"}, ix + 2, iy + 8, 0, false)
 			s.build("floor", {"kind": "lager"}, ix + 1, iy + 10, 0, false)
 			var lg = s.world.at(ix + 1, iy + 10)

@@ -103,6 +103,7 @@ func setup(child, parent, config: Dictionary, launch := false, saved := {}) -> v
 	sim.phase = "floor"
 	sim.player = Vector2(-9999, -9999)
 	sim.research_done = plan.research
+	sim.lunar = true
 	sim.unlocks = ["floor", "belt", "robot", "lager", "drill", "sol"]
 	# Lås versionen även om spelaren sedan bygger om sin ritning på jorden.
 	var versions: Array = parent.get_module(plan.mid).versions.slice(0, plan.version)

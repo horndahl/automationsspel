@@ -37,6 +37,7 @@ Vanliga spel sparas automatiskt var tionde sekund och när fönstret stängs. Fi
 | --- | --- |
 | [`Prova-stopp.cmd`](Prova/Prova-stopp.cmd) | öppnar två motorlinjer med tre driftstopp |
 | [`Prova-flode.cmd`](Prova/Prova-flode.cmd) | öppnar samma fabrik med flödesvyn på motorlinjen |
+| [`Prova-el.cmd`](Prova/Prova-el.cmd) | två motorlinjer inför skymningen. Täck nattens sista 20 kW med den kvarvarande startsnurran. |
 | [`Prova-verkstad.cmd`](Prova/Prova-verkstad.cmd) | öppnar [Uppfinnarverkstaden](#forskning) med Bilen på vridbordet och Ugn i kö |
 | [`Prova-bandbro.cmd`](Prova/Prova-bandbro.cmd) | visar två korsande band i närbild |
 | [`Prova-sortering.cmd`](Prova/Prova-sortering.cmd) | visar koppar och motorer på väg genom en sorterare och en delare |
@@ -481,7 +482,7 @@ Beställningarna 1–6 leder fram till sondmodulen. Den sjunde kräver månlanda
 - Världen är 640 × 528 rutor, sexton gånger den förra ytan, så att det lönar sig att köra. I de nya markerna finns skog, blomsterängar och 54 nya fält som blir större och rikare ju längre bort de ligger. Den sträcker sig västerut, norrut och söderut från garaget. Lastkajen ligger kvar vid östra kanten, och det som redan var byggt står kvar.
 - **Malmen tar slut.** Varje ruta har en mängd. Fälten nära garaget har ungefär 150 per ruta, mellanfälten 400 och de stora fälten långt i väster 700–900.
 - En borr tömmer de fyra rutorna under sig och stannar när de är slut. Granskaren visar hur mycket som finns kvar och ungefär hur länge det räcker. Stenarna försvinner när rutan är tom.
-- **Dygnet** går runt på 12 minuter: soluppgång, dag, varm skymning och en blå natt med måne och stjärnor. På natten tänds lyktstolparna, bilens strålkastare och en pannlampa. Det är bara stämning: reglerna och solpanelerna märker inget. Stäng av det under **Meny → Inställningar** om du vill ha dag hela tiden.
+- **Dygnet** är 12 minuter. Vid skymningen avtar solelen. På natten tänds lyktstolparna, bilens strålkastare och pannlampan. Inställningen **Dygnsljus** styr ljuset på skärmen. Solpanelerna följer alltid fabrikens klocka.
 - **Malmen** syns i stenen: blanka järnklumpar, kopparklumpar med grön ärg, blå kiselskärvor, blanka kolstycken och violetta kristallklungor. Stenen krymper när rutan töms.
 - **Skogen** har granar av två slag, tallar, björkar, breda lövträd och torrfuror, och på marken bärbuskar, stubbar med flugsvamp och timmertravar. Stammarna har fårad bark, kronorna består av många små lövklungor och granarna av taggiga grenkransar. Sten och berg har kornig yta.
 - **Hugga träd:** håll vänster musknapp på ett träd. Ett litet träd tar 4 hugg och ger 3 ved, ett stort 8 hugg och 8 ved. Trädet lämnar en stubbe och växer upp igen efter ett dygn (12 minuter), om du inte har byggt på rutan.
@@ -521,6 +522,7 @@ Beställningarna 1–3 låser fortfarande upp borren, monteringen, delaren och f
 | --- | --- | --- |
 | Band | Snabbband I → Snabbband II | banden går 150/min, sedan 240/min |
 | Logistik | Bandbro → Lager → Sorterare | tre byggnader |
+| El | Vindkraft | bygg fler vindsnurror efter de två första |
 | Utvinning | Borr II → Borr III → Sparsam borrning | 45/min, 60/min, var tredje malm kostar inget av fältet |
 | Utvinning | Borr II → Handverktyg → Stövlar och kikare | dubbelt så fort för hand, sedan fortare gång och längre räckhåll |
 | Elektronik | Ugn → Sensor → Servo → Sondmodul | ugnen med kretskort och ramar, sensorer och servon, sedan sondmoduler och Servopar |
@@ -675,7 +677,7 @@ En nivå ovanpå stålet. Den börjar med **kristall**, som växer i små lila f
 | Projekt | Ger |
 | --- | --- |
 | Slipverk (kräver att du har hittat kristall) | slipverket |
-| Solpanel | solpanelen: 100 kW utan bränsle, kostar bland annat 8 linser |
+| Solpanel | upp till 100 kW dagtid, 0 kW nattetid. Kostar bland annat 8 linser |
 | Laser | recept i monteringen: 1 lins + 1 kretskort + 1 stål |
 | Navigator | recept i monteringen: 1 laser + 1 sensor + 1 tryckkärl |
 | Bärsele (under Snabbare lärlingar) | lärlingarna bär 20 i taget |
@@ -790,17 +792,20 @@ Vid [lastkajen](screenshots/modeller-lastkaj.png) hämtar Norrskens blå leveran
   - Du kan inte bryta eller bygga från bilen. Kliv ur först.
   - Bilen kör över band men stannar mot borrar, containrar, arbetsbänken och lastkajen.
   - På kartan har bilarna nummer. Håll pekaren över ett fordon i listan för att se position och last. En bil från en äldre sparning blir bil 1.
-- **El:**
-  - El är ett krav från den första förseglingen: utan el står borrar och containrar i världen still. Före förseglingen går borrarna utan el. Maskinerna på arbetsbänken drar ingen el.
-  - Tre nya verktyg i världen, upplåsta efter den första förseglingen:
-    - **Vindsnurra** (2 plåt, 4 motorer, 10 tråd): 40 kW, går alltid.
-    - **Vedpanna** (12 plåt, 6 tråd): 80 kW när den eldar. Finns från början, utan forskning. Klicka på den för att lägga i ved ur ryggsäcken, eller dra ett band med ved dit. Den rymmer 30 ved, och en ved räcker 10 sekunder vid full last. Ved får du genom att hugga träd.
-    - **Kolkraftverk** (20 plåt, 10 stål, 4 motorer, 20 tråd): 240 kW när det eldar. Klicka på det för att lägga i kol ur ryggsäcken, eller dra ett band med kol dit. Det rymmer 20 kol. Ett kol räcker 5 sekunder vid full last och längre när lasten är liten. Det tar också ved (40 stycken, 2 sekunder per ved): har du inget kol i ryggsäcken lägger klicket i ved. Veden eldas före kolet. Det tänds bara när vinden inte räcker.
-    - **Elstolpe** (4 tråd): för elen vidare.
+- **El från motorordern och framåt**
+  - När du levererat 20 motorer behöver borrar och containrar i världen el. Maskinerna på arbetsbänken drar ingen el. Du får **två vindsnurror och fem elstolpar**. Riv dem för att flytta dem. En lärling som bygger på distans kan också använda startutrustningen.
+  - **Första motorlinjen** behöver 70 kW för två borrar och en container med tre maskiner. Ställ en snurra vid varje borr på öppen mark och koppla ihop dem med stolpar. Låt en stolpe nå containern. Nu har du 10 kW över.
+  - **Vindkraft** i uppfinnarverkstaden (F) kostar 20 plåt, 20 tråd och 12 motorer. Efter forskningen kostar varje ny snurra 12 plåt, 6 motorer och 12 tråd. Extra stolpar kostar 4 tråd styck och kan byggas direkt.
+  - [**Vindkartan**](screenshots/vindkarta.png) visas när du väljer snurran i gruppen El. Skogsmark ger 10 kW, tätt byggda industriområden högst 15 kW, öppen mark 40 kW, sjöstränder 45 kW och bergskanter 50 kW. Håll minst 8 rutor mellan tornens mittpunkter. Vindskugga sänker effekten hos båda. Rutan vid pekaren visar också hur mycket det nya verket tillför totalt.
+  - **Solpaneler** ger upp till 100 kW per panel. Effekten stiger under gryningen, faller under skymningen och är noll på natten. I ryggsäckspanelen ser du den sammanlagda solelen och tiden till nästa soluppgång eller solnedgång. I äldre sparningar behåller redan byggda paneler och snurror sin effekt tills du river dem.
+  - **Reservkraft** slår till i det nät där elen saknas. Först används vind och sol. Därefter tänds så många bränsledrivna verk som behövs. Batteribanker täcker återstående underskott med laddade batterier. Bränslet räcker längre när solen återvänder.
+    - **Vedpanna** kostar 12 plåt och 6 tråd. Den ger 80 kW när den eldar och kräver ingen forskning. Klicka för att lägga i ved ur ryggsäcken eller dra ett band dit. Den rymmer 30 ved. En ved räcker 10 sekunder vid full last.
+    - **Kolkraftverk** kostar 20 plåt, 10 stål, 4 motorer och 20 tråd. Det ger 240 kW när det eldar. Mata med kol för hand eller via band. Det rymmer 20 kol. Ett kol räcker 5 sekunder vid full last. Du kan också mata det med ved. Veden används först.
+    - **Biokraftverk** ger 360 kW med biodrivmedel. En **batteribank** ger upp till 120 kW. Dra ett returband för de tomma batterierna.
   - Stolpar och kraftverk hänger ihop om det är högst 8 rutor mellan dem. Då dras en svart ledning.
   - En borr eller container får el om den står inom 3 rutor från en stolpe eller ett kraftverk. Då dras en kopparfärgad ledning till den. När du håller ett elverktyg visar en gul yta hur långt det når.
   - En borr vill ha 20 kW. En container vill ha 10 kW per maskin i den.
-  - Räcker elen inte delas den lika: med 40 kW till 60 kW behov går alla i två tredjedelar av farten.
+  - Vid elbrist går alla förbrukare i det drabbade nätet långsammare. Med 40 kW till 60 kW behov går de i två tredjedelar av farten.
   - Ryggsäckspanelen visar hur mycket el som används och hur många borrar och containrar som står utan el. Peka på en borr, container, stolpe eller ett kraftverk för att se nätet.
 - **Spela tillsammans (P eller knappen Tillsammans):**
   - Upp till fyra spelar i samma värld. Ryggsäcken, forskningen, handförädlingen och ritbordet är gemensamma. Var och en har sin egen gubbe och sina egna bilar.
@@ -864,6 +869,8 @@ scripts/sim/game.gd      spelets tillstånd: bänk, värld, gubbe, beställninga
 scripts/grid_view.gd     ritar ett rutnät i 3D (världen, bänkens insida och insyn i skala 0,5)
 scripts/instance_view.gd återskapar insidan från kopians portmätare och arbetssteg
 scripts/daylight.gd      dygnet: solens gång, himlens färger och natten
+scripts/sim/energy.gd    vindlägen, vindskugga och solens effekt
+scripts/wind_overlay.gd  vindkarta under placering
 scripts/scenery.gd       gräs, buskar, träd, stenar, berg och vatten, byggda i bitar runt det kameran ser
 scripts/main.gd          kamera, gubbe, inmatning, bänkens bord, insyn, ljud, sparning, självtest
 scripts/sim/freight.gd   linjebyten, ankomsttid, reservering och lossning
@@ -1056,11 +1063,11 @@ Spelets argument skrivs efter `--`:
 - `--default-lang=sv` används av Windows-paketet. Det väljer svenska om spelaren ännu inte valt språk i inställningarna.
 - `--demo=fel --select=instance --flow` öppnar motorlinjens flödesvy. Prova `--demo=rorbro --select=tank --flow` för vattenledningen.
 
-- `--demo[=golv|bank|bryt|ga|kol|stal|skar|bil|el]` startar ett demoläge (`bryt`: gubben bryter malm, `ga`: gubben går österut, `kol`: gubben bryter kol, `stal`: bänken med en stållinje, `skar`: gubben bryter på avstånd med malmskäraren, `bil`: gubben kör bilen, `el`: en fabrik med vindsnurra, kolkraftverk och stolpar).
+- `--demo[=golv|bank|bryt|ga|kol|stal|skar|bil|el|energi]` startar ett demoläge (`bryt`: gubben bryter malm, `ga`: gubben går österut, `kol`: gubben bryter kol, `stal`: bänken med en stållinje, `skar`: gubben bryter på avstånd med malmskäraren, `bil`: gubben kör bilen, `el`: en fabrik med vindsnurra, kolkraftverk och stolpar).
 - `--bag`, `--research`, `--map` och `--book[=vara]` öppnar ryggsäcken, forskningen, kartan eller receptboken direkt. `--select=montering` markerar första maskinen av den typen.
 - `--new` startar ett nytt spel.
 - `--selftest` spelar bland annat igenom brytning, bänken, bandbro, försegling, insyn, ritbordet, vågen och rörbyggen utan mus och skriver ut resultatet. Manuset kör med fast tidssteg.
-- `--tid=0..1` låser tiden på dygnet (0 soluppgång, 0.35 mitt på dagen, 0.7 solnedgång, 0.85 natt).
+- `--tid=0..1` låser belysningen för bilder (0 soluppgång, 0.35 mitt på dagen, 0.7 solnedgång, 0.85 natt). Elen följer simuleringen.
 - `--glid=vx,vy` låter gubben glida så många rutor i sekunden (för att mäta hack under färd, t.ex. `--glid=-16,0`).
 - `--shot=fil.png --frames=N` sparar en skärmbild och avslutar. Skriver också ut `PRESTANDA` (bilder/s, ritanrop, trianglar) och `BILDTID` (längsta bilden och hur många som tog över 20 ms).
 - `--zoom=Z` och `--yaw=grader` sätter kamerans startläge. `--at=x,y` ställer gubben på en plats. `--car` ger honom en bil, `--car=in` sätter honom i den.

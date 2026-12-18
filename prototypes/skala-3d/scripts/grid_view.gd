@@ -1246,7 +1246,7 @@ func animate(dt: float, frac: float) -> void:
 				if e.ptype == "vind":
 					var rotor: Node3D = p.get("rotor")
 					if rotor:
-						rotor.rotate_object_local(Vector3(0, 0, 1), dt * (2.2 + hash(e.id) % 7 * 0.1))
+						rotor.rotate_object_local(Vector3(0, 0, 1), dt * (0.65 + 0.045 * game.wind.output(e)))
 				elif e.ptype in B.BURNERS or e.ptype in ["biokraft", "batteribank"]:
 					var glow: Node3D = p.get("glow")
 					if glow:

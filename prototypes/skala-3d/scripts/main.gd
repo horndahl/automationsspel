@@ -168,6 +168,8 @@ var storage_gates := []
 var _storage_hover := []
 var _storage_layout := ""
 var _storage_part := {}
+const WindOverlay = preload("res://scripts/wind_overlay.gd")
+var wind_overlay: WindOverlay
 var ghost_reach: MeshInstance3D # ytan en elstolpe eller ett kraftverk försörjer
 var wire_chunks := {} # ledningar per 32 × 32 rutor
 var wire_material: StandardMaterial3D
@@ -260,6 +262,8 @@ func _ready() -> void:
 		s = Demo.build(args.demo if args.demo != "1" else "golv")
 		# Demot startar i en färdig fabrik. Visa bara händelser som sker medan man spelar.
 		s.events.clear()
+		if args.demo == "energi":
+			s.say(B.t("Night needs another 20 kW. Place the last turbine at least 8 tiles from the first."))
 	elif args.has("save"):
 		s = _load()
 		if s == null:
@@ -4086,6 +4090,14 @@ func _update_ghost() -> void:
 		if not build_error and stamp_shape.parts.any(func(q): return _blocks_road(q.t)):
 			_warn_road(Rect2i(hover, extent))
 	var model := _ghost_model(tool)
+	var show_wind: bool = view == "floor" and tool.get("ptype") == "vind" and hover != null and drag == null and s.tool_unlocked(tool)
+	if show_wind:
+		if wind_overlay == null:
+			wind_overlay = WindOverlay.new()
+			add_child(wind_overlay)
+		wind_overlay.show_at(s, hover)
+	elif wind_overlay != null:
+		wind_overlay.visible = false
 	if model == "" or hover == null or drag != null:
 		if ghost:
 			ghost.visible = false
@@ -4206,6 +4218,13 @@ func _update_ghost() -> void:
 				if link.span:
 					y = 1.42 if link.dir % 2 else 1.82
 				build_contacts.append(Vector3(link.at.x, y, link.at.y))
+	if view == "floor" and tool.kind == "power":
+		if not s.tool_unlocked(tool):
+			build_error = true
+			build_hint = s.tool_lock_reason(tool)
+		elif valid and tool.ptype in ["vind", "sol"]:
+			var info: String = s.wind.wind_info(s, hover) if show_wind else Game.Energy.solar_status(s.tick_n)
+			build_hint = info if build_hint.is_empty() else info + "\n" + build_hint
 	if ghost.visible:
 		hover_box.visible = false
 		_footprint(build_frame, ghost.position, sz)
@@ -4236,6 +4255,7 @@ func _update_ghost() -> void:
 		add_child(ghost_reach)
 	ghost_reach.visible = tool.kind == "power" and drag == null
 	if ghost_reach.visible:
+		ghost_reach.material_override.albedo_color = Color(1.0, 0.94, 0.55, 0.09) if show_wind else Color(1.0, 0.86, 0.25, 0.22)
 		ghost_reach.position = o + Vector3(hover.x + sz.x / 2.0, 0.06, hover.y + sz.y / 2.0)
 		ghost_reach.scale = Vector3(sz.x + 2 * B.POWER_REACH, 1, sz.y + 2 * B.POWER_REACH)
 	# fältrelä: visa hela 40-rutors täckningsringen på marken innan man ställer ut det
@@ -4703,7 +4723,7 @@ func toggle_bench(from_tab := false) -> void:
 
 func set_tool(t: Dictionary) -> void:
 	if not s.tool_unlocked(t):
-		err(B.t("Not unlocked yet."))
+		err(s.tool_lock_reason(t))
 		return
 	if drag != null and drag.kind in ["plan", "pickup"]:
 		cancel_pointer()
@@ -4863,7 +4883,7 @@ func pick_tool(c) -> void:
 		return
 	var t: Dictionary = back.a[1 if back.op == "build" else 0].duplicate()
 	if not s.tool_unlocked(t):
-		err(B.t("Not unlocked yet."))
+		err(s.tool_lock_reason(t))
 		return
 	rot = int(e.get("rot", 0))
 	set_tool(t)
@@ -5855,6 +5875,34 @@ func _test_full_route() -> void:
 	_st("en bärare kan flyttas utan köp när alla platser används", s.line_members(id).size() == 1 and s.carriers.size() == B.CARRIER_MAX and s.store == before)
 	hud.close_window()
 
+func _test_wind_map() -> void:
+	var factory = Demo.floor_phase(false)
+	factory.unlocks.erase("vind")
+	factory.power_kit = Game.STARTER_POWER.duplicate()
+	factory.player = Vector2(29, 20)
+	adopt(factory)
+	var turbine := {"kind": "power", "ptype": "vind"}
+	set_tool(turbine)
+	hover = Vector2i(26, 16)
+	_update_ghost()
+	_st("vindkartan visar öppen mark och effekten", wind_overlay != null and wind_overlay.visible and build_hint.contains("40 kW"))
+	s.build("floor", turbine, 26, 16, 0)
+	hud.update(0.01)
+	hover = Vector2i(30, 16)
+	_update_ghost()
+	_st("vindskugga räknar även tappet hos grannen", build_hint.contains("20 kW") and build_hint.contains(B.t("Net change %+d kW") % 0))
+	s.build("floor", turbine, 26, 24, 0)
+	hud.update(0.01)
+	_update_ghost()
+	_st("två startverk följs av hänvisning till forskning", not wind_overlay.visible and build_error and build_hint.contains(B.t("Wind power")))
+	s.remove_at("floor", 26, 16)
+	hud.update(0.01)
+	_update_ghost()
+	_st("rivning ger direkt tillbaka startsnurran", wind_overlay.visible and s.starter_count(turbine) == 1)
+	set_tool({"kind": "select"})
+	_update_ghost()
+	_st("vindkartan försvinner med verktyget", not wind_overlay.visible)
+
 func _test_tool_unlocks() -> void:
 	var factory = Demo.floor_phase()
 	factory.unlocks.erase("bridge")
@@ -6661,7 +6709,7 @@ func _selftest(f: int) -> void:
 			hud.show_menu(false)
 			_st("språket byts direkt och rutorna byggs om", swapped and B.lang == lang0 and B.t("Seal the bench") == seal0)
 			# fältreläet: bygg relä + el långt bort, hoppa dit i fjärrvy, lägg byggplats på distans, tillbaka med Esc
-			s.unlocks.append("rela")
+			s.unlocks.append_array(["rela", "vind"])
 			s.store = Grid.add_cost(s.store, {"plat": 40, "stal": 20, "kretskort": 20, "trad": 40, "motor": 10})
 			var rcx: int = int(B.ICE_FIELD.x) + 4
 			var rcy: int = int(B.ICE_FIELD.y) + 9
@@ -7463,6 +7511,7 @@ func _selftest(f: int) -> void:
 				hud.close_window()
 		416:
 			_test_advisor()
+			_test_wind_map()
 			_test_tool_unlocks()
 			_test_dock_receipts()
 			_test_distribution()

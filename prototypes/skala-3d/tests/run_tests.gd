@@ -82,6 +82,7 @@ func _init() -> void:
 	_warehouse_tests()
 	_storage_gate_tests()
 	_power_tests()
+	_energy_tests()
 	_net_tests()
 	_shape_tests()
 	_bridge_tests()
@@ -1182,6 +1183,114 @@ func _warehouse_tests() -> void:
 	ticks(s, 480)
 	check("en ledig lärling kan hämta varor ur ett centrallager", int(b_dest.inv.get("kretskort", 0)) == 8 and int(hub.inv.kretskort) == 50, [s.robots, b_dest.inv])
 
+## Från motororderns startutrustning till ett nät med vindskugga och dygn.
+func _energy_tests() -> void:
+	print("Vindkraft och solenergi")
+	var turbine := {"kind": "power", "ptype": "vind"}
+	var pole := {"kind": "power", "ptype": "pole"}
+	var s = Game.new_game()
+	s.order_idx = 2
+	s._complete_order()
+	s.phase = "floor"
+	s.player = Vector2(28.5, 32.5)
+	s.store = {}
+	check("motorordern ger två snurror, fem stolpar och fri tillgång till vedpannan",
+		s.power_kit == {"vind": 2, "pole": 5} and s.tool_unlocked({"kind":"power", "ptype":"vedpanna"})
+		and not s.research_is_done("vind") and s.tool_cost(turbine).is_empty())
+	check("första snurran går på tom ryggsäck", s.build("floor", turbine, 24, 34, 0) == null)
+	check("nekad placering drar ingen snurra", s.build("floor", turbine, 24, 34, 0) != null and s.starter_count(turbine) == 1)
+	s.unlocks.append("robot")
+	check("lärlingens plats reserverar sista snurran utan material", s.place_site(turbine, 32, 34, 0) == null and s.sites_missing().is_empty() and not s.tool_unlocked(turbine))
+	s = Game.from_bytes(s.to_bytes())
+	s.remove_site(32, 34)
+	check("avbokning även efter nätladdning ger tillbaka snurran", s.starter_count(turbine) == 1)
+	s.place_site(turbine, 32, 34, 0)
+	check("handbygge använder platsens reservation", s.build_site(32, 34) == null and s.sites.is_empty() and s.starter_count(turbine) == 0)
+	s._tick_power()
+	check("två verk åtta rutor isär ger 80 kW och en tredje kräver forskning",
+		s.power_summary().supply == 80 and s.build("floor", turbine, 28, 34, 0) == s.tool_lock_reason(turbine))
+	s = Game.from_text(s.to_text())
+	check("rivning efter sparning ger ett flyttbart verk och inga material",
+		s.remove_at("floor", 32, 34) == null and s.starter_count(turbine) == 1 and s.store.is_empty())
+	var near: Dictionary = s.wind.preview(s, Vector2i(28, 34))
+	check("förhandsvisningen räknar förlusten på båda tornen", near.kw == 20 and near.loss == 20 and near.others == 20)
+	s.build("floor", turbine, 28, 34, 0)
+	s._tick_power()
+	check("den verkliga effekten stämmer efter flytt", s.power_summary().supply == 40 and s.wind.output(s.world.at(24, 34)) == 20)
+	s.store = B.ROBOT_COST.duplicate()
+	s.buy_robot(27, 31)
+	s.place_site(pole, 31, 35, 0)
+	ticks(s, 800)
+	check("lärlingen kan resa en startstolpe utan lager", s.sites.is_empty() and s.world.at(31, 35) != null and s.starter_count(pole) == 4)
+	s.remove_at("floor", 31, 35)
+	check("stolparna kan flyttas utan att ge tråd", s.starter_count(pole) == 5 and s.store.get("trad", 0) == 0)
+	s.start_research("vind")
+	ticks(s, 200)
+	check("forskningen behöver leveranser till verkstaden", not s.tool_unlocked(turbine) and s.research_waiting())
+	s.player = B.PLAYER_START
+	s.store = B.research_def("vind").cost.duplicate()
+	s.deliver_research("vind")
+	ticks(s, 260)
+	check("forskat vindkraft öppnar fler snurror till ordinarie kostnad", s.research_is_done("vind") and s.tool_unlocked(turbine) and s.tool_cost(turbine) == B.POWER.vind.cost)
+	check("skog, strand och berg ger olika effekt på byggbar mark", s.wind.preview(s, Vector2i(-506, -175)).kw == 10
+		and s.wind.preview(s, Vector2i(-506, -173)).kw == 45 and s.wind.preview(s, Vector2i(-524, -175)).kw == 50)
+	var yard = Demo.build("energi")
+	check("demot har full solel och en startturbin kvar", yard.power_summary().supply == 140 and yard.power_summary().dark == 0 and yard.starter_count(turbine) == 1)
+	yard.tick_n = 9000
+	yard._tick_power()
+	check("i natt saknas 20 kW även med vedpanna", yard.power_summary().short_kw == 20 and yard.world.at(43, 15).lit)
+	yard.build("floor", turbine, 33, 14, 0)
+	yard._tick_power()
+	check("andra snurran löser demots nattbrist", yard.power_summary().short_kw == 0 and yard.power_summary().supply == 160)
+	var legacy = Game.new_game()
+	legacy.unlocks.append("floor")
+	for x in [24, 26]:
+		legacy.world.add(Grid.make_power("vind", x, 34))
+	legacy.world.add(Grid.make_power("sol", 29, 34))
+	var old: Dictionary = legacy.to_dict()
+	old.erase("power_kit")
+	s = Game.from_dict(old)
+	s.tick_n = 9000
+	s._tick_power()
+	check("gammal sparning behåller både tätt placerade verk och nattens solenergi", s.research_is_done("vind") and s.power_summary().supply == 180)
+	s = Game.from_bytes(s.to_bytes())
+	s._tick_power()
+	check("gammalt köp överlever ny sparning och ger endast sin ursprungliga kostnad vid rivning",
+		s.power_summary().supply == 180 and s.remove_at("floor", 24, 34, false) == null and s.store == {"plat": 2, "motor": 4, "trad": 10})
+	var clock = Game.Energy
+	check("tolv minuters dygn med gryning, dag, skymning och natt", clock.DAY_TICKS == 720 * B.TPS
+		and clock.solar_kw(0) == 100 and clock.solar_kw(7056) == 50 and clock.solar_kw(7776) == 0
+		and clock.solar_kw(12096) == 0 and clock.solar_kw(12816) == 50 and clock.solar_kw(14400) == 100)
+	s = Game.new_game()
+	s.unlocks.append("floor")
+	var boiler := Grid.make_power("vedpanna", 28, 34)
+	var bank := Grid.make_power("batteribank", 31, 34)
+	boiler.wood = 2
+	bank.fuel = 1
+	var drill := Grid.make_drill(25, 32, 0, "metall")
+	for e in [Grid.make_power("sol", 25, 34), boiler, bank, drill]:
+		s.world.add(e)
+	s._tick_power()
+	check("solen sparar både ved och batterier", drill.pw == 1 and boiler.wood == 2 and bank.fuel == 1 and s.power_summary().supply == 100)
+	var rev: int = s.power_rev
+	s.tick_n = 9000
+	s._tick_power()
+	check("vedpannan tar vid efter solnedgången utan att bygga om nätet", boiler.lit and boiler.wood == 1 and bank.fuel == 1 and drill.pw == 1 and s.power_rev == rev)
+	var left: float = boiler.burn
+	s.tick_n = 14400
+	s._tick_power()
+	check("dagsljus pausar också påbörjad ved", not boiler.lit and boiler.burn == left)
+	s.world.remove(boiler.id)
+	s.tick_n = 9000
+	s._tick_power()
+	check("batteribanken täcker natten när vedpannan saknas", bank.lit and bank.fuel == 0 and drill.pw == 1)
+	s.world.remove(bank.id)
+	s._tick_power()
+	check("utan reserver syns underskottet", s.power_summary().short_kw == 20 and drill.pw == 0)
+	for x in [21, 23, 27]:
+		s.world.add(Grid.make_drill(x, 32, 0, "metall"))
+	check("ett tätt industriområde sänker grundvinden", s.wind.preview(s, Vector2i(25, 35)).base == 15)
+
 func _power_tests() -> void:
 	print("el")
 	var s = Game.new_game()
@@ -1193,12 +1302,12 @@ func _power_tests() -> void:
 	var p0: int = d1.prog
 	ticks(s, 10)
 	check("före förseglingen går borren utan el", d1.prog - p0 == 10 and not s.power_required(), d1.prog - p0)
-	s.unlocks.append("floor")
+	s.unlocks.append_array(["floor", "vind"])
 	p0 = d1.prog
 	ticks(s, 10)
 	check("efter förseglingen står borren still utan el", d1.prog == p0 and d1.pw == 0.0 and s.power_nets.is_empty() and s.power_summary().dark == 1, d1.prog - p0)
 	var plat0: int = s.store.plat
-	check("vindsnurran byggs i världen och kostar varor", s.build("floor", {"kind": "power", "ptype": "vind"}, 30, 6, 0, false) == null and s.store.plat == plat0 - 2 and s.store.motor == 46)
+	check("vindsnurran byggs i världen och kostar varor", s.build("floor", {"kind": "power", "ptype": "vind"}, 30, 6, 0, false) == null and s.store.plat == plat0 - 12 and s.store.motor == 44)
 	check("kraftverk går inte att ställa på bänken", s.build("bench", {"kind": "power", "ptype": "vind"}, 1, 1, 0, false) != null)
 	s.tick()
 	check("en borr inom tre rutor från snurran får el", d1.pw == 1.0 and s.power_nets.size() == 1 and s.power_nets[0].demand == 20.0 and s.power_nets[0].supply == 40.0 and s.power_summary().dark == 0, s.power_nets)
@@ -1237,7 +1346,7 @@ func _power_tests() -> void:
 	check("kol tas emot från band", s.world.offer(s, 31, 11, "kol", 1) and not s.world.offer(s, 31, 11, "metall", 1))
 	check("en stolpe tar inte emot kol", not s.world.offer(s, 29, 12, "kol", 1))
 	var n_plat: int = s.store.plat
-	check("snurran rivs och varorna kommer tillbaka", s.remove_at("floor", 30, 6, false) == null and s.store.plat == n_plat + 2)
+	check("snurran rivs och varorna kommer tillbaka", s.remove_at("floor", 30, 6, false) == null and s.store.plat == n_plat + 12)
 	s.tick()
 	check("utan snurran bär kolkraftverket nätet", s.power_nets[0].supply == 240.0 and d1.pw == 1.0 and d2.pw == 1.0, [d1.pw, d2.pw])
 	var s2 = Game.from_bytes(s.to_bytes())

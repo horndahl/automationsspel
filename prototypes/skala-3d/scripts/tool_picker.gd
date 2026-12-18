@@ -299,6 +299,10 @@ func _choices(choices: Array, cols: int) -> void:
 			b.tooltip_text = hud.tool_tip(p.label, hud.tool_about(p.tool, s), B.cost_label(cost) if not cost.is_empty() else "", {}, unlocked)
 			if not unlocked:
 				b.text += "  ·  " + B.t("locked")
+				if p.tool.get("ptype") == "vind":
+					b.tooltip_text = p.label + "\n" + s.tool_lock_reason(p.tool)
+			elif s.starter_count(p.tool) > 0:
+				b.text += "  ·  " + B.t("Starter · %d left") % s.starter_count(p.tool)
 			elif not cost.is_empty():
 				hud.payment_tip(b, cost, p.tool)
 		list.add_child(b)

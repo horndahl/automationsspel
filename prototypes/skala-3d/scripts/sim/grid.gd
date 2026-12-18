@@ -1422,7 +1422,12 @@ static func entity_cost(e: Dictionary, ctx = null) -> Dictionary:
 		"machine": return B.MACHINES[e.mtype].cost
 		"belt", "splitter", "sorter", "drill", "bridge", "rela", "odling": return B.LOGISTICS_COST[e.kind]
 		"vatska": return B.FLUID_PARTS[e.vt].cost
-		"power": return B.POWER[e.ptype].cost
+		"power":
+			if e.get("starter", false):
+				return {}
+			if e.ptype == "vind" and e.get("legacy_power", false):
+				return {"plat": 2, "motor": 4, "trad": 10}
+			return B.POWER[e.ptype].cost
 		"sink": return B.LOGISTICS_COST.central if e.has("hub") else (B.LOGISTICS_COST.lager if e.role == "depot" else {})
 		"source": return B.LOGISTICS_COST.matare if e.role == "feeder" else {}
 	return {}

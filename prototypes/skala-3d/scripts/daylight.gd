@@ -1,11 +1,12 @@
 extends Node
 ## Dygnet: solen går upp, står högt, går ner i varmt ljus, och natten är blå med måne och stjärnor.
-## Det är bara stämning. Reglerna bryr sig inte om tiden på dygnet, och solpanelerna ger lika mycket hela tiden.
+## Ljus och solpaneler följer samma klocka även när spelaren väljer fast belysning.
 ## Tiden räknas ur spelets tick, så den följer med i sparningen och är densamma för alla i ett nätspel.
 
-const DAY_TICKS := 14400 # ett dygn är 12 minuter i normal fart
-const START := 0.16 # ett nytt spel börjar på förmiddagen
-const DUSK := 0.70 # så stor del av dygnet är dag
+const Energy = preload("res://scripts/sim/energy.gd")
+const DAY_TICKS := Energy.DAY_TICKS
+const START := Energy.START
+const DUSK := Energy.DUSK
 const STILL := 0.33 # tiden som visas när dygnet är avstängt: som spelet alltid har sett ut
 const SETTINGS := "user://skala3d_bild.cfg"
 
@@ -35,7 +36,7 @@ func time_of(tick_n: int) -> float:
 		return fixed
 	if not enabled:
 		return STILL
-	return fposmod(float(tick_n) / DAY_TICKS + START, 1.0)
+	return Energy.time_of(tick_n)
 
 static func _ss(a: float, b: float, x: float) -> float:
 	var k := clampf((x - a) / (b - a), 0.0, 1.0)

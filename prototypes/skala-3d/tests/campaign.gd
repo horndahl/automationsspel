@@ -398,7 +398,11 @@ func mill(p: Vector2i, it: String, dest = null) -> void:
 	wind(p + Vector2i(1, -2))
 
 func connect_motor(end: Vector2i, metal: Vector2i, copper: Vector2i) -> void:
-	wind(end + Vector2i(-6, -3))
+	if end == MOTOR:
+		for p in [Vector2i(33, 13), Vector2i(32, 21), Vector2i(31, 29)]:
+			build({"kind": "power", "ptype": "pole"}, p)
+	else:
+		wind(end + Vector2i(-6, -3))
 	depot(end)
 	belt(end + Vector2i.LEFT)
 	for i in 2:
@@ -420,16 +424,26 @@ func startup() -> void:
 	line("motor", Vector2i(35, 15))
 	mill(Vector2i(44, 28), "plat")
 	mill(Vector2i(6, 29), "trad")
-	supply("plat", 70)
+	supply("plat", 135)
+	supply("trad", 90)
+	# Flytta båda startverken till motorlinjen. Tre av de fem stolparna räcker.
+	for p in [Vector2i(45, 26), Vector2i(7, 27)]:
+		near(p)
+		expect(s.remove_at("floor", p.x, p.y), "Flytta startverk")
 	connect_motor(MOTOR, Vector2i(26, 11), Vector2i(26, 27))
 	wait_for(func(): return stock(MOTOR, "motor") >= 2, 45, "första motorn i lager")
+	check(s.world.at(35, 15).pw == 1.0 and not s.has_unlock("vind"), "Startverket driver hela motorlinjen")
+	research("vind")
+	supply("motor", 12)
+	wind(Vector2i(45, 26))
+	wind(Vector2i(7, 27))
 	supply("plat", 65)
 	depot(DOCK)
 	belt(Vector2i(51, 17))
 	for it in ["kisel", "metall", "kol", "koppar"]:
-		supply("plat", 25)
-		supply("trad", 18)
-		supply("motor", 4)
+		supply("plat", 35)
+		supply("trad", 20)
+		supply("motor", 6)
 		mill(DEPOTS[it] - Vector2i(3, 0), it)
 	fetch(COAL, "kol", 1)
 	tick()
@@ -527,13 +541,13 @@ const CRYSTAL := Vector2i(18, 23)
 func second_factory() -> void:
 	supply("plat", 195)
 	supply("trad", 180)
-	supply("motor", 40)
+	supply("motor", 55)
 	# Den andra fabriken använder samma motorritning vid två rikare fält.
 	line("motor", Vector2i(-5, 25))
 	connect_motor(EXTRA.motor, Vector2i(-14, 15), Vector2i(-11, 44))
 	wait_for(func(): return stock(EXTRA.motor, "motor")>0, 80, "motorfabriken i väster")
 	for it in ["plat", "kisel", "kol"]:
-		supply("plat", 40)
+		supply("plat", 55)
 		mill(EXTRA[it] - Vector2i(6 if it == "plat" else 3, 0), it, EXTRA[it])
 	depot(CRYSTAL)
 	walk(Vector2i(17, 25))
@@ -804,13 +818,14 @@ func outpost() -> void:
 	supply("motor", 60)
 	receiving(ALU, 0, 12)
 	receiving(ICE, 2, 30)
+	supply("plat", 200)
 	fluid("pump", -508, -169)
 	fluid("tank", -506, -168)
 	fluid("ror", -505, -166)
 	fluid("ror", -505, -165)
 	fluid("raffinaderi", -506, -164)
-	for y in [-166, -162, -160]:
-		wind(Vector2i(-510, y))
+	for p in [Vector2i(-510, -166), Vector2i(-510, -158), Vector2i(-501, -158)]:
+		wind(p)
 	build({"kind": "power", "ptype": "pole"}, Vector2i(-505, -160))
 	for x in [-506, -504]:
 		build({"kind": "drill"}, Vector2i(x, -159), 0)
@@ -845,7 +860,8 @@ func frost() -> void:
 	mine("litium", 21, Vector2i(-488, 188))
 	research("batteri")
 	batch("batteri", 20)
-	for x in [30, 32, 34]:
+	supply("plat", 100)
+	for x in [22, 30, 38]:
 		wind(Vector2i(x, 45))
 	fluid("laddare", 32, 48)
 	depot(Vector2i(30, 48))
