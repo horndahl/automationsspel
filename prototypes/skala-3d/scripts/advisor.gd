@@ -126,7 +126,7 @@ func refresh() -> void:
 		s.research_active, s.free_copies, s.bench.editing, s.bench.level, s.order_count, s.bench.grid.rev]
 	if key != _stamp:
 		_stamp = key
-		var next := suggest(s, main.view)
+		var next := suggest(s, main.view, hud.motor_plan)
 		if next != tip:
 			tip = next
 			message.text = tip.get("text", "")
@@ -134,13 +134,13 @@ func refresh() -> void:
 			# Reservera plats även för pilen och den bredare ramen vid hovring.
 			action.custom_minimum_size.x = ceilf(action.get_theme_font("font").get_string_size(action.text, HORIZONTAL_ALIGNMENT_LEFT, -1, 13).x) + 52
 	# Kretskort och sondmoduler har redan en klickbar rad med material och takt.
-	action.visible = action.text != "" and (hud.step_target == "" or hud.step_target != tip.target)
+	action.visible = action.text != "" and (hud.step_target == "" or hud.step_target != tip.target or tip.action == "Show stop")
 	visible = not tip.is_empty()
 
 static func _tip(text: String, link := "", target := "") -> Dictionary:
 	return {"text": text, "action": link, "target": target}
 
-static func suggest(s, view: String) -> Dictionary:
+static func suggest(s, view: String, motors: MotorPlan = null) -> Dictionary:
 	if s.phase == "bench":
 		return _garage(s, view)
 	if view == "bench":
@@ -190,7 +190,8 @@ static func suggest(s, view: String) -> Dictionary:
 				var power: Dictionary = s.power_summary()
 				if power.short_grids > 0 or power.dark > 0:
 					return _tip(B.t("Research Wind power for more turbines or feed a wood boiler for 80 kW."), "Research", "vind")
-			return _tip(B.t("Run copies in parallel or collect %d motors first. Compare both options in the motor plan (K).") % MotorPlan.BUFFER, "Recipes", "motor")
+			var plan := motors if motors != null else MotorPlan.new()
+			return _tip(MotorPlan.advice(plan.sample(s)), "Recipes", "motor")
 		"kretskort":
 			if not s.research_is_done("ugn"):
 				return _project(s, "ugn")

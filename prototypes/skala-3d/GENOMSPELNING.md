@@ -57,7 +57,7 @@ Hela kampanjen gick från garaget till tio plåtar på månen med 29 forskningsp
 
 - **Lagerskydd.** Av 21 plåtar med lägsta saldo 20 kunde en transport ta en. Nästa transport och bandet fick inga. När första varan var skyddad släppte bandet fram tråd. Centrallagrets båda portar delade på den sista fria plåten.
 - **Byggpaus.** Den sista lärlingen på en gruvrunda byggde ett band av en fri plåt, sparade 20 och återgick efter omladdning till samma fyndighet. En sparning från version 2da1abf behöll sina tre utförare och sex fria plåtar för transport.
-- **Motorplan.** I provfabriken gav ritningen 12 motorer per minut och två kopior klarade tillsammans 24. [Fyra kopior ger 48](screenshots/motorplan.png) med tillräcklig matning och el. Kampanjen använde den andra vägen. Den samlade 138 motorer och ställde utgången på 45/min. Samtliga elva etapper gick igenom till tio plåtar på månen.
+- **Tips för motorleveransen.** [Sandlådan](screenshots/motorsandlada.png) gav 12, 24, 36 och 48 motorer per minut med en till fyra linjer. Fabrikens klocka stod still och sparläget var identiskt efter provet. I provfabriken gav ritningen 12 motorer per minut och två kopior klarade tillsammans 24. [Fyra kopior ger 48](screenshots/motorplan.png) med tillräcklig matning och el. Kampanjen använde den andra vägen. Den samlade 138 motorer och ställde utgången på 45/min. Samtliga elva etapper gick igenom till tio plåtar på månen.
 
 ## Med vindkraft och dygn · 18 december 2026
 

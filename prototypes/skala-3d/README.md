@@ -123,10 +123,16 @@ Välj en inport för att se [varor med namn och ikon](screenshots/inportstabell.
 
 ### Från första motorn till 45 i minuten
 
-Klicka på **Motorplan** i fjärde beställningen eller välj Motor i receptboken (**K**). [Planen](screenshots/motorplan.png) visar hur många motorer ritningen gav i provkörningen, vad fabriken tillverkar per minut och vad som faktiskt nått kajen under de senaste 60 sekunderna. Kontrollera el, matning och den gröna utporten om siffrorna skiljer sig åt.
+Välj **Prova motorlinjen** i beställningen på 20 motorer. På [provbordet](screenshots/motorsandlada.png) ligger redan en färdig linje. Tryck på **Provkör** och följ de två banden. Pressen gör plåt av metall, dragverket gör tråd av koppar och monteringen sätter ihop motorn. Välj **×1** om du vill se varje steg i normal fart. **×6** snabbar på provet och mellanslag pausar det.
 
-- **Kör parallellt.** Med 12 motorer i minuten per kopia behöver du fyra kopior för 48/min. Med [Motorpar](#ingenjörsprov) på 24/min räcker två fullt matade kopior med el. Planen räknar på din snabbaste sparade motorritning. Kapaciteten i världen räknas på de versioner som står ute.
-- **Samla i ett lager.** Forska fram Bandbro och Lager. Låt utgången vara utan band tills lagret har 138 motorer över lägsta saldo. Välj **Band ut → 45/min** och dra ett obrutet band till kajen. Första minuten fyller mätaren, sedan behöver du hålla takten i två minuter. Tre extra motorer ger lite marginal. Undvik andra uttag under tiden.
+Sandlådan räknar vad som kommer ut under en minut från första motorn. Lägg till en linje och provkör igen. [Fyra likadana linjer](screenshots/motorlinjer.png) med fri tillförsel ger tillsammans 48 motorer i minuten. Du kan alltid återvända via **Recept (K) → Motor → Prova i sandlådan** när motorreceptet är upplåst.
+
+Provet har egna råvaror och lämnar din ritning orörd. I enspelarläge pausas fabriken. I nätspel fortsätter den gemensamma fabriken som vanligt. Bara motorer i det riktiga spelet räknas till beställningen.
+
+I fjärde beställningen behöver kajen minst 45 motorer per minut i två minuter. [Tips för motorleveransen](screenshots/motortips.png) ger ett råd utifrån din fabrik. [Visa exempel](screenshots/motorplan.png) jämför tillverkning med leveranser och visar två sätt att nå målet.
+
+- Med el och råvaror ger fyra kopior av provlinjen 48 motorer per minut. Med [Motorpar](#ingenjörsprov) på 24/min räcker två. Exemplet utgår från din snabbaste sparade motorritning. Kapaciteten i fabriken utgår från de versioner som står ute.
+- Med forskning i Bandbro och Lager kan du samla motorer först. Låt utgången vara utan band tills lagret har 138 motorer över lägsta saldo. Välj **Band ut → 45/min** och dra ett obrutet band till kajen. Första minuten fyller mätaren, sedan behöver du hålla takten i två minuter. Tre extra motorer ger lite marginal. Undvik andra uttag under tiden.
 
 ## Från kretskort till sondmoduler
 

@@ -656,9 +656,9 @@ func quit_game() -> void:
 	_save()
 	get_tree().quit()
 
-## Simuleringen står still: paus, eller huvudmenyn framme när man spelar ensam.
+## I enspelarläge stannar världen även i huvudmenyn och under prov i sandlådan.
 func halted() -> bool:
-	return paused or (hud.menu_visible() and not net.active)
+	return paused or (not net.active and (hud.menu_visible() or hud.motor_test != null))
 
 # ---------- nätspel ----------
 
@@ -5095,6 +5095,9 @@ func _key(ev: InputEventKey) -> void:
 	if k == KEY_ESCAPE and hud.menu_visible():
 		hud.show_menu(false)
 		return
+	if k == KEY_SPACE and hud.motor_test != null:
+		hud.motor_test.toggle()
+		return
 	if k == KEY_ESCAPE and hud.window_visible():
 		hud.close_window()
 		return
@@ -6167,6 +6170,59 @@ func _test_order_pace() -> void:
 	s.unlocks.append("slutmontering")
 	hud._update_texts()
 	_st("färdig forskning tar bort behovet från panelen", not plan.strip.visible)
+
+func _test_motor_sandbox() -> void:
+	adopt(Demo.floor_phase())
+	hud._update_texts()
+	hud.step_button.pressed.emit()
+	var plan = hud.motor_plan
+	_st("motorordern visar ett enda tips med frivilliga exempel", hud.book_visible() and hud.book_item == "motor"
+		and plan.heading.text.contains("45") and not plan.status.text.contains("138") and not plan.details.visible)
+	plan.toggle.pressed.emit()
+	hud.update(0.2)
+	_st("uträkningarna finns kvar efter uppdatering", plan.details.visible and plan.copies.text.contains("48/min") and plan.storage.text.contains("138"))
+	plan.toggle.pressed.emit()
+	var original: String = s.to_text()
+	var old_pause := paused
+	hud.book_right.find_child("TryMotors", true, false).pressed.emit()
+	var test = hud.motor_test
+	_st("sandlådan öppnar en färdig linje utan att starta den", test != null and not test.running and test.lines == 1 and test.less.disabled and halted())
+	if test == null:
+		hud.close_window()
+		return
+	var world_speed := speed
+	test.find_child("Speed1", true, false).pressed.emit()
+	test.run.pressed.emit()
+	test._process(0.05)
+	_st("provet kan följas i normal takt utan att ändra spelets fart", test.test_speed == 1 and speed == world_speed)
+	test.find_child("Speed6", true, false).pressed.emit()
+	test.run.pressed.emit()
+	var frozen: int = test.stage.grid.transport_tick()
+	test._process(0.1)
+	_st("paus stoppar även ett prov före första motorn", not test.running and test.stage.grid.transport_tick() == frozen and test.run.text == B.t("Resume"))
+	for i in range(1, 5):
+		if i > 1:
+			test.more.pressed.emit()
+		test.run.pressed.emit()
+		for j in 145:
+			test._process(0.1)
+		_st("antal provlinjer %d ger rätt antal vid utporten" % i, test.finished and test.output == 12 * i and test.elapsed == B.TICKS_PER_MIN)
+	_st("fyra provlinjer räcker till kajens takt", test.more.disabled and test.output > Hud.MotorPlan.ORDER.amount)
+	test.less.pressed.emit()
+	_st("ändra antalet nollställer mätningen", test.lines == 3 and not test.started and test.output == 0)
+	test.back.pressed.emit()
+	_st("sandlådan lämnar hela sparläget och pausvalet orörda", s.to_text() == original and paused == old_pause and hud.motor_test == null and hud.book_details.is_visible_in_tree() and not plan.details.visible)
+	hud.close_window()
+	adopt(Demo.build("motorstart"))
+	_enter_bench(true)
+	hud._update_texts()
+	var board = s.bench.grid
+	hud.step_button.pressed.emit()
+	_st("första motorbeställningen öppnar sandlådan direkt från bänken", hud.step_button.visible and hud.motor_test != null and hud.motor_test._order_id == 3)
+	hud.show_map(true)
+	_st("sidbyte avslutar provet och behåller den egna bänken", hud.motor_test == null and hud.page_speed.visible and view == "bench" and s.bench.grid == board)
+	hud.close_window()
+	_leave_bench()
 
 func _test_engineering() -> void:
 	adopt(Demo.floor_phase())
@@ -8064,12 +8120,7 @@ func _selftest(f: int) -> void:
 				_st("målgång visas med rätt lärling och en väg tillbaka", hud.order_label.text.contains(B.t("Apprentice %d") % 2) and hud.order_label.text.contains(B.t("Order complete")) and hud.step_text.text.contains(B.t("View Moon outpost")))
 		414:
 			if not saving:
-				adopt(Demo.floor_phase())
-				hud._update_texts()
-				hud.step_button.pressed.emit()
-				_st("motorordern öppnar båda alternativen i receptboken", hud.book_visible() and hud.book_item == "motor"
-					and is_instance_valid(hud.motor_plan.copies) and hud.motor_plan.copies.text.contains("48/min") and hud.motor_plan.storage.text.contains("138"))
-				hud.close_window()
+				_test_motor_sandbox()
 				var early = Demo.floor_phase()
 				early.order_idx = 5
 				early.unlocks.append_array(B.research_def("ugn").unlocks)

@@ -1163,6 +1163,8 @@ var step_target := ""
 var step_text: RichTextLabel
 var side_orders: RichTextLabel
 var motor_plan := MotorPlan.new()
+const MotorSandbox = preload("res://scripts/motor_sandbox.gd")
+var motor_test: MotorSandbox
 var probe_plan := ProbePlan.new()
 var assembly_plan := AssemblyPlan.new()
 var advisor: Advisor
@@ -1215,6 +1217,8 @@ func _open_order_step() -> void:
 	if o.item == "motor":
 		show_book(true, "motor")
 		book_details.scroll_vertical = 0
+		if o.kind == "count":
+			_open_motor_test()
 		return
 	if o.item not in ["kretskort", "sondmodul"]:
 		return
@@ -1284,14 +1288,14 @@ func _moon_step(s, tight: bool, full: bool) -> void:
 
 func _order_step(s, o, tight: bool) -> void:
 	step_target = ""
-	step_button.visible = not tight and o != null and o.item in ["motor", "kretskort", "sondmodul"] and s.research_open()
+	var first_motors: bool = o != null and o.item == "motor" and o.kind == "count"
+	step_button.visible = first_motors or (not tight and o != null and o.item in ["motor", "kretskort", "sondmodul"] and s.research_open())
 	if not step_button.visible:
 		return
 	if o.item == "motor":
-		var d := motor_plan.sample(s)
 		step_target = "motor"
-		step_text.text = dot("motor") + "  [b]" + B.t("Motor plan") + "[/b]  ·  " + B.t("Built %s/min") % MotorPlan.pace(d.made)
-		step_button.tooltip_text = MotorPlan.advice(d) + "\n" + B.t("K · Compare copies and storage")
+		step_text.text = dot("motor") + "  [b]" + (B.t("Try the motor line") if first_motors else B.t("Tips for motor deliveries")) + "[/b]"
+		step_button.tooltip_text = B.t("Test a ready-made prototype without changing your factory.") if first_motors else MotorPlan.advice(motor_plan.sample(s))
 		return
 	var project := ProbePlan.next_project(s)
 	var parts := []
@@ -1350,7 +1354,7 @@ func _rate_text(o: Dictionary, hold: int, full: bool) -> String:
 
 static func order_guide(s, o: Dictionary, plan = null) -> String:
 	if o.item == "motor" and o.kind == "flow":
-		return B.t("Run copies in parallel or collect %d motors first. Compare both options in the motor plan (K).") % MotorPlan.BUFFER
+		return B.t("The countdown starts when the dock receives %d motors in one minute.") % o.amount
 	if o.item == "kretskort" and s.research_is_done("ugn"):
 		return B.t("Smelt 2 silicon into 1 wafer and add 2 wire in an assembler. Deliver 10 boards/min to earn 20 boards for research.")
 	if o.item == "sondmodul":
@@ -1927,6 +1931,7 @@ func _set_window(panel: Control, v: bool) -> void:
 	if menu_visible():
 		show_menu(false)
 	if panel != active_page:
+		close_motor_test()
 		tool_picker.hide()
 		get_viewport().gui_release_focus()
 		main.cancel_pointer()
@@ -1962,6 +1967,7 @@ func _update_window_speed() -> void:
 func close_window() -> void:
 	if active_page == null:
 		return
+	close_motor_test()
 	get_viewport().gui_release_focus()
 	active_page.hide()
 	active_page = null
@@ -4906,6 +4912,7 @@ func focus_search() -> void:
 		return
 	if not book_visible():
 		show_book(true)
+	close_motor_test()
 	book_search.grab_focus()
 	book_search.select_all()
 
@@ -4919,7 +4926,33 @@ func _book_matches(item: String, query: String) -> bool:
 	var rid := main_recipe(item)
 	return rid != "" and B.t(B.MACHINES[machine_of(rid)].name).to_lower().contains(query)
 
+func motor_test_button() -> Button:
+	var button := _cta(B.t("Try in sandbox"), _open_motor_test, B.t("Test a ready-made prototype without changing your factory."), true)
+	button.name = "TryMotors"
+	return button
+
+func _open_motor_test() -> void:
+	if motor_test != null or not book_visible() or book_item != "motor" or not recipe_known("motor"):
+		return
+	get_viewport().gui_release_focus()
+	book_details.get_parent().hide()
+	page_speed.hide()
+	motor_test = MotorSandbox.new()
+	book_panel.add_child(motor_test)
+	var order = main.s.current_order()
+	motor_test.setup(self, order.id if order != null else -1, main.net.active, close_motor_test)
+
+func close_motor_test() -> void:
+	if motor_test == null:
+		return
+	book_panel.remove_child(motor_test)
+	motor_test.queue_free()
+	motor_test = null
+	book_details.get_parent().show()
+	page_speed.show()
+
 func show_book(v: bool, item := "") -> void:
+	close_motor_test()
 	_set_window(book_panel, v)
 	if not v:
 		return
@@ -4945,7 +4978,7 @@ func book_visible() -> bool:
 	return book_panel.visible
 
 func _update_book() -> void:
-	var key := "%d|%d|%s" % [main.s.get_instance_id(), main.s.item_stamp(), book_search.text]
+	var key := "%d|%d|%s|%s" % [main.s.get_instance_id(), main.s.item_stamp(), book_search.text, main.s.order_idx == 3 and main.s.phase == "floor"]
 	if book_item + "|" + key == book_key:
 		return
 	_rebuild_book()
@@ -5210,6 +5243,10 @@ func _rebuild_book() -> void:
 		book_right.add_child(Models.icons.recipe_row(rid, 40, 20))
 		if item == "motor" and main.s.order_idx == 3 and main.s.phase == "floor":
 			motor_plan.build(self, book_right)
+		elif item == "motor" and recipe_known("motor"):
+			var test := motor_test_button()
+			test.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+			book_right.add_child(test)
 		if item == "motor" and Exam.available(main.s):
 			book_right.add_child(EngineeringPanel.shortcut(self))
 		if item in AssemblyPlan.ITEMS and recipe_known(item) and (item == "navigator" or not main.s.has_unlock("slutmontering")):

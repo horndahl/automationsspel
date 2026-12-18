@@ -307,7 +307,7 @@ func on_deliver(sink: Dictionary, item: String) -> void:
 		production.shipped(item)
 		if item == "motor" and not first_motor_docked and phase == "floor" and order_idx == 3:
 			first_motor_docked = true
-			say(B.t("First motor at the dock! Open the motor plan (K) to compare copies and storage."))
+			say(B.t("First motor at the dock! Keep them coming."))
 		if phase == "floor" and order_idx == B.ORDERS.size() - 1 and B.EXPEDITION.has(item) and is_same(sink, world.at(B.DELIVERY.position.x, B.DELIVERY.position.y)):
 			if not payload.has(item):
 				payload[item] = []

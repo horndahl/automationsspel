@@ -9,6 +9,9 @@ const BUFFER = ORDER.amount * (ORDER.minutes + 1) + 3
 
 var heading: RichTextLabel
 var status: RichTextLabel
+var toggle: Button
+var details: VBoxContainer
+var stats: RichTextLabel
 var copies: RichTextLabel
 var storage: RichTextLabel
 var _stamp := []
@@ -63,37 +66,61 @@ static func pace(rate: float) -> String:
 
 static func advice(d: Dictionary) -> String:
 	if d.delivered >= ORDER.amount:
-		return B.t("On target. Keep the dock supplied until the timer finishes.")
+		return B.t("The dock is on pace. Keep this line running until the timer finishes.")
 	if d.stock >= BUFFER:
-		return B.t("Buffer ready. Set the belt output to %d/min and connect it to the dock.") % ORDER.amount
+		return B.t("You have enough in storage. Set the belt output to %d/min and connect it to the dock.") % ORDER.amount
 	if d.problem == "noel":
-		return B.t("Power · Check the poles and power supply at the motor line.")
+		return B.t("A motor line has no power. Check its nearest power pole.")
 	if d.problem == "block":
-		return B.t("Output blocked · Check the green port and the next belt or storage.")
+		return B.t("Motors are stuck. Follow the belt from the green output to find the blockage.")
 	if d.problem == "starve" and d.material in B.ITEMS:
-		return B.t("Input · A motor line is waiting for %s. Check the drill and the input belt.") % B.item_name(d.material).to_lower()
+		return B.t("A motor line needs %s. Follow its input belt back to the source.") % B.item_name(d.material).to_lower()
+	if d.rate <= 0 and d.capacity <= 0:
+		return B.t("Try the sample line to see how to get a motor out of the assembler.")
 	if d.capacity == 0:
-		return B.t("Place a motor container from the library and connect its inputs.")
-	if d.made >= ORDER.amount:
-		return B.t("Transport · Production is fast enough. Check the route to the dock and any storage limits.")
-	return B.t("Build more copies or collect a batch before you connect the dock.")
+		return B.t("Place a motor container from the library (B) near your drills.")
+	if d.made >= ORDER.amount or (d.made > 0 and d.delivered == 0):
+		return B.t("Follow the motors from the green output. Does the belt reach the dock?")
+	if d.capacity >= ORDER.amount:
+		return B.t("Your lines can reach the target. Check that each one keeps receiving materials.")
+	return B.t("Try feeding the same dock from several motor lines. You can try this in the sandbox.")
 
 func build(ui, parent: VBoxContainer) -> void:
 	var panel: PanelContainer = ui._panel(Color("0e1e2e"))
 	panel.name = "MotorPlan"
 	var col: VBoxContainer = ui._column(6)
+	var title := HBoxContainer.new()
+	title.add_child(ui.IdeaPanel.lamp(ui, ui.IdeaPanel.GOLD))
 	heading = ui._rich(0)
+	heading.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	heading.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	heading.text = "[b]" + B.t("Deliver at least %d motors per minute to the dock for %d minutes.") % [ORDER.amount, ORDER.minutes] + "[/b]"
+	title.add_child(heading)
+	col.add_child(title)
 	status = ui._rich(0)
-	col.add_child(heading)
 	col.add_child(status)
+	var actions := HBoxContainer.new()
+	actions.add_child(ui.motor_test_button())
+	toggle = ui._button(B.t("Show examples ▾"), _toggle)
+	actions.add_child(toggle)
+	col.add_child(actions)
+	details = ui._column(6)
+	details.hide()
+	stats = ui._rich(0)
+	details.add_child(stats)
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 10)
-	copies = _option(ui, row, B.t("Parallel lines"))
-	storage = _option(ui, row, B.t("One storage"))
-	col.add_child(row)
+	copies = _option(ui, row, B.t("Several lines"))
+	storage = _option(ui, row, B.t("Save up motors first"))
+	details.add_child(row)
+	col.add_child(details)
 	panel.add_child(col)
 	parent.add_child(panel)
 	refresh(ui.main.s)
+
+func _toggle() -> void:
+	details.visible = not details.visible
+	toggle.text = B.t("Hide examples ▴") if details.visible else B.t("Show examples ▾")
 
 static func _option(ui, row: HBoxContainer, title: String) -> RichTextLabel:
 	var box: PanelContainer = ui._panel(Color("193044"))
@@ -108,15 +135,16 @@ static func _option(ui, row: HBoxContainer, title: String) -> RichTextLabel:
 
 func refresh(s) -> void:
 	var d := sample(s)
-	heading.text = "[b]" + B.t("Motor plan") + "[/b]   ·   " + B.t("Built %s/min  ·  Dock %d of %d in 60 s") % [pace(d.made), d.delivered, ORDER.amount]
-	status.text = "[color=#ffbf76]" + advice(d) + "[/color]"
+	status.text = "[color=#ffcd90]" + B.t("Tip") + "  ·  [/color]" + advice(d)
+	stats.text = B.t("Your factory makes %s/min. The dock received %d in the last minute.") % [pace(d.made), d.delivered]
 	if d.rate > 0:
 		copies.text = "[b]%s[/b]  ·  %s/min\n" % [d.name.replace("[", "[lb]"), pace(d.rate)]
 		if d.copies == 1:
-			copies.text += B.t("One copy is enough. Installed capacity is %s/min.") % pace(d.capacity)
+			copies.text += B.t("One fully supplied copy is enough.")
 		else:
-			copies.text += B.t("%d copies at full speed give %s/min. Installed capacity is %s/min.") % [d.copies, pace(d.rate * d.copies), pace(d.capacity)]
+			copies.text += B.t("With power and materials, %d copies together make %s/min.") % [d.copies, pace(d.rate * d.copies)]
+		copies.text += "\n" + B.t("Installed capacity · %s/min") % pace(d.capacity)
 	else:
 		copies.text = B.t("Seal a blueprint that sends motors through an output.")
-	storage.text = B.t("Largest free stock · %d / %d") % [d.stock, BUFFER] + "\n"
-	storage.text += B.t("Collect %d motors without an output belt. Set %d/min, then connect the dock. Allow one minute to fill the counter and two to hold it.") % [BUFFER, ORDER.amount]
+	storage.text = B.t("One option is to store %d motors before connecting the belt. Set the output to %d/min. This covers the first minute and the timed delivery.") % [BUFFER, ORDER.amount]
+	storage.text += "\n" + B.t("Most available in one storage · %d") % d.stock

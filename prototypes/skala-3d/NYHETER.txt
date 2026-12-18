@@ -2,6 +2,12 @@ SKALA 3D – NYHETER
 ==================
 18 december 2026
 ----------------
+- Vid första motorbeställningen kan du välja Prova motorlinjen.
+  Tryck på Provkör och följ varorna genom maskinerna. Du kan
+  lägga till fler linjer för att se hur många motorer som
+  kommer ut på en minut. Provet har egna råvaror.
+- I fjärde beställningen finns Tips för motorleveransen.
+  Välj Prova i sandlådan eller Visa exempel för mer hjälp.
 - Ett nytt spel börjar på rad 1. Håll pekaren över en
   radknapp för att se vilka verktyg och tangenter raden har.
 - Efter 10 plåt visas Välj borr vid beställningen. Knappen
@@ -78,8 +84,6 @@ SKALA 3D – NYHETER
   en känd vara är slut i hela fabriken.
 - Välj Bygg tills vidare på en lärling. Återgå till sysslan
   startar om den sparade rundan, även efter att du laddat spelet.
-- Öppna Motorplan i fjärde ordern. Jämför takten på din ritning
-  med vad som når kajen. Välj mellan fler kopior och en buffert.
 - Prova\Prova-el.cmd börjar före skymningen. Hitta en plats där
   den andra vindsnurran täcker nattens underskott på 20 kW.
 - När du har levererat 20 motorer får du två vindsnurror och fem

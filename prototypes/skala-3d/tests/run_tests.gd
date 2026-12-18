@@ -1486,6 +1486,22 @@ func _factory_start_tests() -> void:
 	s.world.add(batch)
 	s.lager_minimum(22,32,"motor",20)
 	check("motorplanens buffert räknar bara frisläppta motorer", plan.sample(s).stock == 130)
+	var state: Dictionary = data.duplicate()
+	state.problem = "starve"
+	state.material = "koppar"
+	check("motortipset säger vilken vara som saknas", plan.advice(state).contains("koppar") and not plan.advice(state).contains("138"))
+	state.problem = "noel"
+	check("strömbrist går före fler motorlinjer", plan.advice(state).contains("elstolpen"))
+	state.problem = "block"
+	check("ett stopp leder till utporten", plan.advice(state).contains("utgången"))
+	state.problem = ""
+	check("under målet föreslås ett riskfritt prov", plan.advice(state).contains("sandlådan"))
+	state.capacity = 48.0
+	check("tillräcklig kapacitet ger råd om matningen", plan.advice(state).contains("material"))
+	state.stock = plan.BUFFER
+	check("färdigt lager ger hjälp att ansluta till kajen", plan.advice(state).contains("45/min"))
+	state.delivered = 45
+	check("rätt takt går före ändringar i fabriken", plan.advice(state) == B.t("The dock is on pace. Keep this line running until the timer finishes."))
 
 func _energy_tests() -> void:
 	print("Vindkraft och solenergi")

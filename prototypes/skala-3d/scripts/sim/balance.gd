@@ -495,7 +495,7 @@ const ORDERS := [
 	{"id": 3, "text": "Deliver 20 motors", "kind": "count", "item": "motor", "amount": 20,
 		"unlocks": ["floor"], "reward": {"plat": 80, "trad": 40},
 		"flavor": "The assembler is unlocked. One motor = 1 plate + 3 wire. Lead both plate and wire into the assembler, and lay a belt from the green arrow to Stores. That is where the motors are counted."},
-	{"id": 4, "text": "Motors 45/min for 2 min", "kind": "flow", "item": "motor", "amount": 45, "minutes": 2,
+	{"id": 4, "text": "Deliver 45 motors/min for 2 min", "kind": "flow", "item": "motor", "amount": 45, "minutes": 2,
 		"unlocks": [], "reward": {"plat": 120, "trad": 80},
 		"flavor": "Power your drills and containers with wind. Start Belt bridge, then Storage (F). Deliver parts to the workshop in the garage. The dock sells every delivery."},
 	{"id": 5, "text": "Circuit boards 10/min for 2 min", "kind": "flow", "item": "kretskort", "amount": 10, "minutes": 2,
