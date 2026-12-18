@@ -19,6 +19,119 @@ var slot := 1
 var editing := false
 var section := 0
 
+## De tre första beställningarna. Behåll index på samtliga tio knappar
+## även när en grupp inte syns. Egna rader visas alltid som spelaren valt.
+var garage := false
+var expanded := false
+var reveal: Button
+var next_slot := -1
+var anchor_width := 0.0
+var next_count: Label
+var _world := 0
+
+func _toggle_garage() -> void:
+	expanded = not expanded
+	hud.refresh_tools()
+
+func _garage_view(s, width: int) -> void:
+	if _world != s.get_instance_id():
+		_world = s.get_instance_id()
+		expanded = false
+	var default_row: bool = s.phase == "bench" and layout.index(view) == 0 and layout.rows[view][0] == Rows.DEFAULTS[view][0]
+	garage = default_row and not expanded
+	reveal.visible = default_row
+	reveal.text = B.t("Show all") if garage else B.t("Show fewer")
+	caption.visible = not hud.streamlined() and not reveal.visible
+	next_count = null
+	anchor_width = 0.0
+	next_slot = -1
+	if not garage:
+		return
+	# Förankra raden kring mitten av bänkfasen. Nya verktyg växer åt höger.
+	anchor_width = 128 + (4 if view == "floor" else 6) * (width + hud.tools_box.get_theme_constant("separation"))
+	for i in slots.size():
+		if skip(i):
+			next_slot = i
+			break
+
+func skip(i: int) -> bool:
+	# Press och dragverk har egna knappar. Visa inte maskinerna dubbelt.
+	return garage and (slots[i].choice.is_empty() or slots[i].id == "@machine" or not hud.main.s.tool_unlocked(slots[i].choice.tool))
+
+func short_slot(i: int, width: int, mini: bool) -> Button:
+	var s = hud.main.s
+	var b := Button.new()
+	b.focus_mode = Control.FOCUS_NONE
+	b.disabled = true
+	b.hide()
+	if i != next_slot or mini or s.has_unlock("floor"):
+		return b
+	var order = s.current_order()
+	if order == null or order.kind != "count":
+		return b
+	# När delaren blir tillgänglig tar den över sin plats, utan att
+	# knapparna för borren eller pressen behöver flyttas.
+	var tools := []
+	var names := []
+	if "drill" in order.unlocks:
+		tools.append({"kind":"drill"})
+		names.append(B.t("Drill"))
+	elif "montering" in order.unlocks:
+		tools.append({"kind":"splitter"})
+		tools.append({"kind":"machine", "mtype":"montering"})
+		names.append(B.t("Splitter"))
+		names.append(B.t("Assembler"))
+	elif "floor" in order.unlocks:
+		tools.append({"kind":"copy"})
+		names.append(B.t("Sealing"))
+	else:
+		return b
+	b.show()
+	b.name = "NextUnlock"
+	b.custom_minimum_size = Vector2(width, 104)
+	b.add_theme_stylebox_override("disabled", hud._flat(Color("162b3a"), Color("486456"), 3, 3))
+	b.tooltip_text = B.t("Next unlock") + "  ·  " + " + ".join(names) + "\n" + B.t(order.text)
+	var col: VBoxContainer = hud._column(1)
+	col.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	col.alignment = BoxContainer.ALIGNMENT_CENTER
+	col.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	b.add_child(col)
+	var title: Label = hud._group_label(B.t("Next"))
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	title.add_theme_color_override("font_color", Color("b0d699"))
+	col.add_child(title)
+	for n in names.size():
+		var row: BoxContainer = VBoxContainer.new() if tools.size() == 1 else HBoxContainer.new()
+		row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		row.alignment = BoxContainer.ALIGNMENT_CENTER
+		row.add_theme_constant_override("separation", 2)
+		col.add_child(row)
+		var texture := TextureRect.new()
+		texture.texture = Models.icons.tool_icon(tools[n])
+		texture.custom_minimum_size = Vector2.ONE * (36 if tools.size() == 1 else 23)
+		texture.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		texture.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		texture.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		row.add_child(texture)
+		var label: Label = hud._small(names[n])
+		label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		label.add_theme_font_size_override("font_size", 12)
+		row.add_child(label)
+	next_count = hud._small("")
+	next_count.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	next_count.add_theme_font_size_override("font_size", 12)
+	next_count.add_theme_color_override("font_color", Color("b0d699"))
+	col.add_child(next_count)
+	update_goal()
+	return b
+
+func update_goal() -> void:
+	if next_count != null:
+		var s = hud.main.s
+		var order = s.current_order()
+		if order != null:
+			next_count.text = "%d/%d %s" % [s.order_count, order.amount, B.item_name(order.item).to_lower()]
+
 func setup(ui) -> VBoxContainer:
 	hud = ui
 	layout = hud.main.tool_rows
@@ -28,11 +141,16 @@ func setup(ui) -> VBoxContainer:
 	box = hud._column(8)
 	add_child(box)
 	var side: VBoxContainer = hud._column(5)
+	side.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	side.alignment = BoxContainer.ALIGNMENT_CENTER
 	caption = hud._group_label(B.t("Tool row"))
 	caption.tooltip_text = B.t("Shift+wheel")
 	caption.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	side.add_child(caption)
+	reveal = hud._button("", _toggle_garage, B.t("Switch between the starter tools and the full row."))
+	reveal.add_theme_font_size_override("font_size", 13)
+	reveal.custom_minimum_size.y = 25
+	side.add_child(reveal)
 	var line := HBoxContainer.new()
 	line.add_theme_constant_override("separation", 3)
 	side.add_child(line)
@@ -56,13 +174,13 @@ func setup(ui) -> VBoxContainer:
 	visibility_changed.connect(_mark)
 	return side
 
-func refresh(items: Array) -> Array:
+func refresh(items: Array, width: int) -> Array:
 	hide()
 	var s = hud.main.s
 	view = "floor" if hud.main.view == "floor" else ("hall" if s.bench_level() >= 2 else "bench")
 	catalog = items
 	slots = layout.resolve(view, catalog, s, hud.main.tool)
-	caption.visible = not hud.streamlined()
+	_garage_view(s, width)
 	for i in buttons.size():
 		buttons[i].set_pressed_no_signal(i == layout.index(view))
 	return slots
@@ -116,7 +234,7 @@ func decorate(b: Button, i: int, mini: bool) -> void:
 		b.set_pressed_no_signal(hud._same_tool(hud.main.tool, slots[i].choice.tool))
 		hud.main.play("click", -14)
 		activate(i))
-	if slots[i].options.is_empty():
+	if slots[i].options.is_empty() or garage:
 		return
 	var title := B.t(Rows.GROUPS[slots[i].id])
 	var menu: Button = hud._button("▴" if mini else title + "  ▴", _toggle_group.bind(i))
@@ -135,6 +253,8 @@ func decorate(b: Button, i: int, mini: bool) -> void:
 func activate(i: int) -> void:
 	if slots.is_empty():
 		return
+	if garage and (not hud.tools_box.get_child(i).visible or i == next_slot):
+		_toggle_garage()
 	var entry: Dictionary = slots[i]
 	if (visible and editing and i > 0) or entry.choice.is_empty():
 		open_editor(i)
@@ -168,7 +288,7 @@ func intercept(ev: InputEvent) -> bool:
 			return true
 		if ev.button_index == MOUSE_BUTTON_RIGHT or (visible and editing and ev.button_index == MOUSE_BUTTON_LEFT):
 			for i in range(1, hud.tools_box.get_child_count()):
-				if hud.tools_box.get_child(i).get_global_rect().has_point(ev.position):
+				if hud.tools_box.get_child(i).visible and hud.tools_box.get_child(i).get_global_rect().has_point(ev.position):
 					open_editor(i)
 					return true
 	elif visible and ev.button_index in [MOUSE_BUTTON_LEFT, MOUSE_BUTTON_RIGHT, MOUSE_BUTTON_MIDDLE]:
@@ -221,6 +341,8 @@ func _place() -> void:
 func open_editor(i: int, tab := -1) -> void:
 	if i == 0:
 		return
+	if garage:
+		_toggle_garage()
 	if tab >= 0:
 		section = tab
 	elif not visible or not editing:

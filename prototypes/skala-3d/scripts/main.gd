@@ -357,7 +357,7 @@ func _ready() -> void:
 		hud.show_library(true)
 	if args.has("last") and (args.has("demo") or args.has("load")):
 		hud.show_expedition(true)
-		if args.last == "tio" and s.loaded():
+		if (args.last == "tio" and s.loaded()) or (args.last == "plan" and s.expedition_open()):
 			hud.expedition_panel.show_finale(true)
 		elif args.last == "kaj" and s.expedition_open():
 			hud.expedition_panel.show_pad()
@@ -1722,6 +1722,9 @@ func _done(c: Dictionary, r) -> void:
 				toggle_bench(true)
 			if own:
 				set_tool({"kind": "select"})
+				var flight_plan = hud.expedition_panel.finale
+				if flight_plan != null and flight_plan._edit_mid == c.a[0]:
+					flight_plan.focus_port(c.a[0])
 			hud.refresh_all()
 		"buy_truck":
 			if own:
@@ -6021,6 +6024,61 @@ func _test_wind_map() -> void:
 	_update_ghost()
 	_st("vindkartan försvinner med verktyget", not wind_overlay.visible)
 
+func _test_preflight() -> void:
+	hud.close_window()
+	adopt(Demo.finale(true))
+	var page = hud.expedition_panel
+	hud.show_expedition(true)
+	_st("månbygget kan förberedas med två minuter kvar", page.plan.visible and not page.action.visible and page.clock.text == "3:00  /  5:00")
+	page.plan.pressed.emit()
+	var f = page.finale
+	var mid: String = s.library.back().id
+	_st("förkontrollen väljer en plåtlinje och visar fel port", f.line.get_selected_metadata() == mid and f.drawing.visible and f._config.get("port") == "0:9" and f.primary.disabled)
+	f.pilot.select(1)
+	f.pilot.item_selected.emit(1)
+	f.back.pressed.emit()
+	_st("det går att växla tillbaka till lasten", page.body.visible and not f.visible and page.plan.visible)
+	page.plan.pressed.emit()
+	s.build("bench", {"kind":"belt"}, 3, 5, 1)
+	f.editing.pressed.emit()
+	_st("skydda utkastet på ritbordet", hud.confirm.visible and s.bench.editing == null)
+	hud.confirm.hide()
+	hud.confirm.canceled.emit()
+	_st("avbrutet byte lämnar utkast och val kvar", s.bench.grid.at(3, 5) != null and f.visible and f.pilot.get_selected_metadata() == 2)
+	f.editing.pressed.emit()
+	hud.confirm.hide()
+	hud.confirm.confirmed.emit()
+	_st("öppna rätt ritning och markera utport och motsatt vägg", view == "bench" and s.bench.editing == mid and selected_id == s.bench.grid.at(9, -1).id and hud.flow_overlay._bench_gap.get("wall") == 1)
+	s.remove_port("0:9")
+	s.remove_at("bench", 9, 0)
+	s.remove_at("bench", 9, 1)
+	s.build("bench", {"kind":"belt"}, 9, 1, 1)
+	s.place_port(10, 1, "out", null)
+	hud.show_expedition(true)
+	f.editing.pressed.emit()
+	_st("samma ritning öppnas utan att osparade ändringar tappas", s.bench.grid.at(10, 1) != null and s.bench.grid.at(9, -1) == null)
+	s.reseal("update")
+	hud.show_expedition(true)
+	_st("ny version efter rättning med samma lärling även på paus", f.visible and f.stage.visible and f._config.get("version") == 2 and f._config.get("pilot") == 2 and f.primary.disabled)
+	f.primary.pressed.emit()
+	_st("knappen startar aldrig jordprovet under lastning", s.flight == null and s.loading_ticks() == 3 * B.TICKS_PER_MIN)
+	var crew: Array = s.robots
+	s.robots = []
+	f.refresh()
+	_st("en saknad lärling syns med en väg till bygge", f.crew_action.visible and f.pilot.disabled and f._config.get("field") == "pilot")
+	f.crew_action.pressed.emit()
+	_st("byggknappen tar spelaren till rätt verktyg", view == "floor" and tool.kind == "robot" and not hud.window_visible())
+	s.robots = crew
+	hud.show_expedition(true)
+	var preview_id: int = f.stage.flight.get_instance_id()
+	for i in 150 * B.TPS:
+		s.tick()
+		if s.loaded():
+			break
+	f.refresh()
+	_st("samma förhandsvisning öppnar för prov vid full last", s.loaded() and not f.primary.disabled and f.stage.flight.get_instance_id() == preview_id and s.flight == null)
+	hud.close_window()
+
 func _test_order_pace() -> void:
 	adopt(Demo.build("navigator"))
 	hud._update_texts()
@@ -6283,10 +6341,38 @@ func _test_tool_unlocks() -> void:
 	picker.step(2)
 	_st("återställ plats och växla förbi sista raden", tool_rows.rows.floor[1][1] == "belt" and tool_rows.index("floor") == 0)
 	adopt(Game.new_game())
+	var buttons = hud.tools_box
+	_st("två verktyg och nästa upplåsning ute vid garaget", picker.garage and buttons.get_child_count() == 10 and buttons.get_children().filter(func(b): return b.visible).size() == 3 and buttons.get_child(2).tooltip_text.contains(B.t("Drill")))
+	s.order_count = 6
+	var old_select = buttons.get_child(0)
+	hud.update(0.35)
+	_st("plåträkningen ändrar inte knapparna", picker.next_count.text.begins_with("6/10") and buttons.get_child(0) == old_select)
+	picker.reveal.pressed.emit()
+	_st("visa alla tar fram tio platser", not picker.garage and buttons.get_children().all(func(b): return b.visible))
+	picker.reveal.pressed.emit()
+	picker.step(1)
+	_st("rad två lämnas i fred under bänkfasen", not picker.garage and not picker.reveal.visible)
+	picker.step(-1)
+	tool_rows.assign("floor", 3, "belt")
+	hud.refresh_tools()
+	_st("ett eget val på rad ett tar företräde", not picker.garage and picker.slots[3].id == "belt")
+	tool_rows.reset("floor", 3)
+	hud.refresh_tools()
+	_enter_bench(true)
+	_st("bänken har en press och ett dragverk utan dubbel maskinmeny", picker.garage and buttons.get_child(3).visible and buttons.get_child(4).visible and not buttons.get_child(6).visible)
+	picker.activate(3)
+	_st("fyran väljer pressen", tool.get("mtype") == "press")
+	_leave_bench()
 	s.order_count = s.current_order().amount
 	s._tick_orders()
 	hud.update(0.01)
-	_st("första ordern låser upp borren direkt", not hud.tools_box.get_child(slots.find("drill")).disabled)
+	_st("första ordern låser upp borren direkt", buttons.get_child(3).visible and not buttons.get_child(3).disabled)
+	picker.activate(3)
+	_st("fyran väljer borren på marken och visar nästa två verktyg", tool.kind == "drill" and buttons.get_child(2).tooltip_text.contains(B.t("Assembler")))
+	s.order_count = s.current_order().amount
+	s._tick_orders()
+	hud.update(0.01)
+	_st("efter tråden är delaren valbar och förseglingen nästa mål", not buttons.get_child(2).disabled and buttons.get_child(4).tooltip_text.contains(B.t("Sealing")))
 
 func _test_advisor() -> void:
 	hud.compact = false
@@ -7847,6 +7933,7 @@ func _selftest(f: int) -> void:
 			_test_wind_map()
 			_test_tool_unlocks()
 			_test_order_pace()
+			_test_preflight()
 			_test_engineering()
 			_test_fieldwork()
 			_test_apprentice_ideas()

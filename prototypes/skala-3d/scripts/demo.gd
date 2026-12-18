@@ -714,15 +714,22 @@ static func freight_yard():
 
 ## Fullastad landare, en egen plåtlinje och två lärlingar. Ingen provkörning
 ## eller avfärd har gjorts. Spelaren fattar båda besluten.
-static func finale():
+static func finale(loading := false):
 	var s = expedition()
 	s.build("floor", {"kind": "belt"}, 38, 30, 1, false)
-	s.order_idx = B.ORDERS.size()
-	s.flow_hold = 0
-	for it in B.EXPEDITION:
-		s.payload[it] = []
-		for i in s.payload_goal(it):
-			s.payload[it].append(s.tick_n - B.LOAD_TICKS)
+	if loading:
+		# Låt den lagade linjen nå tre minuter med det vanliga lastflödet.
+		for i in 90 * B.TPS:
+			if s.loading_ticks() >= 3 * B.TICKS_PER_MIN:
+				break
+			s.tick()
+	else:
+		s.order_idx = B.ORDERS.size()
+		s.flow_hold = 0
+		for it in B.EXPEDITION:
+			s.payload[it] = []
+			for i in s.payload_goal(it):
+				s.payload[it].append(s.tick_n - B.LOAD_TICKS)
 	s.unlocks.append_array(["robot", "mall"])
 	s.buy_robot(38, 33)
 	s.buy_robot(39, 33)
@@ -730,10 +737,17 @@ static func finale():
 	var g := Grid.new()
 	for i in 10:
 		g.add(Grid.make_machine("press", i, 1, 1) if i == 1 else Grid.make_belt(i, 1, 1))
+	var outlet := {"edge": 1, "offset": 1, "dir": "out", "item": null}
+	if loading:
+		# Full produktion, men utgången sitter runt hörnet.
+		g.at(9, 1).rot = 0
+		g.add(Grid.make_belt(9, 0, 0))
+		outlet = {"edge": 0, "offset": 9, "dir": "out", "item": null}
 	load_bench(s, false, {"entities": g.entities, "ports": [
-		{"edge": 3, "offset": 1, "dir": "in", "item": "metall"},
-		{"edge": 1, "offset": 1, "dir": "out", "item": null}]})
+		{"edge": 3, "offset": 1, "dir": "in", "item": "metall"}, outlet]})
 	s.seal("Gryning")
+	if loading:
+		s.new_design()
 	s.events.clear()
 	s.messages.clear()
 	return s
@@ -837,6 +851,8 @@ static func build(name: String):
 			return expedition()
 		"tio":
 			return finale()
+		"manbygge":
+			return finale(true)
 		"utpost":
 			return outpost()
 		"transport":

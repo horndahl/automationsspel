@@ -105,6 +105,7 @@ func _init() -> void:
 	_advisor_tests()
 	_recovery_tests()
 	_expedition_tests()
+	_preflight_tests()
 	_finale_tests()
 	_ice_tests()
 	_trouble_tests()
@@ -3700,6 +3701,44 @@ func _lander_tests() -> void:
 	check("hallen i världen bygger månlandare av delarna", got >= 2, got)
 	w.order_idx = 6
 	check("sjunde beställningen mäter månlandare", w.current_order().item == "manlandare" and w.current_order().kind == "flow")
+
+func _preflight_tests() -> void:
+	var s = Demo.finale(true)
+	var mid: String = s.library.back().id
+	var pilot: int = s.robots.back().id
+	var progress: int = s.loading_ticks()
+	var cargo: Dictionary = s.payload.duplicate(true)
+	var state: int = s.checksum()
+	var issue := Game.Moon.preflight(s, mid, 1, pilot, "short")
+	check("förkontrollen vid tre minuter pekar från norr till öster", progress == 3 * B.TICKS_PER_MIN and issue.get("wall") == 1 and issue.get("port") == "0:9", issue)
+	check("bara förhandsvisning, ingen ändring av spel eller last", state == s.checksum() and s.flight == null and s.payload == cargo)
+	s.open_module(mid)
+	check("ritningen med fel utgång ger ändå plåt", s.get_version(mid, 1).card.outputs.front().rate > 0 and s.bench.grid.at(9, -1).port_id == issue.port)
+	check("ta bort hörnet och lägg ett rakt band", s.remove_port(issue.port) == null and s.remove_at("bench", 9, 0) == null and s.remove_at("bench", 9, 1) == null and s.build("bench", {"kind":"belt"}, 9, 1, 1) == null)
+	check("försegla utporten mitt emot metall", s.place_port(10, 1, "out", null) == null and s.reseal("update") == null)
+	check("ny version tappar varken tid eller last", s.loading_ticks() == progress and s.payload == cargo and s.flight == null)
+	var plan := Game.Moon.preflight(s, mid, 2, pilot, "short")
+	check("bara den senaste förseglingen får följa med", plan.get("cost") == 16 and Game.Moon.preflight(s, mid, 1, pilot, "short").has("error"))
+	check("skilj saknad lärling från fel mall", Game.Moon.preflight(s, mid, 2, -1, "short").get("field") == "pilot" and Game.Moon.preflight(s, mid, 2, pilot, "unknown").get("field") == "stamp")
+	check("kontrollen kringgår inte jordprovet eller full last", s.rehearse(mid, 2, pilot, "short") != null and s.flight_control("launch", s.tick_n) != null and s.flight == null)
+	var saved = Game.from_dict(s.to_dict())
+	check("omladdning mitt i lastning bevarar både kö och ritning", saved.payload == cargo and saved.loading_ticks() == progress and Game.Moon.preflight(saved, mid, 2, pilot, "short") == plan)
+	for i in 150 * B.TPS:
+		saved.tick()
+		if saved.loaded():
+			break
+	check("efter lastning gäller samma plan, och spelaren startar själv", saved.loaded() and saved.flight == null and Game.Moon.prepare(saved, mid, 2, pilot, "short") == plan)
+	check("efter eget klick körs jordprovet med vald lärling", saved.rehearse(mid, 2, pilot, "short") == null and saved.flight.plan.pilot == pilot and not saved.flight.lunar and saved.flight_control("launch", saved.flight.plan.serial) != null)
+	var v = s.get_version(mid, 2).duplicate(true)
+	for edge in 4:
+		v.ports[0].edge = edge
+		v.ports[1].edge = (edge + 1) % 4
+		var problem := Game.Moon.layout(v)
+		check("föreslå motsatt utgång i ritningens riktning %d" % edge, problem.get("wall") == Grid.opposite(edge) and problem.get("port") == Grid.port_id(v.ports[1]))
+		v.ports[1].edge = Grid.opposite(edge)
+		check("två motstående portar godtas i riktning %d" % edge, not Game.Moon.layout(v).has("error"))
+	v.card.inputs.append({"item":"koppar","port":"2:3"})
+	check("extra ingång pekas ut på ritningen", Game.Moon.layout(v).get("port") == "2:3")
 
 func _finale_tests() -> void:
 	var s = Demo.finale()

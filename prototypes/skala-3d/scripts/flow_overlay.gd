@@ -31,10 +31,17 @@ func show_bench_gap(gap: Dictionary) -> void:
 		"grid":main.s.bench.grid.get_instance_id(), "rev":main.s.bench.grid.rev}
 	queue_redraw()
 
+func show_bench_port(port: Dictionary, wall: int) -> void:
+	var grid = main.s.bench.grid
+	_bench_gap = {"port":port.id, "cell":Vector2i(port.x, port.y), "wall":wall,
+		"grid":grid.get_instance_id(), "rev":grid.rev}
+	queue_redraw()
+
 func refresh(dt: float) -> void:
 	if not _bench_gap.is_empty():
 		var grid = main.s.bench.grid
-		if main.view == "bench" and main.s.phase == "bench" and grid.get_instance_id() == _bench_gap.grid and grid.rev == _bench_gap.rev and main.tool.kind == "belt":
+		var focused: bool = main.selected_id == _bench_gap.port and main.tool.kind == "select" if _bench_gap.has("port") else main.s.phase == "bench" and main.tool.kind == "belt"
+		if main.view == "bench" and focused and grid.get_instance_id() == _bench_gap.grid and grid.rev == _bench_gap.rev:
 			visible = not main.hud.window_visible() and not main.hud.menu_visible()
 			modulate.a = 1.0
 			if _screen != size or not _camera.is_equal_approx(main.camera.global_transform):
@@ -208,7 +215,10 @@ func _draw() -> void:
 		return
 	_used.clear()
 	if not _bench_gap.is_empty():
-		_draw_gap(_bench_gap)
+		if _bench_gap.has("port"):
+			_draw_port(_bench_gap)
+		else:
+			_draw_gap(_bench_gap)
 		return
 	if _apprentice >= 0:
 		_draw_route(main.s.robot_by_id(_apprentice))
@@ -331,6 +341,20 @@ func _draw_route(r) -> void:
 	if path.size() > 1:
 		draw_arc(at, 12, 0, TAU, 28, border, 6, true)
 		draw_arc(at, 12, 0, TAU, 28, MINT, 3, true)
+
+func _draw_port(mark: Dictionary) -> void:
+	var offset := Vector2(main.BENCH_ORIGIN.x, main.BENCH_ORIGIN.z) + Vector2(0.5, 0.5)
+	var at := offset + Vector2(mark.cell)
+	var radius := maxf(10, _ground(at).distance_to(_ground(at + Vector2(0.68, 0))))
+	draw_arc(_ground(at), radius, 0, TAU, 40, Color("172331"), 6, true)
+	draw_arc(_ground(at), radius, 0, TAU, 40, CORAL, 3, true)
+	if mark.wall >= 0:
+		var frame: Vector2i = main.s.bench.frame
+		var last := Grid.edge_length(mark.wall, frame) - 1
+		var a := _ground(offset + Vector2(Grid.bench_port_cell({"edge":mark.wall, "offset":0}, frame)))
+		var b := _ground(offset + Vector2(Grid.bench_port_cell({"edge":mark.wall, "offset":last}, frame)))
+		draw_line(a, b, Color("172331"), 7, true)
+		draw_line(a, b, Color("a6d78e"), 4, true)
 
 func _draw_gap(gap: Dictionary) -> void:
 	var center := Vector2(gap.cell) + Vector2(0.5, 0.5)

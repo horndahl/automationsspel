@@ -1251,7 +1251,7 @@ func _rate_text(o: Dictionary, hold: int, full: bool) -> String:
 		else:
 			label += "\n[color=#a9d492]" + B.t("Enough delivered to finish.") + "[/color]"
 	elif not last.is_empty() and s.tick_n - last.tick < 15 * B.TPS:
-		label += "\n[color=#ffbc61]" + B.t("Timer reset after %s at %d/%d") % [ExpeditionPanel.duration(last.held / B.TPS * B.TPS), last.rate, o.amount] + "[/color]"
+		label += "\n[color=#ffbc61]" + B.t("Timer reset after %s at %d/%d") % [ExpeditionPanel.elapsed(last.held), last.rate, o.amount] + "[/color]"
 	if full:
 		label += "\n[color=#b8cbd9]" + B.t("The last 60 s count. A dip below %d/min resets the timer.") % o.amount + "[/color]"
 	return label
@@ -1461,7 +1461,10 @@ func _place_tools() -> void:
 	var w: float = tools_panel.get_combined_minimum_size().x
 	var h := maxf(76.0 if streamlined() else 138.0, tools_panel.get_combined_minimum_size().y)
 	tools_panel.size = Vector2(w, h)
-	tools_panel.position = Vector2((root.size.x - w) * 0.5, root.size.y - 12.0 - h)
+	var left := (root.size.x - w) * 0.5
+	if tool_picker.anchor_width > 0 and w < avail:
+		left = clampf((root.size.x - tool_picker.anchor_width) * 0.5, 6, root.size.x - w - 6)
+	tools_panel.position = Vector2(left, root.size.y - 12.0 - h)
 	tools_panel.pivot_offset = Vector2(w / 2.0, tools_panel.size.y)
 	var k := minf(1.0, avail / maxf(w, 1.0))
 	tools_panel.scale = Vector2(k, k)
@@ -2471,8 +2474,8 @@ func show_expedition(v: bool) -> void:
 		return
 	_set_window(expedition_panel, v)
 	if v:
-		expedition_panel.refresh()
-		expedition_panel.show_finale(main.s.loaded() and (main.s.flight != null or expedition_panel.finale != null))
+		var current = expedition_panel.finale
+		expedition_panel.show_finale(main.s.flight != null or (current != null and current.visible and current.owns_plan(main.s)))
 
 func show_production(v: bool) -> void:
 	_set_window(production_panel, v)
@@ -5812,6 +5815,7 @@ func _update_tool_costs(dt: float) -> void:
 	if _tool_have_t > 0.0 or _tool_rows.is_empty():
 		return
 	_tool_have_t = 0.3
+	tool_picker.update_goal()
 	var s = main.s
 	var have := {}
 	# Fjärrbyggen betalas med samma lagersaldon som lärlingens materialkontroll.
@@ -5866,11 +5870,14 @@ func refresh_tools() -> void:
 	_tool_kit = s.power_kit.duplicate()
 	_tool_free_copy = s.free_copies > 0
 	_tool_library_count = s.library.size()
-	var slots := tool_picker.refresh(palette())
 	var mini := streamlined()
 	var slot := 62 if mini else clampi(floori((root.size.x - 212.0) / 10.0), 88, 112)
+	var slots := tool_picker.refresh(palette(), slot)
 	for i in slots.size():
 		var p: Dictionary = slots[i].choice
+		if tool_picker.skip(i):
+			tools_box.add_child(tool_picker.short_slot(i, slot, mini))
+			continue
 		if p.is_empty():
 			tools_box.add_child(tool_picker.empty_button(i, slot, mini))
 			continue
@@ -5970,6 +5977,9 @@ func refresh_tool_hint() -> void:
 	var hint := tool_hint(kind, main.view == "floor", s.has_unlock("robot") and kind in main.SITE_KINDS)
 	var turns := Game.turns_with_tool(main.tool)
 	turn_buttons.visible = turns
+	if tool_picker.garage and kind == "select":
+		tools_info.text = B.t("WASD · Move    Hold left · Mine    E · Workbench    H · Help") if main.view == "floor" else B.t("Click a hatch to fill it   ·   Right-click to remove   ·   Ctrl+Z to undo   ·   E to leave")
+		return
 	if kind == "stamp":
 		var m = s.template_by_id(main.tool.tid)
 		if m != null:
@@ -7425,7 +7435,7 @@ func _library_line(label: String, items: Array, empty := "") -> HBoxContainer:
 	return row
 
 ## Ritningen ritas bara för det valda kortet, i samma rutnät som på ritbordet.
-func _draw_design(plan: Control, v: Dictionary) -> void:
+func _draw_design(plan: Control, v: Dictionary, problem := {}) -> void:
 	var frame := Vector2(v.frame)
 	var k := floorf(minf(plan.size.x / (frame.x + 2), plan.size.y / (frame.y + 2)))
 	if k < 2:
@@ -7456,6 +7466,18 @@ func _draw_design(plan: Control, v: Dictionary) -> void:
 		var cell := Vector2(Grid.bench_port_cell(p, v.frame))
 		var rect := Rect2(origin + cell * k, Vector2.ONE * k).grow(-1)
 		plan.draw_rect(rect, Color("55d8c6") if p.dir == "in" else ACCENT)
+		if Grid.port_id(p) == problem.get("port", ""):
+			plan.draw_rect(rect.grow(-1), Color("fa745f"))
+			plan.draw_rect(rect.grow(-2), Color.WHITE, false, 2)
+			plan.draw_texture_rect(ui_icon("stang"), rect.grow(-k * 0.18), false, Color("101e2c"))
+	var wall: int = problem.get("wall", -1)
+	if wall >= 0:
+		var first := Vector2(Grid.bench_port_cell({"edge":wall, "offset":0}, v.frame))
+		var last := Vector2(Grid.bench_port_cell({"edge":wall, "offset":Grid.edge_length(wall, v.frame) - 1}, v.frame))
+		var zone := Rect2(origin + first * k, (last - first + Vector2.ONE) * k).grow(-3)
+		plan.draw_rect(zone, Color("a6d78e2b"))
+		plan.draw_rect(zone, Color("a6d78e"), false, 2.5)
+
 
 ## Ett kort för den valda ritningen, med produktion, kostnad och byggval.
 func _library_card(m: Dictionary, in_window := false) -> Control:
@@ -8206,7 +8228,7 @@ func _update_texts() -> void:
 			prog = B.t("Loading lander")
 			if missing != "":
 				prog = "[color=#ffb64f]" + B.t("Waiting for %s") % B.item_name(missing).to_lower() + "[/color]"
-			prog += "   ·   %s / %s" % [ExpeditionPanel.duration(s.loading_ticks()), ExpeditionPanel.duration(B.LOAD_TICKS)]
+			prog += "   ·   %s / %s" % [ExpeditionPanel.elapsed(s.loading_ticks()), ExpeditionPanel.duration(B.LOAD_TICKS)]
 			prog += "\n" + _bar(float(s.loading_ticks()) / B.LOAD_TICKS)
 			prog += "\n" + _dock_receipts(s, false)
 		elif o.kind == "count":

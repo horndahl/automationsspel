@@ -22,16 +22,22 @@ var drills := []
 static func layout(v: Dictionary) -> Dictionary:
 	var c: Dictionary = v.card
 	if v.get("level", 1) != 1 or c.inputs.size() != 1 or c.inputs[0].item != "metall":
-		return {"error": B.t("Seal a container with a single metal input. Use a press on the drawing board (Tab).")}
+		return {"error": B.t("Seal a container with a single metal input. Use a press on the drawing board (Tab)."),
+			"port": _wrong_port(c.inputs, "metall") if v.get("level", 1) == 1 else ""}
 	if c.outputs.size() != 1 or c.outputs[0].item != "plat":
-		return {"error": B.t("Lead the press to one plate output and seal the design again.")}
+		return {"error": B.t("Lead the press to one plate output and seal the design again."), "port": _wrong_port(c.outputs, "plat")}
 	if c.cost.size() != 1 or int(c.cost.get("plat", 0)) <= 0:
 		return {"error": B.t("The copy can only spend plates. Remove parts that cost other materials.")}
 	var ports := Grid.box_ports(v.frame, v.ports, 0)
 	var rot := 0
+	var opposite := -1
+	var outlet := ""
 	for p in ports:
 		if p.dir == "in":
 			rot = (3 - int(p.outward)) % 4
+			opposite = Grid.opposite(p.outward)
+		else:
+			outlet = p.id
 	var src := -1
 	var dst := -1
 	for p in Grid.box_ports(v.frame, v.ports, rot):
@@ -40,11 +46,19 @@ static func layout(v: Dictionary) -> Dictionary:
 		elif p.dir == "out" and p.outward == 1:
 			dst = p.cy
 	if src < 0 or dst < 0:
-		return {"error": B.t("Move the plate output to the wall opposite the metal input. Seal again.")}
+		return {"error": B.t("Move the plate output to the wall opposite the metal input. Seal again."),
+			"port": outlet, "wall": opposite}
 	var size := Grid.box_size(v.frame)
 	if rot % 2:
 		size = Vector2i(size.y, size.x)
 	return {"size": size, "src": src, "dst": dst, "rot": rot}
+
+## Behåll den första rätta porten och markera den som behöver ändras.
+static func _wrong_port(flows: Array, item: String) -> String:
+	for i in flows.size():
+		if i > 0 or flows[i].item != item:
+			return flows[i].get("port", "")
+	return ""
 
 static func _lengths(t: Dictionary, mid: String, l: Dictionary) -> Vector2i:
 	var box = null
@@ -69,6 +83,11 @@ static func _lengths(t: Dictionary, mid: String, l: Dictionary) -> Vector2i:
 static func prepare(s, mid: String, version: int, pilot: int, stamp: String) -> Dictionary:
 	if not s.loaded():
 		return {"error": B.t("Finish loading the lander first.")}
+	return preflight(s, mid, version, pilot, stamp)
+
+## Samma validering i förhandsvisningen och hos värden. Bara prepare får
+## starta ett jordprov. Här läser vi ritningen utan att boka last eller förare.
+static func preflight(s, mid: String, version: int, pilot: int, stamp: String) -> Dictionary:
 	var v = s.get_version(mid, version)
 	if v == null or version != s.get_module(mid).versions.size():
 		return {"error": B.t("Seal a plate line on the drawing board (Tab).")}
@@ -81,9 +100,9 @@ static func prepare(s, mid: String, version: int, pilot: int, stamp: String) -> 
 		if t != null:
 			span = _lengths(t, mid, l)
 		if span == Vector2i.ZERO:
-			return {"error": B.t("Use this container with 1–3 straight belts on each side pointing right, or choose Compact.")}
+			return {"error": B.t("Use this container with 1–3 straight belts on each side pointing right, or choose Compact."), "field":"stamp"}
 	if s.robot_by_id(pilot) == null:
-		return {"error": B.t("Build an apprentice on Earth. Research Apprentice first (F).")}
+		return {"error": B.t("Build an apprentice on Earth.") if s.has_unlock("robot") else B.t("Build an apprentice on Earth. Research Apprentice first (F)."), "field":"pilot"}
 	var pitch := maxi(5, l.size.y + 2)
 	var parts := [{"t": {"kind": "copy", "module_id": mid}, "rot": l.rot, "x": 2 + span.x, "y": -l.src, "w": l.size.x, "h": l.size.y}]
 	for i in span.x + span.y:

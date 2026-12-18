@@ -19,6 +19,7 @@ var timeline: ProgressBar
 var clock: Label
 var title: Label
 var hint: Label
+var plan: Button
 var action: Button
 var stop: Button
 var stock_id := -1
@@ -56,6 +57,9 @@ static func _bar(maximum: int, color: Color) -> ProgressBar:
 		bar.add_theme_stylebox_override(part, style)
 	return bar
 
+static func elapsed(ticks: int) -> String:
+	return duration(ticks / B.TPS * B.TPS)
+
 static func duration(ticks: int) -> String:
 	var seconds := ceili(ticks / float(B.TPS))
 	return "%d:%02d" % [seconds / 60, seconds % 60]
@@ -80,6 +84,10 @@ func setup(view) -> void:
 	var caption := _text("NORRSKEN   /   01", 13, MUTED)
 	caption.position = Vector2(16, 11)
 	stage.add_child(caption)
+	plan = hud._cta(B.t("Plan Moon build"), show_finale.bind(true), B.t("Check a plate line, template and apprentice while the lander loads."))
+	plan.icon = hud.ui_icon("bibliotek")
+	stage.add_child(plan)
+	plan.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT, Control.PRESET_MODE_MINSIZE, 10)
 	var foot: PanelContainer = hud._surface(Color("1d3448"), 16, 14, STEEL)
 	left.add_child(foot)
 	var status: VBoxContainer = hud._column(10)
@@ -208,6 +216,8 @@ func _bay(parent: Control, it: String, color: Color) -> void:
 		"normal": hud._flat(Color("192f43"), STEEL, 14, 10), "alert": hud._flat(Color("322d2b"), Color("d69445"), 14, 10)}
 
 func show_finale(open: bool) -> void:
+	if preview == null:
+		setup(hud)
 	if open and finale == null:
 		finale = FinalePanel.new()
 		add_child(finale)
@@ -215,9 +225,12 @@ func show_finale(open: bool) -> void:
 	body.visible = not open
 	if finale != null:
 		finale.visible = open
-	hud.page_title.text = B.t("Ten more plates") if open else B.t("Earth's final order")
 	if open:
 		finale.refresh()
+	else:
+		hud.page_title.text = B.t("Earth's final order")
+		_stamp.clear()
+		refresh()
 
 func refresh() -> void:
 	var s = hud.main.s
@@ -227,10 +240,8 @@ func refresh() -> void:
 	if preview == null:
 		setup(hud)
 	if finale != null and finale.visible:
-		if s.loaded():
-			finale.refresh()
-			return
-		show_finale(false)
+		finale.refresh()
+		return
 	var key := [s.get_instance_id(), s.tick_n / 4, s.world.rev, s.order_idx, s.flight != null, s.flight != null and s.flight.lunar]
 	if _stamp == key:
 		return
@@ -268,9 +279,10 @@ func refresh() -> void:
 		r.detail.tooltip_text = r.detail.text
 		r.detail.mouse_filter = Control.MOUSE_FILTER_PASS
 		r.rate.add_theme_color_override("font_color", AMBER if blocked else MINT)
-	clock.text = "%s  /  %s" % [duration(s.loading_ticks()), duration(B.LOAD_TICKS)]
+	clock.text = "%s  /  %s" % [elapsed(s.loading_ticks()), duration(B.LOAD_TICKS)]
 	timeline.value = s.loading_ticks()
 	location.show()
+	plan.visible = not s.loaded()
 	title.add_theme_color_override("font_color", AMBER if waiting != "" else MINT)
 	stock_id = -1
 	stock_item = ""

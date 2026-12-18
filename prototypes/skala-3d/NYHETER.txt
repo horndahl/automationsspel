@@ -2,6 +2,13 @@ SKALA 3D – NYHETER
 ==================
 18 december 2026
 ----------------
+- I garaget ser du startverktygen och nästa upplåsning.
+  Visa alla tar fram hela raden. Dina egna rader finns kvar.
+- Öppna Expedition (O) och välj Förbered månbygget medan
+  landaren lastas. Kontrollera ritning, byggmall och lärling.
+  Ett kryss visar fel port och en grön kant visar rätt vägg.
+- Prova\Prova-manbygge.cmd startar med två minuter kvar.
+  Rätta utporten i Gryning och försegla ritningen igen.
 - Takt och tid har var sin mätare. Du ser hur många varor som
   måste nå kajen och när. Vid ett avbrott visas varför tiden
   började om. Jordens sista order behåller lastningstiden.

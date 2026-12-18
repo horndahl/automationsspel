@@ -1,5 +1,12 @@
 # Från garaget till månen
 
+## Byggraden och månbygget · 18 december 2026
+
+- **Garaget.** I 1366 × 768 behöll [Välj och Rullband](screenshots/byggrad-start.png) sina platser genom de tre beställningarna. Plats 4 gav Borr ute och Press vid bänken. Visa alla, anpassad rad 1, radbyte och återställning kontrollerades på svenska och engelska.
+- **[Förkontroll](Prova/Prova-manbygge.cmd).** Vid 3:00 av 5:00 gav Gryning plåt men hade en utport på norrsidan. [Ritbordet](screenshots/manbygge-port.png) visade rätt port och östväggen. Efter flytten kostade kopian 16 plåt inklusive två band. Ritningsbytet behöll last, tid och lärling. Jordprovet gick att starta först vid full last.
+- **Sparningar.** Tre sparningar från 08c9633 gav samma kontrollsummor vid garaget, i avbruten lastning och i pågående jordprov.
+- **Hela kampanjen.** 11 etapper och 403 345 spelsteg från garaget till månen. Lärlingen levererade ytterligare tio plåtar efter omladdning.
+
 ## Leveranstakt och navigatorer · 18 december 2026
 
 - **[Sista sekunden](screenshots/ordertakt.png).** När en sondmodul föll ur den senaste minuten vid 2:59 visade panelen i förväg att en modul behövdes. Utan den började tiden om vid 5/6. Ett prov med leverans i rätt sekund behöll takten. Jordens sista order behöll sin lastningstid vid ett avbrott.

@@ -11,6 +11,9 @@ Spelets regel: **en färdig fabrik blir en maskin.** Det du bygger i arbetsbänk
 
 ## Egna byggrader
 
+[I garaget](screenshots/byggrad-start.png) visar första raden verktygen du kan använda och **Nästa**, med det som låses upp när beställningen är klar. Efter 10 plåt får du borren på plats 4 ute i världen. Efter 30 tråd får du delaren och monteringen. När 20 motorer har nått Förråd kan du försegla arbetsbänken.
+
+- **Visa alla** öppnar hela raden. **Visa färre** återgår till startverktygen. När du förseglar för första gången visas alla platser automatiskt. Egna rader och rad 2 och 3 visas alltid i sin helhet.
 - Klicka på **Band**, **Sortera** eller **El** över verktyget för att se gruppens innehåll. Klicka på verktygets bild för att använda det. Gruppen kommer ihåg ditt senaste val under spelet.
 - Högerklicka på en plats eller välj [**Anpassa**](screenshots/byggrad.png). Välj en grupp, ett verktyg eller en ritning. **Töm plats** ger en ledig genväg. **Återställ plats** ger ursprungsvalet. Plats 1 är alltid **Välj**.
 - Växla mellan tre rader med **Skift + mushjul** eller radknapparna till vänster. Siffertangenterna väljer fortfarande en plats på den aktiva raden. Världen, arbetsbänken och hallen har var sin uppsättning. Inställningarna sparas lokalt i vanliga spel.
@@ -58,6 +61,7 @@ Vanliga spel sparas automatiskt var tionde sekund och när fönstret stängs. Fi
 | [`Prova-bilar.cmd`](Prova/Prova-bilar.cmd) | visar fyra bilar på kartan och 24 lärlingar |
 | [`Prova-tio-platar.cmd`](Prova/Prova-tio-platar.cmd) | öppnar [Tio plåtar till](#tio-plåtar-till) med en fullastad landare och två lärlingar |
 | [`Prova-expedition.cmd`](Prova/Prova-expedition.cmd) | öppnar Jordens sista order med ett avbrott i batterileveransen |
+| [`Prova-manbygge.cmd`](Prova/Prova-manbygge.cmd) | öppnar [förkontrollen](#förbered-månbygget) med två minuter kvar och en utport på fel sida |
 | [`Prova-transport.cmd`](Prova/Prova-transport.cmd) | visar två bärare på aluminiumlinjen och en tredje som kör batterier i båda riktningarna |
 | [`Prova-utpost.cmd`](Prova/Prova-utpost.cmd) | öppnar bauxitgruvan med raffinaderi, batterislinga och en bärare på väg till kajen |
 | [`Prova-produktion.cmd`](Prova/Prova-produktion.cmd) | öppnar produktionsöversikten med två motorlinjer, vätskor och en bruten kopparförbindelse |
@@ -312,6 +316,14 @@ Om lastningen pausas och ett lager har varan över kan du välja **Visa lager** 
 En montering gör fem kraftmoduler per minut. Två laddare räcker för att hålla den i gång. Batteriet sitter kvar i modulen, så om du använder batteribanker behöver de en egen returväg. I demot finns kretskort, laddade batterier, tryckkärl och biodrivmedel i lager för en hel expedition.
 
 Låt banden gå direkt till kajen eller bygg ett mellanlager och ställ in **Band ut**. Kajen reserverar det som behövs till landaren och säljer överskottet. Varje vara räknas en gång. Lastningen tar fem spelminuter med tillgång till alla tre varorna. Tar en vara slut står klockan still tills en ny leverans kommer. Köerna och lasten finns kvar även när du sparar och laddar om. När [allt är ombord](screenshots/expedition-klar.png) kan du fortsätta bygga på jorden eller välja **Tio plåtar till** i expeditionsfönstret.
+
+### Förbered månbygget
+
+Öppna **Expedition (O) → Förbered månbygget** medan lastningen pågår. Välj en förseglad plåtlinje, en byggmall och en lärling. Kontrollen visar om du behöver ändra något. Den bokar inga varor och lärlingen fortsätter sitt arbete. Du kan gå tillbaka med **Last**.
+
+1. [Starta övningen](Prova/Prova-manbygge.cmd) utan autosparning. Plåtlinjen Gryning fungerar på jorden. På månen ska plåten ut på väggen mitt emot metallen. [Krysset visar fel port och grön kant visar rätt vägg.](screenshots/manbygge-kontroll.png)
+2. Välj **Ritbordet**. [Högerklicka bort den markerade utporten](screenshots/manbygge-port.png) och de två bandbitarna som svänger uppåt. Lägg ett rakt band åt höger i slutet av raden och placera en utport på högra kanten direkt efter bandet.
+3. Välj **Försegla igen** och bekräfta uppdateringen. Öppna **O**. [Förhandsvisningen](screenshots/manbygge-redo.png) använder den nya versionen. Lasten finns kvar. Jordprovet går att starta när alla fem minuter är klara.
 
 ## Tio plåtar till
 
