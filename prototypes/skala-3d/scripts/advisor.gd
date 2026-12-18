@@ -92,7 +92,8 @@ func _open() -> void:
 			hud.show_map(true)
 			hud.map_zoom = main.s.exploration.fits_near(main.s.player, hud.MAP_NEAR)
 			hud.map_panel.highlight_ore(tip.target)
-		"Show drill", "Show grid", "Show workshop":
+		"Show grid": hud.show_power_map()
+		"Show drill", "Show workshop":
 			if tip.has("focus"):
 				main.focus_issue(tip.focus)
 		"Find bench": main.guide_to_bench()
@@ -256,6 +257,12 @@ static func _grid_tip(s, idx: int) -> Dictionary:
 		for n in net.nodes:
 			if Grid.gap(n, wb) <= 5 * B.POWER_WIRE:
 				return _garage_power(s, need)
+	for i in s.power_nets.size():
+		var other: Dictionary = s.power_nets[i]
+		var spare := floori(other.supply - other.demand)
+		if spare > 0:
+			var hint := B.t("Grid %d needs %d kW more. Grid %d has %d kW to spare. Check whether poles can link them.") % [idx + 1, need, i + 1, spare]
+			return _tip(hint, "Show grid")
 	var first: Dictionary = net.nodes[0]
 	var free := int(s.power_kit.get("vind", 0))
 	var count := ceili(float(need) / B.POWER.vind.kw)

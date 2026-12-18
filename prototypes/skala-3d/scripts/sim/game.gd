@@ -2889,6 +2889,7 @@ func _tick_power() -> void:
 ## Summan över alla nät, för panelen.
 var _dark_key := []
 var _dark := [0, 0.0]
+var off_grid := [] # samma maskiner visas på elkartan och i vänsterpanelen
 func power_summary() -> Dictionary:
 	var out := {"supply": 0.0, "demand": 0.0, "nodes": 0, "cons": 0, "dark": 0, "dark_kw": 0.0, "panels": 0,
 			"short_grids": 0, "short_kw": 0.0}
@@ -2898,8 +2899,10 @@ func power_summary() -> Dictionary:
 		if dkey != _dark_key:
 			_dark_key = dkey
 			_dark = [0, 0.0]
+			off_grid.clear()
 			for e in _catalog().users:
 				if e.get("net", -1) < 0 and not e.get("empty", false):
+					off_grid.append(e)
 					_dark[0] += 1
 					_dark[1] += power_demand_of(e)
 		out.dark = _dark[0]

@@ -14,6 +14,7 @@ const COLORS := {
 }
 
 var game
+var infrastructure_only := false
 var area := Rect2i()
 var _key := []
 var _tiles := []
@@ -102,6 +103,8 @@ func _draw() -> void:
 					var side := minf(26, minf(r.size.x, r.size.y) - 5)
 					var icon: Texture2D = preload("res://scripts/models.gd").icons.item_icon(version.card.outputs[0].item)
 					draw_texture_rect(icon, Rect2(p - Vector2.ONE * side / 2, Vector2.ONE * side), false)
+	if infrastructure_only:
+		return
 	for e in game.relays():
 		var p := _at(Vector2(e.x + e.w * 0.5, e.y + e.h * 0.5))
 		var radius := unit * B.RELAY_RADIUS

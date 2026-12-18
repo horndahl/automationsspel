@@ -2,6 +2,12 @@ SKALA 3D – NYHETER
 ==================
 18 december 2026
 ----------------
+- Klicka på elraden till vänster eller välj Karta → Elnät.
+  Varje nät har en egen färg och ett nummer. Röda kryss
+  visar vilka maskiner som saknar anslutning. Se vad som
+  händer med effekten om du kopplar ihop näten.
+- När du placerar en stolpe eller ett kraftverk får du se
+  vilka nät det ansluter till eller om det bildar ett eget.
 - När du har förseglat arbetsbänken ger garaget 240 kW.
   Sätt första elstolpen inom 8 rutor från verkstaden.
   Alla vindsnurror på spelplanen hör nu till fabriken.

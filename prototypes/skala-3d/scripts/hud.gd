@@ -403,6 +403,8 @@ var flow_overlay: FlowOverlay
 var root: Control
 var top_bar: HBoxContainer
 var pack_label: RichTextLabel
+var power_link: Button
+var power_label: RichTextLabel
 var order_label: RichTextLabel
 const HallPicker = preload("res://scripts/hall_picker.gd")
 var hall_picker: HallPicker
@@ -666,6 +668,8 @@ static func ui_icon(name: String) -> ImageTexture:
 			dot.call(c + Vector2.from_angle(j * TAU / 120.0) * r, w * 0.5)
 	var clear := Color(1, 1, 1, 0)
 	match name:
+		"bolt":
+			line.call([Vector2(14,2), Vector2(6,13), Vector2(17,11), Vector2(10,22)], 3.2)
 		"idea":
 			ring.call(Vector2(12, 10), 5.2, 2.0)
 			box.call(9.4, 14, 14.6, 16.4)
@@ -1016,6 +1020,16 @@ func _build_pack() -> void:
 	v.add_child(hb)
 	pack_label = _rich(274)
 	v.add_child(pack_label)
+	power_link = _top("", "hoger", show_power_map, B.t("Open the power map to see separate grids and disconnected machines."))
+	power_link.icon_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	power_link.hide()
+	v.add_child(power_link)
+	power_label = _rich(0)
+	power_link.add_child(power_label)
+	power_label.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT, Control.PRESET_MODE_MINSIZE, 6)
+	power_label.offset_right = -28
+	power_label.minimum_size_changed.connect(func():
+		power_link.custom_minimum_size.y = maxf(34, power_label.get_combined_minimum_size().y + 12))
 	p.add_child(v)
 	root.add_child(p)
 
@@ -4226,6 +4240,10 @@ static func _map_color(it: String) -> Color:
 
 var _first_map_world := 0
 
+func show_power_map() -> void:
+	show_map(true)
+	map_panel.set_power(true)
+
 func show_map(v: bool) -> void:
 	_set_window(map_panel, v)
 	if v:
@@ -4508,6 +4526,11 @@ func _map_image(s, small: int, item := "", reg := Rect2i()) -> Image:
 
 func _update_map() -> void:
 	var s = main.s
+	map_panel.power_btn.visible = s.power_required() and not s.lunar
+	if map_panel.power.visible:
+		_map_base_ready(s)
+		map_panel.power.refresh()
+		return
 	map_lines.visible = s.has_unlock("barare")
 	map_zoom_btn.text = B.t("Whole world") if map_zoom else B.t("Zoom in")
 	if map_vehicle > 0 and map_vehicle <= s.cars.size():
@@ -8360,6 +8383,8 @@ func _update_texts() -> void:
 		if q > 0:
 			parts.append(B.t("[color=#aaaaaa]By hand: %d %s left[/color]") % [q * int(B.RECIPES[k].count), B.item_name(k).to_lower()])
 	var pw: Dictionary = s.power_summary()
+	var stock_lines := parts
+	parts = []
 	if pw.nodes > 0:
 		parts.append(B.t("[color=#ffe14a]Power:[/color] [b]%d[/b] of %d kW in use") % [pw.demand - pw.short_kw, pw.supply]
 			+ ("\n[color=#ff9a6a]" + B.t("Power shortfall in %d grids · %d kW") % [pw.short_grids, ceili(pw.short_kw)] + "[/color]" if pw.short_grids > 0 else ""))
@@ -8369,8 +8394,15 @@ func _update_texts() -> void:
 		parts.append(Game.Energy.solar_status(s.tick_n, pw.panels))
 	if pw.dark > 0:
 		parts.append(B.t("[color=#ff947c][b]%d off grid[/b] · %d kW[/color]") % [pw.dark, pw.dark_kw])
-	pack_label.text = "\n".join(parts)
-	pack_label.visible = not parts.is_empty()
+	power_link.visible = s.power_required() and not s.lunar and main.view == "floor"
+	if power_link.visible:
+		if parts.is_empty():
+			parts.append(B.t("Power grids"))
+		power_label.text = "\n".join(parts)
+	else:
+		stock_lines.append_array(parts)
+	pack_label.text = "\n".join(stock_lines)
+	pack_label.visible = not stock_lines.is_empty()
 	var pack_width := 212 if main.view == "bench" else 274
 	if pack_label.custom_minimum_size.x != pack_width:
 		pack_label.custom_minimum_size.x = pack_width

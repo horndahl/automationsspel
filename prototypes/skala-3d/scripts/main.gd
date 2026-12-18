@@ -4353,9 +4353,10 @@ func _update_ghost() -> void:
 		elif valid and tool.ptype in ["vind", "sol"]:
 			var info: String = s.wind.wind_info(s, hover) if show_wind else Game.Energy.solar_status(s.tick_n)
 			build_hint = info if build_hint.is_empty() else info + "\n" + build_hint
-		if valid and s.reaches_garage({"x":hover.x, "y":hover.y, "w":sz.x, "h":sz.y}):
-			var link := B.t("Garage connection · %d kW") % B.GARAGE_KW
-			build_hint = link if build_hint.is_empty() else build_hint + "\n" + link
+		if valid and not s.lunar:
+			var link: String = hud.map_panel.power.preview(s, hover, sz)
+			if not link.is_empty():
+				build_hint = link if build_hint.is_empty() else build_hint + "\n" + link
 	if ghost.visible:
 		hover_box.visible = false
 		_footprint(build_frame, ghost.position, sz)
@@ -6709,7 +6710,51 @@ func _test_advisor_notices() -> void:
 	panel.refresh(17.0)
 	_st("stålrådet upprepas inte", not panel.visible)
 
+func _test_power_map() -> void:
+	var factory = Game.new_game()
+	factory.phase = "floor"
+	factory.order_idx = 3
+	factory.unlocks.append("floor")
+	var west := Grid.make_power("pole", 22, 12)
+	var east := Grid.make_power("pole", 37, 12)
+	var drill := Grid.make_drill(35, 10, 0, "metall")
+	var alone := Grid.make_drill(45, 10, 0, "metall")
+	for e in [west, east, drill, alone]:
+		factory.world.add(e)
+	factory._tick_power()
+	adopt(factory)
+	var pm = hud.map_panel.power
+	var pos: Vector2 = s.player
+	var start: String = s.to_text()
+	hud.power_link.pressed.emit()
+	_st("elraden öppnar nätet med underskott", hud.map_visible() and pm.visible and pm.selected == east.net and pm.rows.size() == 3)
+	_st("separata nät visar behov och ledig effekt", pm.rows[west.net].balance.text == "+240 kW" and pm.rows[east.net].balance.text == "-20 kW" and pm.projection.text.contains("+220 kW"))
+	_st("förhandsvisningen varnar för nytt nät", pm.preview(s, Vector2i(49, 12), Vector2i.ONE) == B.t("Separate grid"))
+	_st("placerad stolpe skulle koppla ihop båda näten", pm.preview(s, Vector2i(29, 12), Vector2i.ONE) == B.t("Joins grids %s") % "1, 2")
+	pm.rows[pm.DARK].btn.pressed.emit()
+	_st("maskin utan ledning ligger utanför näten", pm.target == alone.id and pm.members[pm.DARK].size() == 1)
+	pm.jump.pressed.emit()
+	_st("Visa platsen flyttar bara kameran", not hud.map_visible() and issue_focus.get("id") == alone.id and s.player == pos and s.to_text() == start)
+	stop_watch()
+	hud.show_map(true)
+	hud._update_map()
+	_st("M öppnar den vanliga kartan efter elkartan", not pm.visible and hud.map_panel.power_btn.visible)
+	hud.map_panel.power_btn.pressed.emit()
+	pm.select_group(east.net)
+	s.world.add(Grid.make_power("pole", 29, 12))
+	s._tick_power()
+	hud._update_map()
+	_st("kartans val följer med vid sammankoppling", pm.selected == west.net and pm.rows.size() == 2 and pm.target == east.id and pm.projection.text.contains("+200 kW"))
+	_st("samma ruta visar nu bara ett nät", pm.preview(s, Vector2i(29, 12), Vector2i.ONE) == B.t("Connects to grid %d") % 1)
+	s._empty_drill(alone)
+	s._tick_power()
+	hud._update_map()
+	_st("tom borr syns inte bland frånkopplade maskiner", pm.rows.size() == 1 and not pm.projection.visible)
+	hud.map_panel.power_btn.pressed.emit()
+	hud.close_window()
+
 func _test_dock_receipts() -> void:
+	_test_power_map()
 	_test_advisor_notices()
 	var factory = Demo.floor_phase()
 	factory.order_idx = B.ORDERS.size() - 1

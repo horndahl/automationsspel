@@ -38,6 +38,10 @@ var bearing_button: Button
 var marks := {}
 var aspect := AspectRatioContainer.new()
 var clip := Control.new()
+var power := preload("res://scripts/power_map.gd").new()
+var power_btn: Button
+var _power_hint: Label
+var _ordinary := []
 var detail := preload("res://scripts/map_detail.gd").new()
 var marks_layer := Control.new()
 var car_icon: Texture2D
@@ -163,6 +167,7 @@ func setup(owner_hud) -> void:
 	progress.custom_minimum_size.x = 143
 	progress.size_flags_vertical = SIZE_SHRINK_CENTER
 	top.add_child(progress)
+	_ordinary.append(progress)
 	coverage = hud._small("")
 	coverage.add_theme_color_override("font_color", Color("65e6d3"))
 	coverage.mouse_filter = MOUSE_FILTER_STOP
@@ -193,9 +198,22 @@ func setup(owner_hud) -> void:
 	hud.map_relays_box = _row(5)
 	info.add_child(hud.map_relays_box)
 	top.add_child(links)
+	_ordinary.append(links)
+	_power_hint = hud._small(B.t("Select a grid or a machine. Drag to pan and scroll to zoom."))
+	_power_hint.size_flags_horizontal = SIZE_EXPAND_FILL
+	_power_hint.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	_power_hint.hide()
+	top.add_child(_power_hint)
+	power_btn = hud._top(B.t("Power grids"), "bolt", func(): set_power(not power.visible))
+	power_btn.toggle_mode = true
+	power_btn.custom_minimum_size.x = 100 if B.lang == "sv" else 132
+	top.add_child(power_btn)
 	hud.map_lines = hud._top(B.t("Transport"), "bil", func(): hud.show_lines(), B.t("Show lines, cargo and arrivals"))
 	top.add_child(hud.map_lines)
 	hud.map_zoom_btn = hud._top(B.t("Zoom in"), "sok", func():
+		if power.visible:
+			power.toggle_zoom()
+			return
 		hud.map_zoom = not hud.map_zoom
 		hud.map_vehicle = 0
 		hub_id = 0
@@ -205,6 +223,11 @@ func setup(owner_hud) -> void:
 	var middle := _row(10)
 	middle.size_flags_vertical = SIZE_EXPAND_FILL
 	v.add_child(middle)
+	_ordinary.append(middle)
+	v.add_child(power)
+	power.setup(hud)
+	power.hide()
+	hidden.connect(func(): set_power(false))
 	stock_side = _side(174)
 	middle.add_child(stock_side)
 	var left: VBoxContainer = hud._column(6)
@@ -307,6 +330,22 @@ func setup(owner_hud) -> void:
 	player_icon = Models.icons.tool_icon({"kind": "select"})
 	_legend(v)
 
+func set_power(on: bool) -> void:
+	power_btn.set_pressed_no_signal(on)
+	if on == power.visible:
+		return
+	for panel in _ordinary:
+		panel.visible = not on
+	hud.map_lines.visible = not on and hud.main.s.has_unlock("barare")
+	_power_hint.visible = on
+	power.visible = on
+	if on:
+		hud._map_base_ready(hud.main.s)
+		power.refresh(true)
+	else:
+		power.clear()
+	hud.map_t = 0.0
+
 ## Fördela bara ytan utanför den skalenliga kartan. Hela världen och
 ## närbilden har samma proportioner. Små fönster behåller en smal lista.
 func _fit_sides() -> void:
@@ -374,6 +413,7 @@ func highlight_ore(item: String) -> void:
 func _legend(parent: Control) -> void:
 	var tray: PanelContainer = hud._surface(Color("0e2031"), 8, 6, Color("2a4155"))
 	parent.add_child(tray)
+	_ordinary.append(tray)
 	var body: VBoxContainer = hud._column(6)
 	tray.add_child(body)
 	var minerals := HFlowContainer.new()
