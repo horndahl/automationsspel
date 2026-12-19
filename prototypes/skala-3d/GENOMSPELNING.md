@@ -2,6 +2,35 @@
 
 Se [genomgången av spelglädje](SPELGLADJE.md) för de elva etapperna, jämförelsen av servorecept, rådgivaren och prioriteringar inför 1.0.
 
+## Under tiden · 19 december 2026
+
+Från ett nytt garage till lärlingens tionde plåt på månen med Godot 4.7.2. Båda strategierna klarade åtta huvudorder, Bergslaget, Frostviken och 29 forskningsprojekt. Båda använde Servopar och fasta linjer för stål, wafer och kretskort. I kontrollen gjorde spelaren en sak i taget. I den andra omgången fick nästa bygge börja så snart det fanns material.
+
+| Simulerad speltid och arbete | I följd | Parallellt |
+|---|---:|---:|
+| Första plåtordern | 1 min 38 s | 1 min 03 s |
+| Kretskortsordern klar | 47 min 03 s | 37 min 26 s |
+| Månlandarna levererade | 2 h 26 min 57 s | 1 h 56 min 12 s |
+| Tionde plåten i månlagret | 4 h 05 min 06 s | 2 h 58 min 28 s |
+| Hela provet med återgång och byggkontroll | 294 225 steg | 214 279 steg |
+| Väntan på villkor, cirka | 3 h 26 min 04 s | 2 h 16 min 22 s |
+| Enskilda väntesteg på minst fem minuter | 10 | 2 |
+| Längsta enskilda väntan | 12 min 20 s på is | 6 min 01 s på stål |
+| Byggdelar | 235 | 246 |
+| Rutor till fots | 12 066 | 13 273 |
+| Rutor med bil | 2 026 | 2 026 |
+
+Kampanjprovet styr spelaren med ett skript. Tiderna för order och plåtar visas i hela sekunder. Väntan är summan av tiden som skriptet står kvar i `wait_for` i de elva etapperna. Att gå, köra, bygga och lasta för hand räknas separat. Provet mäter varken mänsklig betänketid eller hur roligt en ny spelare har. De två strategierna skiljer cirka 67 spelminuter. Kontrollomgången tog exakt lika många steg före och efter ändringarna.
+
+### Vad spelaren gjorde under väntan
+
+1. Mata pressen först och hämta koppar medan plåten tillverkas. Använd det befintliga dragverket och låt linjerna dela sista rutan in till Förråd.
+2. [Bevaka motorlagret](screenshots/bevaka-lager.png) medan du förbereder wafer. Börja med kretskort när motorerna går till kajen. I spelprovet följde skriptet saldot direkt. Knappar och påminnelser kontrollerades separat.
+3. Hämta de första 24 kretskorten till Slipverk och dess bygge. Låt resten gå klart medan du slipar linser. Låt två arbetsstationer göra olika delar till sonder och navigering. Den andra stationen betalas med vanliga byggmaterial.
+4. Förbered odling under månlandarleveransen. Ta med färdiga tryckkärl till tappverket på skörderundorna och starta nästa serie kretskort i förväg.
+5. Starta islinjen under aluminiumleveransen. Hämta litium och ladda batterier medan isen kommer in. Börja montera efter tio laddade batterier. Skicka kraftmodulerna på ett eget band till samma kaj medan Frostviken tar emot drivceller.
+6. [Kör jordprovet medan landaren lastas](screenshots/jordprov-lastning.png). Spelet nekade tidig uppskjutning. En omladdning behöll det godkända provet. Efter full last startade resan på spelarens kommando. Skriptet sparade och laddade om mitt i månbygget, återvände efter [tionde plåten](screenshots/manen-under-tiden.png) och kontrollerade att det gick att bygga och riva på jorden.
+
 ## Fasta linjer och delmål · 19 december 2026
 
 Två omgångar från tomt garage klarade alla åtta huvudorder och tillverkade tio plåtar på månen med lärling 1. Båda använde Servopar, gick till fots, bar material, betalade för byggen, forskade på 29 projekt och läste tillbaka sparningar. Kraven är oförändrade.
@@ -206,6 +235,8 @@ Kör från projektmappen med Godot på sökvägen. Utan argument efter skriptnam
 
 ```powershell
 godot --headless --path . -s res://tests/campaign.gd
+godot --headless --path . -s res://tests/campaign.gd -- --steady --timings
+godot --headless --path . -s res://tests/campaign.gd -- --overlap --timings
 godot --headless --path . -s res://tests/campaign.gd -- --single-servos
 godot --path . --disable-vsync --resolution 1600x900 -s res://tests/frame_times.gd -- --demo=sond --lang=sv --mute --tid=0.3 --prof --samples=600
 godot --headless --path . -s res://tests/run_tests.gd

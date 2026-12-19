@@ -15,6 +15,7 @@ var later: Button
 var _quiet := []
 var _muted := false
 var message: Label
+var heading: Label
 var research_link: Button
 var more: Button
 var van_link: Button
@@ -41,10 +42,10 @@ func setup(view) -> void:
 	var head := HBoxContainer.new()
 	head.add_theme_constant_override("separation", 6)
 	body.add_child(head)
-	var title: Label = hud._group_label(B.t("Advisor"))
-	title.add_theme_color_override("font_color", Color("70ebcd"))
-	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	head.add_child(title)
+	heading = hud._group_label(B.t("Advisor"))
+	heading.add_theme_color_override("font_color", Color("70ebcd"))
+	heading.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	head.add_child(heading)
 	action = hud._button("", _open)
 	action.icon = hud.ui_icon("hoger")
 	action.icon_alignment = HORIZONTAL_ALIGNMENT_RIGHT
@@ -173,7 +174,12 @@ func open_tip(advice: Dictionary) -> void:
 			hud.show_library(true)
 		"Research": hud._focus_research(advice.target)
 		"Recipes": hud.show_book(true, advice.target)
-		"Expedition": hud.show_expedition(true)
+		"Expedition": hud.show_expedition(true, true)
+		"Earth trial":
+			if main.s.expedition_open():
+				hud.show_expedition(true)
+				hud.expedition_panel.show_finale(true)
+		"Steady production": hud.production_panel.open_base(advice.target)
 		"Production": hud.show_production(true)
 
 # Pausen hör till ämnet, så ett ändrat antal i en text väcker inte samma råd.
@@ -214,6 +220,8 @@ func refresh() -> void:
 		if next != tip or muted != _muted:
 			_muted = muted
 			tip = next
+			heading.text = B.t("In the meantime").to_upper() if tip.get("parallel", false) else B.t("Advisor").to_upper()
+			heading.add_theme_color_override("font_color", Color("b4de92") if tip.get("parallel", false) else Color("70ebcd"))
 			later.text = B.t("Show tip") if muted else ""
 			later.icon = hud.ui_icon("spela" if muted else "paus")
 			later.tooltip_text = B.t("Show this tip again") if muted else B.t("Set this tip aside. New goals and other issues still appear.")
@@ -301,6 +309,13 @@ static func pack_tip(s) -> String:
 static func _tip(text: String, link := "", target := "") -> Dictionary:
 	return {"text": text, "action": link, "target": target}
 
+## Frivilligt arbete ersätter väntetexten i samma kort. Stopp och aktiva
+## projekt går först. Rubriken skiljer förslaget från ett krav i ordern.
+static func _meanwhile(text: String, link := "", target := "") -> Dictionary:
+	var tip := _tip(text, link, target)
+	tip.parallel = true
+	return tip
+
 static func suggest(s, view: String, motors: MotorPlan = null, assembly: AssemblyPlan = null) -> Dictionary:
 	if s.phase == "bench":
 		return _garage(s, view)
@@ -355,6 +370,9 @@ static func suggest(s, view: String, motors: MotorPlan = null, assembly: Assembl
 			var stock := Grid.stock_free(depot, order.item)
 			if stock >= order.amount * (order.minutes + 1):
 				return _tip(B.t("%s · %d in storage. Set the belt output to %d/min and connect it to the dock.") % [B.item_name(order.item), stock, order.amount], "Recipes", order.item)
+		var option := _alongside(s, order.item)
+		if not option.is_empty():
+			return option
 	match order.item:
 		"motor":
 			if not s.first_motor_docked and s.containers().size() == 1:
@@ -366,7 +384,12 @@ static func suggest(s, view: String, motors: MotorPlan = null, assembly: Assembl
 				if not s.research_is_done(id):
 					return _project(s, id)
 			var plan := motors if motors != null else MotorPlan.new()
-			return _tip(MotorPlan.advice(plan.sample(s)), "Recipes", "motor")
+			var data := plan.sample(s)
+			if data.problem == "" and data.delivered == 0 and data.made > 0 and data.stock > 0 and data.stock < MotorPlan.BUFFER and data.capacity < order.amount:
+				var option := _prepare_boards(s, data.stock)
+				if not option.is_empty():
+					return option
+			return _tip(MotorPlan.advice(data), "Recipes", "motor")
 		"kretskort":
 			if not s.research_is_done("ugn"):
 				return _project(s, "ugn")
@@ -641,12 +664,84 @@ static func _garage(s, view: String) -> Dictionary:
 		if o.item == "plat":
 			return _tip(B.t("Click the metal hatch. The press is already connected to Stores."), "Recipes", o.item)
 		return _tip(B.t("Choose tool 1 and click the %s hatch to load ore from your backpack.") % B.item_name(refill).to_lower(), "Recipes", o.item)
+	if o.item == "plat":
+		var copper := ceili(B.ORDERS[1].amount / float(B.RECIPES.trad.count)) - int(stock.get("koppar", 0)) - int(s.store.get("koppar", 0))
+		if copper > 0:
+			return _meanwhile(B.t("The press has enough metal. You can mine %d copper for the wire while it runs.") % copper, "Map", "koppar")
 	return _tip(B.t("The bench has enough material. %s counts when it reaches Stores.") % B.item_name(o.item), "Recipes", o.item)
+
+## En gammal ritning eller tidigare tillverkning räcker inte för att säga
+## att en linje arbetar. Utgå från den version som faktiskt står på golvet.
+static func _running(s) -> Dictionary:
+	var running := {}
+	for e in s.containers():
+		if e.flow.status != "work":
+			continue
+		var v = s.get_version(e.module_id, e.version)
+		if v != null:
+			for output in v.card.outputs:
+				if output.rate > 0:
+					running[output.item] = true
+	return running
+
+static func _prepare_boards(s, stock := 0) -> Dictionary:
+	if not s.recipe_known("wafer") or not s.recipe_known("kretskort"):
+		return {}
+	var running := _running(s)
+	if running.has("kretskort") or s.production.has_unit("kretskort"):
+		return {}
+	var prefix := B.t("While the buffer fills to %d motors, you can prepare for the next order. ") % MotorPlan.BUFFER if stock > 0 else B.t("Motors are on pace. ")
+	if not running.has("wafer") and s.research_stock("wafer") == 0:
+		return _meanwhile(prefix + B.t("Feed silicon into a furnace to make wafers."), "Steady production", "wafer")
+	return _meanwhile(prefix + B.t("Try an assembler on the drawing board. One wafer and two wires make a circuit board."), "Recipes", "kretskort")
+
+static func _alongside(s, item: String) -> Dictionary:
+	var running := _running(s)
+	if item == "kretskort" and running.has(item) and s.research_state("smaltverk") == "open" and s.research_stock("motor") >= s.research_cost("smaltverk").motor:
+		return _meanwhile(B.t("Boards are coming off the line. Research the Smelter to supply Bergslaget with steel."), "Research", "smaltverk")
+	if item == "sondmodul":
+		if running.has("kretskort") and not running.has(item) and s.research_state("slipverk") == "open" and s.research_active == "":
+			var cost: Dictionary = s.research_cost("slipverk")
+			if s.research_stock("kretskort") >= cost.kretskort and s.research_stock("stal") >= cost.stal:
+				return _meanwhile(B.t("Your first boards and steel cover the Grinder. Research it now to make lenses while the rest of the boards arrive."), "Research", "slipverk")
+		if s.research_state("sond") == "open" and s.recipe_known("servo") and s.recipe_known("sensor"):
+			var cost: Dictionary = s.research_cost("sond")
+			for part in ["servo", "sensor"]:
+				var other := "sensor" if part == "servo" else "servo"
+				if running.has(other) and not running.has(part) and s.research_stock(part) < cost[part]:
+					return _meanwhile(B.t("%s is in production. A second assembler can make the remaining %d × %s for research.") % [B.item_name(other), cost[part] - s.research_stock(part), B.item_name(part)], "Recipes", part)
+		if s.recipe_known(item) and s.recipe_known("ram") and running.has("servo") and not running.has("ram") and s.research_stock("ram") == 0:
+			return _meanwhile(B.t("The servos are underway. Set up a second assembler for frames. Each probe needs one."), "Recipes", "ram")
+	if item == "manlandare":
+		if running.has(item):
+			return _prepare_beds(s)
+		if running.has("laser") and s.recipe_known("tryckkarl") and not running.has("tryckkarl") and s.research_stock("tryckkarl") == 0:
+			return _meanwhile(B.t("Lasers are underway. Prepare pressure vessels on another line. Each navigator needs one."), "Recipes", "tryckkarl")
+		if running.has("sensor") and s.research_state("navigator") == "open" and s.recipe_known("lins") and not running.has("lins") and not running.has("laser"):
+			var missing: int = s.research_cost("navigator").laser - s.research_stock("laser") - s.research_stock("lins")
+			if missing > 0:
+				return _meanwhile(B.t("Sensors are underway. Grind %d more lenses for the lasers needed in Navigator research.") % missing, "Recipes", "lins")
+	return {}
+
+static func _prepare_beds(s) -> Dictionary:
+	if not s.has_unlock("savskott"):
+		return _meanwhile(B.t("While the landers are on their way, cut a small tree. The sapling opens up cultivation for fuel."), "Research", "odling")
+	if s.research_state("odling") == "open":
+		return _meanwhile(B.t("Research Cultivation now. The first trees can grow while you deliver the landers."), "Research", "odling")
+	return {}
 
 # Följ trädets egna krav i stället för att föreslå ett låst slutprojekt.
 ## Medan leveranstakten håller finns tid att förbereda nästa steg.
 ## Rekommendera aldrig att ta varor från ett pågående kajband.
 static func _on_pace(s, item: String) -> Dictionary:
+	if item == "motor":
+		var option := _prepare_boards(s)
+		if not option.is_empty():
+			return option
+	if item == "manlandare":
+		var option := _prepare_beds(s)
+		if not option.is_empty():
+			return option
 	if item == "motor" and s.research_state("ugn") == "open":
 		return _tip(B.t("Motors are on pace. You can research the Furnace for the first circuit boards while the line runs."), "Research", "ugn")
 	if item == "kretskort" and s.research_state("sensor") == "open":
@@ -749,9 +844,11 @@ static func _project(s, id: String) -> Dictionary:
 static func _expedition(s) -> Dictionary:
 	var it: String = s.waiting_for()
 	if it == "":
-		if B.EXPEDITION.keys().all(func(k): return s.received(k) >= s.payload_goal(k)):
-			return _tip(B.t("The lander has everything. Prepare the plate line and choose an apprentice in Expedition (O) while the crew loads."), "Expedition")
-		return _tip(B.t("All three supplies are available. Check the queues to see how long they will last."), "Expedition")
+		if s.flight == null:
+			return _meanwhile(B.t("Test a plate line with an apprentice while the lander loads. You choose when to launch."), "Earth trial", "moon")
+		if s.flight.finished():
+			return _tip(B.t("Trial passed. You can launch once the lander is loaded."), "Expedition")
+		return _tip(B.t("Follow your apprentice and the copy in Ten more plates."), "Earth trial", "moon")
 	# Lasten får komma i valfri ordning. Vid bäddarna hjälper vi med drivceller
 	# även om nästa vara i landarens lastschema är is.
 	if not s.in_car and it == "is" and s.received("drivcell") < s.payload_goal("drivcell"):
@@ -764,6 +861,8 @@ static func _expedition(s) -> Dictionary:
 				return _tip(B.t("Fuel cells are ready in storage. You can deliver them before the ice. Connect the storage to the dock."), "Expedition")
 			if s.bed_empty(bed) > 0:
 				return _tip(B.t("Replant right after harvest. Spare saplings stay in your backpack. Use them on the next bed or mulch worn soil."), "Recipes", "savskott")
+			if bed.fert < B.FERT_SLOW and s.bed_ripe(bed) == 0 and s.store.get("savskott", 0) > 0:
+				return _meanwhile(B.t("These trees grow at half speed. Select the bed and use Mulch to improve the soil with spare saplings."), "Recipes", "savskott")
 			if not s.has_unlock("skordare"):
 				return _tip(B.t("Research the Harvester to tend several beds. Feed it saplings by belt and collect bark for the fuel cells."), "Research", "skordare")
 			return _tip(B.t("The fuel cells need biofuel. Distil raw sap from bark and supply pressure vessels to the bottling plant."), "Recipes", "drivcell")
@@ -773,8 +872,12 @@ static func _expedition(s) -> Dictionary:
 	for depot in s.depots_with(it):
 		spare += s.haul_spare(depot, it)
 	if spare > 0:
+		if it == "kraftmodul" and s.dock_wants("drivcell") and s.flow_rate("drivcell") > 0 and s.received(it) == 0:
+			return _meanwhile(B.t("Power modules in storage · %d. Use a separate belt to the same dock so the fuel deliveries can keep running.") % spare, "Expedition")
 		return _tip(B.t("%s · %d available in storage. Send them to the dock by belt or vehicle. The lander still needs %d.") % [B.item_name(it), spare, s.payload_goal(it) - s.received(it)], "Expedition")
 	var project: String = {"drivcell": "vatskor", "kraftmodul": "batteri"}.get(it, "")
+	if it == "kraftmodul" and s.research_state("batteri") == "open" and s.research_stock("litium") == 0:
+		return _meanwhile(B.t("Ice and fuel have started arriving. Scout for lithium in the southwest for Battery logistics."), "Map", "litium")
 	if project != "" and not s.research_is_done(project) and s.depots_with(it).is_empty():
 		return _project(s, project)
 	if it == "kraftmodul" and s.has_unlock("batteri") and s.received(it) == 0 and s.research_stock(it) == 0:
@@ -782,6 +885,11 @@ static func _expedition(s) -> Dictionary:
 		if batteries < s.payload_goal(it):
 			var charger: Dictionary = B.FLUID_PARTS.laddare
 			if batteries > 0:
+				if s.recipe_known(it) and not _running(s).has(it):
+					var inputs: Dictionary = B.RECIPES[it].inputs
+					var batch: int = mini(batteries, mini(s.research_stock("aluminium") / int(inputs.aluminium), s.research_stock("kretskort") / int(inputs.kretskort)))
+					if batch > 0:
+						return _meanwhile(B.t("Ready for assembly · %d × Power module. Start a small batch while the other batteries charge.") % batch, "Recipes", it)
 				return _tip(B.t("%d charged batteries available. One charger makes %d/min. Two can keep one power module line running.") % [batteries, 60 / int(charger.seconds)], "Recipes", "kraftmodul")
 			return _tip(B.t("Power modules need charged batteries, aluminium and boards. Feed empty batteries to a charger with %d kW.") % charger.kw, "Recipes", "batteri")
 	if it == "is" and s.received(it) == 0 and s.depots_with(it).is_empty():

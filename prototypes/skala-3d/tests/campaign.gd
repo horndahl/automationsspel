@@ -5,6 +5,7 @@ extends SceneTree
 ## spelarens sparfiler. --resume=N fortsätter därifrån vid felsökning.
 ## --timings mäter uttrycklig väntan, skild från gång och manuellt arbete.
 ## --steady bygger fasta linjer efter första omgången stål och kretskort.
+## --overlap använder samma linjer och gör nästa jobb medan det förra går.
 ## Med --capture sparas också rådgivarens förslag var tionde spelsekund.
 const Advisor = preload("res://scripts/advisor.gd")
 const B = preload("res://scripts/sim/balance.gd")
@@ -26,7 +27,8 @@ var advice: FileAccess
 var idle_ticks := 0
 # Kontrollomgång med samma leveranser och samma slutlager men enbart grundreceptet.
 var paired := not OS.get_cmdline_user_args().has("--single-servos")
-var steady := OS.get_cmdline_user_args().has("--steady")
+var overlap := OS.get_cmdline_user_args().has("--overlap")
+var steady := overlap or OS.get_cmdline_user_args().has("--steady")
 
 func _init() -> void:
 	started = Time.get_ticks_msec()
@@ -59,8 +61,8 @@ func _init() -> void:
 			printerr("Kunde inte läsa kampanjen")
 			quit(1)
 			return
-		if stage > 3 and steady != data.get("steady", false):
-			printerr("Välj samma produktionssätt som vid kontrollpunkten (--steady eller utan).")
+		if overlap != data.get("overlap", false) or (stage > 3 and steady != data.get("steady", false)):
+			printerr("Välj samma produktionssätt som vid kontrollpunkten (--steady, --overlap eller utan).")
 			quit(1)
 			return
 		recipes = data.recipes
@@ -107,7 +109,7 @@ func _init() -> void:
 			if dest == null:
 				check(false, "Kan inte skriva kontrollpunkt")
 				break
-			dest.store_var({"state": s.snapshot(), "steady": steady, "recipes": recipes, "walked": walked, "driven": driven, "actions": actions})
+			dest.store_var({"state": s.snapshot(), "steady": steady, "overlap": overlap, "recipes": recipes, "walked": walked, "driven": driven, "actions": actions})
 			dest.close()
 	print("KAMPANJ ", "FEL" if failed else "OK", " etapp ", stage, "  ", s.tick_n, " steg, ", roundi(walked), " rutor till fots, ",
 		roundi(driven), " med bil, ", actions, " handlingar, ", s.research_done.size(), " projekt, ",
@@ -144,7 +146,8 @@ func tick(n := 1) -> void:
 		if advice != null and s.tick_n % (10 * B.TPS) == 0:
 			var tip := Advisor.suggest(s, "bench" if s.phase == "bench" else "floor")
 			advice.store_csv_line(PackedStringArray([str(s.tick_n / B.TPS), str(stage + 1), str(s.order_idx + 1),
-					s.research_active, tip.get("action", ""), str(tip.get("target", "")), tip.get("text", "").replace("\n", " ")]), "\t")
+					s.research_active, tip.get("action", ""), str(tip.get("target", "")), tip.get("text", "").replace("\n", " "),
+					"parallel" if tip.get("parallel", false) else ""]), "\t")
 		if s.order_idx != last_order:
 			last_order = s.order_idx
 			note("Order %d klar" % last_order)
@@ -272,19 +275,28 @@ func seal(it: String, label: String) -> void:
 
 func garage() -> void:
 	mine("metall", 50, Vector2i(26, 9))
-	mine("koppar", 50, Vector2i(28, 26))
+	if not overlap:
+		mine("koppar", 50, Vector2i(28, 26))
 	walk(Vector2i(12, 16))
 	check(s.near_workbench() and s.load_hatch(-1, 1), "Öppna metalluckan")
-	wait_for(func(): return bag("plat") >= 50, 150, "första plåten")
+	if overlap:
+		mine("koppar", 50, Vector2i(28, 26))
+		walk(Vector2i(12, 16))
+		# Det befintliga dragverket och pressen delar sista bandrutan.
+		for x in 9:
+			if x != 2:
+				bench({"kind":"belt"}, x, 3)
+	else:
+		wait_for(func(): return bag("plat") >= 50, 150, "första plåten")
+		strip_bench()
+		for x in 10:
+			if x == 2:
+				machine("dragverk", x, 3)
+			else:
+				bench({"kind": "belt"}, x, 3)
 	check(s.order_idx == 1, "första ordern")
-	strip_bench()
-	for x in 10:
-		if x == 2:
-			machine("dragverk", x, 3)
-		else:
-			bench({"kind": "belt"}, x, 3)
 	check(s.load_hatch(-1, 3), "Kopparluckan")
-	wait_for(func(): return bag("trad") >= 100, 150, "tråd")
+	wait_for(func(): return bag("trad") >= 100 and bag("plat") >= 50, 150, "tråd")
 	check(s.order_idx == 2, "andra ordern")
 	strip_bench()
 	for x in 10:
@@ -508,9 +520,15 @@ func startup() -> void:
 	research("borr1")
 	research("verktyg")
 	research("stovlar")
+	if overlap:
+		workshop()
+		save_view("motor-buffer")
+		batch("wafer", 80)
 	supply("motor", 138)
 	expect(s.lager_rate(DOCK.x, DOCK.y, 45), "Motorer till kajen")
 	deposit(DOCK, "motor", 138)
+	if overlap:
+		start_batch("kretskort", 80)
 	wait_for(func(): return s.flow_hold >= B.TPS * 25, 100, "starta motortakten")
 	save_view("motors")
 	wait_for(func(): return s.order_idx == 4, 190, "45 motorer/min")
@@ -518,17 +536,18 @@ func startup() -> void:
 const WORK := Vector2i(18, 18)
 const FEEDS := [Vector2i(16, 18), Vector2i(19, 16), Vector2i(19, 21)]
 const OUT := Vector2i(21, 18)
+const EXTRA_LINE := Vector2i(15, -12)
 
-func workshop() -> void:
+func workshop(offset := Vector2i.ZERO) -> void:
 	supply("plat", 90)
 	supply("trad", 60)
 	supply("motor", 6)
-	wind(Vector2i(16, 16))
+	wind(Vector2i(16, 16) + offset)
 	for i in 3:
-		depot(FEEDS[i], [1, 2, 0][i])
-		belt(FEEDS[i]+[Vector2i.RIGHT, Vector2i.DOWN, Vector2i.UP][i], [1, 2, 0][i])
-	belt(Vector2i(20, 18))
-	depot(OUT)
+		depot(FEEDS[i] + offset, [1, 2, 0][i])
+		belt(FEEDS[i] + offset + [Vector2i.RIGHT, Vector2i.DOWN, Vector2i.UP][i], [1, 2, 0][i])
+	belt(Vector2i(20, 18) + offset)
+	depot(OUT + offset)
 
 # Andra omgången. Betala för tre fasta linjer och egna in- och utlager.
 # Spelaren bär fortfarande dit råvarorna och hämtar samma antal som förut.
@@ -566,9 +585,12 @@ func prepare(it: String, n: int) -> void:
 		deposit(BASE_LINES[it] + INLETS[i], raw, n * int(inputs[raw]))
 
 func collect(it: String, n: int) -> void:
-	var out: Vector2i = BASE_LINES[it] + OUTPUT
 	if it == "kretskort":
 		prepare(it, n)
+	collect_prepared(it, n)
+
+func collect_prepared(it: String, n: int) -> void:
+	var out: Vector2i = BASE_LINES[it] + OUTPUT
 	wait_for(func(): return stock(out, it) >= n, n * int(B.RECIPES[it].seconds) + 35, "%d %s" % [n, B.item_name(it)])
 	fetch(out, it, n)
 
@@ -576,6 +598,10 @@ func batch(it: String, n: int, recipe := "") -> void:
 	if steady and stage >= 3 and it in BASE_LINES:
 		collect(it, n)
 		return
+	start_batch(it, n, recipe)
+	finish_batch(it, n, recipe)
+
+func start_batch(it: String, n: int, recipe := "", offset := Vector2i.ZERO) -> void:
 	if failed:
 		return
 	design(it)
@@ -583,29 +609,30 @@ func batch(it: String, n: int, recipe := "") -> void:
 		return
 	var r: Dictionary = B.RECIPES[it if recipe.is_empty() else recipe]
 	check(r.output == it and n % r.count == 0, "Hel serie av " + it)
-	var cycles: int = n / r.count
-	var inputs: Dictionary = r.inputs
 	supply("plat", 30)
 	supply("trad", 30)
-	line(it, WORK)
+	line(it, WORK + offset)
+	feed_line(r, n, offset)
+
+func feed_line(r: Dictionary, n: int, offset := Vector2i.ZERO) -> void:
+	var cycles: int = n / r.count
+	var inputs: Dictionary = r.inputs
 	var i := 0
 	for raw in inputs:
-		deposit(FEEDS[i], raw, cycles * int(inputs[raw]))
+		deposit(FEEDS[i] + offset, raw, cycles * int(inputs[raw]))
 		i += 1
-	var deadline: int = s.tick_n + (cycles * int(r.seconds) + 35) * B.TPS
-	var begin: int = s.tick_n
-	while not failed and stock(OUT, it)<n and s.tick_n<deadline:
-		tick(5)
-	if timings:
-		waiting(begin, "%d %s" % [n, B.item_name(it)])
-	if not failed and stock(OUT, it) != n:
-		var inst = s.world.at(WORK.x, WORK.y)
-		print("Stannad ", inst, " kort ", s.get_module(recipes[it]).versions[-1].card)
-		check(false, "Tillverkade %d av %d %s" % [stock(OUT, it), n, it])
-	fetch(OUT, it, n)
+
+func finish_batch(it: String, n: int, recipe := "", offset := Vector2i.ZERO) -> void:
+	if failed:
+		return
+	var r: Dictionary = B.RECIPES[it if recipe.is_empty() else recipe]
+	var limit: int = n / r.count * int(r.seconds) + 35
+	wait_for(func(): return stock(OUT + offset, it) == n, limit, "%d %s" % [n, B.item_name(it)])
+	fetch(OUT + offset, it, n)
 	if not failed:
-		near(WORK)
-		expect(s.remove_at("floor", WORK.x, WORK.y), "Byt ritning")
+		var p := WORK + offset
+		near(p)
+		expect(s.remove_at("floor", p.x, p.y), "Byt ritning")
 
 func ship(p: Vector2i, it: String, n: int, rate: int) -> void:
 	if failed:
@@ -629,10 +656,13 @@ func ship(p: Vector2i, it: String, n: int, rate: int) -> void:
 	deposit(p, it, n)
 
 func circuits() -> void:
-	workshop()
-	batch("wafer", 80)
-	check(bag("wafer") == 80, "Alla 80 wafers från 160 kisel ska komma ut")
-	batch("kretskort", 80)
+	if overlap:
+		finish_batch("kretskort", 80)
+	else:
+		workshop()
+		batch("wafer", 80)
+		check(bag("wafer") == 80, "Alla 80 wafers från 160 kisel ska komma ut")
+		batch("kretskort", 80)
 	ship(DOCK, "kretskort", 32, 10)
 	research("sensor")
 	research("servo")
@@ -679,8 +709,14 @@ func second_factory() -> void:
 	batch("tryckkarl", 20)
 	ship(DOCK, "tryckkarl", 20, 6)
 	batch("wafer", 80)
-	batch("kretskort", 80)
-	check(s.side_idx == 2 and stock(CRYSTAL, "kristall")>0, "tryckkärl och kristallbrytning")
+	# Lägg första omgången på slipverket. Resten tillverkas under linskörningen.
+	var first_boards: int = s.research_cost("slipverk").kretskort + B.MACHINES.slipverk.cost.kretskort
+	if overlap:
+		prepare("kretskort", 80)
+		collect_prepared("kretskort", first_boards)
+	else:
+		batch("kretskort", 80)
+	check(stock(CRYSTAL, "kristall")>0, "kristallbrytning")
 	batch("stal", 90)
 	prepare("wafer", 55 if paired else 80)
 	prepare("stal", 94)
@@ -688,6 +724,9 @@ func second_factory() -> void:
 	supply("kretskort", 4)
 	supply("kristall", 130)
 	batch("lins", 65)
+	if overlap:
+		collect_prepared("kretskort", 80 - first_boards)
+	check(s.side_idx == 2, "tryckkärl till Bergslaget")
 	ship(DOCK, "lins", 20, 60)
 	research("sol")
 	research("laser")
@@ -718,14 +757,19 @@ func probes() -> void:
 	batch("wafer", 55 if paired else 80)
 	batch("kretskort", 20 if paired else 45)
 	prepare("wafer", int(s.research_cost("slutmontering").sondmodul) + 35)
-	batch("sensor", 35)
+	if overlap:
+		workshop(EXTRA_LINE)
+		start_batch("sensor", 35, "", EXTRA_LINE)
+	else:
+		batch("sensor", 35)
 	batch("servo", 10)
+	if overlap:
+		finish_batch("sensor", 35, "", EXTRA_LINE)
 	save_view("research")
 	research("sond")
 	if paired:
 		upgrade_servos()
-	batch("servo", 50, "servo_par" if paired else "servo")
-	batch("ram", 25)
+	mount_parts(25)
 	batch("sondmodul", 25)
 	save_view("probes")
 	ship(DOCK, "sondmodul", 25, 6)
@@ -739,6 +783,15 @@ func navigation_steel() -> int:
 	# Lasern och tryckkärlet tar sammanlagt tre stål per navigator.
 	return 30 + 3 * int(s.research_cost("slutmontering").navigator)
 
+func mount_parts(modules: int, extra_frames := 0) -> void:
+	if overlap:
+		start_batch("ram", modules + extra_frames, "", EXTRA_LINE)
+	batch("servo", 2 * modules, "servo_par" if paired else "servo")
+	if overlap:
+		finish_batch("ram", modules + extra_frames, "", EXTRA_LINE)
+	else:
+		batch("ram", modules + extra_frames)
+
 func navigation() -> void:
 	# Behåll samma reserv och leveranser när forskningskostnaden ändras.
 	var price: Dictionary = s.research_cost("slutmontering")
@@ -749,26 +802,45 @@ func navigation() -> void:
 	prepare("wafer", modules + second)
 	batch("kretskort", modules + 25)
 	batch("wafer", modules)
-	batch("sensor", modules)
+	start_batch("sensor", modules)
+	if not overlap:
+		finish_batch("sensor", modules)
 	batch("wafer", second)
 	prepare("wafer", 2 * nav + 14)
 	batch("kretskort", second)
-	batch("servo", 2 * modules, "servo_par" if paired else "servo")
-	batch("ram", modules + 20)
-	batch("sondmodul", modules)
-	check(bag("sondmodul") == modules, "Moduler till forskning och fem landare")
+	if overlap:
+		finish_batch("sensor", modules)
+	mount_parts(modules, 20)
+	start_batch("sondmodul", modules)
+	if not overlap:
+		finish_batch("sondmodul", modules)
 	batch("stal", navigation_steel())
 	prepare("stal", 50)
 	prepare("wafer", nav + 10)
 	batch("wafer", 2 * nav + 14)
 	batch("kretskort", 2 * nav + 14)
 	batch("wafer", nav + 10)
-	batch("sensor", nav + 10)
+	if overlap:
+		finish_batch("sondmodul", modules)
+	check(bag("sondmodul") == modules, "Moduler till forskning och fem landare")
+	start_batch("sensor", nav + 10)
+	if not overlap:
+		finish_batch("sensor", nav + 10)
 	supply("kristall", 2 * (nav + 12))
-	batch("lins", nav + 12)
+	if overlap:
+		start_batch("lins", nav + 12, "", EXTRA_LINE)
+		save_view("optics")
+		finish_batch("sensor", nav + 10)
+		finish_batch("lins", nav + 12, "", EXTRA_LINE)
+		start_batch("kolfiber", nav + 30, "", EXTRA_LINE)
+	else:
+		batch("lins", nav + 12)
 	batch("laser", nav + 10)
 	research("navigator")
-	batch("kolfiber", nav + 30)
+	if overlap:
+		finish_batch("kolfiber", nav + 30, "", EXTRA_LINE)
+	else:
+		batch("kolfiber", nav + 30)
 	batch("tryckkarl", nav)
 	batch("navigator", nav)
 	ship(DOCK, "navigator", 13, 4)
@@ -804,9 +876,14 @@ func landers() -> void:
 	deposit(input[0], "sondmodul", 10)
 	deposit(input[1], "navigator", 5)
 	deposit(input[2], "ram", 20)
+	if overlap:
+		saplings(20)
 	wait_for(func(): return stock(output, "manlandare") >= 5, 210, "fem verkliga månlandare")
 	fetch(output, "manlandare", 5)
 	ship(DOCK, "manlandare", 5, 1)
+	if overlap:
+		saplings(34)
+		plant_beds()
 	wait_for(func(): return s.expedition_open(), 240, "månlandarordern")
 	check(s.order_idx == 7 and not s.loaded() and s.has_unlock("recipe:kraftmodul"), "tom last efter order 7")
 	note("Lager " + str(s.store))
@@ -823,10 +900,10 @@ func craft(it: String, batches: int) -> void:
 	expect(s.queue_craft(it, batches), "Tillverka " + it)
 	wait_for(func(): return s.craft.is_empty(), 150, it)
 
-func cultivate() -> void:
+func saplings(goal: int) -> void:
 	for y in range(24, 78):
 		for x in range(-48, 49):
-			if failed or bag("savskott") >= 34:
+			if failed or bag("savskott") >= goal:
 				break
 			if s.tree_at(x, y) == "small" and s.world.at(x, y) == null:
 				var p := Vector2i(x, y)
@@ -834,17 +911,25 @@ func cultivate() -> void:
 				expect(s.set_mining(p), "Hugg träd")
 				tick(s.mine_ticks() * int(B.CHOP_HITS.small))
 				s.set_mining(null)
-		if bag("savskott") >= 34:
+		if bag("savskott") >= goal:
 			break
+
+func plant_beds() -> void:
 	supply("plat", 195)
 	deposit(OUT, "savskott", 2)
 	research("odling")
-	var beds := []
 	for i in 8:
 		var p := Vector2i(6 + 4 * (i % 4), 36 + 4 * (i / 4))
 		build({"kind": "odling"}, p)
-		beds.append(p)
 		expect(s.tend(p.x, p.y), "Plantera")
+
+func cultivate() -> void:
+	if not overlap:
+		saplings(34)
+		plant_beds()
+	var beds: Array = s.odlingar().map(func(e): return Vector2i(e.x, e.y))
+	check(beds.size() == 8, "Bäddar efter omstart")
+	var vessels := 86
 	for cycle in 14:
 		if failed:
 			return
@@ -880,12 +965,28 @@ func cultivate() -> void:
 			batch("stal", 80)
 			prepare("stal", 94)
 			batch("kolfiber", 56)
-			batch("tryckkarl", 86)
-			deposit(Vector2i(38, 39), "tryckkarl", 86)
+			start_batch("tryckkarl", vessels)
+			if overlap:
+				batch("wafer", 60)
+				prepare("kretskort", 60)
+		# Ta med de färdiga kärlen på samma runda som barken.
+		if vessels > 0:
+			var ready := stock(OUT, "tryckkarl")
+			if not overlap or ready == vessels or cycle == 13:
+				finish_batch("tryckkarl", vessels)
+				ready = vessels
+			elif ready > 0:
+				fetch(OUT, "tryckkarl", ready)
+			if ready > 0:
+				deposit(Vector2i(38, 39), "tryckkarl", ready)
+				vessels -= ready
 	wait_for(func(): return stock(FUEL, "drivcell") == 86, 600, "tappverk")
 	batch("stal", 94)
-	batch("wafer", 60)
-	batch("kretskort", 60)
+	if overlap:
+		fetch(BASE_LINES.kretskort + OUTPUT, "kretskort", 60)
+	else:
+		batch("wafer", 60)
+		batch("kretskort", 60)
 	batch("grafit", 28)
 	note("Lager " + str(s.store))
 
@@ -1017,6 +1118,8 @@ func outpost() -> void:
 	wait_for(func(): return s.research_is_done("aluminium"), 120, "tio aluminium i prototypen")
 	wait_for(func(): return stock(src, "aluminium") >= 60, 400, "raffinaderiet")
 	route(src, ALU, "aluminium")
+	if overlap:
+		ice_route()
 	wait_for(func(): return s.side_idx == B.SIDE_ORDERS.size(), 740, "Bergslaget")
 	near(ALU)
 	expect(s.remove_at("floor", 52, 22), "Spara resten till kraftmoduler")
@@ -1025,7 +1128,7 @@ func outpost() -> void:
 	check(bag("aluminium") >= 58, "Aluminium för batterier och kraftmoduler")
 	note("Bergslaget klart")
 
-func frost() -> void:
+func ice_route() -> void:
 	supply("plat", 170)
 	supply("motor", 40)
 	supply("koppar", 40)
@@ -1034,9 +1137,20 @@ func frost() -> void:
 	mill(src - Vector2i(3, 0), "is", src)
 	wait_for(func(): return stock(src, "is") >= 70, 170, "isborren")
 	route(src, ICE, "is")
-	wait_for(func(): return s.ice_idx >= 2, 1300, "Frostviken och expeditionsis")
+	save_view("ice-route")
+
+func ship_fuel() -> void:
+	if not overlap:
+		wait_for(func(): return s.ice_idx >= 2, 1300, "Frostviken och expeditionsis")
 	fetch(FUEL, "drivcell", 86)
 	ship(DOCK, "drivcell", 86, 6)
+
+func frost() -> void:
+	if not overlap:
+		ice_route()
+	# Kajen tar de första 30 till landaren. Övriga får vänta på bandet
+	# tills Frostviken byter order från is till drivceller.
+	ship_fuel()
 	mine("litium", 21, Vector2i(-488, 188))
 	research("batteri")
 	batch("batteri", 20)
@@ -1048,15 +1162,38 @@ func frost() -> void:
 	belt(Vector2i(31, 48))
 	depot(Vector2i(34, 48))
 	deposit(Vector2i(30, 48), "batteri", 20)
-	wait_for(func(): return stock(Vector2i(34, 48), "laddat") == 20, 450, "laddaren")
-	fetch(Vector2i(34, 48), "laddat", 20)
-	batch("kraftmodul", 20)
-	wait_for(func(): return s.ice_idx == B.ICE_ORDERS.size(), 920, "Frostviken")
-	note("Frostviken klar")
-	ship(DOCK, "kraftmodul", 20, 4)
+	var charged := Vector2i(34, 48)
+	if overlap:
+		wait_for(func(): return stock(charged, "laddat") >= 10, 250, "första tio batterierna")
+		fetch(charged, "laddat", 10)
+		start_batch("kraftmodul", 10)
+		wait_for(func(): return s.ice_idx >= 2, 1300, "Frostviken och expeditionsis")
+		wait_for(func(): return stock(charged, "laddat") == 10, 230, "sista tio batterierna")
+		fetch(charged, "laddat", 10)
+		feed_line(B.RECIPES.kraftmodul, 10)
+		# En ledig sida av kajen kan ta moduler medan Frostviken får drivceller.
+		var second_dock := DOCK + Vector2i.DOWN
+		supply("plat", 7)
+		depot(second_dock)
+		belt(second_dock + Vector2i.RIGHT)
+		finish_batch("kraftmodul", 20)
+		ship(second_dock, "kraftmodul", 20, 4)
+	else:
+		wait_for(func(): return stock(charged, "laddat") == 20, 450, "laddaren")
+		fetch(charged, "laddat", 20)
+		batch("kraftmodul", 20)
+		wait_for(func(): return s.ice_idx == B.ICE_ORDERS.size(), 920, "Frostviken")
+		note("Frostviken klar")
+		ship(DOCK, "kraftmodul", 20, 4)
 	wait_for(func(): return s.loading_ticks() >= 90 * B.TPS, 180, "påbörjad lastning")
 	save_view("loading")
+	if overlap:
+		earth_trial()
+		save_view("trial-passed")
 	reload_game()
+	if overlap:
+		wait_for(func(): return s.ice_idx == B.ICE_ORDERS.size(), 920, "Frostviken")
+		note("Frostviken klar")
 	wait_for(func(): return s.loaded(), 400, "lasten till månen")
 	note("Allt lastat")
 
@@ -1070,17 +1207,29 @@ func reload_game() -> void:
 		s = restored
 		note("Laddade textsparning")
 
-func landing() -> void:
-	check(s.side_idx == B.SIDE_ORDERS.size() and s.ice_idx == B.ICE_ORDERS.size() and s.loaded(), "Alla kundorder")
-	for it in B.EXPEDITION:
-		check(s.aboard(it) == Game.payload_goal(it), "Saknar " + it)
+func earth_trial() -> void:
 	var pilot: int = s.robots[0].id
 	expect(s.rehearse(recipes.plat, 1, pilot, "short"), "Provkör plåtlinjen")
 	if failed:
 		return
 	wait_for(func(): return s.flight.finished(), 200, "jordprovet")
 	check(s.first_landing.is_empty() and not s.flight.lunar, "Provet räknas inte som landning")
+	if overlap:
+		check(not s.loaded() and s.flight_control("launch", s.flight.plan.serial) != null, "Ingen avfärd för tidigt")
 	note("Jordprovet klart")
+
+func landing() -> void:
+	check(s.side_idx == B.SIDE_ORDERS.size() and s.ice_idx == B.ICE_ORDERS.size() and s.loaded(), "Alla kundorder")
+	for it in B.EXPEDITION:
+		check(s.aboard(it) == Game.payload_goal(it), "Saknar " + it)
+	if not overlap:
+		earth_trial()
+	if failed:
+		return
+	var pilot: int = s.robots[0].id
+	check(s.flight != null and s.flight.finished(), "Tidigare jordprov bevarat")
+	if failed:
+		return
 	var serial: int = s.flight.plan.serial
 	expect(s.flight_control("launch", serial), "Uppskjutning")
 	wait_for(func(): return s.flight.plates(1) >= 3, 150, "första månplåtarna")

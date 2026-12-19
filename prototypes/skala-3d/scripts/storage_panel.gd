@@ -19,6 +19,7 @@ var wishes := {}
 var available := {}
 var minimum := {}
 var editor: HBoxContainer
+var watch_editor: VBoxContainer
 var title: Label
 var slots: Label
 var bar: ProgressBar
@@ -43,6 +44,9 @@ func refresh(ui, e: Dictionary) -> void:
 	if changed or key != _key:
 		if not changed:
 			if editor != null and editor.visible:
+				return
+			var focus := get_viewport().gui_get_focus_owner()
+			if focus != null and watch_editor != null and watch_editor.visible and watch_editor.is_ancestor_of(focus):
 				return
 			for picker in find_children("*", "OptionButton", true, false):
 				if picker.get_popup().visible:
@@ -220,9 +224,15 @@ func _inventory(col: VBoxContainer) -> void:
 	slots = hud._small("")
 	slots.modulate = GREEN
 	head.add_child(slots)
+	var watch: Button = hud._top(B.t("Track"), "bell", _toggle_watch, B.t("Get a reminder when this storage reaches your target."))
+	watch.name = "TrackStock"
+	head.add_child(watch)
 	col.add_child(head)
 	bar = hud._stock_bar(Grid.storage_slots(depot))
 	col.add_child(bar)
+	watch_editor = hud._column(5)
+	watch_editor.hide()
+	col.add_child(watch_editor)
 	stock = _slot_grid(col, B.t("The storage is empty."), not depot.has("hub"))
 	var exchange := _row(8)
 	take = hud._top(B.t("Take all"), "ladda", func(): hud.main.act("lager_take", [depot.x, depot.y, "", 0]), B.t("Everything in the storage to the backpack"))
@@ -237,6 +247,50 @@ func _inventory(col: VBoxContainer) -> void:
 	var guide: Label = hud._grey(B.t("Click an item to move one stack between storage and backpack."))
 	guide.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	col.add_child(guide)
+
+func _toggle_watch() -> void:
+	if watch_editor.visible:
+		watch_editor.hide()
+		return
+	for node in watch_editor.get_children():
+		watch_editor.remove_child(node)
+		node.queue_free()
+	var watch = hud.stock_watch
+	var items: Array = hud._item_options()
+	var it: String = watch.item if is_same(watch.depot, depot) else ""
+	if it.is_empty():
+		for source in [depot.inv, depot.get("fill_to", {}), depot.get("want", {}), depot.counts]:
+			if not source.is_empty():
+				it = source.keys()[0]
+				break
+	if it.is_empty():
+		it = items[0][0]
+	var info: Label = hud._small(B.t("A new reminder replaces the current one.") if watch.target else B.t("Notify me once when this stock reaches the target."))
+	watch_editor.add_child(info)
+	var row := _row(5)
+	watch_editor.add_child(row)
+	var count := SpinBox.new()
+	count.min_value = 1
+	count.max_value = Grid.storage_slots(depot) * B.STACK
+	count.value = watch.suggestion(depot, it)
+	count.custom_minimum_size.x = 80
+	count.get_line_edit().select_all_on_focus = true
+	if not items.any(func(pair): return pair[0] == it):
+		items.append([it, B.item_name(it)])
+	var choice: OptionButton = hud.product_options(items, it, 0, func(key): count.value = watch.suggestion(depot, key))
+	choice.size_flags_horizontal = SIZE_EXPAND_FILL
+	choice.clip_text = true
+	choice.add_theme_font_size_override("font_size", 14)
+	row.add_child(choice)
+	row.add_child(count)
+	var follow: Button = hud._cta(B.t("Follow"), func():
+		if count.get_line_edit().has_focus():
+			count.apply()
+		watch.start(depot, items[choice.selected][0], int(count.value))
+		watch_editor.hide()
+		hud.close_window(), B.t("Only tracks the total. Belts and delivery rules stay as they are."), true)
+	row.add_child(follow)
+	watch_editor.show()
 
 func _take_stack(it: String, n := B.STACK) -> void:
 	hud.main.act("lager_take", [depot.x, depot.y, it, n])

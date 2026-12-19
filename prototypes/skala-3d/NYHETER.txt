@@ -2,6 +2,13 @@ SKALA 3D – NYHETER
 ==================
 19 december 2026
 ----------------
+- Rådgivaren visar frivilliga tips under rubriken Under tiden.
+  Du kan till exempel börja göra wafer medan motorlagret fylls.
+- Öppna ett lager och välj Bevaka. Välj vara och antal och tryck
+  på Följ. Du får ett besked när lagret når målet. Klicka på
+  saldot för att hitta tillbaka. En bevakning åt gången per spelpass.
+- Prova plåtlinjen med en lärling under Jordens sista order.
+  Provet sparas och du väljer själv när ni lyfter med full last.
 - Håll pekaren över ett lager för att se varor och behov.
   Klicka för detaljer. Snabbvyn finns även på distributionskartan.
 - Klicka på ett lager för att se innehåll, ryggsäck, behov,
@@ -109,7 +116,7 @@ SKALA 3D – NYHETER
   och klicka på båda luckorna.
 - I garaget ser du startverktygen och nästa upplåsning.
   Visa alla tar fram hela raden. Dina egna rader finns kvar.
-- Öppna Expedition (O) och välj Förbered månbygget medan
+- Öppna Expedition (O) och välj Prova på jorden medan
   landaren lastas. Kontrollera ritning, byggmall och lärling.
   Ett kryss visar fel port och en grön kant visar rätt vägg.
 - Prova\Prova-manbygge.cmd startar med två minuter kvar.

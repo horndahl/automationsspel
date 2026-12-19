@@ -431,6 +431,7 @@ var production_panel: ProductionPanel
 var distribution_panel: PanelContainer
 var storage_peek := preload("res://scripts/storage_peek.gd").new()
 var storage_panel := preload("res://scripts/storage_panel.gd").new()
+var stock_watch := preload("res://scripts/stock_watch.gd").new()
 var distribution_btn: Button
 const ExpeditionPanel = preload("res://scripts/expedition_panel.gd")
 var expedition_panel: ExpeditionPanel
@@ -677,6 +678,10 @@ static func ui_icon(name: String) -> ImageTexture:
 			dot.call(c + Vector2.from_angle(j * TAU / 120.0) * r, w * 0.5)
 	var clear := Color(1, 1, 1, 0)
 	match name:
+		"bell":
+			line.call([Vector2(4,17),Vector2(6,14),Vector2(6,9),Vector2(7,6),Vector2(10,4),Vector2(14,4),Vector2(17,6),Vector2(18,9),Vector2(18,14),Vector2(20,17),Vector2(4,17)], 2.0)
+			dot.call(Vector2(12,3), 1.8)
+			line.call([Vector2(10,20),Vector2(12,21),Vector2(14,20)], 2.0)
 		"bolt":
 			line.call([Vector2(14,2), Vector2(6,13), Vector2(17,11), Vector2(10,22)], 3.2)
 		"idea":
@@ -1261,7 +1266,10 @@ func _open_order_step() -> void:
 	match step_kind:
 		"research": _focus_research(step_target)
 		"map": show_ore(step_target)
-		"cargo": show_expedition(true)
+		"cargo": show_expedition(true, true)
+		"trial":
+			show_expedition(true)
+			expedition_panel.show_finale(true)
 		"set", "running", "recipe":
 			show_book(true, step_target)
 			book_details.scroll_vertical = 0
@@ -1352,12 +1360,19 @@ func _milestone(goal: Dictionary) -> void:
 			step_button.tooltip_text = goal.tip
 		"cargo":
 			if goal.missing.is_empty():
-				parts.append(B.t("Cargo ready · Prepare the trial"))
+				var flight = main.s.flight
+				if flight != null and flight.finished():
+					parts.append(B.t("Trial passed") + "  ·  " + B.t("View cargo"))
+					step_button.tooltip_text = B.t("Trial passed. You can launch once the lander is loaded.")
+				else:
+					step_kind = "trial"
+					parts.append(B.t("Cargo ready · Prepare the trial") if flight == null else B.t("Follow the build"))
+					step_button.tooltip_text = B.t("Test your plate line and apprentice while the lander loads.")
 			else:
 				parts.append(B.t("Minute %d · Still needed") % goal.minute)
 				for it in goal.missing:
 					parts.append("%s %d" % [dot(it), goal.missing[it]])
-			step_button.tooltip_text = B.t("Extra deliveries needed to cover the next minute of loading. Open Expedition.")
+				step_button.tooltip_text = B.t("Extra deliveries needed to cover the next minute of loading. Open Expedition.")
 	step_text.text = "  ".join(parts)
 
 func _order_step(s, o, tight: bool) -> void:
@@ -1493,6 +1508,8 @@ func _build_order() -> void:
 	ovb.add_theme_constant_override("separation", 6)
 	order_label = _rich(356)
 	ovb.add_child(order_label)
+	stock_watch.setup(self)
+	ovb.add_child(stock_watch)
 	advisor = Advisor.new()
 	advisor.setup(self)
 	ovb.add_child(advisor)
@@ -2715,13 +2732,18 @@ func open_window() -> String:
 			out.append(k)
 	return ",".join(out)
 
-func show_expedition(v: bool) -> void:
+func show_expedition(v: bool, cargo_only := false) -> void:
 	if v and not main.s.expedition_open():
 		return
 	_set_window(expedition_panel, v)
 	if v:
+		if cargo_only and not main.s.loaded():
+			expedition_panel.show_finale(false)
+			return
 		var current = expedition_panel.finale
-		expedition_panel.show_finale(main.s.flight != null or (current != null and current.visible and current.owns_plan(main.s)))
+		var flight = main.s.flight
+		expedition_panel.show_finale((flight != null and (main.s.loaded() or not flight.finished())) or
+			(flight == null and current != null and current.visible and current.owns_plan(main.s)))
 
 func show_power(v: bool) -> void:
 	_set_window(power_panel, v)
@@ -8555,6 +8577,7 @@ func _update_texts() -> void:
 		_order_step(s, o, tight)
 	_update_drill_button()
 	assembly_plan.update_strip(s, tight)
+	stock_watch.refresh()
 	advisor.refresh()
 	order_label.text = order_label.text.replace("#aaaaaa", "#95b8ce").replace("#bbbbbb", "#b8cbd9")
 	side_orders.visible = not details.is_empty()

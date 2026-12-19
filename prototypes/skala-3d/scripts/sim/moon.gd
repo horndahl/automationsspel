@@ -81,8 +81,8 @@ static func _lengths(t: Dictionary, mid: String, l: Dictionary) -> Vector2i:
 	return Vector2i(a, b) if a in [1, 2, 3] and b in [1, 2, 3] and belts.is_empty() else Vector2i.ZERO
 
 static func prepare(s, mid: String, version: int, pilot: int, stamp: String) -> Dictionary:
-	if not s.loaded():
-		return {"error": B.t("Finish loading the lander first.")}
+	if not s.expedition_open():
+		return {"error": B.t("Complete the lander order to try the plate line.")}
 	return preflight(s, mid, version, pilot, stamp)
 
 ## Samma validering i förhandsvisningen och hos värden. Bara prepare får

@@ -4085,6 +4085,8 @@ func _lander_tests() -> void:
 
 func _preflight_tests() -> void:
 	var s = Demo.finale(true)
+	var tip := Advisor._expedition(s)
+	check("rådet öppnar jordprovet medan lasten fylls", tip.get("parallel", false) and tip.action == "Earth trial", tip)
 	var mid: String = s.library.back().id
 	var pilot: int = s.robots.back().id
 	var progress: int = s.loading_ticks()
@@ -4101,8 +4103,29 @@ func _preflight_tests() -> void:
 	var plan := Game.Moon.preflight(s, mid, 2, pilot, "short")
 	check("bara den senaste förseglingen får följa med", plan.get("cost") == 16 and Game.Moon.preflight(s, mid, 1, pilot, "short").has("error"))
 	check("skilj saknad lärling från fel mall", Game.Moon.preflight(s, mid, 2, -1, "short").get("field") == "pilot" and Game.Moon.preflight(s, mid, 2, pilot, "unknown").get("field") == "stamp")
-	check("kontrollen kringgår inte jordprovet eller full last", s.rehearse(mid, 2, pilot, "short") != null and s.flight_control("launch", s.tick_n) != null and s.flight == null)
-	var saved = Game.from_dict(s.to_dict())
+	var saved = Game.from_dict(s.snapshot())
+	var early = Game.from_text(s.to_text())
+	early.order_idx -= 1
+	check("inget jordprov före sista ordern", early.rehearse(mid, 2, pilot, "short") != null and early.flight == null)
+	check("provet kan köras medan landaren lastas", s.rehearse(mid, 2, pilot, "short") == null and not s.loaded())
+	var serial: int = s.flight.plan.serial
+	for i in 2 * B.TPS:
+		s.tick()
+	var twin = Game.from_bytes(s.to_bytes())
+	check("provet följer med vid omladdning under lastning", twin.flight != null and twin.flight.sim.tick_n == s.flight.sim.tick_n and not twin.loaded())
+	for i in 90 * B.TPS:
+		s.tick()
+		twin.tick()
+		if s.flight.finished():
+			break
+	check("godkänt prov på värd och gäst", s.flight.finished() and twin.flight.finished() and s.checksum() == twin.checksum())
+	check("ingen avfärd utan last trots godkänt prov", s.flight_control("launch", serial) != null and not s.flight.lunar)
+	var passed = Game.from_text(s.to_text())
+	for i in 150 * B.TPS:
+		passed.tick()
+		if passed.loaded():
+			break
+	check("ett sparat prov räcker efter full last", passed.loaded() and not passed.flight.lunar and passed.flight_control("launch", serial) == null and passed.flight.lunar)
 	check("omladdning mitt i lastning bevarar både kö och ritning", saved.payload == cargo and saved.loading_ticks() == progress and Game.Moon.preflight(saved, mid, 2, pilot, "short") == plan)
 	for i in 150 * B.TPS:
 		saved.tick()
@@ -4133,9 +4156,9 @@ func _finale_tests() -> void:
 	old.erase("first_landing")
 	var migrated = Game.from_dict(old)
 	check("full last före finalen blir kvar i äldre sparningar", migrated.loaded() and migrated.flight == null and migrated.first_landing.is_empty())
-	s.order_idx -= 1
-	check("ingen provkörning innan jordens order är klar", s.exec_cmd(start) != null and s.flight == null)
-	s.order_idx += 1
+	s.order_idx -= 2
+	check("ingen provkörning innan månlandarordern är klar", s.exec_cmd(start) != null and s.flight == null)
+	s.order_idx += 2
 	check("avvisa fel version, saknad lärling och fel vara", s.rehearse(mid, 9, pilot, "short") != null and s.rehearse(mid, 1, 0, "short") != null and s.rehearse(s.library[0].id, 1, pilot, "short") != null and s.flight == null)
 	check("nätet godtar val men inget klientresultat", Game.valid_cmd(start) and Game.valid_cmd(launch) and not Game.valid_cmd(cmd("flight_control", ["won", serial], s.player)) and not Game.valid_cmd(cmd("rehearse", [mid, 1, {}, "short"], s.player)))
 	s.free_copies = 4
@@ -4271,6 +4294,14 @@ func _recovery_tests() -> void:
 
 func _garage_advice_tests() -> void:
 	var s = Game.new_game()
+	check("kopparrådet väntar på att metalluckan fylls", not Advisor.suggest(s, "bench").get("parallel", false))
+	s.store = {"metall": 10}
+	s.load_hatch(-1, 1)
+	var copper := Advisor.suggest(s, "bench")
+	check("koppar till nästa order medan pressen går", copper.get("parallel", false) and copper.action == "Map" and copper.target == "koppar" and copper.text.contains("15"), copper)
+	s.store.koppar = 15
+	check("kopparrådet försvinner när ryggsäcken räcker", not Advisor.suggest(s, "bench").get("parallel", false))
+	s = Game.new_game()
 	s.order_idx = 1
 	s.store = {"koppar": 15, "plat": 20}
 	var tip := Advisor.suggest(s, "bench")
@@ -4461,12 +4492,23 @@ func _advisor_tests() -> void:
 	check("vid odlingen går skottrådet före en avlägsen isleverans", Advisor.suggest(s,"floor").target == "savskott")
 	bed.plots = [0,0,0,0]
 	check("växande bäddar ger ett val om automatisk skörd", Advisor.suggest(s,"floor").target == "skordare")
+	bed.fert = B.FERT_SLOW - 1
+	s.store.savskott = 1
+	advice = Advisor.suggest(s,"floor")
+	check("överblivna skott är ett val vid sliten jord", advice.get("parallel", false) and advice.text.contains(B.t("Mulch")), advice)
+	s.store.erase("savskott")
+	check("inget myllningsråd utan skott", Advisor.suggest(s,"floor").target == "skordare")
 	storage.inv.drivcell = 30
 	check("färdiga drivceller kan gå före isen", Advisor.suggest(s,"floor").action == "Expedition")
 	s.payload = {"is":[0], "drivcell":[0]}
 	s.unlocks.append_array(B.research_def("batteri").unlocks)
 	storage.inv.laddat = 5
 	check("rådet om två laddare visar tillgängliga batterier", Advisor.suggest(s,"floor").text.contains("5 laddade"))
+	s.unlocks.append("recipe:kraftmodul")
+	s.store.aluminium = 6
+	s.store.kretskort = 4
+	advice = Advisor.suggest(s,"floor")
+	check("en första serie räknar även aluminium och kretskort", advice.get("parallel", false) and advice.target == "kraftmodul" and advice.text.contains("3"), advice)
 	var advanced = Demo.floor_phase()
 	advanced.unlocks.append_array(["recipe:laser", "recipe:sensor", "recipe:kretskort", "recipe:ram", "slipverk", "smaltverk", "ugn"])
 	advanced.store = {"lins":4, "laser":3, "sensor":5, "kretskort":20, "stal":7}

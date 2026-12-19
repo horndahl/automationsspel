@@ -6,6 +6,14 @@ Skala 3D · genomgång inför 1.0 · 18 december 2026
 
 **Uppföljning 19 december.** [Basproduktion](screenshots/basproduktion.png) och [klickbara delmål](screenshots/delmal.png) finns nu i spelet. [Två omgångar från garaget till månen](GENOMSPELNING.md) visar 50 min 38 s kortare simulerad tid när tre linjer behålls och förbereds i förväg. Priset var 22 extra byggdelar och 692 fler rutor till fots.
 
+## När fabriken sköter sig själv · 19 december
+
+Att gå från ett pågående bygge blir lättare om man vet vad man kan göra och när man behöver komma tillbaka. [Under tiden](screenshots/under-tiden.png) visar ett frivilligt nästa steg i rådgivarens vanliga ruta. [Bevaka](screenshots/bevaka-lager.png) gör att man kan lämna lagret och få ett besked när det är dags att hämta material. Vid [jordprovet](screenshots/jordprov-lastning.png) fortsätter lastningen medan man ser lärlingen bygga en egen kopia.
+
+I [två kompletta kampanjprov](GENOMSPELNING.md) föll antalet enskilda väntesteg på minst fem spelminuter från tio till två med en annan byggordning. Både orderkraven och maskinernas takt är desamma. Det kostade elva extra byggdelar och 1 207 rutor till fots.
+
+**Nästa mänskliga spelprov** bör följa de första stora serierna stål och wafer. Ser spelaren vad som går att göra under tiden och hittar hen tillbaka till rätt lager? Kontrollera också om handskörden blir enformig innan spelaren upptäcker skördaren. Skriptet gjorde 14 skörderundor. Det valet är möjligt att automatisera i spelet.
+
 ## Körprov i en sparad fabrik · 19 december
 
 En kopia av en pågående fabrik med 1 068 byggdelar, 20 lärlingar, fyra distributionsfordon och en packbil kördes vid ×4. Före ändringen användes `3373026`. Godot 4.7.2, Vulkan Forward+, RTX 2070 SUPER, fri bildfrekvens och avstängt ljud. Windows gav spelytan 2 560 × 1 421 vid begärda 2 560 × 1 440. Vi mätte även vid 1 600 × 900.

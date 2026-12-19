@@ -31,7 +31,17 @@ När du har förseglat fabriken känner du igen lastluckorna ute i världen. Tit
 
 **[Prova motorstoppet](Prova/Prova-motorstopp.cmd).** Pressen skickar plåten förbi monteringen. Välj **Visa stopp**, klicka på [det markerade bandet](screenshots/motorstopp.png) och tryck **1** för att fylla metall- och kopparluckorna med ett klick på vardera. När 20 motorer nått Förråd kan du försegla arbetsbänken. Provet har autosparning avstängd.
 
-**Månbygget.** Efter lastningen följer uppdragsrutan lärlingens arbete även om du stänger Expedition. Klicka på knappen under uppdraget för att följa provet eller se månbasen. Du väljer själv när landaren ska lyfta.
+**Månbygget.** Du kan redan under lastningen prova hur lärlingen bygger på månen. Öppna **Expedition (O)** för att följa arbetet eller se vad lasten saknar. Du väljer själv när landaren ska lyfta.
+
+### Under tiden
+
+När linjen går visar rådgivaren ibland ett [frivilligt förslag](screenshots/under-tiden.png). Du kan till exempel börja med kisel och wafer medan motorerna samlas. Tryck på **Basproduktion** för att se vad du behöver. Problem med el eller transporter får förtur.
+
+1. Öppna lagret där motorerna samlas och välj [**Bevaka**](screenshots/bevaka-lager.png).
+2. Välj vara och antal. För motorordern kan du använda förslaget **138** om utgående band ännu är frånkopplat. Tryck på **Följ**.
+3. Gå vidare med annat arbete. Du får ett besked när målet nås. Klicka på saldot för att hitta tillbaka. Koppla själv in bandet när du vill börja leverera.
+
+En bevakning åt gången gäller under spelpasset. Kryssknappen tar bort den. Varorna är fortfarande fria att använda och lagrets regler fortsätter att gälla.
 
 ## Egna byggrader
 
@@ -371,21 +381,21 @@ Låt banden gå direkt till kajen eller bygg ett mellanlager och ställ in **Ban
 
 ### Förbered månbygget
 
-Öppna **Expedition (O) → Förbered månbygget** medan lastningen pågår. Välj en förseglad plåtlinje, en byggmall och en lärling. Kontrollen visar om du behöver ändra något. Den bokar inga varor och lärlingen fortsätter sitt arbete. Du kan gå tillbaka med **Last**.
+Öppna **Expedition (O) → Prova på jorden** under Jordens sista order. Välj en förseglad plåtlinje, en byggmall och en lärling. Kontrollen visar om du behöver ändra något. Den bokar inga varor och lärlingen fortsätter sitt arbete. Du kan gå tillbaka med **Last**.
 
 1. [Starta övningen](Prova/Prova-manbygge.cmd) utan autosparning. Plåtlinjen Gryning fungerar på jorden. På månen ska plåten ut på väggen mitt emot metallen. [Krysset visar fel port och grön kant visar rätt vägg.](screenshots/manbygge-kontroll.png)
 2. Välj **Ritbordet**. [Högerklicka bort den markerade utporten](screenshots/manbygge-port.png) och de två bandbitarna som svänger uppåt. Lägg ett rakt band åt höger i slutet av raden och placera en utport på högra kanten direkt efter bandet.
-3. Välj **Försegla igen** och bekräfta uppdateringen. Öppna **O**. [Förhandsvisningen](screenshots/manbygge-redo.png) använder den nya versionen. Lasten finns kvar. Jordprovet går att starta när alla fem minuter är klara.
+3. Välj **Försegla igen** och bekräfta uppdateringen. Öppna **O**. Förhandsvisningen använder den nya versionen. Starta jordprovet medan landaren lastas. Resultatet följer med när du sparar och laddar om.
 
 ## Tio plåtar till
 
 Du gjorde de första tio plåtarna. Nu är det lärlingens tur. Landaren tar med sig en enda plåtlinje. Lärlingen ska använda den för att bygga en till.
 
-[Starta demot](Prova/Prova-tio-platar.cmd) utan autosparning. I din egen fabrik trycker du **O** när lastningen är klar.
+[Starta demot](Prova/Prova-tio-platar.cmd) utan autosparning. I din egen fabrik trycker du **O** när Jordens sista order har öppnats.
 
 1. Välj [ritning, byggmall och lärling](screenshots/tio-prov.png). Prova **Gryning** med **Kompakt**. En press och nio band väger motsvarande 14 plåt. Med de två yttre banden kostar kopian 16 plåt.
 2. Klicka på **Prova på jorden**. Den övre linjen A försörjer bygget. De turkosa markeringarna visar vad som återstår. Välj **Följ** för att gå nära, **Översikt** för att se båda linjerna. Knapparna vid följkameran styr tid och paus på byggytan. Jordfabriken kan fortsätta arbeta.
-3. Välj **Åk till månen** efter godkänt prov. [Vid landningen](screenshots/tio-landning.png) börjar båda lagren tomma igen. Din lärling fjärrstyr en enhet på månen med sina uppgraderingar. Sysslan på jorden fortsätter.
+3. Använd **Visa lasten** om du vill följa leveranserna efter godkänt prov. När landaren är full kan du välja **Åk till månen**. [Vid landningen](screenshots/tio-landning.png) börjar båda lagren tomma igen. Din lärling fjärrstyr en enhet på månen med sina uppgraderingar. Sysslan på jorden fortsätter.
 4. Följ det nedre bandet. Bara plåt som når lager B från den nya kopian räknas. **Esc** stänger fönstret, **O** återgår till bygget. Du kan spara mitt i försöket. Välj **Fortsätt bygga** efter tionde plåten eller gör ett nytt prov med en annan ritning. Omprov behåller lasten och din första målgång.
 
 ![Kopian på månen har levererat fyra av de sista tio plåtarna. I panelen syns hur mycket varje borr och linje gjort.](screenshots/tio-platar.png)

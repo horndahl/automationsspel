@@ -6181,9 +6181,7 @@ func _test_preflight() -> void:
 	_st("samma ritning öppnas utan att osparade ändringar tappas", s.bench.grid.at(10, 1) != null and s.bench.grid.at(9, -1) == null)
 	s.reseal("update")
 	hud.show_expedition(true)
-	_st("ny version efter rättning med samma lärling även på paus", f.visible and f.stage.visible and f._config.get("version") == 2 and f._config.get("pilot") == 2 and f.primary.disabled)
-	f.primary.pressed.emit()
-	_st("knappen startar aldrig jordprovet under lastning", s.flight == null and s.loading_ticks() == 3 * B.TICKS_PER_MIN)
+	_st("ny version efter rättning med samma lärling även på paus", f.visible and f.stage.visible and f._config.get("version") == 2 and f._config.get("pilot") == 2 and not f.primary.disabled)
 	var crew: Array = s.robots
 	s.robots = []
 	f.refresh()
@@ -6192,13 +6190,31 @@ func _test_preflight() -> void:
 	_st("byggknappen tar spelaren till rätt verktyg", view == "floor" and tool.kind == "robot" and not hud.window_visible())
 	s.robots = crew
 	hud.show_expedition(true)
-	var preview_id: int = f.stage.flight.get_instance_id()
+	f.primary.pressed.emit()
+	_st("starta prov utan att röra lasten", s.flight != null and not s.flight.lunar and s.loading_ticks() == 3 * B.TICKS_PER_MIN)
+	hud._milestone({"kind":"cargo", "target":"cargo", "missing":{"is":1}, "minute":4})
+	hud.step_button.pressed.emit()
+	_st("saknad last går till kajen även under provet", page.body.visible and not f.visible)
+	hud._milestone({"kind":"cargo", "target":"cargo", "missing":{}})
+	hud.step_button.pressed.emit()
+	_st("följ bygget öppnar samma försök", f.visible and hud.step_text.text.contains(B.t("Follow the build")))
+	for i in 90 * B.TPS:
+		s.tick()
+		if s.flight.finished():
+			break
+	f.refresh()
+	_st("skilj lasten från ett nytt prov", not s.loaded() and s.flight.finished() and f.primary.text == B.t("View cargo") and f.secondary.text == B.t("New trial"))
+	hud._milestone({"kind":"cargo", "target":"cargo", "missing":{}})
+	_st("fullt inflöde kräver inget omprov", hud.step_text.text.contains(B.t("Trial passed")) and hud.step_kind == "cargo")
+	f.primary.pressed.emit()
+	_st("tillbaka till lasten utan att förlora godkänt prov", page.body.visible and page.plan.text == B.t("Trial passed") and not s.flight.lunar)
+	page.plan.pressed.emit()
 	for i in 150 * B.TPS:
 		s.tick()
 		if s.loaded():
 			break
 	f.refresh()
-	_st("samma förhandsvisning öppnar för prov vid full last", s.loaded() and not f.primary.disabled and f.stage.flight.get_instance_id() == preview_id and s.flight == null)
+	_st("full last efter provet kräver ett eget klick för avfärd", s.loaded() and not f.primary.disabled and f.primary.text == B.t("Launch for the Moon") and not s.flight.lunar)
 	hud.close_window()
 
 func _test_steady_production() -> void:
@@ -6246,6 +6262,40 @@ func _test_steady_production() -> void:
 	hud.step_button.pressed.emit()
 	_st("lastklick öppnar expeditionen", hud.expedition_panel.visible)
 	hud.close_window()
+	_test_stock_watch(depot)
+
+func _test_stock_watch(depot: Dictionary) -> void:
+	selected_id = depot.id
+	hud.show_storage()
+	var page = hud.storage_panel
+	var watch = hud.stock_watch
+	var before: int = s.checksum()
+	page.find_child("TrackStock", true, false).pressed.emit()
+	var row = page.watch_editor.get_child(1)
+	var choice: OptionButton = row.get_child(0)
+	for idx in choice.item_count:
+		if choice.get_item_text(idx) == B.item_name("plat"):
+			choice.select(idx)
+			choice.item_selected.emit(idx)
+	var n := int(depot.inv.get("plat", 0))
+	row.get_child(1).value = n + 2
+	row.get_child(2).pressed.emit()
+	_st("lokal bevakning ändrar inga lagerregler", not hud.window_visible() and watch.visible and watch.item == "plat" and watch.target == n + 2 and s.checksum() == before)
+	Grid.inv_add(depot, "plat", 1)
+	watch.refresh()
+	_st("bevakningen följer bara valt saldo", not watch.notified and watch.bar.value == n + 1)
+	Grid.inv_add(depot, "plat", 1)
+	watch.refresh()
+	_st("lagerbesked vid uppnått mål", watch.notified and watch.jump.text.contains(B.t("Target reached")))
+	var log_size: int = hud.msg_log.size()
+	Grid.inv_add(depot, "plat", 1)
+	var origin: Vector2 = s.player
+	watch.jump.pressed.emit()
+	_st("visa lagret utan att flytta spelaren eller upprepa beskedet", selected_id == depot.id and not issue_focus.is_empty() and origin == s.player and hud.msg_log.size() == log_size)
+	stop_watch()
+	s.world.remove(depot.id)
+	watch.refresh()
+	_st("rivning avslutar bevakningen", not watch.visible and watch.target == 0)
 
 func _test_order_pace() -> void:
 	adopt(Demo.build("navigator"))

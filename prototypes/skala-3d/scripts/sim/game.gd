@@ -1871,7 +1871,9 @@ func flight_control(action: String, serial: int):
 		return B.t("The loadout has changed.")
 	match action:
 		"launch":
-			if flight.lunar or not flight.finished() or not loaded():
+			if not loaded():
+				return B.t("Finish loading the lander first.")
+			if flight.lunar or not flight.finished():
 				return B.t("Pass the Earth trial before launch.")
 			var p := flight.plan
 			if robot_by_id(p.pilot) == null:
@@ -1893,7 +1895,7 @@ func _tick_flight() -> void:
 		say(B.t("Construction stopped · %s (O)") % flight.supply_hint())
 	elif flight.finished():
 		if not flight.lunar:
-			say(B.t("Trial passed. Open Expedition (O) to launch when ready."))
+			say(B.t("Trial passed. Open Expedition (O) to launch when ready.") if loaded() else B.t("Trial passed. You can launch once the lander is loaded."))
 			return
 		var p := flight.plan
 		if first_landing.is_empty():
@@ -1952,7 +1954,10 @@ func _complete_order() -> void:
 		say(B.t("Done: %s. %s") % [B.t(o.text), B.t(nxt.flavor)])
 	if nxt == null:
 		log_event("goal_reached")
-		say(B.t("Lander ready. Open Expedition (O) to try your plate line."))
+		if flight != null and flight.finished():
+			say(B.t("Lander loaded and trial passed. Open Expedition (O) to launch."))
+		else:
+			say(B.t("Lander ready. Open Expedition (O) to try your plate line."))
 
 ## Bergslagets beställning just nu, eller null om kolet inte är hittat eller stegen är klar.
 func current_side_order():
@@ -6808,7 +6813,8 @@ static func from_dict(d):
 			for q in layout.parts:
 				if q.t.kind in ["power", "rela", "odling"] or (q.t.kind == "vatska" and q.t.vt != "ventil"):
 					q.rot = 0
-	if d.has("flight") and s.loaded():
+	# Ett jordprov får pågå under sista ordern. En landning kräver alltid full last.
+	if d.has("flight") and s.expedition_open() and (s.loaded() or not d.flight.lunar):
 		var p: Dictionary = d.flight.plan
 		if s.get_version(p.mid, p.version) != null:
 			s.flight = Moon.new()

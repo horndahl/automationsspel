@@ -32,6 +32,7 @@ var line: OptionButton
 var pilot: OptionButton
 var stamp: OptionButton
 var primary: Button
+var _launch_ready := false
 var secondary: Button
 var follow: Button
 var pause: Button
@@ -274,8 +275,8 @@ func _add_apprentice() -> void:
 func _update_loading(s) -> void:
 	var ready: bool = s.loaded()
 	plate_icon.visible = ready
-	primary.disabled = not ready or _config.has("error")
-	primary.text = B.t("Run Earth trial") if ready else B.t("Earth trial after loading")
+	primary.disabled = not s.expedition_open() or _config.has("error")
+	primary.text = B.t("Run Earth trial")
 	zone.text = B.t("Sealed design") if drawing.visible else B.t("Earth  /  Test pad")
 	clock.text = B.t("2 drills  ·  Solar power") if not drawing.visible else ""
 	if drawing.visible and _config.get("wall", -1) >= 0:
@@ -336,9 +337,11 @@ func _follow() -> void:
 func _proceed() -> void:
 	var f = hud.main.s.flight
 	if f == null:
-		if hud.main.s.loaded() and not _config.has("error") and not _config.is_empty():
+		if hud.main.s.expedition_open() and not _config.has("error") and not _config.is_empty():
 			hud.main.act("rehearse", [_config.mid, _config.version, _config.pilot, _config.stamp])
 			refresh()
+	elif f.finished() and not f.lunar and (not _launch_ready or not hud.main.s.loaded()):
+		page.show_finale(false)
 	elif f.finished() and not f.lunar:
 		command("launch")
 	elif f.finished():
@@ -365,6 +368,7 @@ func refresh() -> void:
 	choices.visible = f == null
 	editing.visible = f == null
 	manifest.visible = f != null
+	back.visible = f == null or not f.finished() or s.loaded()
 	secondary.visible = f != null and not f.stalled()
 	if f == null:
 		controls.hide()
@@ -384,6 +388,7 @@ func refresh() -> void:
 		stage.show_flight(f, false)
 	var p := f.plan
 	var ended := f.finished()
+	_launch_ready = ended and not f.lunar and s.loaded()
 	if ended:
 		stage.follow = false
 	var stopped := f.stalled()
@@ -409,7 +414,7 @@ func refresh() -> void:
 	speed.text = "×%d" % f.speed
 	follow.disabled = not landed
 	follow.text = B.t("Overview") if stage.follow else B.t("Follow")
-	secondary.text = B.t("New trial") if ended and f.lunar else B.t("Change loadout")
+	secondary.text = B.t("New trial") if ended else B.t("Change loadout")
 	if f.lunar and not ended:
 		secondary.text = B.t("Restart on Earth")
 	secondary.tooltip_text = B.t("End this run and keep the cargo.")
@@ -421,6 +426,14 @@ func refresh() -> void:
 		if f.lunar:
 			detail.text = B.t("You made the first ten. Your apprentice built the line that made the last ten on the Moon. Your factory on Earth keeps running.")
 			primary.text = B.t("Continue building")
+		elif not s.loaded():
+			var missing: String = s.waiting_for()
+			status.text = B.t("Loading lander") + "  ·  " + page.elapsed(s.loading_ticks()) + " / " + page.duration(B.LOAD_TICKS)
+			detail.text = B.t("Trial passed. You can launch once the lander is loaded.")
+			if missing != "":
+				status.add_theme_color_override("font_color", page.AMBER)
+				status.text = B.t("Waiting for %s") % B.item_name(missing).to_lower()
+			primary.text = B.t("View cargo")
 		else:
 			detail.text = B.t("The copy works. Its test output stays here. On the Moon both storages start empty again.")
 			primary.text = B.t("Launch for the Moon")

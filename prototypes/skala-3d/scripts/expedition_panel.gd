@@ -84,7 +84,7 @@ func setup(view) -> void:
 	var caption := _text("NORRSKEN   /   01", 13, MUTED)
 	caption.position = Vector2(16, 11)
 	stage.add_child(caption)
-	plan = hud._cta(B.t("Plan Moon build"), show_finale.bind(true), B.t("Check a plate line, template and apprentice while the lander loads."))
+	plan = hud._cta(B.t("Run Earth trial"), show_finale.bind(true), B.t("Test your plate line and apprentice while the lander loads."))
 	plan.icon = hud.ui_icon("bibliotek")
 	stage.add_child(plan)
 	plan.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT, Control.PRESET_MODE_MINSIZE, 10)
@@ -242,7 +242,7 @@ func refresh() -> void:
 	if finale != null and finale.visible:
 		finale.refresh()
 		return
-	var key := [s.get_instance_id(), s.tick_n / 4, s.world.rev, s.order_idx, s.ice_idx, s.flight != null, s.flight != null and s.flight.lunar]
+	var key := [s.get_instance_id(), s.tick_n / 4, s.world.rev, s.order_idx, s.ice_idx, s.flight != null, s.flight != null and s.flight.lunar, s.flight != null and s.flight.finished()]
 	if _stamp == key:
 		return
 	_stamp = key
@@ -286,6 +286,8 @@ func refresh() -> void:
 	timeline.value = s.loading_ticks()
 	location.show()
 	plan.visible = not s.loaded()
+	if plan.visible:
+		plan.text = B.t("Run Earth trial") if s.flight == null else (B.t("Trial passed") if s.flight.finished() else B.t("Follow the build"))
 	title.add_theme_color_override("font_color", AMBER if waiting != "" else MINT)
 	stock_id = -1
 	stock_item = ""
@@ -298,6 +300,9 @@ func refresh() -> void:
 		if s.flight != null:
 			title.text = B.t("Moon") if s.flight.lunar else B.t("Earth  /  Trial")
 			hint.text = B.t("Follow your apprentice and the copy in Ten more plates.")
+			if not s.flight.lunar and s.flight.finished():
+				action.text = B.t("Review launch")
+				hint.text = B.t("Lander loaded and trial passed. Open Expedition (O) to launch.")
 		elif not s.first_landing.is_empty():
 			hint.text = B.t("Ten plates on the Moon! %s · Apprentice %d") % [s.first_landing.name, s.first_landing.pilot]
 	elif waiting != "":
