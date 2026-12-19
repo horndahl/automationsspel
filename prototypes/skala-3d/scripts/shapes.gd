@@ -741,6 +741,23 @@ static func _tube(points: Array, axis: Vector3, glass := false) -> ArrayMesh:
 					st.add_index(v)
 	return st.commit()
 
+## Samma synglas över bron som på markröret. Slå ihop det med pelarens
+## vätskeband så att båda byter färg tillsammans utan fler ritanrop.
+static func span_glass(lens: MeshInstance3D, mask: int) -> void:
+	var key := "span_glass_%d" % mask
+	if not _fittings.has(key):
+		var st := SurfaceTool.new()
+		st.begin(Mesh.PRIMITIVE_TRIANGLES)
+		st.append_from(lens.mesh, 0, lens.transform)
+		for d in 4:
+			if mask & (1 << d):
+				var top := Vector3.UP * (SPAN_X_Y if d % 2 else SPAN_Z_Y)
+				var path := [top + 0.4 * PIPE_DIR[d], top + 1.6 * PIPE_DIR[d]]
+				st.append_from(_tube(path, Vector3.UP, true), 0, Transform3D.IDENTITY)
+		_fittings[key] = st.commit()
+	lens.transform = Transform3D.IDENTITY
+	lens.mesh = _fittings[key]
+
 static func pipe(mask: int) -> Node3D:
 	if not _fittings.has(mask):
 		var body := Node3D.new()

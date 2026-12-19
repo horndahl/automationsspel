@@ -469,7 +469,8 @@ func _show_detail(row: Report.Row) -> void:
 	else:
 		_state.text = B.t("Balanced")
 		_hint.text = B.t("Production matches use and deliveries over this period.")
-	_recipe.visible = not row.liquid
+	hud.liquid_book.refresh(hud.main.s)
+	_recipe.visible = not row.liquid or hud.liquid_book.pages.has(selected)
 	_freight.visible = not row.liquid and Freight.carrier_for(hud.main.s, selected) != null
 	_locate.visible = row.dock_wait or not row.target.is_empty() or not row.consumer.is_empty()
 	_locate.text = B.t("Show stop") if not row.target.is_empty() else B.t("Show consumer")

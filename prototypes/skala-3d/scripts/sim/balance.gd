@@ -114,7 +114,7 @@ const FLUID_PARTS := {
 	"rorbro": {"name": "Pipe bridge", "w": 1, "h": 1, "cap": 10, "cost": {"plat": 4}},
 	"tank": {"name": "Glass tank", "w": 2, "h": 2, "cap": 400, "cost": {"plat": 8, "stal": 4}},
 	"pump": {"name": "Water pump", "w": 2, "h": 2, "cap": 20, "kw": 20, "cost": {"plat": 8, "stal": 4, "motor": 2}},
-	"post": {"name": "Watering post", "w": 1, "h": 1, "cap": 10, "cost": {"plat": 4, "trad": 2}},
+	"post": {"name": "Irrigator", "w": 1, "h": 1, "cap": 10, "cost": {"plat": 4, "trad": 2}},
 	# skördaren sköter bäddarna runt sig: lärlingarna är sättet att komma igång, skördaren sättet att skala upp
 	"skordare": {"name": "Harvester", "w": 2, "h": 2, "kw": 10, "machine": true, "harvest": true, "own": true, "unlock": "skordare",
 		"cost": {"plat": 12, "stal": 4, "motor": 2}, "solid": {"savskott": 4}, "ins": {}, "outs": {}, "items": {"savbark": 3}, "seconds": 2},
@@ -146,9 +146,9 @@ const PUMP_RATE := 1 # liter per sekund: 60 L/min
 const HARVEST_RADIUS := 4 # så långt från skördaren sköts odlingsbäddar
 const HARVEST_SECONDS := 2 # en bädd i taget, så här ofta
 const HARVEST_OUT := 12 # så mycket bark ryms i skördaren innan den står
-const POST_RADIUS := 5 # så långt från vattenposten bevattnas odlingsbäddar
+const POST_RADIUS := 5 # så långt från bevattnaren bevattnas odlingsbäddar
 const WATER_FERT := 18 # så mycket bördighet ger en liter vatten
-const POST_EVERY := 3 # vattenposten ger varje bädd en liter var tredje sekund, så att en pump räcker till tre bäddar
+const POST_EVERY := 3 # bevattnaren ger varje bädd en liter var tredje sekund, så att en pump räcker till tre bäddar
 const BIO_CAP := 10 # liter biodrivmedel i biokraftverkets egen tank
 
 static func fluid_name(f) -> String:
@@ -583,7 +583,7 @@ const RESEARCH := [
 		"text": "New building: the planter bed, where four saplings grow into sap trees. Harvest the bark, press it into resin, and let the nursery turn part of the bark into new saplings. Apprentices can tend the bed.", "fx": {},
 		"unlocks": ["odling", "plantskola"]},
 	{"id": "vatskor", "name": "Liquids", "icon": "vatska:tank", "cost": {"harts": 20, "stal": 20}, "needs": "odling",
-		"text": "New buildings: pipes, the glass tank, the water pump (at a lake), the extractor that presses raw sap from sap bark, the distiller that makes biofuel from raw sap, and the watering post that waters planter beds.", "fx": {},
+		"text": "New buildings: pipes, the glass tank, the water pump (at a lake), the extractor that presses raw sap from sap bark, the distiller that makes biofuel from raw sap, and the irrigator that supplies planter beds.", "fx": {},
 		"unlocks": ["vatska"]},
 	{"id": "aluminium", "name": "Aluminium", "icon": "item:aluminium", "cost": {"stal": 30, "motor": 15, "kretskort": 10}, "needs": "vatskor",
 		"when": "lastbil", "when_text": "Research Freight vehicles to carry the mobile station.",

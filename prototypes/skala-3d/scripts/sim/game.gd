@@ -254,6 +254,11 @@ func item_catalog() -> Dictionary:
 	for item in STATIONS:
 		if tool_unlocked({"kind": "vatska", "vt": STATIONS[item]}):
 			_catalog_chain(item)
+	# Även maskiner med vätska som enda resultat behöver synliga råvaror.
+	if has_unlock("vatska"):
+		for vt in ["extraktor", "smaltare"]:
+			for it in B.FLUID_PARTS[vt].solid:
+				_catalog_chain(it)
 	return _item_catalog
 
 # ---------- ryggsäckens tak ----------
@@ -3104,7 +3109,7 @@ func lager_put(x: int, y: int, item: String, n := 0):
 	return null
 
 # ---------- vätskor ----------
-# Rör, rörbroar, tankar, pumpar och vattenposter som har en sida mot varandra bildar ett nät med en gemensam
+# Rör, rörbroar, tankar, pumpar och bevattnare som har en sida mot varandra bildar ett nät med en gemensam
 # mängd av en vätska. Näten räknas en gång i sekunden. Varje del minns sin andel (`fl`) och vätskan (`fk`), så
 # att sparningen och nätspelet ser samma sak. Maskinerna hör inte till något nät: de tar ur och lämnar i de nät
 # de står intill.
@@ -3669,7 +3674,7 @@ func _tick_beds() -> void:
 		e.fert = mini(B.FERT_MAX, int(e.fert) + B.FERT_REGEN)
 		var grow: int = 20 if int(e.fert) >= B.FERT_SLOW else 10
 		if int(e.get("nar", 0)) > tick_n:
-			grow *= 2 # näring ur vattenposten: dubbel växtfart
+			grow *= 2 # näring ur bevattnaren: dubbel växtfart
 		for i in e.plots.size():
 			var p: int = int(e.plots[i])
 			if p >= 0 and p < B.GROW_TICKS:

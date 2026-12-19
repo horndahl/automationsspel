@@ -104,6 +104,7 @@ Vanliga spel sparas automatiskt var tionde sekund och när fönstret stängs. Fi
 | [`Prova-utpost.cmd`](Prova/Prova-utpost.cmd) | öppnar bauxitgruvan med raffinaderi, batterislinga och en bärare på väg till kajen |
 | [`Prova-produktion.cmd`](Prova/Prova-produktion.cmd) | öppnar produktionsöversikten med två motorlinjer, vätskor och en bruten kopparförbindelse |
 | [`Prova-ror.cmd`](Prova/Prova-ror.cmd) | öppnar fabriken vid sjön på svenska med vätskorna upplåsta |
+| [`Prova-rorkorsning.cmd`](Prova/Prova-rorkorsning.cmd) | visar ett näringsrör under en vattenledning och två bevattnare |
 
 ## Hitta rätt i fönstren
 
@@ -544,10 +545,22 @@ Starta [`Prova-ror.cmd`](Prova/Prova-ror.cmd) eller kör `spela.cmd -- --demo=ro
 
 1. Klicka på glastanken vid sjön och välj **Dra rör**. Peka på en ledig ruta intill tanken. De gröna punkterna visar var röret ansluter.
 2. Dra från en maskin, tank eller befintlig ledning. Håll in vänster musknapp och sväng för att bygga en böj. Högerklicka för att riva. **Ctrl+Z** ångrar rivningen.
-3. Välj **Rörbro** och lämna en ruta mellan broändarna. För att korsa två vätskeledningar lägger du två par broändar över samma tomma ruta. Vrid en ventil med **R** så att pilen pekar mot utloppet.
+3. Välj **Rörbro** och lämna en ruta mellan broändarna. Byt till **Rör** och dra ett vanligt rör tvärs över mittrutan under bron. De två vätskorna hålls isär. Vrid en ventil med **R** så att pilen pekar mot utloppet.
 4. Tryck **Esc**, välj en maskin och följ nivåerna i varje anslutet rörnät. Om maskinen väntar på en råvara eller har fullt vid utloppet visar panelen vad som behövs. **Töm rören** gäller hela det anslutna nätet.
 
 ![En vald fraktionator med två inflöden och tre utflöden](screenshots/vatskor-floden.png)
+
+### Dra näring under ett vattenrör
+
+I [**Prova rörkorsning**](Prova/Prova-rorkorsning.cmd) går det gröna näringsröret från tanken under det blå vattenröret. Klicka på ett rör och tryck **V** för att följa just den vätskan. Prova att riva röret i mitten och dra ett nytt mellan pelarna med **Rör**. Förhandsvisningen visar **Under bron · Skilda rörnät**.
+
+![En blå vattenledning över ett grönt näringsrör](screenshots/rorkorsning.png)
+
+Markera det gröna röret och tryck **K**. Du kan också välja **Recept → Vätskor → Näring**. Sök på en vätska eller en byggnad, till exempel **Bevattnare**. Välj en ingrediens för att följa tillverkningen bakåt. Med **Välj byggnad** får du placeringsverktyget.
+
+Efter forskningen **Vätskor** hittar du vatten, råsav och biodrivmedel. **Fraktionering** ger även tjärharts och näring. För enbart näring väljer du receptet med 2 L biodrivmedel och 1 L vatten i spjälkaren. Det ger 2 L näring på fyra sekunder. Led näringen till en **bevattnare** högst fem rutor från odlingsbädden. Både vatten och näring återställer jordens bördighet. Näring fördubblar även trädens tillväxt.
+
+![Näring i receptboken med bevattnare, recept och rörverktyg](screenshots/recept-naring.png)
 
 ## Spela
 
@@ -900,8 +913,8 @@ Norr om garaget och långt i sydost finns **kol**, de svarta stenarna. Första g
 - **Sliten mark.** Där du bygger blir marken packad jord, med ojämn kant ut i gräset: stråk längs banden och en plätt runt varje byggnad. Rutnätet syns tydligt bara när du håller ett byggverktyg.
 - **Städad skärm.** Beställningsrutan visar vara, takt och mätare; *Visa uppdragstexten* fäller ut resten. Meddelanden tonar bort av sig själva och finns kvar i loggen (J). Raden under verktygen visar bara det som gäller verktyget du håller; alla tangenter står i hjälpen (H).
 - **Odling.** Varje fällt träd ger ett skott. Det första öppnar forskningen *Odling*, som ger odlingsbädden (3×3) och plantskolan. Ett skott växer till ett savträd på 48 sekunder och ger 3 savbark. Klicka på bädden för att skörda och plantera. Du kan plantera direkt efter skörden och behåller skotten som blir över. **Mylla ner skott** använder upp till fyra skott för att förbättra jorden. Lärlingar och skördare sköter fortfarande detta automatiskt. Skörden tär på jorden: under 50 % bördighet växer träden hälften så fort, och jorden bleknar. Pressen gör harts av bark, plantskolan gör 2 skott av 1 bark, så en del av skörden måste tillbaka. Visa en lärling bädden och ett lager, så hämtar den skott i lagren själv. Forskningen *Hartskort* ger kretskort av wafer och harts, utan koppar. Prova med `--demo=odling`.
-- **Vätskor.** Forska fram Vätskor (efter Odling). Rör, tankar och pumpar som rör vid varandra delar på en vätska, och två olika vätskor går inte att koppla ihop. Vattenpumpen står vid en sjö. Extraktorn pressar råsav ur savbark, destillatorn gör biodrivmedel av saven och biokraftverket eldar det (360 kW). Vattenposten vattnar bäddar så att jorden återhämtar sig fortare. Alla delar ligger under verktyget Rör, där delen väljs i rutan. Prova med `--demo=vatskor`.
-- **Fraktionering.** Forska fram Fraktionering (efter Vätskor). Fraktionatorn får ut tjärharts, biodrivmedel och näring ur råsav och vatten på en gång, men står när någon av de tre inte får plats. Överflödesventilen släpper fram det en tank inte rymmer, och spjälkaren gör om det: tjärharts till biodrivmedel eller fast harts, biodrivmedel till näring. Näring i vattenposten får träden att växa dubbelt så fort. Tomma rör märks för en vätska i rutan. Issmältaren gör vatten av is. Prova med `--demo=fraktion`.
+- **Vätskor.** Forska fram Vätskor (efter Odling). Rör, tankar och pumpar som rör vid varandra delar på en vätska, och två olika vätskor går inte att koppla ihop. Vattenpumpen står vid en sjö. Extraktorn pressar råsav ur savbark, destillatorn gör biodrivmedel av saven och biokraftverket eldar det (360 kW). Bevattnaren ger odlingsbäddar vatten så att jorden återhämtar sig fortare. Alla delar ligger under verktyget Rör, där delen väljs i rutan. Prova med `--demo=vatskor`.
+- **Fraktionering.** Forska fram Fraktionering (efter Vätskor). Fraktionatorn får ut tjärharts, biodrivmedel och näring ur råsav och vatten på en gång, men står när någon av de tre inte får plats. Överflödesventilen släpper fram det en tank inte rymmer, och spjälkaren gör om det: tjärharts till biodrivmedel eller fast harts, biodrivmedel till näring. Näring i bevattnaren får träden att växa dubbelt så fort. Tomma rör märks för en vätska i rutan. Issmältaren gör vatten av is. Prova med `--demo=fraktion`.
 - **Drivceller åt Frostviken.** Efter isen beställer Frostviken drivceller: först 30 stycken, sedan 6 i minuten i tre minuter. Tappverket fyller ett tryckkärl med 6 liter biodrivmedel. Prova med `--demo=drivcell`.
 - **Lärlingar hugger träd.** Fäll ett träd medan lärlingen tittar, så blir det ett steg i sysslan. Den fäller det visade trädet och sedan närmaste som står kvar inom 12 rutor, och bär ved och skott till lagret. Träden växer upp igen efter ett dygn, så en dunge räcker inte hur länge som helst. Prova med `--demo=vedhuggare`.
 - **Ihopkopplade lager.** Öppna ett lager och välj under **Behov** hur mycket det ska ha av en vara. Du kan välja målet i listan, ändra en bunt i taget med − och + eller ta bort behovet med ×. Lediga lärlingar bär dit det som fattas från andra lager inom 60 rutor. Ett lager utan önskemål för varan lämnar ifrån sig allt, ett lager med önskemål bara det som ligger över. Byggplatser går före. Längre sträckor är bärarens jobb. Kartan (M) visar överst summan av varje vara i alla lager; klicka på en vara så märks lagren som har den ut med vit ram och antalen skrivs ut. Prova med `--demo=lagernat`.

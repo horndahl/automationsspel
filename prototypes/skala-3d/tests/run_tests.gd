@@ -357,6 +357,10 @@ func _discovery_tests() -> void:
 	check("litium syns när det behövs till nästa forskning utan att batterireceptet avslöjas", s.item_catalog().has("litium") and not s.item_catalog().has("batteri"))
 	s.unlocks.append_array(["batteri", "recipe:batteri"])
 	check("receptet leder bakåt genom grafit till kol utan att öppna kolgrenen", s.item_catalog().has("litium") and s.item_catalog().has("kol") and not s.has_unlock("kol") and not s.item_catalog().has("kolfiber"))
+	s.unlocks.append("vatska")
+	check("extraktorn och issmältaren visar sina råvaror i receptboken", s.item_catalog().has("savbark") and s.item_catalog().has("is"))
+	s.unlocks.append("fraktion")
+	check("vätskor hamnar aldrig bland bandvarorna", B.FLUIDS.keys().all(func(f): return not s.item_catalog().has(f)))
 	s = Game.new_game()
 	var cell: Vector2i = s.ore.find_key("kol")
 	var drill := {"x":cell.x, "y":cell.y, "w":1, "h":1, "item":"kol"}
@@ -3029,8 +3033,55 @@ func _game_tests() -> void:
 		check("inläst spel fortsätter leverera", s2.flow_rate("motor") > 18, s2.flow_rate("motor"))
 	check("gamla sparningar avvisas", Game.from_text(var_to_str({"save_version": 1})) == null)
 
+func _pipe_crossing_tests() -> void:
+	for d in 2:
+		for bridge_first in [true, false]:
+			var s := Game.new()
+			s.world = Grid.new()
+			var span := Vector2i(Grid.DX[d], Grid.DY[d])
+			var under := Vector2i(-span.y, span.x)
+			var pipes := [under, Vector2i.ZERO, -under]
+			var posts := [span, -span]
+			var plan: Array = posts + pipes if bridge_first else pipes + posts
+			var valid := true
+			for cell in plan:
+				var preview := Grid.make_fluid("rorbro" if cell in posts else "ror", cell.x, cell.y, 0)
+				preview.fk = "vatten" if cell in posts else "naring"
+				preview.fl = 2 if cell in posts else 3
+				var links := s.world.fluid_links(preview)
+				valid = valid and s.prepare_fluid(preview, links).is_empty()
+				s.world.add(preview)
+				valid = valid and links == s.world.fluid_links(preview)
+			var mid = s.world.at(0, 0)
+			var pier = s.world.at(span.x, span.y)
+			var label := "axel %d, bron först %s" % [d, bridge_first]
+			s._rebuild_fluids()
+			check("förhandsvisning och byggt rör ger skilda nät, " + label, valid and s.fluid_nets.size() == 2
+				and s.nets_at(mid)[0].amount == 9 and s.nets_at(pier)[0].amount == 4 and mid.fnet != pier.fnet)
+			check("flödesvyn följer bara den valda ledningen, " + label, Graph.trace(s, mid).count == 2 and Graph.trace(s, pier).count == 1)
+			# Endast den ena pelaren ritar spannet, oavsett byggriktning.
+			var windows := 0
+			for cell in posts:
+				var pillar = s.world.at(cell.x, cell.y)
+				var model := GridView.pipe_model(pillar, s.world.fluid_links(pillar))
+				var window: AABB = model.get_node("Fluid").mesh.get_aabb()
+				if (window.size.z if d == 0 else window.size.x) > 1.5:
+					windows += 1
+				model.free()
+			check("precis ett synglas över spannets mitt, " + label, windows == 1)
+			s.world = Grid.from_data(s.world.to_data().duplicate(true))
+			s.world.remove(pier.id)
+			s._rebuild_fluids()
+			check("efter laddning och rivning av en pelare hålls vätskorna isär, " + label, s.fluid_nets.size() == 2
+				and s.nets_at(s.world.at(0, 0))[0].kind == "naring" and s.nets_at(s.world.at(-span.x, -span.y))[0].amount == 2)
+	var demo = Demo.build("rorkorsning")
+	var beds: Array = demo.odlingar()
+	check("demots två bevattnare förbrukar vatten och näring var för sig", beds.size() == 2 and demo.fluid_nets.size() == 2
+		and beds[0].fert > 550 and beds[1].fert > beds[0].fert and beds[1].plots[0] > beds[0].plots[0])
+
 func _port_tests() -> void:
 	print("anslutningar på byggnader och rörbroar")
+	_pipe_crossing_tests()
 	var g := Grid.new()
 	var tank := g.add(Grid.make_fluid("tank", 0, 0, 0))
 	var plant := g.add(Grid.make_fluid("fraktionator", -1, 2, 0))
@@ -4871,6 +4922,10 @@ func _plan_tests(s) -> void:
 	dst.fk = "vatten"
 	var clean := Planner.plan(s, "floor", pipe, a, b, 0)
 	check("lägg bara de tre nya delarna mellan befintliga rör", clean.error == "" and clean.cells.size() == 3 and clean.cost == {"plat": 3}, clean)
+	for y in [17, 19]:
+		s.world.add(Grid.make_fluid("rorbro", 38, y, 0)).fk = "naring"
+	var crossing := Planner.plan(s, "floor", pipe, a, b, 0)
+	check("Ctrl-drag föreslår ett vanligt rör under bron till samma pris", crossing.error == "" and crossing.cells == clean.cells and crossing.cost == clean.cost)
 	var demo = Demo.build("rorbro")
 	var tank = demo.world.entities.filter(func(e): return e.get("vt") == "tank").front()
 	var route: Dictionary = Graph.trace(demo, tank).branches.front()
@@ -6163,7 +6218,7 @@ func _robot_chop_tests() -> void:
 	ticks(s, 400)
 	check("då väntar den utan att krascha, och säger att träden är slut", r.state in ["notree", "feed", "walk", "dump"] and r.carry.get("ved", 0) == 0, r)
 
-## Vätskor: rör som delar på en vätska, pump vid sjö, extraktor, destillator, vattenpost och biokraftverk.
+## Vätskor: rör som delar på en vätska, pump vid sjö, extraktor, destillator, bevattnare och biokraftverk.
 func _vatska_tests() -> void:
 	print("vätskor")
 	var s0 = Demo.floor_phase()
@@ -6194,7 +6249,7 @@ func _vatska_tests() -> void:
 	ticks(s, 200)
 	var wnet: Dictionary = s.nets_at(tank)[0]
 	check("pumpen fyller nätet med vatten, en liter i sekunden, och posten tar en liter var tredje", wnet.kind == "vatten" and tank.fk == "vatten" and pump.st == "work" and wnet.amount >= 5 and wnet.amount <= 9, [wnet.kind, wnet.amount, pump.st])
-	check("vattenposten vattnar bädden, så att jorden återhämtar sig fortare än av sig själv", int(bed.fert) > 100 + 11 * B.FERT_REGEN and post.st == "work", [bed.fert, post.st])
+	check("bevattnaren vattnar bädden, så att jorden återhämtar sig fortare än av sig själv", int(bed.fert) > 100 + 11 * B.FERT_REGEN and post.st == "work", [bed.fert, post.st])
 	check("mängden står på delarna och stämmer med nätet", s.nets_at(tank)[0].members.reduce(func(a, m): return a + int(m.fl), 0) == int(wnet.amount))
 	# utan el står pumpen
 	var wind = s.world.at(o.x + 3, o.y + 2)

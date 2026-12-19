@@ -732,7 +732,7 @@ static func ui_icon(name: String) -> ImageTexture:
 			box.call(6, 12, 9.5, 18)
 			box.call(12, 5, 15.5, 18)
 			box.call(18, 8, 21.5, 18)
-		"droppe":
+		"droppe", "droppe_stor":
 			dot.call(Vector2(12, 14), 7.5)
 			for j in 12:
 				dot.call(Vector2(12, 2 + j), 0.6 + j * 0.62)
@@ -840,7 +840,8 @@ static func ui_icon(name: String) -> ImageTexture:
 			ring.call(Vector2(12, 12), 8.6, 2.0)
 			line.call([Vector2(9.4, 9.6), Vector2(10.1, 7.7), Vector2(12, 6.9), Vector2(13.9, 7.7), Vector2(14.5, 9.5), Vector2(13.6, 11.2), Vector2(12, 12.4), Vector2(12, 14)], 1.8)
 			dot.call(Vector2(12, 16.9), 1.25)
-	img.resize(36, 36, Image.INTERPOLATE_LANCZOS)
+	if name != "droppe_stor":
+		img.resize(36, 36, Image.INTERPOLATE_LANCZOS)
 	var tex := ImageTexture.create_from_image(img)
 	_ui_icons[name] = tex
 	return tex
@@ -5097,6 +5098,9 @@ var book_list_key := ""
 var book_groups := []
 var book_rows := {}
 var book_empty: VBoxContainer
+var liquid_book := preload("res://scripts/liquid_book.gd").new()
+var book_liquids: Button
+var book_all: Button
 
 ## Grundreceptet för en vara (inte ritningarna), eller "" för råvaror.
 static func main_recipe(item: String) -> String:
@@ -5183,6 +5187,18 @@ func _build_book() -> void:
 	book_search.text_submitted.connect(func(_t): book_search.release_focus())
 	search_row.add_child(book_search)
 	left.add_child(search_row)
+	var filters := HBoxContainer.new()
+	left.add_child(filters)
+	book_all = _top(B.t("All"), "recept", _filter_book.bind(false))
+	book_liquids = _top(B.t("Liquids"), "droppe", _filter_book.bind(true))
+	var book_filters := ButtonGroup.new()
+	for btn in [book_all, book_liquids]:
+		btn.button_group = book_filters
+		btn.toggle_mode = true
+		btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		filters.add_child(btn)
+	book_all.button_pressed = true
+	filters.hide()
 	book_scroll = _scroll(244, 250)
 	book_list = _column(2)
 	book_scroll.add_child(book_list)
@@ -5230,7 +5246,18 @@ func focus_search() -> void:
 	book_search.grab_focus()
 	book_search.select_all()
 
+func _filter_book(liquids: bool) -> void:
+	book_search.clear()
+	book_scroll.scroll_vertical = 0
+	if liquids:
+		book_liquids.button_pressed = true
+	else:
+		book_all.button_pressed = true
+	_update_book()
+
 func _book_matches(item: String, query: String) -> bool:
+	if liquid_book.pages.has(item):
+		return liquid_book.matches(item, query)
 	if query.is_empty() or B.item_name(item).to_lower().contains(query):
 		return true
 	if not main.s.item_catalog().get(item, false):
@@ -5267,14 +5294,23 @@ func close_motor_test() -> void:
 
 func show_book(v: bool, item := "") -> void:
 	close_motor_test()
+	var from_book := book_visible()
+	if v and item == "" and not window_visible() and main.view == "floor" and main.selected_id >= 0:
+		liquid_book.refresh(main.s)
+		item = liquid_book.focus_for(main.s, main.s.world.find_id(main.selected_id))
 	_set_window(book_panel, v)
 	if not v:
 		return
-	if item != "" and main.s.item_catalog().has(item):
+	_book_buttons()
+	if item != "" and book_rows.has(item):
+		if not liquid_book.pages.has(item):
+			book_all.button_pressed = true
+		elif not from_book:
+			book_liquids.button_pressed = true
 		if not _book_matches(item, book_search.text.strip_edges().to_lower()):
 			book_search.text = ""
 		book_item = item
-	elif not main.s.item_catalog().has(book_item):
+	elif not book_rows.has(book_item):
 		var o = main.s.current_order()
 		book_item = o.item if o != null else "sondmodul"
 	_update_book()
@@ -5292,7 +5328,7 @@ func book_visible() -> bool:
 	return book_panel.visible
 
 func _update_book() -> void:
-	var key := "%d|%d|%s|%s" % [main.s.get_instance_id(), main.s.item_stamp(), book_search.text, main.s.order_idx == 3 and main.s.phase == "floor"]
+	var key := "%d|%d|%s|%s|%s" % [main.s.get_instance_id(), main.s.item_stamp(), book_search.text, book_liquids.button_pressed, main.s.order_idx == 3 and main.s.phase == "floor"]
 	if book_item + "|" + key == book_key:
 		return
 	_rebuild_book()
@@ -5308,8 +5344,14 @@ func _group_label(text: String) -> Label:
 func _item_button(it: String, selected := false, in_list := false) -> Button:
 	var b := Button.new()
 	b.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
-	b.text = "  " + B.item_name(it)
-	b.icon = item_icon(it)
+	if B.FLUIDS.has(it):
+		b.text = "  " + B.fluid_name(it)
+		b.icon = ui_icon("droppe")
+		for state in ["normal", "hover", "pressed", "hover_pressed", "focus"]:
+			b.add_theme_color_override("icon_" + state + "_color", B.FLUIDS[it].color)
+	else:
+		b.text = "  " + B.item_name(it)
+		b.icon = item_icon(it)
 	b.add_theme_constant_override("icon_max_width", 26)
 	b.alignment = HORIZONTAL_ALIGNMENT_LEFT
 	b.focus_mode = Control.FOCUS_NONE
@@ -5366,6 +5408,9 @@ func _book_station(vt: String) -> void:
 	elif main.s.item_catalog().get(part.items.keys()[0], false):
 		info.add_child(_p(fluid_recipe_text(part)))
 		info.add_child(_grey(B.t("At full power  ·  %d/min") % (60 / part.seconds)))
+		for f in part.ins:
+			if liquid_book.pages.has(f):
+				info.add_child(_item_button(f))
 	if vt == "raffinaderi":
 		if main.s.tool_unlocked(tool):
 			info.add_child(_station_cost(part))
@@ -5432,12 +5477,18 @@ func _book_buttons() -> void:
 	book_rows.clear()
 	book_groups.clear()
 	var available: Dictionary = main.s.item_catalog()
+	liquid_book.refresh(main.s)
+	book_liquids.get_parent().visible = not liquid_book.pages.is_empty()
+	if liquid_book.pages.is_empty():
+		book_all.button_pressed = true
 	var groups := B.ITEM_GROUPS.duplicate()
 	groups.reverse()
+	if not liquid_book.pages.is_empty():
+		groups.insert(2, ["Liquids", B.FLUIDS.keys()])
 	for g in groups:
 		var heading := _group_label(B.t(g[0]))
 		book_list.add_child(heading)
-		var items: Array = g[1].filter(func(it): return available.has(it))
+		var items: Array = g[1].filter(func(it): return available.has(it) or liquid_book.pages.has(it))
 		var grid := GridContainer.new()
 		grid.columns = _book_columns()
 		grid.add_theme_constant_override("v_separation", 2)
@@ -5472,7 +5523,7 @@ func _rebuild_book() -> void:
 	for g in book_groups:
 		var before := hits.size()
 		for it in g[1]:
-			var matches := _book_matches(it, query)
+			var matches := (not book_liquids.button_pressed or liquid_book.pages.has(it)) and _book_matches(it, query)
 			book_rows[it].visible = matches
 			if matches:
 				hits.append(it)
@@ -5491,25 +5542,30 @@ func _rebuild_book() -> void:
 	book_details.scroll_vertical = 0
 	var item := book_item
 	var catalog: Dictionary = main.s.item_catalog()
-	var chain: bool = catalog[item]
+	var liquid := liquid_book.pages.has(item)
+	var chain: bool = catalog.get(item, false)
 	var rid := main_recipe(item)
 	# rubrik
 	var head := HBoxContainer.new()
 	head.add_theme_constant_override("separation", 12)
 	var ic := TextureRect.new()
-	ic.texture = item_icon(item)
+	ic.texture = ui_icon("droppe_stor") if liquid else item_icon(item)
+	if liquid:
+		ic.modulate = B.FLUIDS[item].color
 	ic.custom_minimum_size = Vector2(64, 64)
 	ic.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	ic.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	head.add_child(ic)
 	var hv := VBoxContainer.new()
 	var nm := Label.new()
-	nm.text = B.item_name(item)
+	nm.text = B.fluid_name(item) if liquid else B.item_name(item)
 	nm.add_theme_font_size_override("font_size", 24)
 	hv.add_child(nm)
 	var sub := Label.new()
 	sub.add_theme_color_override("font_color", Color(0.72, 0.75, 0.8))
-	if not chain and (rid != "" or BOOK_STATIONS.has(item)):
+	if liquid:
+		sub.text = liquid_book.intro(item)
+	elif not chain and (rid != "" or BOOK_STATIONS.has(item)):
 		sub.text = B.t("Not unlocked yet")
 	elif rid == "":
 		match item:
@@ -5532,6 +5588,9 @@ func _rebuild_book() -> void:
 	hv.add_child(sub)
 	head.add_child(hv)
 	book_right.add_child(head)
+	if liquid:
+		liquid_book.build(self, item)
+		return
 	if not chain and (rid != "" or BOOK_STATIONS.has(item)):
 		var target := "recipe:" + rid
 		if item == "savskott":
@@ -5610,7 +5669,7 @@ func _rebuild_book() -> void:
 	if item == "kraftmodul":
 		book_right.add_child(_p(B.t("Complete the moon lander order to unlock this assembler recipe. Each power module keeps its battery. Two chargers can supply one assembly line.")))
 	# vad varan används till
-	var uses := []
+	var uses: Array = liquid_book.solid_uses.get(item, []).duplicate()
 	for vt in ["raffinaderi", "laddare", "tappverk"]:
 		var process: Dictionary = B.FLUID_PARTS[vt]
 		if process.solid.has(item):
@@ -5988,10 +6047,10 @@ static func fluid_about(vt: String) -> String:
 	var d: Dictionary = B.FLUID_PARTS[vt]
 	match vt:
 		"ror": return B.t("Carries one liquid. Pipes, tanks and pumps that touch share what is in them. Drag to lay a line.")
-		"rorbro": return B.t("Leave one tile between two pipe bridges. Cross a belt with one pair. To keep two liquids separate, cross two pairs over the same empty tile.")
+		"rorbro": return B.t("Place two bridge ends with one tile between them. Drag an ordinary pipe or a belt across that tile under the bridge. The liquids stay separate.")
 		"tank": return B.t("Holds %d litres of one liquid.") % int(d.cap)
 		"pump": return B.t("Must stand at a lake. Pumps %d litres of water a minute into the pipe next to it. Draws %d kW.") % [B.PUMP_RATE * 60, int(d.kw)]
-		"post": return B.t("Waters planter beds within %d tiles with water from the pipe next to it, so the soil recovers faster.") % B.POST_RADIUS + " " + B.t("With nutrient in the pipe instead of water, the trees also grow twice as fast.")
+		"post": return B.t("Connect a pipe with water or nutrient. Both restore soil fertility within %d tiles. Nutrient also doubles tree growth.") % B.POST_RADIUS
 		"raffinaderi": return B.t("Connect a water pipe and feed bauxite by belt. Produces 15 aluminium per minute at %d kW.") % d.kw
 		"laddare": return B.t("Takes empty batteries by belt or by hand. At %d kW it charges one every 20 s. Send it on to a battery bank.") % d.kw
 		"skordare": return B.t("Tends the planter beds within %d tiles by itself: harvests ripe trees and plants saplings. Saplings come by belt or by hand, and the bark goes out on a belt or into a storage next to it. Draws %d kW.") % [B.HARVEST_RADIUS, int(d.kw)]
@@ -6044,6 +6103,20 @@ func _fluid_status(e: Dictionary, nets: Array) -> String:
 	var s = main.s
 	var rc := Grid.fluid_recipe(e)
 	var warning := "[color=#ffc375]%s[/color]"
+	if e.vt == "post":
+		if nets.is_empty() or nets[0].kind == "":
+			return warning % B.t("Connect a water or nutrient pipe.")
+		var supply: String = nets[0].kind
+		var liquid := B.fluid_name(supply)
+		if supply not in ["vatten", "naring"]:
+			return warning % (B.t("Cannot use %s. Connect water or nutrient.") % liquid.to_lower())
+		if not s.odlingar().any(func(b): return Grid.gap(e, b) <= B.POST_RADIUS):
+			return warning % (B.t("Place a planter bed within %d tiles.") % B.POST_RADIUS)
+		if nets[0].amount == 0:
+			return warning % (B.t("Waiting for %s") % liquid.to_lower())
+		if e.get("st") != "work":
+			return B.t("%s  ·  No demand right now") % liquid
+		return "[color=#8fe36b]%s[/color]" % (B.t("Nutrient  ·  Double growth") if supply == "naring" else B.t("Water  ·  Restoring soil fertility"))
 	if e.vt == "rorbro" and not s.world.fluid_links(e).any(func(l): return l.span):
 		return warning % B.t("Place the other bridge two tiles away")
 	if e.vt == "ventil" and nets.size() < 2:
@@ -7032,6 +7105,15 @@ func _update_junction(sel: Dictionary) -> void:
 		_junction_readout.text = waiting
 	_junction_readout.visible = waiting != ""
 
+func _liquid_link(sel: Dictionary) -> void:
+	liquid_book.refresh(main.s)
+	if liquid_book.pages.is_empty():
+		return
+	var link := _top(B.t("Show in the recipe book (K)"), "recept", func():
+		show_book(true, liquid_book.focus_for(main.s, sel)))
+	link.name = "LiquidRecipes"
+	context_box.add_child(link)
+
 func _selected_block(sel: Dictionary) -> void:
 	var s = main.s
 	match sel.kind:
@@ -7090,6 +7172,8 @@ func _selected_block(sel: Dictionary) -> void:
 			row.add_child(_button(B.t("Open on the drawing board"), func(): open_module(sel.module_id)))
 			context_box.add_child(row)
 		"power":
+			if sel.ptype == "biokraft":
+				_liquid_link(sel)
 			if sel.ptype == "batteribank":
 				context_box.add_child(_flow_button())
 				context_box.add_child(_button(B.t("Put in %s") % B.item_name("laddat").to_lower(), func(): main.act("load_coal", [sel.x, sel.y])))
@@ -7144,8 +7228,10 @@ func _selected_block(sel: Dictionary) -> void:
 			if s.fluid_member(sel) and s.nets_at(sel).all(func(net): return net.amount == 0):
 				# tomma rör kan märkas, så att en maskin med flera utflöden vet vart vad ska
 				var kopts := [["", B.t("Any liquid")]]
+				liquid_book.refresh(s)
 				for f in B.FLUIDS:
-					kopts.append([f, B.t("Only %s") % B.fluid_name(f).to_lower()])
+					if liquid_book.pages.has(f) or f == sel.get("fk", ""):
+						kopts.append([f, B.t("Only %s") % B.fluid_name(f).to_lower()])
 				var krow := HBoxContainer.new()
 				var kl := Label.new()
 				kl.text = B.t("These pipes take:")
@@ -7154,6 +7240,8 @@ func _selected_block(sel: Dictionary) -> void:
 				context_box.add_child(krow)
 			if sel.vt != "tank":
 				context_box.add_child(_p("[color=#aec4d5]" + fluid_about(sel.vt) + "[/color]"))
+			if Grid.has_pipe_port(sel):
+				_liquid_link(sel)
 		"odling":
 			context_box.add_child(_h(B.t("Selected: Planter bed")))
 			context_box.add_child(_p(_bed_text(sel)))
@@ -7164,6 +7252,7 @@ func _selected_block(sel: Dictionary) -> void:
 			brow.add_child(_cta(B.t("Harvest and plant"), func(): main.act("tend", [bx, by]), B.t("Harvest ripe trees and fill empty plots. Spare saplings stay in your backpack."), true))
 			brow.add_child(_cta(B.t("Mulch"), func(): main.act("mulch_bed", [bx, by]), B.t("Improve the soil with up to %d saplings from your backpack.") % B.BED_PLOTS))
 			context_box.add_child(brow)
+			_liquid_link(sel)
 			context_box.add_child(_p("[color=#aaaaaa]" + B.t("A tree gives %d bark. The press makes resin from bark, and the nursery makes 2 saplings from 1 bark: part of the harvest has to go back. Show an apprentice the bed and a storage, and it fetches saplings from storages by itself.") % B.BARK_YIELD + "[/color]"))
 		"rela":
 			context_box.add_child(_h(B.t("Selected: Field relay")))

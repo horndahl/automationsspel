@@ -2,6 +2,15 @@ SKALA 3D – NYHETER
 ==================
 19 december 2026
 ----------------
+- Dra ett vanligt rör under en rörbro. Välj Rör och dra genom
+  rutan mellan pelarna. Färgen på bron visar den övre vätskan.
+  Prova själv i Prova\Prova-rorkorsning.cmd.
+- Öppna Recept (K) och välj Vätskor. Där ser du vad du kan göra
+  med varje vätska och hur du tillverkar den. Du kan också välja
+  rör och byggnader direkt från receptet.
+- Vattenposten heter nu Bevattnare. Dra ett rör med vatten eller
+  näring till den. Båda gör jorden bördigare inom fem rutor.
+  Med näring växer träden dessutom dubbelt så fort.
 - Bevakning finns nu under rådgivaren. Här ser du lagersaldot du
   följer, driftstopp och valet Skyltar i världen. Klicka på rubriken
   för att fälla ihop sektionen. Genvägarna till lagret och kartan

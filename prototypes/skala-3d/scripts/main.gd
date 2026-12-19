@@ -3994,6 +3994,13 @@ func _part_ghost(q: Dictionary, ports: Dictionary, placed := false) -> Node3D:
 			if other == null:
 				continue
 			var part: Dictionary = other.get("t", other)
+			if part.get("vt") == "rorbro":
+				var opposite := Vector2i(q.x - DX[d], q.y - DY[d])
+				var far = ports.get(opposite)
+				if far == null and placed:
+					far = s.world.at(opposite.x, opposite.y)
+				if far != null and far.get("t", far).get("vt") == "rorbro":
+					continue
 			if Grid.has_pipe_port(part) and (part.get("vt") != "ventil" or other.rot % 2 == d % 2):
 				mask |= 1 << d
 		return Models.Shapes.pipe(mask)
@@ -4128,6 +4135,10 @@ func _pipe_preview(e: Dictionary, links: Array) -> void:
 		build_hint = issue
 	elif build_error:
 		return # behåll materialbeskedet från placeringskontrollen
+	elif e.get("vt") == "ror" and s.world.pipe_under_bridge(e.x, e.y):
+		build_hint = B.t("Under the bridge  ·  Separate pipes")
+		if e.fk != "":
+			build_hint += "  ·  " + B.fluid_name(e.fk)
 	elif e.get("vt") == "rorbro" and not links.any(func(l): return l.span):
 		build_hint = B.t("Place the other bridge two tiles away")
 	elif e.get("vt") == "ventil" and links.size() < 2:
@@ -7238,6 +7249,95 @@ func _test_board_and_road() -> void:
 	battery.pressed.emit()
 	_st("inporten byter vara och behåller sökningen", s.bench.grid.at(-1,3).item == "batteri" and hud.port_search.text == "batt" and hud.context_box.find_child("PortItem_batteri", true, false).button_pressed)
 
+func _test_pipe_crossing() -> void:
+	adopt(Demo.build("rorkorsning"))
+	var tank = s.world.entities.filter(func(e): return e.get("vt") == "tank").front()
+	var mid := Vector2i(tank.x, tank.y + 4)
+	do_remove("floor", mid.x, mid.y)
+	set_tool({"kind":"vatska", "vt":"ror"})
+	hover = mid
+	_update_ghost()
+	_st("under bron visas endast det nedre rörets två fästen", not build_error and build_contacts.size() == 2
+		and build_hint.contains(B.t("Under the bridge  ·  Separate pipes")) and build_hint.contains(B.fluid_name("naring")))
+	var before: int = s.store.plat
+	left_press(mid + Vector2i.UP)
+	drag_to(mid + Vector2i.DOWN)
+	drag = null
+	s._fluid_sync()
+	var lower = s.world.at(mid.x, mid.y)
+	var upper = s.world.at(mid.x + 1, mid.y)
+	_st("vanligt drag under bron kostar en plåt och kopplar bara ihop näringsrören", s.store.plat == before - 1
+		and lower != null and lower.fk == "naring" and upper.fk == "vatten" and lower.fnet != upper.fnet and s.fluid_nets.size() == 2)
+	do_remove("floor", mid.x + 1, mid.y)
+	undo_remove()
+	s._fluid_sync()
+	_st("ångra den rivna pelaren återställer bron och båda näten", s.fluid_nets.size() == 2 and s.world.pipe_under_bridge(mid.x, mid.y))
+	set_tool({"kind":"select"})
+
+func _test_liquid_book() -> void:
+	adopt(Game.new_game())
+	hud.show_book(true, "naring")
+	_st("receptboken i garaget visar inga vätskor", not hud.book_rows.has("naring") and not hud.book_liquids.get_parent().visible)
+	hud.close_window()
+	adopt(Demo.fluid_setup()[0])
+	hud.show_book(true, "vatten")
+	_st("Vätskor ger tre sidor före fraktionering", hud.book_liquids.button_pressed and hud.liquid_book.pages.size() == 3
+		and hud.book_item == "vatten" and not hud.book_empty.visible and not hud.book_rows.has("naring"))
+	s.unlocks.append("fraktion")
+	hud.book_search.text = B.fluid_name("naring").to_upper()
+	hud._update_book()
+	var pages = hud.liquid_book.pages
+	var post_card = hud.book_right.find_child("Liquid_post", true, false)
+	_st("näring har två källor och leder till bevattnaren", pages.size() == 5 and hud.book_item == "naring"
+		and pages.naring.sources.size() == 2 and pages.naring.uses[0].vt == "post" and post_card != null)
+	hud.book_search.text = B.t(B.FLUID_PARTS.post.name)
+	hud._update_book()
+	_st("sökning på bevattnaren hittar vatten och näring", hud.book_rows.vatten.visible and hud.book_rows.naring.visible and not hud.book_rows.rasav.visible)
+	hud.book_search.clear()
+	hud.show_book(true, "biodrivmedel")
+	var solid = hud.book_right.find_child("Ingredient_tryckkarl", true, false)
+	if solid != null:
+		solid.pressed.emit()
+	_st("tappverkets tryckkärl leder tillbaka till fasta varor", hud.book_item == "tryckkarl" and hud.book_all.button_pressed)
+	hud.close_window()
+	var scene := Demo.fraction_setup()
+	adopt(scene[0])
+	var o: Vector2i = scene[1]
+	s._rebuild_fluids()
+	selected_id = s.world.at(o.x + 7, o.y + 3).id
+	hud.refresh_context()
+	_st("K på ett märkt näringsrör visar näring", hud.page_shortcut(KEY_K) and hud.book_item == "naring" and hud.book_liquids.button_pressed)
+	hud.close_window()
+	var post: Dictionary = s.world.at(o.x + 9, o.y + 3)
+	var net: Dictionary = s.nets_at(post)[0]
+	selected_id = post.id
+	hud.refresh_context()
+	var waiting: bool = hud._fluid_readout.text.contains(B.t("Waiting for %s") % B.fluid_name("naring").to_lower())
+	net.amount = 3
+	post.st = "work"
+	hud._update_fluid_readout()
+	_st("bevattnaren skiljer tomt näringsrör från dubbel tillväxt", waiting and hud._fluid_readout.text.contains(B.t("Nutrient  ·  Double growth")))
+	var link = hud.context_box.find_child("LiquidRecipes", true, false)
+	if link != null:
+		link.pressed.emit()
+	post_card = hud.book_right.find_child("Liquid_post", true, false)
+	var before: Dictionary = s.store.duplicate()
+	if hud.book_visible() and post_card != null:
+		post_card.find_child("ChooseBuilding", true, false).pressed.emit()
+	_st("från bevattnaren till rätt recept och placeringsverktyg utan kostnad", link != null and not hud.window_visible()
+		and tool == {"kind":"vatska", "vt":"post"} and before == s.store)
+	hud.show_production(true)
+	var panel = hud.production_panel
+	panel._rows.naring.button.pressed.emit()
+	var can_open: bool = panel._recipe.visible
+	panel._recipe.pressed.emit()
+	_st("produktionens vätskerad öppnar rätt recept", can_open and hud.book_visible() and hud.book_item == "naring")
+	var bridge = hud.book_right.find_child("Choose_rorbro", true, false)
+	if bridge != null:
+		bridge.pressed.emit()
+	_st("rörbron kan väljas direkt i receptet", not hud.window_visible() and tool == {"kind":"vatska","vt":"rorbro"})
+	hud.close_window()
+
 func _test_belt_pickup() -> void:
 	adopt(Game.new_game())
 	var cell := Vector2i(16, 18)
@@ -8740,6 +8840,8 @@ func _selftest(f: int) -> void:
 			_test_apprentice_ideas()
 			_test_dock_receipts()
 			_test_distribution()
+			_test_liquid_book()
+			_test_pipe_crossing()
 			_test_belt_pickup()
 			_test_board_and_road()
 			_test_pack_van()

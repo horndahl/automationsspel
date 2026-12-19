@@ -320,9 +320,59 @@ func fluid_links(e: Dictionary) -> Array:
 				links.append({"other": other, "dir": d, "span": true, "at": Vector2(e.x + 0.5 + DX[d], e.y + 0.5 + DY[d])})
 	return links
 
-static func _pipe_contact(links: Array, seen: Dictionary, e: Dictionary, o, d: int) -> void:
+func pipe_under_bridge(x: int, y: int) -> bool:
+	for d in 2:
+		var a = at(x + DX[d], y + DY[d])
+		if a != null and a.get("vt") == "rorbro":
+			var b = at(x - DX[d], y - DY[d])
+			if b != null and b.get("vt") == "rorbro":
+				return true
+	return false
+
+## En sockel ansluter på marken utanför bron. Mot mittfältet går den upp
+## till spannet. d pekar från markröret mot sockeln.
+func _under_span(pipe: Dictionary, d: int, placing_pillar: bool) -> bool:
+	var far = at(pipe.x - DX[d], pipe.y - DY[d])
+	if far != null and far.get("vt") == "rorbro":
+		return true
+	# Om röret byggdes först får första pelaren inte tappa ur det.
+	if not placing_pillar or (far != null and has_pipe_port(far)):
+		return false
+	for side in [left(d), right(d)]:
+		var along = at(pipe.x + DX[side], pipe.y + DY[side])
+		if along == null or along.get("vt") != "ror":
+			return false
+	return true
+
+## Spara isoleringen på markröret. Att riva ena pelaren får aldrig
+## koppla ihop två nät. Redan sparade kopplingar behåller sitt beteende.
+func _set_crossing(e: Dictionary) -> void:
+	var pillar: bool = e.vt == "rorbro"
+	for d in 4:
+		var neighbor = at(e.x + DX[d], e.y + DY[d])
+		if neighbor == null or neighbor.get("vt") != ("ror" if pillar else "rorbro"):
+			continue
+		var pipe: Dictionary = neighbor if pillar else e
+		var axis := 1 << (d % 2)
+		var mask := int(pipe.get("under_span", 0)) & ~axis
+		if _under_span(pipe, opposite(d) if pillar else d, pillar):
+			mask |= axis
+		if mask != 0:
+			pipe.under_span = mask
+		else:
+			pipe.erase("under_span")
+
+func _pipe_contact(links: Array, seen: Dictionary, e: Dictionary, o, d: int) -> void:
 	if o == null or seen.has(o.id) or not has_pipe_port(o) or not (fluid_member(e) or fluid_member(o)):
 		return
+	var pillar: bool = e.get("vt") == "rorbro"
+	if (pillar and o.get("vt") == "ror") or (e.get("vt") == "ror" and o.get("vt") == "rorbro"):
+		var pipe: Dictionary = o if pillar else e
+		if e.has("id"):
+			if int(pipe.get("under_span", 0)) & (1 << (d % 2)):
+				return
+		elif _under_span(pipe, opposite(d) if pillar else d, pillar):
+			return
 	if (e.get("vt") == "ventil" and e.rot % 2 != d % 2) or (o.get("vt") == "ventil" and o.rot % 2 != d % 2):
 		return
 	seen[o.id] = true
@@ -360,6 +410,8 @@ func is_free(x: int, y: int, w: int, h: int, ignore_id := -1) -> bool:
 	return true
 
 func add(e: Dictionary) -> Dictionary:
+	if e.get("vt") in ["ror", "rorbro"]:
+		_set_crossing(e)
 	e.id = next_id
 	next_id += 1
 	entities.append(e)

@@ -449,15 +449,19 @@ static func pipe_model(e: Dictionary, links: Array, preview := false) -> Node3D:
 			n.add_child(hose)
 	if vt == "ventil":
 		return n
+	var spans := 0
 	for link in links:
 		var d: int = link.dir
 		if link.span:
 			if preview or d in [1, 2]:
+				spans |= 1 << d
 				_mount(n, "span_x" if d % 2 else "span_z", Vector3.ZERO, d)
 		elif e.w == 1:
 			_mount(n, "arm", Vector3.ZERO, d)
 		else:
 			_mount(n, "tank" if vt == "tank" else "socket", _local_contact(e, link.at), d)
+	if spans:
+		Shapes.span_glass(n.get_node("Fluid"), spans)
 	return n
 
 # Lokala fästen på maskinens hölje. Världens bredd och höjd byter

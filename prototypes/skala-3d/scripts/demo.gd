@@ -189,7 +189,7 @@ static func lake_site(s, w: int, h: int):
 						return c
 	return null
 
-## En liten vätskeanläggning vid en sjö. Övre raden: pump, rör, tank och vattenpost vid en odlingsbädd.
+## En liten vätskeanläggning vid en sjö. Övre raden: pump, rör, tank och bevattnare vid en odlingsbädd.
 ## Nedre raden: extraktor, destillator, tank och biokraftverk. Returnerar [spelet, hörnet].
 static func fluid_setup() -> Array:
 	var s = floor_phase()
@@ -212,7 +212,7 @@ static func fluid_setup() -> Array:
 
 ## En fraktioneringsanläggning vid en sjö: pump och extraktor matar fraktionatorn, som lämnar tjärharts till en
 ## tank (med ventil och spjälkare som gör harts av överskottet), biodrivmedel till en tank vid biokraftverket och
-## näring till vattenposten vid en bädd. Returnerar [spelet, hörnet].
+## näring till bevattnaren vid en bädd. Returnerar [spelet, hörnet].
 static func fraction_setup() -> Array:
 	var s = floor_phase()
 	for u in ["robot", "lager", "savskott", "odling", "plantskola", "vatska", "biokraft", "fraktion"]:
@@ -1211,6 +1211,40 @@ static func build(name: String):
 				s.buy_robot(spot.x + 1, spot.y + 2)
 				s.teach_robot(1, [{"k": "chop", "c": spot, "p": Vector2(spot.x + 0.5, spot.y + 1.4), "n": 3}, {"k": "feed", "c": Vector2i(spot.x, spot.y + 3), "p": Vector2(spot.x + 1.5, spot.y + 3.5)}])
 			s.store = {"plat": 60}
+			return s
+		"rorkorsning":
+			# Vatten över näring. Varje bevattnare når sin egen bädd.
+			var s = floor_phase()
+			for i in 600:
+				s.tick()
+			for u in ["odling", "vatska", "fraktion"]:
+				if not s.has_unlock(u):
+					s.unlocks.append(u)
+			var site = lake_site(s, 16, 10)
+			if site == null:
+				return s
+			var o: Vector2i = site
+			s.store = {"plat": 240, "stal": 60, "motor": 10, "trad": 60, "ved": 60}
+			s.player = Vector2(o) + Vector2(8.5, 6.5)
+			s.build("floor", {"kind":"power", "ptype":"vind"}, o.x + 3, o.y + 1, 0, false)
+			for p in [["pump", 0, 0], ["ror", 1, 2], ["ror", 1, 3], ["ror", 1, 4], ["ror", 2, 4],
+					["ror", 3, 4], ["ror", 4, 4], ["rorbro", 5, 4], ["rorbro", 7, 4], ["ror", 8, 4],
+					["ror", 9, 4], ["ror", 10, 4], ["ror", 11, 4], ["post", 12, 4], ["tank", 6, 0],
+					["ror", 6, 2], ["ror", 6, 3], ["ror", 6, 4], ["ror", 6, 5], ["ror", 6, 6], ["ror", 6, 7], ["post", 6, 8]]:
+				s.build("floor", {"kind":"vatska", "vt":p[0]}, o.x + p[1], o.y + p[2], 0, false)
+			for offset in [Vector2i(13, 3), Vector2i(2, 7)]:
+				var pos: Vector2i = o + offset
+				s.build("floor", {"kind":"odling"}, pos.x, pos.y, 0, false)
+				var bed = s.world.at(pos.x, pos.y)
+				bed.plots = [360, 240, 120, 0]
+				bed.fert = 550
+			var tank = s.world.at(o.x + 6, o.y)
+			tank.fk = "naring"
+			tank.fl = 320
+			s.world.at(o.x, o.y).fk = "vatten"
+			s.world.at(o.x, o.y).fl = 16
+			for i in 120:
+				s.tick()
 			return s
 		"rorbro":
 			# Vatten över tryckkärlens band. Två slutna rörnät och en savledning på samma lilla yta.
