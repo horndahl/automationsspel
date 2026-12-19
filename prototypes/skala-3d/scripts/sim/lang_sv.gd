@@ -837,6 +837,7 @@ const T := {
 	"Check the route between the two storages.": "Kontrollera vägen mellan lagren.",
 	"Leave more space by the storage or choose a smaller vehicle.": "Lämna plats vid lagret eller välj ett mindre fordon.",
 	"All %d distribution vehicles are in use.": "Alla %d distributionsfordon används.",
+	"Use + Stop on an existing vehicle or dismantle one to free a slot.": "Välj + Stopp på ett befintligt fordon eller skrota ett för att frigöra en plats.",
 	"Available / cost": "Tillgängligt / kostnad",
 	"Select the vehicle at its home storage.": "Välj fordonet vid dess hemmalager.",
 	"Choose another stop or start a new vehicle.": "Välj ett annat stopp eller starta ett nytt fordon.",

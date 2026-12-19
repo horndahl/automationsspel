@@ -2,6 +2,8 @@ SKALA 3D – NYHETER
 ==================
 20 december 2026
 ----------------
+- Du kan ha 24 distributionsfordon i stället för 12. När du skapar
+  en förbindelse ser du hur många platser som används.
 - Garaget har två öppningar mot kolfältet. Lärlingarna går genom
   portarna eller runt väggen när de hämtar och lämnar varor.
 - Sjöarna har mjukare stränder och lugnare krusningar. Befintliga

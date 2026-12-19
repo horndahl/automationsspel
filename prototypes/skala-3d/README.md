@@ -270,7 +270,9 @@ Kör [Prova-distribution.cmd](Prova/Prova-distribution.cmd) för att följa en [
 
 **Lastdrönare** är ett eget forskningsprojekt efter **Batterilogistik**. Laddningsdockan följer med på hemmalagrets tak. Lägg laddade batterier där. Ett batteri räcker 600 rutor och återlämnas tomt. Använd en laddare för att fylla på det igen. Drönaren kontrollerar att energin räcker för hela turen innan den flyger.
 
-**Lagerregler.** Lärlingar, distributionsfordon och inspelade linjer räknar av varandras bokningar. Ett behov skyddar lagrets eget saldo vid hämtning. **Terminal** styr varufiltret för inspelade linjer. En reserv där skyddar också varan vid annan automatisk hämtning. Distributionsfordonen använder egna platser, högst tolv utöver de sex platserna på inspelade linjer.
+**Fordonsplatser.** Du kan ha **24 distributionsfordon** i världen. Flakmopeder, distributionsbilar, skåplastbilar och lastdrönare delar på platserna. När du skapar en förbindelse visar **Nytt fordon** hur många som används. Vid 24/24 kan du fortfarande välja **+ Stopp** på ett befintligt fordon. Inspelade linjer har sex egna platser.
+
+**Lagerregler.** Lärlingar, distributionsfordon och inspelade linjer räknar av varandras bokningar. Ett behov skyddar lagrets eget saldo vid hämtning. **Terminal** styr varufiltret för inspelade linjer. En reserv där skyddar också varan vid annan automatisk hämtning.
 
 **Om fordonet står still.** Kontrollera mottagarens behov, lediga platser, vilka transportsätt som är aktiverade och om det finns överskott. Ett hinder som byggs över vägen stoppar fordonet tills vägen blir fri. Får lasten inte plats vid ankomst åker den med tillbaka. Vill du byta väg kan du skrota fordonet och välja en ny förbindelse.
 

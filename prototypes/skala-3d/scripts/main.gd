@@ -7565,7 +7565,7 @@ func _test_distribution() -> void:
 		a.inv = {"plat":3}
 		p.find_child("Type_moped",true,false).pressed.emit()
 		p.dest = s.world.at(48,44).id
-		p.path = s.couriers[1].legs[0].path
+		p.path = s.couriers[1].legs[0].path.duplicate()
 		p._preview()
 		_st("flakmopeden visar saldon, alla brister och räknar närlager", p.costs.plat.text == "23/22" and p.costs.motor.text == "2/4" and p.start.disabled and p.status.text.contains(B.item_name("motor") + " × 2") and p.status.text.contains(B.item_name("kretskort") + " × 1"))
 		s.store.motor = 4
@@ -7603,6 +7603,17 @@ func _test_distribution() -> void:
 	hud.advisor.open_tip(Hud.Advisor.route_tip(s))
 	_st("vägrådet öppnar rätt förbindelse utan att ändra rutten", hud.open_window() == "distribution" and hud.delivery_page.selected_vehicle == 2 and hud.delivery_page.home == moped.home and moped.state == "blocked")
 	_test_delivery_click()
+	var vehicle = Game.Distribution.vehicle(s, 2)
+	var page = hud.delivery_page
+	for i in Game.Distribution.MAX_FLEET - s.couriers.size():
+		s.store = Game.Distribution.VEHICLES[vehicle.kind].cost.duplicate()
+		s.distribution_link(vehicle.home, vehicle.legs[0].id, vehicle.kind, 0, vehicle.legs[0].path)
+	_st("provfabriken kan fylla alla 24 platser", s.couriers.size() == 24)
+	page._edit(0)
+	_st("full distribution syns innan målval och visar hur man lägger till stopp", page.start.disabled and page.status.text.contains(B.t("+ Stop"))
+		and page.body.get_children().any(func(node): return node is Label and node.text.contains("24/24")))
+	page._edit(vehicle.id)
+	_st("befintligt fordon kan välja nytt mål trots full fordonspark", page.status.text == B.t("Choose a second storage to see the route."))
 	adopt(Game.new_game())
 	_st("byte av spel släpper den gamla distributionskartan", hud.delivery_page == null and not hud.window_visible() and not hud.distribution_btn.visible)
 

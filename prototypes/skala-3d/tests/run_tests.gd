@@ -136,6 +136,7 @@ func _init() -> void:
 	_haul_status_tests()
 	_haul_range_tests()
 	_distribution_tests()
+	_fleet_limit_tests()
 	_probe_tests()
 	_truck_route_tests()
 	_buy_line_truck_tests()
@@ -6019,6 +6020,44 @@ func _distribution_tests() -> void:
 	check("samma bil försörjer två mottagare och levererar returlasten", s.world.at(26,64).inv.plat == 280 and s.world.at(44,63).inv.motor == 140 and s.world.at(24,44).inv.ram == 120)
 	check("alla fordon återvänder när behovet är täckt", s.couriers.all(func(unit): return unit.to == 0 and unit.state == "idle" and unit.carry.is_empty()) and s.world.at(24,44).inv.stal == 480 and s.world.at(24,44).inv.litium == 120)
 	check("ett stopp kan tas bort när fordonet är hemma", s.distribution_remove(1,s.world.at(44,63).id) == null and s.couriers[0].legs.size() == 1)
+
+func _fleet_limit_tests() -> void:
+	var s = Demo.freight_yard()
+	var plan := preload("res://scripts/delivery_path.gd").new()
+	var a = s.world.at(38, 30)
+	var b = s.world.at(38, 43)
+	var path := plan.plan(plan.snapshot(s, a, b, "moped"))
+	# Ett fullt lass var. Två omgångar från samma lager skulle dölja en för låg gräns.
+	a.inv = {"stal": 1920}
+	b.inv = {}
+	s.lager_want(b.x, b.y, "stal", 1920)
+	for i in 24:
+		s.store = Game.Distribution.VEHICLES.moped.cost.duplicate()
+		s.distribution_link(a.id, b.id, "moped", 0, path)
+		if i == 11:
+			s = Game.from_text(s.to_text())
+			a = s.world.at(38, 30)
+			b = s.world.at(38, 43)
+	check("en sparning med tolv distributionsfordon kan utökas till 24", s.couriers.size() == 24)
+	s.store = Game.Distribution.VEHICLES.van.cost.duplicate()
+	var before: Dictionary = s.store.duplicate()
+	var van_path := plan.plan(plan.snapshot(s, a, b, "van"))
+	var refused = s.distribution_link(a.id, b.id, "van", 0, van_path)
+	check("det 25:e fordonet nekas utan att något dras", refused == B.t("All %d distribution vehicles are in use.") % 24 and s.store == before and s.next_courier == 25, refused)
+	var last: Dictionary = s.couriers.back()
+	var c = s.world.add(Grid.make_sink(27, 30, 0, "depot"))
+	var extra := plan.plan(plan.snapshot(s, a, c, "moped", last))
+	var added = s.distribution_link(a.id, c.id, "moped", last.id, extra)
+	check("ett nytt stopp får plats även vid full fordonspark", added is Dictionary and last.legs.size() == 2 and s.store == before)
+	ticks(s, 12)
+	check("24 samtidiga laster täcker exakt behovet", s.haul_status(b, "stal").amount == 1920 and s.couriers.all(func(v): return v.carry.get("stal", 0) == 80))
+	var saved = Game.from_bytes(s.to_bytes())
+	ticks(s, 250)
+	ticks(saved, 250)
+	check("hela fordonsparken levererar och återvänder även efter laddning", saved.checksum() == s.checksum() and b.inv.get("stal") == 1920 and s.couriers.all(func(v): return v.trips == 1 and v.state == "idle"))
+	s.distribution_remove(last.id, 0)
+	var replaced = s.distribution_link(a.id, b.id, "van", 0, van_path)
+	check("en frigjord plats kan användas av en annan fordonstyp", replaced is Dictionary and replaced.id == 25 and s.couriers.size() == 24)
 
 func _haul_lager(s, x: int, y: int):
 	s.player = Vector2(x + 0.5, y + 2.5)

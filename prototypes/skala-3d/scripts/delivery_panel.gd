@@ -609,7 +609,8 @@ func _editor() -> void:
 	head.add_child(hud._button(B.t("Cancel"),_exit_editor))
 	body.add_child(head)
 	body.add_child(_storage_button(dest, true))
-	body.add_child(hud._group_label(B.t("New vehicle") if assign == 0 else B.t("Add stop")))
+	var fleet_title := B.t("New vehicle") + "  ·  %d/%d" % [s.couriers.size(), D.MAX_FLEET] if assign == 0 else B.t("Add stop")
+	body.add_child(hud._group_label(fleet_title))
 	var grid := GridContainer.new()
 	grid.columns = 2
 	for m in D.VEHICLES:
@@ -709,6 +710,7 @@ func _preview() -> void:
 		return
 	var can_start := false
 	var cost: Dictionary = D.VEHICLES[kind].cost
+	var full: bool = assign == 0 and s.couriers.size() >= D.MAX_FLEET
 	var missing: Dictionary = s.payment_missing(cost) if assign == 0 else {}
 	for it in costs:
 		var count: Label = costs[it]
@@ -716,12 +718,13 @@ func _preview() -> void:
 		count.modulate = Color("ff987c") if missing.has(it) else Color("94d999")
 	if busy:
 		status.text = B.t("Starting…")
+	elif full:
+		status.text = B.t("All %d distribution vehicles are in use.") % D.MAX_FLEET
+		status.text += " " + B.t("Use + Stop on an existing vehicle or dismantle one to free a slot.")
 	elif dest == 0:
 		status.text = B.t("Choose a second storage to see the route.")
 	elif worker != null or not request.is_empty():
 		status.text = B.t("Finding a route…")
-	elif assign == 0 and s.couriers.size() >= D.MAX_FLEET:
-		status.text = B.t("All %d distribution vehicles are in use.") % D.MAX_FLEET
 	elif assign != 0 and _has_stop():
 		status.text = B.t("Choose another stop or start a new vehicle.")
 	elif path.is_empty() or not D.valid_path(kind,path):
@@ -732,7 +735,7 @@ func _preview() -> void:
 			length += path[i-1].distance_to(path[i])
 		status.text = B.t("%d tiles each way · %d items per load") % [ceili(length),D.VEHICLES[kind].slots*B.STACK]
 		can_start = missing.is_empty()
-	if not missing.is_empty() and not busy:
+	if not missing.is_empty() and not busy and not full:
 		status.text += "\n" + B.missing_text(missing)
 	# Även en kort avstängning mitt i ett klick avbryter knapptrycket i Godot.
 	start.disabled = not can_start
