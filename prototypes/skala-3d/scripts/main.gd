@@ -7365,6 +7365,37 @@ func _test_depot_picker(p, home: Dictionary) -> void:
 	p._plan()
 	p._rebuild()
 
+func _test_delivery_click() -> void:
+	var truck = Game.Distribution.vehicle(s, 3)
+	hud.show_distribution(true, truck.home, true)
+	var p = hud.delivery_page
+	p.kind = truck.kind
+	p.dest = truck.legs[0].id
+	p.path = truck.legs[0].path.duplicate()
+	p._rebuild()
+	var before: Dictionary = s.store.duplicate()
+	var count: int = s.couriers.size()
+	# Riktigt tryck och släpp utan beroende av skärmstorlek eller rullningsläge.
+	var view := SubViewport.new()
+	view.size = Vector2i(320, 48)
+	add_child(view)
+	p.start.reparent(view, false)
+	p.start.position = Vector2.ZERO
+	p.start.size = view.size
+	for down in [true, false]:
+		var click := InputEventMouseButton.new()
+		click.button_index = MOUSE_BUTTON_LEFT
+		click.position = Vector2(view.size) / 2
+		click.pressed = down
+		click.button_mask = MOUSE_BUTTON_MASK_LEFT if down else 0
+		view.push_input(click, true)
+		if down:
+			p._update_values()
+	view.queue_free()
+	_st("Bygg och starta tål en saldouppdatering mitt i klicket och tar betalt en gång",
+		not p.editing and s.couriers.size() == count + 1 and s.couriers[-1].kind == "box"
+		and s.store == Grid.add_cost(before, B.BOX_COST, -1))
+
 func _test_distribution() -> void:
 	adopt(Demo.distribution())
 	s.unlocks.erase("barare")
@@ -7442,6 +7473,7 @@ func _test_distribution() -> void:
 	moped.waiting = s.tick_n - 5 * B.TPS
 	hud.advisor.open_tip(Hud.Advisor.route_tip(s))
 	_st("vägrådet öppnar rätt förbindelse utan att ändra rutten", hud.open_window() == "distribution" and hud.delivery_page.selected_vehicle == 2 and hud.delivery_page.home == moped.home and moped.state == "blocked")
+	_test_delivery_click()
 	adopt(Game.new_game())
 	_st("byte av spel släpper den gamla distributionskartan", hud.delivery_page == null and not hud.window_visible() and not hud.distribution_btn.visible)
 

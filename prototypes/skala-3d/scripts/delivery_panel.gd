@@ -707,7 +707,7 @@ func _has_stop() -> bool:
 func _preview() -> void:
 	if not is_instance_valid(start):
 		return
-	start.disabled = true
+	var can_start := false
 	var cost: Dictionary = D.VEHICLES[kind].cost
 	var missing: Dictionary = s.payment_missing(cost) if assign == 0 else {}
 	for it in costs:
@@ -731,9 +731,11 @@ func _preview() -> void:
 		for i in range(1,path.size()):
 			length += path[i-1].distance_to(path[i])
 		status.text = B.t("%d tiles each way · %d items per load") % [ceili(length),D.VEHICLES[kind].slots*B.STACK]
-		start.disabled = not missing.is_empty()
+		can_start = missing.is_empty()
 	if not missing.is_empty() and not busy:
 		status.text += "\n" + B.missing_text(missing)
+	# Även en kort avstängning mitt i ett klick avbryter knapptrycket i Godot.
+	start.disabled = not can_start
 	start.tooltip_text = status.text if start.disabled else ""
 
 func _start() -> void:

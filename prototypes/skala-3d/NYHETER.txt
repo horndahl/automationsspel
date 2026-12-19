@@ -2,6 +2,8 @@ SKALA 3D – NYHETER
 ==================
 19 december 2026
 ----------------
+- Ett klick på Bygg och starta räcker även när lagersaldona
+  uppdateras medan du håller ned musknappen.
 - Rådgivaren har en egen ruta ovanför beställningarna. Klicka på
   rubriken för att fälla ihop eller visa råden. Alla kundorder
   ligger tillsammans med delmål och genvägar nedanför.
