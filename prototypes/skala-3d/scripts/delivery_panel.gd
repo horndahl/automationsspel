@@ -45,6 +45,36 @@ var status: Label
 var start: Button
 var hints: Label
 var refresh_time := 0.0
+var selector
+
+func open_picker(other: bool) -> void:
+	if selector != null:
+		selector.search.grab_focus()
+		selector.search.select_all()
+		return
+	if D.depot(s, home) == null:
+		return
+	selector = preload("res://scripts/depot_picker.gd").new()
+	hud.distribution_panel.add_child(selector)
+	selector.setup(self, other)
+
+func close_picker() -> void:
+	if selector != null:
+		hud.distribution_panel.remove_child(selector)
+		selector.queue_free()
+		selector = null
+
+func _storage_button(id: int, other: bool) -> Button:
+	var caption := B.t("Choose storage from list") if id == 0 else D.title(D.depot(s, id))
+	var button: Button = hud._top(caption, "sok", open_picker.bind(other), B.t("Compare requests and available stock") + "  ·  Ctrl+F")
+	button.name = "OtherStorage" if other else "Home"
+	button.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	button.size_flags_horizontal = SIZE_EXPAND_FILL
+	button.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	button.add_theme_font_size_override("font_size", 16)
+	button.add_theme_constant_override("h_separation", 10)
+	button.add_theme_stylebox_override("normal", hud._flat(Color("20384d"), Color("466681"), 10, 6))
+	return button
 
 func setup(ui, id: int, link: bool) -> void:
 	hud = ui
@@ -295,6 +325,7 @@ func _home(id: int) -> void:
 	_exit_editor()
 
 func _exit_editor() -> void:
+	close_picker()
 	editing = false
 	assign = 0
 	recording = 0
@@ -341,6 +372,8 @@ func _process(dt: float) -> void:
 	refresh_time = 0.14
 	if _key() != scene_key:
 		_rebuild()
+	if selector != null:
+		return
 	if hud._map_base_ready(s):
 		var img: Image = hud._map_structures(s)
 		var key := [img.get_instance_id(), s.world.rev]
@@ -390,6 +423,7 @@ func _rebuild() -> void:
 		old.queue_free()
 	scene_key = _key()
 	if s.depots().is_empty():
+		close_picker()
 		body.add_child(_note(B.t("Build two storages to set up distribution.")))
 		if not s.couriers.is_empty():
 			_fleet()
@@ -404,10 +438,7 @@ func _rebuild() -> void:
 	var head := HBoxContainer.new()
 	controls.add_child(head)
 	controls.move_child(head, 0)
-	var choices: Array = s.depots().map(func(e): return [e.id,D.title(e)])
-	var picker := _pick_menu(choices,home,_home)
-	picker.name = "Home"
-	head.add_child(picker)
+	head.add_child(_storage_button(home, false))
 	head.add_child(hud._button(B.t("Show"), func():
 		var e = D.depot(s,home)
 		if e != null:
@@ -575,13 +606,7 @@ func _editor() -> void:
 	head.add_child(label)
 	head.add_child(hud._button(B.t("Cancel"),_exit_editor))
 	body.add_child(head)
-	var choices := [[0,B.t("Choose a storage on the map")]]
-	for e in s.depots():
-		if e.id != home:
-			choices.append([e.id,D.title(e)])
-	var picker := _pick_menu(choices,dest,_target)
-	picker.name = "OtherStorage"
-	body.add_child(picker)
+	body.add_child(_storage_button(dest, true))
 	body.add_child(hud._group_label(B.t("New vehicle") if assign == 0 else B.t("Add stop")))
 	var grid := GridContainer.new()
 	grid.columns = 2
@@ -728,10 +753,9 @@ func _update_values() -> void:
 		for row in manifest_labels:
 			var targets := []
 			var dst: Dictionary = row[2]
-			for it in dst.get("want",{}):
-				var count := mini(s.haul_spare(row[1],it), s.haul_short(dst,it))
-				if count > 0:
-					targets.append("%d %s" % [count,B.item_name(it)])
+			var cargo := D._manifest(s, row[1], dst, kind)
+			for it in cargo:
+				targets.append("%d %s" % [cargo[it], B.item_name(it)])
 			var desc := ", ".join(targets) if targets.size() else B.t("No unmet needs with available stock")
 			if not D.enabled(dst,kind):
 				desc = B.t("This vehicle is disabled here")

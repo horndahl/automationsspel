@@ -429,6 +429,7 @@ var help_panel: PanelContainer
 const ProductionPanel = preload("res://scripts/production_panel.gd")
 var production_panel: ProductionPanel
 var distribution_panel: PanelContainer
+var storage_panel := preload("res://scripts/storage_panel.gd").new()
 var distribution_btn: Button
 const ExpeditionPanel = preload("res://scripts/expedition_panel.gd")
 var expedition_panel: ExpeditionPanel
@@ -798,6 +799,10 @@ static func ui_icon(name: String) -> ImageTexture:
 			ring.call(Vector2(12, 13), 8, 2.2)
 			box.call(9, 2, 15, 8, clear)
 			line.call([Vector2(12, 3), Vector2(12, 12)], 2.2)
+		"lager":
+			line.call([Vector2(3, 10), Vector2(12, 4), Vector2(21, 10), Vector2(21, 20), Vector2(3, 20), Vector2(3, 10)], 1.8)
+			for y in [12, 16, 20]:
+				line.call([Vector2(8, y), Vector2(16, y)], 2.2)
 		"bibliotek":
 			for c in [Vector2(4, 4), Vector2(13, 4), Vector2(4, 13), Vector2(13, 13)]:
 				box.call(c.x, c.y, c.x + 7, c.y + 7)
@@ -1922,6 +1927,7 @@ func _build_windows() -> void:
 	body.add_child(pages)
 	var entries := [
 		[bag_panel, "vaska", B.t("Backpack"), "Q", show_bag, B.t("Factory")],
+		[storage_panel, "lager", B.t("Storage"), "", show_storage],
 		[book_panel, "recept", B.t("Recipes"), "K", show_book],
 		[research_panel, "forskning", B.t("Research"), "F", show_research],
 		[lib_panel, "bibliotek", B.t("Library"), "B", show_library],
@@ -1948,8 +1954,9 @@ func _build_windows() -> void:
 		panel.size_flags_vertical = Control.SIZE_EXPAND_FILL
 		pages.add_child(panel)
 		var open: Callable = e[4]
-		page_keys[OS.find_keycode_from_string(e[3])] = {"panel": panel, "open": open}
-		var tab := _top(e[2], e[1], func(): open.call(true), "%s  (%s)" % [e[2], e[3]])
+		if e[3] != "":
+			page_keys[OS.find_keycode_from_string(e[3])] = {"panel": panel, "open": open}
+		var tab := _top(e[2], e[1], func(): open.call(true), "%s  (%s)" % [e[2], e[3]] if e[3] != "" else e[2])
 		tab.toggle_mode = true
 		tab.button_group = tabs
 		tab.alignment = HORIZONTAL_ALIGNMENT_LEFT
@@ -1974,13 +1981,13 @@ func _fit_windows() -> void:
 	if frame == null:
 		return
 	var vp := get_viewport().get_visible_rect().size
-	var compact := vp.x < 1240
+	var compact := vp.x < 1240 or (active_page == storage_panel and vp.x < 1450)
 	for c in nav.get_children():
 		if c is Button:
 			c.custom_minimum_size.y = 38 if vp.y < 780 else 42
 			c.text = "" if compact else c.get_meta("caption")
 			c.alignment = HORIZONTAL_ALIGNMENT_CENTER if compact else HORIZONTAL_ALIGNMENT_LEFT
-			c.get_child(0).visible = not compact
+			c.get_child(0).visible = not compact and c != page_tabs[storage_panel]
 		else:
 			c.visible = not compact
 	nav_scroll.custom_minimum_size.x = 52 if compact else 192
@@ -2024,13 +2031,20 @@ func _set_window(panel: Control, v: bool) -> void:
 	if menu_visible():
 		show_menu(false)
 	if panel != active_page:
+		if active_page == distribution_panel and delivery_page != null:
+			delivery_page.close_picker()
+		if active_page == storage_panel:
+			storage_panel.cancel_name()
 		close_motor_test()
 		tool_picker.hide()
 		get_viewport().gui_release_focus()
 		main.cancel_pointer()
 		if active_page != null:
 			active_page.hide()
+		var refit := active_page == storage_panel or panel == storage_panel
 		active_page = panel
+		if refit:
+			_fit_windows()
 		page_notice.hide()
 		pages.scroll_vertical = 0
 		pages.scroll_horizontal = 0
@@ -2047,6 +2061,7 @@ func _set_window(panel: Control, v: bool) -> void:
 	page_tabs[power_panel].visible = main.s.power_required() and not main.s.lunar
 	page_tabs[rob_panel].visible = main.s.has_unlock("robot") or panel == rob_panel
 	page_tabs[expedition_panel].visible = main.s.expedition_open()
+	page_tabs[storage_panel].visible = _selected_depot() != null
 	page_title.text = B.t("Production overview") if panel == production_panel else page_tabs[panel].get_meta("caption")
 	if panel == expedition_panel:
 		page_title.text = B.t("Earth's final order")
@@ -2063,9 +2078,18 @@ func close_window() -> void:
 		return
 	close_motor_test()
 	get_viewport().gui_release_focus()
+	var storage := active_page == storage_panel
+	if active_page == distribution_panel and delivery_page != null:
+		delivery_page.close_picker()
 	active_page.hide()
 	active_page = null
 	shade.hide()
+	if storage:
+		storage_panel.cancel_name()
+		if _selected_depot() != null:
+			main.selected_id = -1
+		_fit_windows()
+		refresh_context()
 
 var _help_sections := []
 
@@ -2680,7 +2704,7 @@ func _build_bag() -> void:
 
 ## Fönstret som är öppet, eller "".
 func open_window() -> String:
-	var names := {"ryggsäck": bag_panel, "forskning": research_panel, "bibliotek": lib_panel, "lärlingar": rob_panel, "logg": log_panel, "karta": map_panel, "recept": book_panel, "nät": net_panel, "hjälp": help_panel, "produktion": production_panel, "el": power_panel, "distribution": distribution_panel, "expedition": expedition_panel}
+	var names := {"ryggsäck": bag_panel, "forskning": research_panel, "bibliotek": lib_panel, "lärlingar": rob_panel, "logg": log_panel, "karta": map_panel, "recept": book_panel, "nät": net_panel, "hjälp": help_panel, "produktion": production_panel, "el": power_panel, "distribution": distribution_panel, "lager": storage_panel, "expedition": expedition_panel}
 	var out := []
 	for k in names:
 		if names[k] != null and names[k].visible:
@@ -2938,6 +2962,7 @@ func show_distribution(v: bool, depot := 0, link := false, vehicle := 0) -> void
 
 func _clear_distribution() -> void:
 	if delivery_page != null:
+		delivery_page.close_picker()
 		distribution_panel.remove_child(delivery_page)
 		delivery_page.queue_free()
 		delivery_page = null
@@ -5071,6 +5096,9 @@ func _build_book() -> void:
 	book_panel.add_child(hb)
 
 func focus_search() -> void:
+	if distribution_panel.visible and delivery_page != null:
+		delivery_page.open_picker(delivery_page.editing)
+		return
 	if library_visible():
 		if lib_picker != null:
 			lib_picker.search.grab_focus()
@@ -6425,13 +6453,11 @@ func refresh_context() -> void:
 		key += "|hall|" + ",".join(main.bench_mates())
 	else:
 		key += "|%s|%s|%s|%d|%d|%s|%s" % [str(s.sites_missing()) if not s.sites.is_empty() else "", lib_open, main.robot_key(), s.templates.size(), s.sites.size(), str(main.tool.get("tid", "")) + str(main.tool.get("module_id", "")), ",".join(main.bench_mates())]
-	if sel != null and sel.kind == "sink" and sel.get("role", "") == "depot":
-		key += "|ports%s|%d|%d|%d|%d" % [GridView.inlets(main.world_view.nodes.get(sel.id)), s.depots().size(), s.order_idx, s.side_idx, s.ice_idx]
-		key += "|%d|%d|%d|%d" % [0 if sel.has("hub") else hash(sel.get("inv", {})), hash(s.store), sel.get("per_min", 0), hash(sel.get("terminal", {}))]
-		key += "|" + sel.get("drop_filter", "") + "|" + str(hash(sel.get("minimum", {})))
-		key += "|%d|%d" % [sel.counts.size(), hash(sel.get("fill_to", {}))]
-		for it in sel.get("want", {}):
-			key += "|" + str(s.haul_status(sel, it))
+	if active_page == storage_panel:
+		if _selected_depot() == null:
+			close_window()
+			return
+		storage_panel.refresh(self, sel)
 	if sel != null and sel.kind == "sorter":
 		key += "|" + sel.filter
 	if not driving:
@@ -6450,18 +6476,8 @@ func refresh_context() -> void:
 	key += "|%d|%s" % [flow_id, streamlined()]
 	if sel != null and sel.kind == "instance" and main.view == "floor":
 		key += "|%d|%s|%s" % [sel.version, sel.stale, main.insyn.has(sel.id)]
-	var same_storage: bool = not _wish_ui.is_empty() and _wish_ui.depot.id == main.selected_id
-	if same_storage:
-		_update_wishes(s)
 	if not _hub_ui.is_empty():
 		_update_hub_totals()
-		if main.selected_id == _hub_ui.depot.id and _hub_ui.has("editor") and _hub_ui.editor.visible:
-			return
-	# En inleverans får inte stänga en öppen meny, inte heller i ett vanligt lager.
-	if key != context_key and same_storage:
-		for pick in context_box.find_children("*", "OptionButton", true, false):
-			if pick.get_popup().visible:
-				return
 	if key == context_key:
 		if field_vehicle != null:
 			field_vehicle.refresh(self)
@@ -6487,7 +6503,6 @@ func refresh_context() -> void:
 	field_vehicle = null
 	_route_need = null
 	_hub_ui.clear()
-	_wish_ui.clear()
 	_box_ui.clear()
 	_truck_stock.clear()
 	_flat_ui.clear()
@@ -7081,9 +7096,9 @@ func _slot_style(index: int) -> StyleBoxFlat:
 	return _slot_styles[index]
 
 ## En plats i lagret eller en hög i ryggsäcken: en ruta med varans bild och antalet i hörnet.
-func _slot(item, n: int, tip: String, cb = null) -> Control:
+func _slot(item, n: int, tip: String, cb = null, tile := 58) -> Control:
 	var b := Button.new()
-	b.custom_minimum_size = Vector2(58, 58)
+	b.custom_minimum_size = Vector2(tile, tile)
 	b.focus_mode = Control.FOCUS_NONE
 	for st in ["normal", "hover", "pressed", "disabled"]:
 		b.add_theme_stylebox_override(st, _slot_style(0 if st == "disabled" else (2 if st == "hover" else 1)))
@@ -7093,12 +7108,12 @@ func _slot(item, n: int, tip: String, cb = null) -> Control:
 	b.icon = item_icon(item) if item != null else null
 	b.expand_icon = true
 	b.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	b.add_theme_constant_override("icon_max_width", 36)
+	b.add_theme_constant_override("icon_max_width", mini(36, tile - 11))
 	b.tooltip_text = tip
 	b.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 	var l := Label.new()
 	l.text = str(n)
-	l.add_theme_font_size_override("font_size", 14)
+	l.add_theme_font_size_override("font_size", 13 if tile < 50 else 14)
 	l.add_theme_color_override("font_outline_color", Color(0, 0, 0))
 	l.add_theme_constant_override("outline_size", 5)
 	l.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT)
@@ -7149,10 +7164,9 @@ func _backpack_groups(into: Container, tip: Callable, cb: Callable) -> void:
 ## I centrallagret visas en summa per vara i fast ordning. Bara räknarna
 ## ändras när banden går, så panelens väljare kan stå öppna under tiden.
 var _hub_ui := {}
-var _wish_ui := {}
 var _box_ui := {}
 
-func _hub_stock(parent: Container, depot: Dictionary, truck: bool) -> void:
+func _hub_stock(parent: Container, depot: Dictionary) -> void:
 	var head := HBoxContainer.new()
 	var title := _h(Grid.hub_title(depot))
 	title.tooltip_text = title.text
@@ -7162,75 +7176,15 @@ func _hub_stock(parent: Container, depot: Dictionary, truck: bool) -> void:
 	var count := _small("")
 	count.modulate = MINT
 	head.add_child(count)
-	if not truck:
-		head.add_child(_wish_shortcut())
 	parent.add_child(head)
 	var bar := _stock_bar(B.HUB_SLOTS)
 	parent.add_child(bar)
-	if not truck:
-		parent.add_child(FreightPanel.apprentice_editor(self, depot))
-		_hub_lanes(parent, depot)
 	var note := _grey(B.t("Click an item to move one stack."))
 	parent.add_child(note)
 	var cells := _slot_grid()
 	parent.add_child(cells)
-	_hub_ui = {"depot": depot, "truck": truck, "count": count, "bar": bar, "grid": cells, "note": note, "cells": {}, "stock": -1}
-	if not truck:
-		var edit := HBoxContainer.new()
-		edit.visible = false
-		parent.add_child(edit)
-		parent.move_child(edit, head.get_index() + 1)
-		_hub_ui.editor = edit
-		_hub_ui.wishes = {}
-		var field := LineEdit.new()
-		field.name = "HubName"
-		field.placeholder_text = B.t("Warehouse %d") % depot.hub
-		field.max_length = 20
-		field.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		field.select_all_on_focus = true
-		edit.add_child(field)
-		var finish := func():
-			field.release_focus()
-			edit.hide()
-			head.show()
-		var save := func():
-			finish.call()
-			main.act("hub_name", [depot.x, depot.y, field.text])
-		field.text_submitted.connect(func(_value): save.call())
-		field.gui_input.connect(func(ev):
-			if ev is InputEventKey and ev.pressed and ev.keycode == KEY_ESCAPE:
-				field.accept_event()
-				finish.call())
-		edit.add_child(_button(B.t("Save"), save))
-		edit.add_child(_button(B.t("Cancel"), finish))
-		head.add_child(_button(B.t("Name"), func():
-			head.hide()
-			edit.show()
-			field.text = depot.get("title", "")
-			field.grab_focus(), B.t("Name this warehouse on the map. Leave blank for the original name.")))
+	_hub_ui = {"depot": depot, "count": count, "bar": bar, "grid": cells, "note": note, "cells": {}, "stock": -1}
 	_update_hub_totals()
-
-## Summera även övriga lager fyra gånger per spelsekund. Behåll knapparna
-## så länge samma varuslag är valbara.
-func _update_wishes(s) -> void:
-	if _wish_ui.tick == s.tick_n / 5:
-		return
-	_wish_ui.tick = s.tick_n / 5
-	var catalog: Dictionary = s.item_catalog()
-	FreightPanel.refresh_minimum(_wish_ui.depot, _wish_ui.minimum)
-	var local: Dictionary = s.nearby_surplus(_wish_ui.depot)
-	var want: Dictionary = _wish_ui.depot.get("want", {})
-	for item in B.ITEMS:
-		var available: bool = not want.has(item) and catalog.has(item)
-		if available != _wish_ui.available.has(item):
-			context_key = ""
-			return
-		if available:
-			_set_spare(_wish_ui.available[item], int(local.get(item, 0)))
-
-func _set_spare(label: Label, n: int) -> void:
-	label.text = str(n)
-	label.modulate = HAUL_COLOR if n > 0 else Color("c2d0db")
 
 func _update_hub_totals() -> void:
 	var d: Dictionary = _hub_ui.depot
@@ -7238,19 +7192,13 @@ func _update_hub_totals() -> void:
 	if stamp == _hub_ui.stock:
 		return
 	_hub_ui.stock = stamp
-	for it in _hub_ui.get("wishes", {}):
-		_hub_ui.wishes[it].text = "%d /" % d.inv.get(it, 0)
 	var slots := Grid.inv_slots(d)
 	_hub_ui.bar.value = slots
 	_hub_ui.count.text = "%d / %d" % [slots, B.HUB_SLOTS]
 	_hub_ui.bar.tooltip_text = B.t("Storage · %d of %d slots") % [slots, B.HUB_SLOTS]
-	_hub_ui.note.text = B.t("The storage is empty.") if slots == 0 else B.t("Click an item to move one stack.")
-	if _hub_ui.truck:
-		_hub_ui.note.visible = slots == 0 or not Game.is_box(main.s.bed())
-		if slots > 0:
-			_hub_ui.note.text = B.t("Click for one stack · Shift-click for all")
-	var op := "truck_load" if _hub_ui.truck else "lager_take"
-	_stock_cells(_hub_ui, d.inv, func(item): main.act(op, [d.x, d.y, item, _cargo_count(B.STACK) if op == "truck_load" else B.STACK]))
+	_hub_ui.note.text = B.t("The storage is empty.") if slots == 0 else B.t("Click for one stack · Shift-click for all")
+	_hub_ui.note.visible = slots == 0 or not Game.is_box(main.s.bed())
+	_stock_cells(_hub_ui, d.inv, func(item): main.act("truck_load", [d.x, d.y, item, _cargo_count(B.STACK)]))
 
 func _stock_bar(capacity: int) -> ProgressBar:
 	var bar := ProgressBar.new()
@@ -7272,7 +7220,7 @@ func _stock_cells(ui: Dictionary, inv: Dictionary, transfer: Callable) -> void:
 				slot.visible = false
 			continue
 		if slot == null:
-			slot = _slot(item, count, "", transfer.bind(item))
+			slot = _slot(item, count, "", transfer.bind(item), ui.get("tile", 58))
 			ui.grid.add_child(slot)
 			ui.cells[item] = slot
 		slot.visible = true
@@ -7334,192 +7282,30 @@ func _hub_lanes(parent: Container, depot: Dictionary) -> void:
 		row.add_child(speed)
 		parent.add_child(row)
 
-func _wish_shortcut() -> Button:
-	var jump := _top(B.t("Requests"), "larlingar", func():
-		var wishes = context_box.find_child("Wishes", false, false)
-		if wishes != null:
-			context_scroll.scroll_vertical = roundi(wishes.position.y), B.t("Keep in this storage"))
-	jump.name = "JumpToWishes"
-	return jump
+func _selected_depot():
+	if main.selected_id < 0 or main.view != "floor" or main.teach != null:
+		return null
+	return Game.Distribution.depot(main.s, main.selected_id)
 
+func show_storage(v := true) -> void:
+	var depot = _selected_depot()
+	if not v or depot == null:
+		_set_window(storage_panel, false)
+		return
+	_set_window(storage_panel, true)
+	storage_panel.refresh(self, depot)
+
+## Visa på kartan och följ ett stopp ska fortfarande kunna visa världen.
 func _lager_block(sel: Dictionary) -> void:
-	var s = main.s
-	var x: int = sel.x
-	var y: int = sel.y
-	# tre tydligt skilda block: lagret, önskemålen och ryggsäcken
-	var lb := _block()
-	if s.has_unlock("barare"):
-		var links := HBoxContainer.new()
-		var supply := _top(B.t("Distribution"), "distribution", func(): show_distribution(true, sel.id), B.t("Manage needs and deliveries"))
-		supply.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		links.add_child(supply)
-		var connect_btn := transport_link_button(func(): show_distribution(true, sel.id, true))
-		connect_btn.name = "CreateLink"
-		links.add_child(connect_btn)
-		lb.add_child(links)
-	if sel.has("hub"):
-		_hub_stock(lb, sel, false)
-	else:
-		var stacks: Array = Grid.inv_stacks(sel)
-		var head := HBoxContainer.new()
-		var title := _h(B.t("Storage · %d of %d slots") % [stacks.size(), B.LAGER_SLOTS])
-		title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		head.add_child(title)
-		head.add_child(_wish_shortcut())
-		lb.add_child(head)
-		lb.add_child(FreightPanel.apprentice_editor(self, sel))
-		lb.add_child(_grey(B.t("Click a stack to take it.")))
-		var g := _slot_grid()
-		# bara så många rader som behövs (minst två), så att önskemålen får plats under
-		for i in clampi(ceili((stacks.size() + 1) / 5.0) * 5, 10, B.LAGER_SLOTS):
-			if i < stacks.size():
-				var it: String = stacks[i][0]
-				var n: int = stacks[i][1]
-				g.add_child(_slot(it, n, B.t("Take %d %s") % [n, B.item_name(it).to_lower()], func(): main.act("lager_take", [x, y, it, n])))
-			else:
-				g.add_child(_slot(null, 0, ""))
-		lb.add_child(g)
-	var r := HBoxContainer.new()
-	r.add_theme_constant_override("separation", 8)
-	r.add_child(_cta(B.t("Close"), func():
+	var row := HBoxContainer.new()
+	var open := _top(Game.Distribution.title(sel), "lager", show_storage, B.t("Open storage"))
+	open.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	open.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	row.add_child(open)
+	row.add_child(_top("", "stang", func():
 		main.selected_id = -1
-		refresh_context()))
-	r.add_child(_cta(B.t("Take all"), func(): main.act("lager_take", [x, y, "", 0]), B.t("Everything in the storage to the backpack"), true))
-	r.add_child(_cta(B.t("Put in all"), func(): main.act("lager_put", [x, y, "", 0]), B.t("Everything in the backpack that fits")))
-	lb.add_child(r)
-	if not sel.has("hub"):
-		var links := GridView.inlets(main.world_view.nodes.get(sel.id))
-		if links.x:
-			var inputs := _small(B.t("Belt inputs · %d") % links.x)
-			inputs.modulate = Color("7fd4ff")
-			lb.add_child(inputs)
-		var delivery := HBoxContainer.new()
-		var direction: String = [B.t("north"), B.t("east"), B.t("south"), B.t("west")][int(sel.rot) % 4]
-		var label := Label.new()
-		label.text = B.t("Input · point the belt out to unload") if links.y else B.t("Belt output · %s") % direction
-		label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		delivery.add_child(label)
-		var rate := _delivery_rates(int(sel.get("per_min", 0)), func(v): main.act("lager_rate", [x, y, int(v)]))
-		rate.tooltip_text = B.t("Run a belt away from the front. Lower the rate to make deliveries last between trips.")
-		rate.visible = not links.y
-		delivery.add_child(rate)
-		lb.add_child(delivery)
-	# Ett eget band får ett snabbval direkt vid första inleveransen.
-	# Behåll även tidigare val om spelaren senare drar om banden.
-	var rules: Array = sel.get("fill_to", {}).keys()
-	if sel.counts.size() == 1:
-		var incoming: String = sel.counts.keys()[0]
-		if incoming in B.ITEMS and incoming not in rules:
-			rules.append(incoming)
-	if not rules.is_empty():
-		lb.add_child(_group_label(B.t("Belt input target")))
-		for it in rules:
-			var row := HBoxContainer.new()
-			if sel.get("fill_to", {}).has(it):
-				var link := _button(B.item_name(it), production_panel.open_base.bind(it), B.t("Steady production"))
-				link.icon = item_icon(it)
-				link.add_theme_constant_override("icon_max_width", 22)
-				link.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-				row.add_child(link)
-			else:
-				var label := _rich(0)
-				label.text = dot(it) + "  " + B.item_name(it)
-				label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-				row.add_child(label)
-			row.add_child(ProductionPanel.BaseProduction.fill_options(self, sel, it))
-			lb.add_child(row)
-	if s.has_unlock("barare"):
-		lb.add_child(FreightPanel.terminal_editor(self, sel))
-	_lager_wants(sel)
-	lb.add_child(FreightPanel.minimum_editor(self, sel, _wish_ui.minimum))
-	var bb := _block()
-	bb.add_child(_h(B.t("Backpack")))
-	bb.add_child(_grey(B.t("Click a stack to put it into the storage.")))
-	_backpack_groups(bb,
-		func(it, n): return B.t("Put in %d %s") % [mini(int(n), B.STACK), B.item_name(it).to_lower()],
-		func(it, _n): main.act("lager_put", [x, y, it, B.STACK]))
-
-## Önskemålen i ett lager: så mycket vill det ha av varje vara. Lediga lärlingar fyller på från andra lager.
-func _lager_wants(sel: Dictionary) -> void:
-	var s = main.s
-	var x: int = sel.x
-	var y: int = sel.y
-	var want: Dictionary = sel.get("want", {})
-	var wb := _block()
-	wb.get_parent().name = "Wishes"
-	var heading := HBoxContainer.new()
-	var title := _h(B.t("Keep in this storage"))
-	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	heading.add_child(title)
-	var target := Grid.storage_center(sel)
-	var reach := _top(B.t("%d tiles") % int(B.HAUL_RANGE), "karta", func(): show_haul_map(target), B.t("Show the apprentice range on the map") + "\n" + B.t("Green dots mark storages within range. The apprentice must also be within %d tiles of the pickup.") % int(B.HAUL_RANGE))
-	reach.name = "HaulRange"
-	reach.add_theme_color_override("font_color", HAUL_COLOR)
-	heading.add_child(reach)
-	wb.add_child(heading)
-	var count := 0
-	for d in s.depots():
-		if not is_same(d, sel) and Grid.storage_center(d).distance_to(target) <= B.HAUL_RANGE:
-			count += 1
-	var explanation := B.t("[color=#b4f894]1 other storage within %d tiles[/color] · Measured between centres. Idle apprentices fetch surplus within the green circle.") % int(B.HAUL_RANGE) if count == 1 else B.t("[color=#b4f894]%d other storages within %d tiles[/color] · Measured between centres. Idle apprentices fetch surplus within the green circle.") % [count, int(B.HAUL_RANGE)]
-	wb.add_child(_p("[color=#b8cbd9]" + explanation + "[/color]"))
-	for it in B.ITEMS:
-		if not want.has(it):
-			continue
-		var item: String = it
-		var w: int = int(want[it])
-		var row := HBoxContainer.new()
-		row.add_theme_constant_override("separation", 6)
-		var ic := TextureRect.new()
-		ic.texture = item_icon(it)
-		ic.custom_minimum_size = Vector2(20, 20)
-		ic.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-		ic.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-		row.add_child(ic)
-		var hub := sel.has("hub")
-		var n: int = sel.get("inv", {}).get(it, 0)
-		var l := _small(B.item_name(it) if hub else B.t("%s  %d of %d") % [B.item_name(it), n, w])
-		l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		row.add_child(l)
-		if hub:
-			l.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-			l.tooltip_text = l.text
-			var amount := _small("%d /" % n)
-			_hub_ui.wishes[item] = amount
-			row.add_child(amount)
-			var choices := FreightPanel.stock_targets(sel)
-			if not choices.has(w):
-				choices.append(w)
-				choices.sort()
-			var pick := _options(choices.map(func(v): return [v, str(v)]), w, func(v): main.act("lager_want", [x, y, item, v]))
-			pick.name = "Wish_" + item
-			pick.tooltip_text = B.t("Keep in this storage")
-			row.add_child(pick)
-		row.add_child(_button("−" if hub else "−20", func(): main.act("lager_want", [x, y, item, maxi(0, w - B.STACK)]), B.t("Wish for 20 fewer")))
-		row.add_child(_button("+" if hub else "+20", func(): main.act("lager_want", [x, y, item, mini(Grid.storage_slots(sel) * B.STACK, w + B.STACK)]), B.t("Wish for 20 more")))
-		row.add_child(_button("×", func(): main.act("lager_want", [x, y, item, -1]), B.t("Remove the wish")))
-		wb.add_child(row)
-		var hs: Dictionary = s.haul_status(sel, it)
-		if hs.why != "ok":
-			wb.add_child(_p("      " + haul_status_text(hs)))
-	# nya önskemål läggs till med varurutor (samma rutor som i lagret), inte med textknappar
-	var catalog: Dictionary = s.item_catalog()
-	var ag := _slot_grid()
-	var local: Dictionary = s.nearby_surplus(sel)
-	_wish_ui = {"depot":sel, "available":{}, "minimum":{}, "tick":s.tick_n / 5}
-	for grp in B.ITEM_GROUPS:
-		for it in grp[1]:
-			if want.has(it) or not catalog.has(it):
-				continue
-			var item2: String = it
-			var slot := _slot(item2, 0, B.t("Request %s. The number shows the surplus in other storages within %d tiles.") % [B.item_name(item2).to_lower(), int(B.HAUL_RANGE)],
-				func(): main.act("lager_want", [x, y, item2, B.STACK]))
-			ag.add_child(slot)
-			_wish_ui.available[item2] = slot.get_child(0)
-			_set_spare(slot.get_child(0), int(local.get(item2, 0)))
-	if ag.get_child_count() > 0:
-		wb.add_child(_grey(B.t("Add a request · surplus in range")))
-		wb.add_child(ag)
+		refresh_context(), B.t("Close")))
+	context_box.add_child(row)
 
 ## Från förarplatsen i lastbilen: flaket, lagret intill och ryggsäcken.
 var _truck_stock := {}
@@ -7612,7 +7398,7 @@ func _vehicle_transfer(parent: VBoxContainer, dep) -> void:
 	r.add_child(_cta(B.t("Unload all"), _transfer_all.bind("truck_unload"), B.t("Unload as much as the storage can hold")))
 	parent.add_child(r)
 	if dep != null and dep.has("hub"):
-		_hub_stock(parent, dep, true)
+		_hub_stock(parent, dep)
 		return
 	var title := _h("")
 	var gap := MarginContainer.new()
@@ -8393,7 +8179,7 @@ func _context_floor(sel) -> void:
 	if sel != null and sel.kind in ["vatska", "sorter", "splitter"] and main.tool.kind == "select" and main.teach == null:
 		_selected_block(sel)
 		return
-	# ett öppnat lager får hela panelen, så att alla platser syns utan att rulla
+	# Från en kartmarkering kan spelaren öppna lagret utan ett nytt klick i världen.
 	if sel != null and sel.kind == "sink" and sel.get("role", "") == "depot" and main.teach == null:
 		_lager_block(sel)
 		return

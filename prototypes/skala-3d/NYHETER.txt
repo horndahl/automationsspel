@@ -2,6 +2,10 @@ SKALA 3D – NYHETER
 ==================
 19 december 2026
 ----------------
+- Klicka på ett lager för att se innehåll, ryggsäck, behov,
+  band och leveransregler i samma fönster.
+- Välj lager i listan under Skapa förbindelse. Sök på namn, vara
+  eller koordinater med Ctrl+F. Grönt visar vad fordonet kan köra.
 - Välkommen tillbaka visar vad du gjorde senast, vad som fattas
   vid kajen och hur forskningen går. Öppna igen med Esc i enspelarläge.
 - Visa luckan pekar ut en saknad bandruta. Visa rutt tar dig till

@@ -441,6 +441,11 @@ func _ready() -> void:
 				selected_id = e.id
 				break
 		hud.refresh_context()
+		if args.select in ["lager", "central"] and not args.has("range"):
+			hud.show_storage()
+	if args.has("shot") and args.has("compare") and s.has_unlock("barare") and not s.depots().is_empty():
+		hud.show_distribution(true, s.depots()[0].id, true)
+		hud.delivery_page.open_picker(true)
 	if args.has("range") and haul_center() != null:
 		hud.show_haul_map(haul_center())
 	if args.has("orders"):
@@ -1642,7 +1647,7 @@ func _done(c: Dictionary, r) -> void:
 					play("click", -10.0)
 					if teach != null:
 						_teach_coal(c.a[0], c.a[1])
-		"lager_want", "lager_fill", "lager_rate", "lager_filter", "hub_output", "hub_name", "set_terminal":
+		"lager_want", "lager_fill", "lager_rate", "lager_filter", "lager_minimum", "hub_output", "hub_name", "set_terminal":
 			if c.op == "set_terminal":
 				hud.terminal_updated()
 			if c.op == "lager_fill" and hud.production_panel.visible:
@@ -1892,7 +1897,7 @@ func set_speed(sp: int) -> void:
 
 ## Sant när man skriver i ett textfält: då ska tangenterna inte flytta gubben.
 func _can_search() -> bool:
-	return not _typing() or hud.book_visible() or hud.robots_visible() or hud.production_panel.visible or hud.library_visible() or (not hud.window_visible() and (hud.port_search != null or (hud.hall_picker != null and hud.hall_picker.search.visible)))
+	return not _typing() or hud.distribution_panel.visible or hud.book_visible() or hud.robots_visible() or hud.production_panel.visible or hud.library_visible() or (not hud.window_visible() and (hud.port_search != null or (hud.hall_picker != null and hud.hall_picker.search.visible)))
 
 func _typing() -> bool:
 	return get_viewport().gui_get_focus_owner() is LineEdit
@@ -5118,6 +5123,11 @@ func _key(ev: InputEventKey) -> void:
 		hud.motor_test.toggle()
 		return
 	if k == KEY_ESCAPE and hud.window_visible():
+		if hud.distribution_panel.visible and hud.delivery_page != null and hud.delivery_page.selector != null:
+			hud.delivery_page.close_picker()
+			return
+		if hud.storage_panel.visible and hud.storage_panel.cancel_name():
+			return
 		hud.close_window()
 		return
 	if k == KEY_ESCAPE and hud.notice.visible and hud.notice.kind == "dock":
@@ -5408,6 +5418,11 @@ func left_press(c: Vector2i) -> void:
 			selected_robot = -1
 			selected_carrier = -1
 			if view == "floor" and teach == null:
+				if e != null and e.kind == "sink" and e.role == "depot" and route_rec == null:
+					selected_id = e.id
+					hud.show_storage()
+					hud.refresh_context()
+					return
 				if e != null and e.kind == "sink" and e.role == "store" and s.is_dock(e):
 					if s.expedition_open():
 						hud.show_expedition(true)
@@ -5922,10 +5937,8 @@ func _process(dt: float) -> void:
 				pick = e
 		if pick != null:
 			toggle_insyn(pick)
-	if frame_n == 42 and (args.get("demo") == "behov" or (args.has("shot") and args.has("wishes"))):
-		var jump = hud.context_box.find_child("JumpToWishes",true,false)
-		if jump != null:
-			jump.pressed.emit()
+	if frame_n == 42 and (args.get("demo") == "behov" or (args.has("shot") and args.has("wishes"))) and not hud.window_visible():
+		hud.show_storage()
 	if args.has("shot") and frame_n == int(args.get("frames", "90")):
 		print("PRESTANDA: %d bilder/s, %d ritanrop, %d trianglar" % [Performance.get_monitor(Performance.TIME_FPS), Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME), Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME)])
 		print("FÖNSTER: %s" % hud.open_window())
@@ -7211,6 +7224,48 @@ func _test_belt_pickup() -> void:
 	hover = null
 	adopt(Game.new_game())
 
+func _test_depot_picker(p, home: Dictionary) -> void:
+	p.find_child("Home", true, false).pressed.emit()
+	_st("utgångslagret går också att välja med innehåll och behov", p.selector.rows.size() == s.depots().size() and p.selector.rows.has(home.id))
+	var esc := InputEventKey.new()
+	esc.keycode = KEY_ESCAPE
+	_key(esc)
+	_st("Esc från lagerlistan behåller kartan och förbindelsen", p.selector == null and p.editing and p.home == home.id and hud.distribution_panel.visible)
+	p.find_child("OtherStorage", true, false).pressed.emit()
+	var comparison = p.selector
+	var depot: Dictionary = s.world.at(26, 64)
+	var row: Dictionary = comparison.rows[depot.id]
+	var wish: Label = row.items[0].get_child(0).get_child(1)
+	_st("motlager visar varunamn och önskemål utan att erbjuda det egna lagret", comparison.rows.size() == s.depots().size() - 1
+		and not comparison.rows.has(home.id) and row.node.visible and wish.text.contains(B.item_name("plat")) and wish.text.contains("0/280") and wish.text.begins_with("→"))
+	comparison.search.text = B.item_name("litium").to_upper()
+	comparison._filter(true)
+	_st("varusökningen hittar det lager som har litium", not row.node.visible and comparison.rows[s.world.at(4,27).id].node.visible)
+	comparison.search.text = "26, 64"
+	comparison.matches.button_pressed = true
+	comparison._filter(true)
+	_st("koordinater och matchande varor väljer ingen väg i förväg", row.node.visible and row.match and p.dest == 0 and p.request.is_empty())
+	var limits: Dictionary = depot.get("minimum", {})
+	depot.minimum = {"ram":120}
+	depot.inv.plat = 280
+	comparison._refresh()
+	var plate_stock: Label = row.items[1].get_child(0).get_child(1)
+	var frame_stock: Label = row.items[1].get_child(1).get_child(1)
+	_st("hela behov och reserver skyddas, matchningen uppdateras åt båda håll", not row.node.visible and not row.match and comparison.empty.visible
+		and plate_stock.text.ends_with("0/280") and frame_stock.text.ends_with("0/120") and wish.text.ends_with("280/280"))
+	if limits.is_empty():
+		depot.erase("minimum")
+	else:
+		depot.minimum = limits
+	depot.inv.erase("plat")
+	comparison._refresh()
+	_st("samma rad kommer tillbaka när varor kan levereras igen", row.node.visible and row.match and not comparison.empty.visible)
+	comparison.find_child("ChooseDepot_" + str(depot.id), true, false).pressed.emit()
+	_st("valet stänger listan och räknar väg till valt lager", p.selector == null and p.home == home.id and p.dest == depot.id and not p.request.is_empty())
+	p.dest = 0
+	p._plan()
+	p._rebuild()
+
 func _test_distribution() -> void:
 	adopt(Demo.distribution())
 	s.unlocks.erase("barare")
@@ -7234,14 +7289,14 @@ func _test_distribution() -> void:
 	hud.page_tabs[hud.distribution_panel].pressed.emit()
 	_st("sidomenyn och U öppnar och stänger samma sida", hud.distribution_panel.visible and hud.page_shortcut(KEY_U) and not hud.window_visible())
 	var a = s.world.at(24,44)
-	hud.show_freight_stop(Vector2i(24,44))
-	hud.refresh_context()
-	var open: Button = hud.context_box.find_child("CreateLink",true,false)
+	left_press(Vector2i(24,44))
+	var open: Button = hud.storage_panel.find_child("CreateLink",true,false)
 	_st("samma ikon för Skapa förbindelse direkt från ett centrallager", open != null and open.icon == hud.ui_icon("transport_link"))
 	if open != null:
 		open.pressed.emit()
 		var p = hud.delivery_page
 		_st("kartvalet börjar vid rätt lager och visar fyra fordon", p != null and p.editing and p.home == a.id and p.find_child("Type_air",true,false) != null)
+		_test_depot_picker(p, a)
 		var bag: Dictionary = s.store
 		var stock: Dictionary = a.inv
 		s.store = {"plat":20, "motor":2}
@@ -8152,49 +8207,52 @@ func _selftest(f: int) -> void:
 				hub_demo.events.clear()
 				adopt(hub_demo)
 				var depot = s.world.at(41, 29)
-				selected_id = depot.id
-				hud.refresh_context()
+				left_press(Vector2i(41,29))
+				_st("klick på centrallager öppnar ett eget fönster", hud.open_window() == "lager" and hud.page_tabs[hud.storage_panel].visible)
 				_update_haul_ring()
 				_st("behov markerar 60 rutor från centrallagrets mitt", haul_ring != null and haul_ring.visible and haul_center() == Vector2(42,30) and hud._mini_region().size.y > 2 * B.HAUL_RANGE)
-				_st("genväg från lagrets rubrik till behov", hud.context_box.find_child("JumpToWishes", true, false) != null)
-				_st("ett centrallager visar alla fem varuslag som summor", hud._hub_ui.cells.size() == 5 and hud._hub_ui.bar.max_value == 100)
-				var filter = hud.context_box.find_child("ApprenticeFilter", true, false)
+				_st("lagret visar behov, innehåll och ryggsäck samtidigt", hud.storage_panel.find_child("Wishes", true, false) != null and not hud.storage_panel.bag.cells.is_empty())
+				_st("ett centrallager visar alla fem varuslag som summor", hud.storage_panel.stock.cells.size() == 5 and hud.storage_panel.bar.max_value == 100)
+				var filter = hud.storage_panel.find_child("ApprenticeFilter", true, false)
 				filter.item_selected.emit(1)
 				_st("centrallagret kan stänga enbart lärlingarnas inleveranser", depot.get("drop_filter") == "off" and depot.terminal.item == "stal" and depot.lanes[0].item == "motor")
-				hud.context_box.find_child("ApprenticeFilter", true, false).item_selected.emit(0)
-				var add_min = hud.context_box.find_child("AddMinimum", true, false)
+				hud.storage_panel.find_child("ApprenticeFilter", true, false).item_selected.emit(0)
+				var add_min = hud.storage_panel.find_child("AddMinimum", true, false)
 				if add_min:
 					for idx in add_min.item_count:
 						if add_min.get_item_text(idx) == B.item_name("plat"):
 							add_min.item_selected.emit(idx)
 							break
-				var minimum = hud.context_box.find_child("Minimum_plat", true, false)
+				var minimum = hud.storage_panel.find_child("Minimum_plat", true, false)
 				_st("lägsta saldo kan läggas till utan att påverka terminalen", minimum != null and depot.get("minimum", {}).get("plat") == B.STACK and depot.terminal.item == "stal")
 				if minimum:
 					minimum.item_selected.emit(0)
 				_st("skyddet kan tas bort igen", not depot.has("minimum"))
-				var first = hud.context_box.find_child("Gate0", true, false)
+				var first = hud.storage_panel.find_child("Gate0", true, false)
 				Grid.inv_add(depot, "plat", 1)
 				hud.refresh_context()
-				_st("en ankomst uppdaterar antalet och behåller väljaren", is_same(first, hud.context_box.find_child("Gate0", true, false)) and hud._hub_ui.cells.plat.get_child(0).text == str(depot.inv.plat))
+				_st("en ankomst uppdaterar antalet och behåller väljaren", is_same(first, hud.storage_panel.find_child("Gate0", true, false)) and hud.storage_panel.stock.cells.plat.get_child(0).text == str(depot.inv.plat))
+				Grid._meter(depot.lanes[0])
+				hud.refresh_context()
+				_st("utmatningens nedräkning bygger inte om lagerfönstret", is_same(first, hud.storage_panel.find_child("Gate0", true, false)))
 				first.item_selected.emit(1)
 				_st("stäng port A och behåll vara och takt på B", depot.lanes[0].item == "off" and depot.lanes[1].item == "plat" and depot.lanes[1].per_min == 30)
-				var rate = hud.context_box.find_child("Rate1", true, false)
+				var rate = hud.storage_panel.find_child("Rate1", true, false)
 				rate.item_selected.emit(B.DEPOT_RATES.find(6))
 				_st("uppdragstiden visar sista sekunden ända till målet", hud._rate_text(B.ORDERS[3], 2 * B.TICKS_PER_MIN - 1, true).contains("0:01") and hud._rate_text(B.ORDERS[3], 0, false).contains("2:00"))
 				_st("port B kan gå med egen takt", depot.lanes[1].per_min == 6 and depot.lanes[0].per_min == 60)
 				act("lager_want", [depot.x, depot.y, "plat", B.STACK])
-				var wish = hud.context_box.find_child("Wish_plat", true, false)
+				var wish = hud.storage_panel.find_child("Wish_plat", true, false)
 				wish.item_selected.emit(wish.item_count - 1)
 				_st("välj 2 000 direkt i lärlingarnas önskemål", depot.want.plat == B.HUB_CAP)
 				Grid.inv_add(depot, "plat", 1)
 				hud.refresh_context()
-				_st("antalet vid önskemålet följer inleveranser", hud._hub_ui.wishes.plat.text == "%d /" % depot.inv.plat)
-				var edit = hud.context_box.find_child("HubName", true, false)
+				_st("antalet vid önskemålet följer inleveranser", hud.storage_panel.wishes.plat.amount.text == "%d /" % depot.inv.plat)
+				var edit = hud.storage_panel.find_child("HubName", true, false)
 				edit.text = " Sundby "
 				edit.text_submitted.emit(edit.text)
 				_st("eget namn behåller lagernumret", depot.get("title", "") == "Sundby" and Grid.hub_title(depot) == "1 · Sundby")
-				var range_btn = hud.context_box.find_child("HaulRange", true, false)
+				var range_btn = hud.storage_panel.find_child("HaulRange", true, false)
 				range_btn.pressed.emit()
 				_st("knappen vid behov öppnar rätt område på stora kartan", hud.map_visible() and hud.map_zoom and hud.map_focus == Grid.storage_center(depot))
 				var mp = hud.map_panel
@@ -8213,14 +8271,13 @@ func _selftest(f: int) -> void:
 				var before: Array = depot.lanes.duplicate(true)
 				s.set_rot("floor", 42, 31, 0)
 				world_view.sync()
-				selected_id = depot.id
-				hud.refresh_context()
-				_st("inmatning på A visar ingång och utmatningen på B är kvar", GridView.inlets(world_view.nodes[depot.id]) == Vector2i(2, 1) and hud.context_box.find_child("Gate0", true, false) == null and hud.context_box.find_child("Gate1", true, false) != null)
+				left_press(Vector2i(41,29))
+				_st("inmatning på A visar ingång och utmatningen på B är kvar", GridView.inlets(world_view.nodes[depot.id]) == Vector2i(2, 1) and hud.storage_panel.find_child("Gate0", true, false) == null and hud.storage_panel.find_child("Gate1", true, false) != null)
 				s.set_rot("floor", 42, 31, 2)
 				world_view.sync()
 				hud.refresh_context()
-				_st("vänd tillbaka för att få samma utmatning på A", hud.context_box.find_child("Gate0", true, false) != null and depot.lanes == before)
-				selected_id = -1
+				_st("vänd tillbaka för att få samma utmatning på A", hud.storage_panel.find_child("Gate0", true, false) != null and depot.lanes == before)
+				hud.close_window()
 				set_tool({"kind": "belt"})
 				hover = Vector2i(40, 30)
 				rot = 0
@@ -8262,6 +8319,8 @@ func _selftest(f: int) -> void:
 				left_press(Vector2i(38, 30))
 				hud._update_mini_content(0.016)
 				_st("till fots visar minikartan det valda lagrets räckvidd", hud._mini_haul and haul_center() == Vector2(39, 31))
+				hud.show_map(true)
+				hud.close_window()
 				_test_minimap_walk()
 				switch_car(2)
 				_test_truck_stops()
@@ -8270,7 +8329,8 @@ func _selftest(f: int) -> void:
 				_st("skåplastbilen frigör minikartan även intill världens kant", s.in_car and selected_id == -1 and not hud._mini_haul and hud._mini_view.get_center().is_equal_approx(s.player))
 				left_press(Vector2i(38, 30))
 				_update_haul_ring()
-				_st("lagerklick från hytten låser inte kartan", selected_id >= 0 and haul_center() == null and not haul_ring.visible)
+				_st("lagerklick från hytten låser inte kartan", selected_id >= 0 and haul_center() == null and not haul_ring.visible and hud.storage_panel.visible)
+				hud.close_window()
 				_update_car(0.016)
 				_st("skåplastbilen har sex hjul, inget släp och en parkerad flakbil", car_node.has_meta("box_truck") and BoxTruck.WHEELS.all(func(k): return car_parts[k] != null) and (truck_bed == null or not truck_bed.visible) and parking[1].has_node("Trailer"))
 				_st("alla sex hjul delar nät", car_parts.WheelFL.mesh == car_parts.WheelRR.mesh and car_parts.Body.mesh.get_surface_count() == 1)
@@ -8382,7 +8442,8 @@ func _selftest(f: int) -> void:
 				if s.auto_truck(3) != null:
 					act("park_truck", [s.auto_truck(3).id])
 				hud.close_window()
-				selected_id = s.world.at(38, 43).id
+				left_press(Vector2i(38, 43))
+				panel = hud.storage_panel
 				act("set_terminal", [38, 43, "stal", 100, 20])
 				hud.refresh_context()
 				info = panel.find_child("TerminalHelp", true, false)
@@ -8412,6 +8473,7 @@ func _selftest(f: int) -> void:
 						break
 				var storage = s.world.at(38, 43)
 				_st("lärlingsfiltret sparar varan och lämnar terminalens värden i fred", storage.get("drop_filter") == "plat" and storage.terminal == {"item": "stal", "goal": 100, "reserve": 20} and panel.find_child("ApprenticeFilter", true, false).text == B.item_name("plat"))
+				hud.close_window()
 		412:
 			if not saving:
 				hud.close_window()
