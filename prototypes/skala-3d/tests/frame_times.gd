@@ -1,10 +1,54 @@
 extends SceneTree
 ## Mäter verklig tid mellan bilder, inklusive rendrering. Körs enbart i en separat demovärld.
+## Med --demo=skapbil --travel går och kör man samma sträcka i ×1 och ×4.
+## Lägg till --active för 160 motorlinjer med el, in- och utmatning i ×4.
 ## godot --disable-vsync --resolution 1600x900 -s res://tests/frame_times.gd -- --demo=fel --lang=sv --mute --tid=0.3 --prof
 
 const B = preload("res://scripts/sim/balance.gd")
 const Grid = preload("res://scripts/sim/grid.gd")
 var game
+
+## Samma körfält varje gång. Bara styrningen är skriptad. Vanlig
+## kollision, minikarta, terränginläsning och kameraföljning är på.
+class TravelGame extends "res://scripts/main.gd":
+	var travel := false
+
+	func _move_dir() -> Vector2:
+		return Vector2.DOWN if travel and not s.in_car else Vector2.ZERO
+
+	func _car_input() -> Vector2:
+		return Vector2.DOWN if travel else Vector2.ZERO
+
+const START := Vector2(-193, 72)
+var motor_lines: Array[Dictionary] = []
+
+func _travel() -> void:
+	var active: bool = game.args.has("active")
+	_add_load(0, 20 if active else 24, false, true)
+	for rate in ([4] if active else [1, 4]):
+		game.set_speed(rate)
+		for no in [0, 1, 2]:
+			var s = game.s
+			s.in_car = false
+			# Parkera utanför provsträckan, så att bilen inte blockerar skåplastbilen.
+			s.cars[0].x = 46.5
+			s.cars[0].y = 36.0
+			s.cars[1].x = 42.4
+			s.cars[1].y = 31.5
+			s.player = START
+			if no > 0:
+				s.car_no = no
+				s.car.x = START.x
+				s.car.y = START.y
+				s.car.dir = PI
+				s.car.v = 0.0
+				var err = s.toggle_car(no)
+				assert(err == null)
+			var mode: String = ["walk", "pickup", "truck"][no]
+			await _measure("%s%s_x%d" % [mode, "active" if active else "5k", rate], 1.15 if no != 2 else 1.9)
+			if active:
+				assert(motor_lines.size() == 160 and motor_lines.all(func(e): return e.flow.status == "work"))
+			assert(game.speed == rate and game.hud.mini_panel.is_visible_in_tree())
 
 func _initialize() -> void:
 	_run.call_deferred()
@@ -17,13 +61,20 @@ func _run() -> void:
 		quit(2)
 		return
 	for a in args:
-		if a.get_slice("=", 0) not in ["--demo", "--lang", "--mute", "--tid", "--prof", "--samples", "--capture", "--large", "--tools"]:
+		if a.get_slice("=", 0) not in ["--demo", "--lang", "--mute", "--tid", "--prof", "--samples", "--capture", "--large", "--tools", "--travel", "--active"]:
 			quit(2)
 			return
-	game = load("res://scripts/main.gd").new()
+	var travel := args.has("--demo=skapbil") and args.has("--travel")
+	if (args.has("--active") or args.has("--travel")) and not travel:
+		push_error("Använd --demo=skapbil --travel för körprovet.")
+		quit(2)
+		return
+	game = TravelGame.new() if travel else load("res://scripts/main.gd").new()
 	root.add_child(game)
 	assert(not game.saving)
-	if args.has("--demo=insyn"):
+	if travel:
+		await _travel()
+	elif args.has("--demo=insyn"):
 		game.hud.toggle_compact()
 		await _measure("inside", 1.18)
 		assert(game.insyn.size() == 2 and game.insyn[game.s.world.at(38, 19).id].meter.steps == 0)
@@ -71,6 +122,20 @@ func _run() -> void:
 		game.s.car.y = game.s.player.y
 		game.hud.show_map(true)
 		await _measure("fleet5k", 2.45)
+		if args.has("--large"):
+			for rate in [1, 4]:
+				game.set_speed(rate)
+				if rate == 4:
+					game.hud.show_map(true)
+					await _measure("fleet5k_x4", 2.45, true)
+					assert(game.hud.map_visible())
+				game.hud.show_power_map()
+				await _measure("power_map5k_x%d" % rate, 2.45, true)
+				assert(game.hud.map_panel.power.is_visible_in_tree())
+				game.hud.show_power(true)
+				await _measure("power5k_x%d" % rate, 2.45, true)
+				assert(game.hud.power_panel.is_visible_in_tree())
+				game.hud.close_window()
 	elif args.has("--demo=central"):
 		game.hud.toggle_compact()
 		game.selected_id = game.s.world.at(41, 29).id
@@ -215,22 +280,46 @@ func _run() -> void:
 		await process_frame
 	quit()
 
+func _supply(factory: Dictionary) -> void:
+	motor_lines.append(factory)
+	var world = game.s.world
+	for p in Grid.instance_ports(factory, game.s):
+		var d := Vector2i(Grid.DX[p.outward], Grid.DY[p.outward])
+		var cell := Vector2i(p.ax, p.ay) + d
+		var rot: int = Grid.opposite(p.outward) if p.dir == "in" else p.outward
+		world.add(Grid.make_belt(cell.x, cell.y, rot))
+		var depot := Grid.make_sink(cell.x + d.x, cell.y + d.y, rot, "depot")
+		depot.inv = {}
+		if p.dir == "in":
+			Grid.inv_add(depot, p.item, 400)
+		world.add(depot)
+	var power := Grid.make_power("kolkraft", factory.x + 7, factory.y)
+	power.fuel = 40
+	world.add(power)
+
 ## I standardtestet används 64 block med var sin container, två strömlösa borrar och en sluten slinga med 24 band.
 ## Avsiktligt tätare än ett normalt bygge. Förändrar bara provets tillfälliga värld.
-func _add_load(start := 0, end := 8, junctions := false) -> void:
+func _add_load(start := 0, end := 8, junctions := false, road := false) -> void:
 	var world = game.s.world
+	var active: bool = road and game.args.has("active")
 	var src: Dictionary = world.entities.filter(func(e): return e.kind == "instance").front()
 	for j in range(start, end):
 		for i in 8:
 			var x := -247 + i * 13 - (j / 24) * 104
-			var y := 62 + (j % 24) * 6
+			if road and i >= 4:
+				x += 6 if active else 4
+			var y := 62 + (j % 24) * (8 if active else 6)
 			var factory := src.duplicate(true)
 			factory.x = x
 			factory.y = y
 			factory.flow = Grid.empty_flow()
 			world.add(factory)
-			for offset in [6, 9]:
-				world.add(Grid.make_drill(x + offset, y, 1, "metall"))
+			if active:
+				_supply(factory)
+				y += 2
+			else:
+				for offset in [6, 9]:
+					world.add(Grid.make_drill(x + offset, y, 1, "metall"))
 			for k in 12:
 				var a := Grid.make_belt(x + k, y + 3, 2 if k == 11 else 1)
 				var b := Grid.make_belt(x + k, y + 4, 0 if k == 0 else 3)
@@ -269,7 +358,11 @@ func _measure(scene: String, distance: float, keep_open := false) -> void:
 	var over := 0
 	var last := Time.get_ticks_usec()
 	var direction := 1.0
-	for frame in n:
+	var travel := game is TravelGame
+	var length := 76.0 if game.s.in_car else 48.0
+	if travel:
+		game.travel = true
+	for frame in (2400 if travel else n):
 		if scene == "cargo" and frame % 30 == 0:
 			game.act("truck_unload" if frame % 60 == 0 else "truck_load", [38, 30, "motor", 20])
 		if scene == "drive":
@@ -289,7 +382,9 @@ func _measure(scene: String, distance: float, keep_open := false) -> void:
 				5: game.hud.close_window()
 		if scene == "plan":
 			game.args["hover"] = "%d,%d" % [38 + (frame / 6) % 7, 17 + (frame / 42) % 2]
-		if not panel:
+		if travel:
+			game.yaw_target = 0.48 * sin(TAU * (game.s.player.y - START.y) / length)
+		elif not panel:
 			game.yaw_target = 0.48 * sin(TAU * frame / float(n))
 		await process_frame
 		var now := Time.get_ticks_usec()
@@ -298,6 +393,12 @@ func _measure(scene: String, distance: float, keep_open := false) -> void:
 			over += 1
 		last = now
 		calls += Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME)
+		if travel and game.s.player.y >= START.y + length:
+			break
+	if travel:
+		game.travel = false
+		n = times.size()
+		assert(absf(game.s.player.x - START.x) < 0.01 and game.s.player.y >= START.y + length)
 	times.sort()
 	if scene.begins_with("production"):
 		assert(game.hud.production_panel.is_visible_in_tree() and game.hud.production_panel.report.elapsed > 0)

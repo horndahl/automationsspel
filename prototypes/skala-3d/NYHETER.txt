@@ -2,6 +2,10 @@ SKALA 3D – NYHETER
 ==================
 19 december 2026
 ----------------
+- Det går jämnare att gå och köra genom stora fabriker i ×4.
+  Band och lager väntar tills nästa vara får plats. Kameran
+  ägnar mindre tid åt varor utanför bilden.
+- Elkartan ritar många strömlösa maskiner snabbare.
 - Öppna Produktion (T) och välj Basproduktion. Ställ ut en
   egen ritning och dra ett band till ett lager. Välj till
   exempel Fyll till 40 så går bandet i gång igen efter uttag.

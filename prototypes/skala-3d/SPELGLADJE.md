@@ -6,6 +6,40 @@ Skala 3D · genomgång inför 1.0 · 18 december 2026
 
 **Uppföljning 19 december.** [Basproduktion](screenshots/basproduktion.png) och [klickbara delmål](screenshots/delmal.png) finns nu i spelet. [Två omgångar från garaget till månen](GENOMSPELNING.md) visar 50 min 38 s kortare simulerad tid när tre linjer behålls och förbereds i förväg. Priset var 22 extra byggdelar och 692 fler rutor till fots.
 
+## Flyt i stora fabriker · 19 december
+
+Det största hindret vid ×4 var kön in i en arbetande container. När den drog en hundradels vara väcktes banden på nytt, trots att nästa hela vara fortfarande inte fick plats. Nu väcks kön när någon inport faktiskt får plats. Lagret väntar också när bandet ut är upptaget. Ett plock från bandet väcker lagret direkt. Testet jämför 150 steg med en kontrollfabrik som prövar alla köer i varje steg, även vid strömavbrott, halv effekt och plock.
+
+Kameran räknar bara på varor inom bildens markyta med marginal för broar. En skuggkarta täcker den yta som syns. Vid körning mellan vanliga lager behåller lastpanelen sina tjugo platser. Ett klickprov följer bilen mellan två lager med exakt samma saldo och kontrollerar vart varorna flyttas.
+
+### Körprov med 160 motorlinjer
+
+Godot 4.7.2, Vulkan Forward+, RTX 2070 SUPER, 1 600 × 900, bildfrekvensen fri. Samma färd före ändringen (`feb2e7c`) och efter i det uppackade Windows-paketet. `--demo=skapbil --travel --active` har 5 216 byggdelar. Linjerna får el och råvaror, matar färdiga motorer till lager och arbetar samtidigt som kameran svänger. Minikartan följer spelaren. Varje mätning börjar efter 120 uppvärmningsbilder. Spelarens sparfil och autosparande ingår inte.
+
+| ×4 | Bilder/s före → efter | p95 i ms före → efter | Bilder över 20 ms före → efter | Simuleringssteg/s före → efter |
+|---|---:|---:|---:|---:|
+| Till fots, 48 rutor | 51,8 → 103,0 | 23,09 → 14,76 | 124/415 → 9/823 | 51,8 → 80,0 |
+| Flakbil, 76 rutor | 44,0 → 74,3 | 34,97 → 19,75 | 158/225 → 17/380 | 44,0 → 79,2 |
+| Skåplastbil, 76 rutor | 44,3 → 69,5 | 34,17 → 20,91 | 198/263 → 27/414 | 44,3 → 78,6 |
+
+95 procent av bilderna ryms inom tiden i p95-kolumnen. Totalt tog 53 av 1 617 bilder mer än 20 ms, mot 480 av 903 tidigare. Simuleringen siktar på 80 steg/s vid ×4. Fordonen ligger ännu över målet på 16,7 ms i p95. En tidigare körning före den sista justeringen av elkartan gav 15,32 / 19,15 / 20,81 ms på samma sträckor.
+
+### Jämförelse med många driftstopp
+
+Här kör 192 slutna bandslingor med 2 304 varor. De extra containrarna och borrarna saknar el. Det belastar bland annat hanteringen av 576 driftstopp. Körproven följer samma bana som ovan. Menyproven mäter 600 bilder per vy efter uppvärmning. Kameran svänger medan fabriken arbetar i bakgrunden.
+
+| Prov | p95 i ms ×1 före → efter | p95 i ms ×4 före → efter | Bilder över 20 ms i ×4 före → efter |
+|---|---:|---:|---:|
+| Till fots | 12,94 → 9,00 | 15,60 → 11,74 | 5/677 → 0/981 |
+| Flakbil | 16,53 → 13,13 | 19,13 → 13,86 | 11/348 → 2/491 |
+| Skåplastbil | 15,86 → 12,18 | 20,08 → 14,30 | 21/413 → 0/553 |
+| Sex bärare i transportvyn | 14,42 → 11,14 | 22,89 → 12,00 | 93/600 → 0/600 |
+| Fordonslistan på kartan | 14,02 → 12,09 | 16,07 → 13,04 | 0/600 → 0/600 |
+| Elkarta | 19,70 → 12,44 | 23,30 → 13,74 | 79/600 → 0/600 |
+| Elöversikt | 13,77 → 11,52 | 17,57 → 13,15 | 6/600 → 0/600 |
+
+Elkartan använder samma cirkel för många markörer och ritar kryssen tillsammans. Alla fyra vyerna höll cirka 80 steg/s i ×4 efter ändringen. Provet mäter de öppna vyerna. Tiden för första öppningen och autosparande behöver följas upp separat i en sen fabrik.
+
 ## Jämförelse av servorecept · 18 december
 
 I den tidigare jämförelsen av servorecept gick båda automatiserade omgångarna från ett nytt garage till tio plåtar på månen. Testspelaren går, kör, hämtar material, bygger, forskar, sparar och laddar. Den tillverkar ofta en serie i taget och återanvänder utrustningen. I båda fallen blev alla kunder klara efter 29 forskningsprojekt och 213 byggdelar.
@@ -50,7 +84,7 @@ Tiderna är **simulerad speltid**. Väntan betyder att testet inväntade ett vil
 ## Prioritering före 1.0
 
 1. **Följ det första valet.** Vid andra serien kan spelaren nu öppna Basproduktion direkt från ett råd. Prova om en ny spelare hittar sin ritning, kopplar ett eget band till lagret och börjar på nästa bygge. Kontrollera särskilt om en väntande vara vid uppnått mål uppfattas som ett fel.
-2. **Mät de stora fabrikerna under rörelse.** Upprepa exakt samma resa, öppna fordonslistan och byt mellan karta och elöversikt. Följ bildtider och synliga ryck vid ×1 och ×4. Börja med den långsammaste vyn.
+2. **Följ upp körning i en sen fabrik.** Upprepa provsträckan vid ×4 med en stor sparfil, många leveranser och autosparande. Följ särskilt vad som händer under de långsammaste bilderna.
 3. **Prova en sen sparning med en ny spelare.** Be spelaren få igång en stålleverans, hitta det strömlösa nätet och förklara vad som återstår till månlasten. Anteckna första punkt där spelaren behöver en muntlig ledtråd. Ge delmål där spelaren förlorar riktningen.
 4. **Spela från början utan hjälp.** Prova först med standardinställningarna, sedan med rådgivaren avstängd. Observera det första egna initiativet under en väntan, om centrallagret upptäcks och om spelaren väljer att fortsätta efter månplåtarna.
 
@@ -58,4 +92,4 @@ Håll kundfinansiering till 1.1 och de större elidéerna till 1.5 enligt planen
 
 ## Underlag
 
-Se [genomspelningsprotokollet](GENOMSPELNING.md) och [spelguiden](README.md). Kör `tests/campaign.gd` med `--timings` och `--capture=<befintlig katalog>`. Upprepa med `--single-servos` för jämförelsen. För bildtider används `tests/frame_times.gd` med `--demo=transport --large` respektive `--demo=skapbil --large`. Spelarens sparfil ingår inte i testmaterialet.
+Se [genomspelningsprotokollet](GENOMSPELNING.md) och [spelguiden](README.md). Kör `tests/campaign.gd` med `--timings` och `--capture=<befintlig katalog>`. Upprepa med `--single-servos` för jämförelsen. För bildtider används `tests/frame_times.gd` med `--demo=transport --large`, `--demo=skapbil --large` och `--demo=skapbil --travel` med och utan `--active`. Spelarens sparfil ingår inte i testmaterialet.

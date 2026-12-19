@@ -1926,7 +1926,9 @@ func _setup_environment() -> void:
 	sun.light_color = Color("fff1dc")
 	sun.shadow_enabled = true
 	sun.shadow_blur = 1.4
-	sun.directional_shadow_max_distance = 80.0
+	# Hela den synliga marken ligger på ungefär samma djup i den
+	# fasta kameravinkeln. Använd hela skuggkartan för den ytan.
+	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
 	add_child(sun)
 	env.fog_sun_scatter = 0.2 # solen lyser upp diset åt sitt håll
 	daylight = Daylight.new()
@@ -4738,8 +4740,9 @@ func _update_camera(dt: float) -> void:
 		camera.position += camera.basis * Vector3(shift.x, -shift.y - 0.55, 0)
 	else:
 		camera.look_at(focus + Vector3(0, 0.6, 0), Vector3.UP)
-	# skuggorna räcker längre när kameran är långt bort
-	sun.directional_shadow_max_distance = clampf(off.length() * 1.5 + 30.0, 80.0, 240.0)
+	# Med 38° synfält ligger bortre markkanten omkring 1,4 gånger
+	# fokusavståndet bort. Lämna extra plats för skuggans uttoning.
+	sun.directional_shadow_max_distance = maxf(18.0, off.length() * 1.65 + 2.0)
 	if cam_attr:
 		var dist := off.length()
 		cam_attr.dof_blur_far_distance = dist + 10.0
@@ -5836,6 +5839,7 @@ func _process(dt: float) -> void:
 	_pf("sync")
 	var frac: float = clampf(acc * B.TPS, 0.0, 1.0) if not halted() else 0.0
 	world_view.view_rect = _view_rect()
+	world_view.ground_corners = ground_corners
 	world_view.far_view = zoom >= GridView.FAR_ZOOM and view == "floor"
 	bench_view.far_view = view == "bench" and s.bench_level() >= 2 and zoom > 0.66
 	var motion_dt := 0.0 if halted() else dt
@@ -5987,6 +5991,32 @@ func _test_library_picker() -> void:
 	hud.lib_box.find_child("LibraryTab_container", true, false).pressed.emit()
 	_st("flikbyte återställer sökning och val", hud.lib_picker.search.text == product and hud.lib_picker.active == "m1")
 	hud.close_window()
+
+func _test_truck_stops() -> void:
+	var start: Vector2 = s.player
+	var first: Dictionary = s.world.add(Grid.make_sink(-150, 100, 1, "depot"))
+	var second: Dictionary = s.world.add(Grid.make_sink(-150, 106, 1, "depot"))
+	first.inv = {"metall":7}
+	second.inv = {"metall":7}
+	s.player = Grid.storage_center(first) + Vector2.RIGHT
+	hud.refresh_context()
+	var slot: Button = hud._truck_stock.grid.get_child(0)
+	var unload: Button = hud._box_ui.cells.motor
+	s.player = Grid.storage_center(second) + Vector2.RIGHT
+	hud.refresh_context()
+	_st("lastpanelen behåller platserna när bilen byter lager", is_same(slot, hud._truck_stock.grid.get_child(0)) and is_same(unload, hud._box_ui.cells.motor))
+	slot.pressed.emit()
+	hud.refresh_context()
+	_st("samma saldo i nästa lager lastas från rätt plats", first.inv == {"metall":7} and second.inv.is_empty() and slot.disabled and not slot.get_child(0).visible)
+	unload.pressed.emit()
+	hud.refresh_context()
+	_st("skåpets knapp lossar vid det nya stoppet", second.inv == {"motor":20} and not slot.disabled and slot.get_child(0).text == "20")
+	s.truck_load(second.x, second.y, "motor", 20)
+	s.truck_unload(second.x, second.y, "metall", 7)
+	s.world.remove(second.id)
+	s.world.remove(first.id)
+	s.player = start
+	hud.refresh_context()
 
 func _test_minimap_walk() -> void:
 	var start: Vector2 = s.player
@@ -8131,6 +8161,7 @@ func _selftest(f: int) -> void:
 				_st("till fots visar minikartan det valda lagrets räckvidd", hud._mini_haul and haul_center() == Vector2(39, 31))
 				_test_minimap_walk()
 				switch_car(2)
+				_test_truck_stops()
 				_update_camera(2) # kameran får följa med från platsen intill bilen
 				hud._update_mini_content(0.016)
 				_st("skåplastbilen frigör minikartan även intill världens kant", s.in_car and selected_id == -1 and not hud._mini_haul and hud._mini_view.get_center().is_equal_approx(s.player))

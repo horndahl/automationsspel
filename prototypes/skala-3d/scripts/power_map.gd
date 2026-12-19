@@ -523,6 +523,7 @@ func _draw_grid() -> void:
 	var labels := []
 	for id in members:
 		var tint := _color(id)
+		var crosses := PackedVector2Array()
 		var first := true
 		for e in members[id]:
 			var p := _at(Grid.storage_center(e))
@@ -534,14 +535,16 @@ func _draw_grid() -> void:
 				r = 10.0 if source else (6.0 if id == DARK else 4.5)
 			if target == e.id:
 				marks.draw_arc(p, r + 4, 0, TAU, 28, Color.WHITE, 2.0, true)
-			marks.draw_circle(p, r + 1.5, INK, true, -1, true)
+			detail.dot(marks, p, r + 1.5, INK)
 			if id == DARK:
 				var d := Vector2.ONE * (r - 1)
-				marks.draw_line(p - d, p + d, CORAL, 2.6, true)
+				crosses.append(p - d)
+				crosses.append(p + d)
 				d.y = -d.y
-				marks.draw_line(p - d, p + d, CORAL, 2.6, true)
+				crosses.append(p - d)
+				crosses.append(p + d)
 			elif source:
-				marks.draw_circle(p, r, tint, true, -1, true)
+				detail.dot(marks, p, r, tint)
 				if close:
 					marks.draw_texture_rect(hud.ui_icon("bolt"), Rect2(p - Vector2(9,9), Vector2(18,18)), false, INK)
 			elif e.kind == "power":
@@ -551,6 +554,8 @@ func _draw_grid() -> void:
 			if first and id >= 0:
 				first = false
 				labels.append([id, p])
+		if not crosses.is_empty():
+			marks.draw_multiline(crosses, CORAL, 2.6, true)
 	for tag in labels:
 		var id: int = tag[0]
 		var at: Vector2 = tag[1] + Vector2(0, -26)

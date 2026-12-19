@@ -43,6 +43,25 @@ func update_plan(s, region: Rect2i, details: Array) -> void:
 func _at(p: Vector2) -> Vector2:
 	return (p - Vector2(area.position)) * _step
 
+## Samma mjuka cirkel i olika storlekar och färger. Godot kan
+## rita många markörer i följd med samma textur i ett enda anrop.
+var _disc: GradientTexture2D
+
+func dot(layer: CanvasItem, center: Vector2, radius: float, color: Color) -> void:
+	if _disc == null:
+		var ramp := Gradient.new()
+		ramp.offsets = PackedFloat32Array([0.0, 0.82, 0.98])
+		ramp.colors = PackedColorArray([Color.WHITE, Color.WHITE, Color(1, 1, 1, 0)])
+		_disc = GradientTexture2D.new()
+		_disc.width = 64
+		_disc.height = 64
+		_disc.gradient = ramp
+		_disc.fill = GradientTexture2D.FILL_RADIAL
+		_disc.fill_from = Vector2(0.5, 0.5)
+		_disc.fill_to = Vector2(1.0, 0.5)
+	var half := Vector2.ONE * (radius / 0.9)
+	layer.draw_texture_rect(_disc, Rect2(center - half, 2.0 * half), false, color)
+
 func _draw() -> void:
 	if not game or area.size.x == 0:
 		return
@@ -88,9 +107,9 @@ func _draw() -> void:
 		var c: Color = COLORS.get(e.kind, Color("7f98a2"))
 		var p := r.get_center()
 		if e.kind == "drill":
-			draw_circle(p, unit * 0.94, INK, true, -1, true)
-			draw_circle(p, unit * 0.72, c, true, -1, true)
-			draw_circle(p, unit * 0.32, INK, true, -1, true)
+			dot(self, p, unit * 0.94, INK)
+			dot(self, p, unit * 0.72, c)
+			dot(self, p, unit * 0.32, INK)
 		else:
 			draw_rect(r, INK)
 			draw_rect(r.grow(-minf(1.3, unit * 0.14)), c)
@@ -119,7 +138,9 @@ func _draw() -> void:
 		draw_circle(p, 8, INK, true, -1, true)
 		draw_circle(p, 6, color, true, -1, true)
 		draw_circle(p, 3, Color.WHITE, true, -1, true)
+	var visible_area := Rect2(Vector2.ZERO, size).grow(7.0)
 	for t in game.troubles():
 		var p := _at(Vector2(t.x, t.y))
-		draw_circle(p, 6.5, INK, true, -1, true)
-		draw_circle(p, 5, GridView.trouble_color(t.kind), true, -1, true)
+		if visible_area.has_point(p):
+			dot(self, p, 6.5, INK)
+			dot(self, p, 5, GridView.trouble_color(t.kind))

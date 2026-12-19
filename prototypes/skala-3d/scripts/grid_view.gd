@@ -13,7 +13,7 @@ const JunctionPath = preload("res://scripts/junction_path.gd")
 const DX := [0, 1, 0, -1]
 const DY := [-1, 0, 1, 0]
 
-var grid # Grid
+var grid: Grid
 var ctx # Game (för containrarnas versioner)
 var is_world := false
 var _workshop := false
@@ -969,10 +969,11 @@ var _belts: Array = [] # [entitet, form, x, y, geometri …, går till kaj, tog 
 var _others: Array = [] # broar, delare och sorterare
 var _c_ent := {} # id -> [nod, bandpost, är bro/delare/sorterare, animeringspost]
 
-## Dela stora fabriker i 16 × 16 rutor. Vid en kamerarörelse återanvänds
+## Dela stora fabriker i 8 × 8 rutor. Vid en kamerarörelse återanvänds
 ## listorna tills en ny grupp av rutor kommer in i bild.
 var _blocks := {}
 var _visible_blocks := Rect2i()
+var _near_block := Vector2i()
 var _visible_belts := []
 var _visible_parts := []
 var _visible_anim := []
@@ -981,7 +982,7 @@ var _visible_anim := []
 ## Ta bort just dessa poster ur sina block innan de räknas om.
 func _uncache(id: int, x: int, y: int) -> void:
 	_c_ent.erase(id)
-	var key := Vector2i(x >> 4, y >> 4)
+	var key := Vector2i(x >> 3, y >> 3)
 	var block = _blocks.get(key)
 	if block == null:
 		return
@@ -1013,21 +1014,25 @@ func _visible_records() -> void:
 			_visible_anim.append_array(block[2])
 		return
 	var box := view_rect.grow(4.0)
-	var first := Vector2i(floori(box.position.x - 12) >> 4, floori(box.position.y - 12) >> 4)
-	var last := Vector2i(ceili(box.end.x) >> 4, ceili(box.end.y) >> 4)
+	var first := Vector2i(floori(box.position.x - 12) >> 3, floori(box.position.y - 12) >> 3)
+	var last := Vector2i(ceili(box.end.x) >> 3, ceili(box.end.y) >> 3)
 	var rect := Rect2i(first, last - first + Vector2i.ONE)
-	if rect == _visible_blocks:
+	var near := Vector2i(floori(box.position.x) >> 3, floori(box.position.y) >> 3)
+	if rect == _visible_blocks and near == _near_block:
 		return
+	_near_block = near
 	_visible_blocks = rect
 	_visible_belts = []
 	_visible_parts = []
 	_visible_anim = []
+	# Tolv rutor extra behövs bara för hallar som sträcker sig in i bilden.
 	for y in range(first.y, last.y + 1):
 		for x in range(first.x, last.x + 1):
 			var data = _blocks.get(Vector2i(x, y))
 			if data != null:
-				_visible_belts.append_array(data[0])
-				_visible_parts.append_array(data[1])
+				if x >= near.x and y >= near.y:
+					_visible_belts.append_array(data[0])
+					_visible_parts.append_array(data[1])
 				_visible_anim.append_array(data[2])
 
 func _ensure_cache(changed = null) -> void:
@@ -1050,7 +1055,7 @@ func _ensure_cache(changed = null) -> void:
 	var large: bool = is_world and grid.entities.size() >= 700
 	for e in changed:
 		if large:
-			var key := Vector2i(int(e.x) >> 4, int(e.y) >> 4)
+			var key := Vector2i(int(e.x) >> 3, int(e.y) >> 3)
 			if not _blocks.has(key):
 				_blocks[key] = [[], [], []]
 			lists = _blocks[key]
@@ -1345,7 +1350,7 @@ func animate(dt: float, frac: float) -> void:
 		match e.kind:
 			"drill":
 				var head: Node3D = p.head
-				if head:
+				if head and (e.util != 0.0 or head.position.y != 0.0):
 					head.rotation.y += dt * 6.0 * e.util
 					head.position.y = 0.05 * sin(now * 11.0) * e.util
 				var dring: MeshInstance3D = p.get("ring")
@@ -1556,7 +1561,7 @@ func animate(dt: float, frac: float) -> void:
 					if lbl.text != txt:
 						lbl.text = txt
 				var body: Node3D = p.inner
-				if body:
+				if body and (e.flash > 0 or body.scale != Vector3.ONE):
 					var s := 1.0 + 0.06 * sin(e.flash * 0.5) if e.flash > 0 else 1.0
 					body.scale = Vector3(s, s, s)
 	if not lod:
@@ -1658,6 +1663,37 @@ func cargo_position(e: Dictionary, lane: int, frac: float) -> Vector3:
 	var flags := maxi(0, Bridge.track(grid, e, shape))
 	return center + Bridge.pose(shape, flags, t).origin.rotated(Vector3.UP, rot_y(e.rot))
 
+## Kamerans utsnitt på marken är en trapets. Vid sned vy kan den
+## omslutande rektangeln innehålla flera gånger fler band än vad som syns.
+## Klipp därför varje rad en gång före arbetet med enskilda varor.
+var ground_corners := PackedVector2Array()
+var _row_left := PackedInt32Array()
+var _row_right := PackedInt32Array()
+
+func _clip_rows(x0: int, x1: int, y0: int, y1: int, padding: float) -> void:
+	var n := y1 - y0 + 1
+	_row_left.resize(n)
+	_row_right.resize(n)
+	_row_left.fill(x0)
+	_row_right.fill(x1)
+	# Hörnen löper från övre vänster medurs. Ta med höjdskillnader vid
+	# ramper, halva bandrutan och kamerans rörelse fram till nästa bild.
+	for i in 4:
+		var a := ground_corners[i]
+		var edge := ground_corners[(i + 1) % 4] - a
+		var normal := Vector2(-edge.y, edge.x).normalized()
+		var base := a.dot(normal) - padding - 0.5 * (normal.x + normal.y)
+		if normal.x > 0.0001:
+			for k in n:
+				_row_left[k] = maxi(_row_left[k], ceili((base - normal.y * (y0 + k)) / normal.x))
+		elif normal.x < -0.0001:
+			for k in n:
+				_row_right[k] = mini(_row_right[k], floori((base - normal.y * (y0 + k)) / normal.x))
+		else:
+			for k in n:
+				if normal.y * (y0 + k) < base:
+					_row_right[k] = x0 - 1
+
 func _update_items(frac: float, margin := 0) -> void:
 	var mm := items_mm.multimesh
 	_counts = {}
@@ -1680,6 +1716,9 @@ func _update_items(frac: float, margin := 0) -> void:
 	var y0 := floori(view_rect.position.y) - margin
 	var x1 := ceili(view_rect.end.x) + margin
 	var y1 := ceili(view_rect.end.y) + margin
+	var clip := cull and ground_corners.size() == 4 and _visible_belts.size() > 200
+	if clip:
+		_clip_rows(x0, x1, y0, y1, 3.0 + margin)
 	for b in _visible_belts:
 		var e: Dictionary = b[0]
 		var item = e.item
@@ -1687,6 +1726,10 @@ func _update_items(frac: float, margin := 0) -> void:
 			continue
 		if cull and (b[2] < x0 or b[2] > x1 or b[3] < y0 or b[3] > y1):
 			continue
+		if clip:
+			var row: int = b[3] - y0
+			if b[2] < _row_left[row] or b[2] > _row_right[row]:
+				continue
 		if n >= cap:
 			break
 		var prog: int = grid.belt_prog(e)
@@ -1783,7 +1826,9 @@ func _update_items(frac: float, margin := 0) -> void:
 			n += 1
 	mm.visible_instance_count = _counts.get("_box", 0)
 	for sl1 in slots.values():
-		sl1[0].visible_instance_count = sl1[2]
+		var batch: MultiMesh = sl1[0]
+		if batch.visible_instance_count != sl1[2]:
+			batch.visible_instance_count = sl1[2]
 
 func _put(mm: MultiMesh, item: String, t: Transform3D) -> void:
 	var sl = _slots.get(item)

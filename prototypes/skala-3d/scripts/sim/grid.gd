@@ -41,6 +41,7 @@ const CHANGES_MAX := 256
 var _t_rev := -1
 var _t_ents: Array = [] # entiteterna i tickordning
 var _t_fwd: Array = [] # för varje band: det som står på rutan framför (eller null)
+var _t_steps := {} # id -> FlowSteps för den ritning som faktiskt körs
 var _t_ports := {} # containerns id -> [version, x, y, rot, portar]
 ## Band som står i kö vilar: ett fullt band vars band framför också är fullt kan inte göra något förrän det
 ## framför har lämnat sin vara. Då väcks det. Resultatet är detsamma steg för steg, men en fabrik som
@@ -1108,6 +1109,7 @@ func _tick_cache(step: int) -> void:
 	_t_fwd = []
 	_t_fwd.resize(_t_ents.size())
 	_t_ports = {}
+	_t_steps.clear()
 	for i in _t_ents.size():
 		var e: Dictionary = _t_ents[i]
 		if e.kind == "belt":
@@ -1210,13 +1212,14 @@ func tick(ctx) -> void:
 	var fwd := _t_fwd
 	var back := _t_back
 	var fwdi := _t_fwdi
+	var now := _t_now
 	# Läs ankomststeget direkt i ordinarie tur. Då slipper även tusentals
 	# samtidiga leveranser en separat genomgång och en extra skrivning av prog.
 	_t_in = true
 	for i in ents.size():
 		var sleep: int = _t_sleep[i]
 		if sleep != 0:
-			if sleep != 2 or _t_due[i] != _t_now:
+			if sleep != 2 or _t_due[i] != now:
 				continue
 			_t_due[i] = -1
 			_t_sleep[i] = 0
@@ -1234,33 +1237,36 @@ func tick(ctx) -> void:
 					e.prog += 1
 					if e.prog < bs:
 						continue
-				var t = fwd[i]
-				if t == null:
-					continue
 				var tj: int = fwdi[i]
 				if tj >= 0:
-					# band till band är det vanligaste: samma regel som offer(), utan omvägen.
-					# Ett fullt band framför är det allra vanligaste i en fabrik som står och väntar: det avgörs först.
-					if t.item == null and int(e.rot) != (int(t.rot) + 2) % 4:
-						if back[tj] != null and back[tj].size() > 1 and not _merge_turn(t, back[tj], i, e.rot):
-							continue
-						t.item = bi; t.prog = 0
-						_belt_wait(tj, tj < i)
-						e.item = null; e.prog = 0
+					# Direkt väg mellan två band. Samma turordning och ankomststeg
+					# som i offer(), även när nästa band ännu inte fått sin tur.
+					var t: Dictionary = fwd[i]
+					if t.item != null or int(e.rot) == (int(t.rot) + 2) % 4:
 						_t_sleep[i] = 1
-						var bk = back[i]
-						if bk != null:
-							for k in bk:
-								if _t_sleep[k] == 1:
-									_t_sleep[k] = 0
-						if _t_wait[i] != null:
-							_wake(i)
-					else:
-						_t_sleep[i] = 1 # vilar tills bandet framför har lämnat sin vara
+						continue
+					var incoming: PackedInt32Array = back[tj]
+					if incoming.size() > 1 and not _merge_turn(t, incoming, i, e.rot):
+						continue
+					t.item = bi
+					t.prog = 0
+					_belt_wait(tj, tj < i)
+					e.item = null
+					e.prog = 0
+					_t_sleep[i] = 1
+					if back[i] != null:
+						var feeders: PackedInt32Array = back[i]
+						for k in feeders:
+							if _t_sleep[k] == 1:
+								_t_sleep[k] = 0
+					if _t_wait[i] != null:
+						_wake(i)
+				elif fwd[i] == null:
+					continue
 				elif offer(ctx, e.x + DX[e.rot], e.y + DY[e.rot], bi, e.rot):
 					e.item = null; e.prog = 0
 					_belt_emptied(i)
-				elif WAITABLE.has(t.kind) and _wait_on(i, e.x + DX[e.rot], e.y + DY[e.rot]):
+				elif WAITABLE.has(fwd[i].kind) and _wait_on(i, e.x + DX[e.rot], e.y + DY[e.rot]):
 					_t_sleep[i] = 3 # mottagaren är full: vilar tills den har lämnat något
 			"bridge":
 				for k in 2:
@@ -1340,6 +1346,12 @@ func tick(ctx) -> void:
 				var fb = at(fx, fy)
 				if fb == null or fb.kind != "belt" or int(fb.rot) != int(e.rot):
 					continue
+				# Mätaren har gått ut. Vänta med att välja nästa vara tills
+				# bandet lämnar sin last eller spelaren plockar upp den.
+				if fb.item != null:
+					if _wait_on(i, fx, fy):
+						_t_sleep[i] = 3
+					continue
 				var it := _output_item(e)
 				if it != "" and offer(ctx, fx, fy, it, e.rot):
 					_ship(e, it)
@@ -1347,6 +1359,10 @@ func tick(ctx) -> void:
 						_meter(e)
 			"drill":
 				if e.item == null:
+					continue
+				# En stilla borr utan ström behöver varken uppdatera en
+				# redan nollställd mätare eller försöka mata ut ett tomt förråd.
+				if e.out == 0 and e.util == 0.0 and e.get("pw", 1.0) <= 0.0:
 					continue
 				var working: bool = e.out < 2 and not e.get("empty", false) and power_steps(e) > 0
 				if working:
@@ -1407,60 +1423,113 @@ func _tick_machine(ctx, m: Dictionary) -> void:
 	m.status = "work" if working else ("block" if m.out + r.count > out_cap_of(r.count) else "starve")
 	m.util += ((1.0 if working else 0.0) - m.util) * UTIL_A
 
+## Förseglade produktionskort är konstanta. Beräkna flödet per steg
+## och namnen på utbuffertarna en gång. Ingenting sparas på själva kortet.
+class PortStep:
+	var port: String
+	var item: String
+	var key: String
+	var amount: float
+	var limit: float
+
+	func _init(p: Dictionary, output: bool) -> void:
+		port = p.port
+		item = p.item
+		amount = p.rate / B.TICKS_PER_MIN
+		if output:
+			key = port + "|" + item
+			limit = Grid.out_cap(p.rate) - FLOW_EPS
+		else:
+			limit = Grid.in_cap(p.rate) + FLOW_EPS
+
+class FlowSteps:
+	var card: Dictionary
+	var inputs: Array[PortStep] = []
+	var outputs: Array[PortStep] = []
+
+	func _init(source: Dictionary) -> void:
+		card = source
+		for p in card.inputs:
+			inputs.append(PortStep.new(p, false))
+		for p in card.outputs:
+			outputs.append(PortStep.new(p, true))
+
 func _tick_instance(ctx, inst: Dictionary) -> void:
 	if inst.flash > 0:
 		inst.flash -= 1
 	if ctx == null:
 		return
+	var f: Dictionary = inst.flow
+	var dark: bool = inst.get("pw", 1.0) <= 0.0
+	# Uppdatera fortfarande nyttjandegrad och mata ut redan tillverkade
+	# varor vid elavbrott. En tom, redan stoppad kopia kan vänta på ström.
+	if dark and f.status == "noel" and f.outacc.is_empty() and f.has("why"):
+		if f.util != 0.0:
+			f.util += (0.0 - f.util) * UTIL_A
+		return
 	var v = ctx.get_version(inst.module_id, inst.version)
 	if v == null:
 		return
 	var card: Dictionary = v.card
-	var f: Dictionary = inst.flow
+	var steps: FlowSteps = _t_steps.get(inst.id)
+	if steps == null or not is_same(steps.card, card):
+		steps = FlowSteps.new(card)
+		_t_steps[inst.id] = steps
+	var inbuf: Dictionary = f.inbuf
+	var outacc: Dictionary = f.outacc
 	var ok := true
-	if inst.get("pw", 1.0) <= 0.0:
+	if dark:
 		ok = false; f.status = "noel"; f.reason = ""
 	elif power_steps(inst) < 1:
 		# elen räcker inte till full fart: containern hoppar över den här ticken men räknas som i arbete
 		f.util += (1.0 - f.util) * UTIL_A
 		ok = false
 	if ok:
-		for inp in card.inputs:
-			var need: float = inp.rate / B.TICKS_PER_MIN
-			if f.inbuf.get(inp.port, 0.0) < need - FLOW_EPS:
+		for inp in steps.inputs:
+			if inbuf.get(inp.port, 0.0) < inp.amount - FLOW_EPS:
 				ok = false; f.status = "starve"; f.reason = inp.item
 				break
 		if ok:
-			for o in card.outputs:
-				if f.outacc.get(o.port + "|" + o.item, 0.0) >= out_cap(o.rate) - FLOW_EPS:
+			for o in steps.outputs:
+				if outacc.get(o.key, 0.0) >= o.limit:
 					ok = false; f.status = "block"; f.reason = o.item
 					break
 		if ok:
-			for inp in card.inputs:
-				f.inbuf[inp.port] = maxf(0.0, f.inbuf.get(inp.port, 0.0) - inp.rate / B.TICKS_PER_MIN)
-			if _t_in:
-				_wake(_t_cur) # containern har dragit av sitt förråd: banden som väntade vid portarna försöker igen
-			for o in card.outputs:
-				var k: String = o.port + "|" + o.item
-				f.outacc[k] = f.outacc.get(k, 0.0) + o.rate / B.TICKS_PER_MIN
+			# Kopian drar bråkdelar per steg. Väck kön först när en
+			# inport just fått plats för en hel vara enligt input_fits().
+			var room := false
+			for inp in steps.inputs:
+				var before: float = inbuf.get(inp.port, 0.0)
+				var after := maxf(0.0, before - inp.amount)
+				inbuf[inp.port] = after
+				if before + 1.0 > inp.limit and after + 1.0 <= inp.limit:
+					room = true
+			if room and _t_in and _t_wait[_t_cur] != null:
+				_wake(_t_cur)
+			for o in steps.outputs:
+				var k: String = o.key
+				outacc[k] = outacc.get(k, 0.0) + o.amount
 			f.status = "work"; f.reason = ""
 			if production != null:
 				production.worked(inst.id, card)
 			if meters.has(inst.id):
 				meters[inst.id].steps += 1
 	if not ok and f.status != "work":
-		f["why"] = [f.status, f.reason] # det senaste som stoppade containern: felöversikten läser det
+		var why = f.get("why")
+		if why == null or why[0] != f.status or why[1] != f.reason:
+			f["why"] = [f.status, f.reason] # det senaste stoppet visas i felöversikten
 	f.util += ((1.0 if ok else 0.0) - f.util) * UTIL_A
-	if f.outacc.is_empty():
+	if outacc.is_empty():
 		return
-	var ports := _ports_of(inst, ctx, v)
-	var used := {}
-	for o in card.outputs:
-		if used.has(o.port):
+	# Plocka fram portarnas positioner först när det finns en hel vara.
+	var ports: Array
+	var used: Dictionary
+	for o in steps.outputs:
+		var k: String = o.key
+		if outacc.get(k, 0.0) < 1.0 - FLOW_EPS or used.has(o.port):
 			continue
-		var k: String = o.port + "|" + o.item
-		if f.outacc.get(k, 0.0) < 1.0 - FLOW_EPS:
-			continue
+		if ports.is_empty():
+			ports = _ports_of(inst, ctx, v)
 		var p = null
 		for pp in ports:
 			if pp.id == o.port:
@@ -1469,7 +1538,7 @@ func _tick_instance(ctx, inst: Dictionary) -> void:
 			continue
 		used[o.port] = true
 		if offer(ctx, p.ax + DX[p.outward], p.ay + DY[p.outward], o.item, p.outward):
-			f.outacc[k] = maxf(0.0, f.outacc[k] - 1.0)
+			outacc[k] = maxf(0.0, outacc[k] - 1.0)
 			if o.item == "sondmodul" and production != null:
 				ctx.record_probe_output(self, card)
 			if meters.has(inst.id):

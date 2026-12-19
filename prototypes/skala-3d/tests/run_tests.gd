@@ -69,6 +69,7 @@ func _init() -> void:
 	B.set_lang("sv") # testerna jämför med svensk text: så prövas hela översättningen
 	print("Skala 3D – tester")
 	_sim_tests()
+	_large_factory_tests()
 	_game_tests()
 	_discovery_tests()
 	_kol_tests()
@@ -155,6 +156,103 @@ func _init() -> void:
 	Shapes.free_templates()
 	print("%d ok, %d fel" % [passed, failed])
 	quit(1 if failed > 0 else 0)
+
+## Samma beräkningar efter att kameran, elen eller ritningen har ändrats.
+func _large_factory_tests() -> void:
+	var view := GridView.new()
+	var clipped := false
+	var kept := true
+	# Ytterhörnen snurrar med kameran, också i negativa världskoordinater.
+	for i in 16:
+		var corners := PackedVector2Array()
+		for p in [Vector2(-30, -15), Vector2(30, -15), Vector2(19, 14), Vector2(-19, 14)]:
+			corners.append(p.rotated(i * PI / 8.0) + Vector2(-193, 72))
+		view.ground_corners = corners
+		view._clip_rows(-235, -150, 30, 115, 3.0)
+		for y in range(30, 116):
+			var lo: int = view._row_left[y - 30]
+			var hi: int = view._row_right[y - 30]
+			for x in range(-235, -149):
+				var center := Vector2(x + 0.5, y + 0.5)
+				if x < lo or x > hi:
+					clipped = true
+					if Geometry2D.is_point_in_polygon(center, corners):
+						kept = false
+	check("kameran sorterar bort dolda varor och behåller alla synliga i sexton riktningar", clipped and kept)
+	view.free()
+
+	var overlay := preload("res://scripts/flow_overlay.gd").new()
+	for x in range(-80, 81):
+		overlay._issues.append({"id":x, "x":float(x), "y":1.0})
+	var rect := Rect2(-72, -10, 30, 20)
+	var first: Array = overlay._local_issues(rect)
+	var front: int = first[0].id
+	var same: bool = first.size() < 60 and is_same(first, overlay._local_issues(rect.grow(1.0)))
+	rect.position.x = 40
+	var moved: Array = overlay._local_issues(rect)
+	check("stoppskyltar följer spelaren och behåller sin inbördes ordning", same and front == -80 and moved[0].id == 30 and moved[-1].id == 79)
+	overlay._issues = overlay._issues.slice(0, 40)
+	check("ändrat driftläge slår igenom med stillastående kamera", overlay._local_issues(rect).is_empty())
+	overlay.free()
+
+	var s = Game.new()
+	var g := Grid.new()
+	var size := Vector2i(10, 8)
+	var card := {"inputs":[{"port":"3:1", "item":"metall", "rate":120.0}], "outputs":[{"port":"1:3", "item":"plat", "rate":120.0}]}
+	var v := {"frame":size, "ports":[{"edge":3, "offset":1, "dir":"in", "item":"metall"},
+		{"edge":1, "offset":3, "dir":"out", "item":null}], "card":card}
+	var newer := v.duplicate(true)
+	newer.card.outputs[0].rate = 60.0
+	s.library = [{"id":"line", "versions":[v, newer]}]
+	var unit := g.add(Grid.make_instance("line", 1, 0, 0, 0, size))
+	var belt := g.add(Grid.make_belt(5, 1, 1))
+	unit.pw = 0.0
+	unit.flash = 2
+	g.tick(s)
+	g.tick(s)
+	check("strömavbrott syns även när helt tomma kopior vilar", unit.flow.status == "noel" and unit.flow.why == ["noel", ""] and unit.flash == 0)
+	unit.flow.inbuf["3:1"] = 4.0
+	unit.pw = 1.0
+	g.tick(s)
+	var old_rate: float = unit.flow.outacc["1:3|plat"]
+	unit.version = 2
+	g.tick(s)
+	check("strömmen återkommer och samma kopia följer genast den nya takten", is_equal_approx(old_rate, 0.1) and is_equal_approx(unit.flow.outacc["1:3|plat"], 0.15))
+	unit.pw = 0.0
+	unit.flow.outacc["1:3|plat"] = 1.0
+	g.tick(s)
+	check("ett elavbrott hindrar inte redan färdigt gods från att gå ut", belt.item == "plat" and unit.flow.outacc["1:3|plat"] == 0.0)
+
+	# Jämför varje steg med en fabrik där alla köer väcks inför varje tick.
+	var line := Grid.new()
+	var control := Grid.new()
+	for world in [line, control]:
+		var copy: Dictionary = world.add(Grid.make_instance("line", 1, 0, 0, 0, size))
+		copy.flow.inbuf["3:1"] = Grid.in_cap(120.0)
+		var entry: Dictionary = world.add(Grid.make_belt(-1, 0, 1))
+		entry.item = "metall"
+		entry.prog = Grid.belt_step
+		var stock: Dictionary = world.add(Grid.make_sink(-2, 0, 1, "depot"))
+		stock.inv = {"metall":30}
+		world.add(Grid.make_sink(5, 1, 1, "test"))
+	var diff := -1
+	var queued := false
+	var picked := true
+	for t in 150:
+		for world in [line, control]:
+			var copy: Dictionary = world.at(0, 0)
+			copy.pw = 0.0 if t < 5 else 0.5
+			if t == 45:
+				picked = world.take_belt_item(world.at(-1, 0), -1, "metall") and picked
+		control.rev += 1
+		line.tick(s)
+		control.tick(s)
+		if t == 12:
+			queued = line._t_sleep[1] == 3 and line._t_sleep[2] == 3
+		if diff < 0 and var_to_bytes(line.to_data()) != var_to_bytes(control.to_data()):
+			diff = t
+	check("lager och band vilar tills en hel vara ryms även vid halv effekt", queued and diff < 0, diff)
+	check("plock väcker lagret och rätt antal varor kommer ut i rätt steg", picked and diff < 0 and line.at(5, 1).counts.get("plat", 0) == 7, diff)
 
 func _sim_tests() -> void:
 	print("simulering")

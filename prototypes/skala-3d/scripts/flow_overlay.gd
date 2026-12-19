@@ -79,6 +79,9 @@ func refresh(dt: float) -> void:
 	var key := [world.get_instance_id(), mode, far_away, focus_id, hover_id, main.insyn.size()]
 	_timer -= dt
 	var dirty: bool = not visible or key != _key or world.rev != _rev
+	if not dirty and not far_away and _issues.size() > 32:
+		var rect: Rect2 = main.world_view.view_rect
+		dirty = rect.has_area() and not _marker_area.encloses(rect)
 	if dirty or _timer <= 0.0:
 		_timer = 0.16
 		_rev = world.rev
@@ -110,6 +113,23 @@ func refresh(dt: float) -> void:
 		queue_redraw()
 
 var _issues := []
+var _nearby := []
+var _marker_area := Rect2()
+var _marker_source := []
+
+## Nära fabriken syns bara ett fåtal av alla stopp. Behåll dem i
+## ursprunglig ordning och läs in nya när kameran når marginalen.
+func _local_issues(rect: Rect2) -> Array:
+	if _issues.size() <= 32 or not rect.has_area():
+		return _issues
+	if not is_same(_marker_source, _issues) or not _marker_area.encloses(rect):
+		_marker_source = _issues
+		_marker_area = rect.grow(10.0)
+		_nearby.clear()
+		for issue in _issues:
+			if _marker_area.has_point(Vector2(issue.x, issue.y)):
+				_nearby.append(issue)
+	return _nearby
 
 func _add_gap(id: int, item: String, focus: bool) -> void:
 	var inst = main.s.world.find_id(id)
@@ -134,7 +154,9 @@ func _rebuild(mode: String, far_away: bool, focus_id, hover_id: int) -> void:
 	var selected_input: String = main.issue_focus.get("input", "")
 	if selected_input != "":
 		_add_gap(focus_id, selected_input, true)
-	for t in _issues:
+	# På håll måste även dolda stopp ingå i gruppens antal.
+	var candidates := _issues if grouped else _local_issues(main.world_view.view_rect)
+	for t in candidates:
 		# Bärare har sträng-id och byggnader har heltals-id.
 		var focus: bool = is_same(t.id, focus_id) or is_same(t.id, hover_id)
 		if t.kind == "starve" and (focus or (not far_away and _issues.size() <= 12)) and (not is_same(t.id, focus_id) or t.item != selected_input):
@@ -150,7 +172,7 @@ func _rebuild(mode: String, far_away: bool, focus_id, hover_id: int) -> void:
 				continue
 		var mark := {"pos": Vector3(t.x, 3.5 if t.what == "instance" else 2.45, t.y),
 			"kind": t.kind, "item": t.item, "count": 1, "tone": GOLD if t.kind == "starve" else CORAL,
-			"text": GridView.alert_label("text" if focus or (t.kind == "empty" and not far_away) else mode, Game.trouble_text(t))}
+			"text": GridView.alert_label("text", Game.trouble_text(t)) if mode == "text" or focus or (t.kind == "empty" and not far_away) else ""}
 		if not group.is_empty():
 			combined[group] = mark
 		if focus:

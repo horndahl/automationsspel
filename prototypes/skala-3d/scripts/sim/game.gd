@@ -280,9 +280,11 @@ func near_depots() -> Array:
 	_near_key = key
 	var out := []
 	var far := reach()
-	for e in depots():
-		if Vector2(e.x + e.w / 2.0, e.y + e.h / 2.0).distance_to(player) <= far:
-			out.append(e)
+	var dep := _catalog()
+	var centers: PackedVector2Array = dep.centers
+	for i in centers.size():
+		if centers[i].distance_to(player) <= far:
+			out.append(dep.depots[i])
 	_near_list = out
 	return out
 
@@ -2021,7 +2023,7 @@ func _catalog() -> Dictionary:
 	if _catalog_id == id and _catalog_rev == world.parts_rev:
 		return _groups
 	if _catalog_id != id or world.parts_rev - _catalog_rev != world.entities.size() - _catalog_size:
-		_groups = {"power":[], "users":[], "equipment":[], "instances":[], "depots":[], "beds":[], "relays":[], "fluids":[]}
+		_groups = {"power":[], "users":[], "equipment":[], "instances":[], "depots":[], "centers":PackedVector2Array(), "beds":[], "relays":[], "fluids":[]}
 		_catalog_size = 0
 	for i in range(_catalog_size, world.entities.size()):
 		var e: Dictionary = world.entities[i]
@@ -2033,6 +2035,8 @@ func _catalog() -> Dictionary:
 			"sink":
 				if e.role == "depot":
 					_groups.depots.append(e)
+					# Lagren står still. Vid förflyttning behöver bara avståndet räknas om.
+					_groups.centers.append(Grid.storage_center(e))
 			"odling":
 				_groups.beds.append(e)
 			"vatska":
@@ -4728,14 +4732,16 @@ static func load_cargo(e: Dictionary, dst: Dictionary, item: String, n: int, slo
 func truck_depot():
 	if not in_car:
 		return null
-	var best = null
+	var dep := _catalog()
+	var centers: PackedVector2Array = dep.centers
+	var best := -1
 	var bd := B.TRUCK_REACH
-	for e in depots():
-		var d := player.distance_to(Grid.storage_center(e))
+	for i in centers.size():
+		var d := player.distance_to(centers[i])
 		if d <= bd:
 			bd = d
-			best = e
-	return best
+			best = i
+	return dep.depots[best] if best >= 0 else null
 
 func _truck_check(x: int, y: int):
 	if not has_truck():

@@ -1083,6 +1083,15 @@ godot --disable-vsync --max-fps 0 --audio-driver Dummy --resolution 1600x900 -s 
 
 Varje mätning börjar med 120 uppvärmningsbilder. Därefter mäts 600 bildintervall i millisekunder under kamerarörelse, fönsterbyten och kamerarörelse över en syntetisk fabrik med 1 728 extra byggdelar. `p95` är tiden som 95 procent av bilderna håller sig inom. `over20` räknar bilder över 20 ms och `cuts` visar hur ofta simuleringen nådde sin tidsgräns.
 
+För en stor fabrik kan du byta ut `--demo=fel` i kommandot ovan.
+
+- `--demo=skapbil --travel` går 48 rutor och kör 76 rutor med vardera bilen i ×1 och ×4. Kameran svänger med körsträckan. Minikarta och lastpanel är kvar. Här styr sträckan antalet bilder.
+- `--demo=skapbil --travel --active` kör samma sträckor i ×4 mellan 160 motorlinjer med el, råvarulager och utgående band till lager. Varje mätning kontrollerar att linjerna arbetar.
+- `--demo=skapbil --large` fortsätter från fordonslistan till elkartan och elöversikten med 5 280 delar i ×1 och ×4.
+- `--demo=transport --large` mäter samma fabrik med sex bärare och öppet transportfönster vid ×1, ×2 och ×4.
+
+Läs även `ticks` för att se om simuleringen hinner med 20, 40 eller 80 steg per sekund. [Resultat för gång och körning](SPELGLADJE.md#flyt-i-stora-fabriker--19-december).
+
 Byt till `--demo=sortering` för att först mäta sorteringen med filterpanelen öppen och sedan 64 slutna bandslingor med var sin delare och sorterare.
 
 Med `--demo=insyn` mäts två öppna motorlinjer före och efter att det trasiga kopparbandet lagats.
