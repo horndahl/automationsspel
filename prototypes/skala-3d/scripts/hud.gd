@@ -1503,16 +1503,20 @@ func _build_order() -> void:
 	right_col.add_theme_constant_override("separation", 8)
 	right_col.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(right_col)
+	# Råden stannar överst även när spelaren rullar bland uppdrag och driftstopp.
+	advisor = Advisor.new()
+	advisor.setup(self)
+	right_col.add_child(advisor)
 	var p := _panel()
 	var ovb := VBoxContainer.new()
+	ovb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	ovb.add_theme_constant_override("separation", 6)
 	order_label = _rich(356)
 	ovb.add_child(order_label)
+	side_orders = _rich(356)
+	ovb.add_child(side_orders)
 	stock_watch.setup(self)
 	ovb.add_child(stock_watch)
-	advisor = Advisor.new()
-	advisor.setup(self)
-	ovb.add_child(advisor)
 	drill_button = _button("", _select_first_drill)
 	drill_button.icon = Models.icons.tool_icon({"kind":"drill"})
 	drill_button.add_theme_constant_override("icon_max_width", 30)
@@ -1540,8 +1544,6 @@ func _build_order() -> void:
 		step_button.custom_minimum_size.y = maxi(38, step_text.get_content_height() + 16))
 	ovb.add_child(step_button)
 	assembly_plan.build_strip(self, ovb)
-	side_orders = _rich(356)
-	ovb.add_child(side_orders)
 	# rutan visar bara vara, takt och mätare. Uppdragstexten fälls ut med ett klick.
 	order_btn = _button("", func():
 		order_open = not order_open
@@ -1639,7 +1641,12 @@ func _fit_context() -> void:
 	var y := top.end.y + 8.0 if top.end.x + 8 > right_col.position.x else 12.0
 	if right_col.offset_top != y:
 		right_col.offset_top = y
-	var total := maxf(100.0, root.size.y - (135.0 if streamlined() else 208.0) - (y - 12.0))
+	# Byggradens verkliga överkant tar hänsyn till skalningen på små skärmar.
+	# Lämna 10 px till byggraden och 18 px till panelens övre och undre kant.
+	var total := maxf(100.0, floorf(tools_panel.get_global_rect().position.y - y) - 28.0)
+	if advisor.visible:
+		advisor.fit_space(total < 300 or (side_orders.visible and total < 456))
+		total = maxf(0, total - advisor.get_combined_minimum_size().y - right_col.get_theme_constant("separation"))
 	var reserve := minf(want + 26.0, total * 0.54) if context_panel.visible else 0.0
 	# Ge biblioteket mer plats. Sidouppdragen finns kvar om man rullar i orderpanelen.
 	if port_search != null or (hall_picker != null and hall_picker.search.visible) or (main.view == "bench" and Exam.active(main.s)):
@@ -8543,7 +8550,7 @@ func _update_texts() -> void:
 	if so != null:
 		var sp := ""
 		if so.kind == "count":
-			sp = "%d / %d\n%s" % [s.side_count, so.amount, _bar(float(s.side_count) / so.amount)]
+			sp = _count_progress(s.side_count, so.amount)
 			if s.phase == "floor" and full:
 				sp += B.t("\n[color=#aaaaaa]Counted at the loading dock.[/color]")
 		else:
@@ -8565,7 +8572,9 @@ func _update_texts() -> void:
 	if io != null:
 		var ip := ""
 		if io.kind == "count":
-			ip = "%d / %d\n%s%s" % [s.ice_count, io.amount, _bar(float(s.ice_count) / io.amount), B.t("\n[color=#aaaaaa]Counted at the loading dock.[/color]") if full else ""]
+			ip = _count_progress(s.ice_count, io.amount)
+			if full:
+				ip += B.t("\n[color=#aaaaaa]Counted at the loading dock.[/color]")
 		else:
 			ip = _rate_text(io, s.ice_hold, full)
 		details += B.t("\n\n[color=#aaaaaa]FROSTVIKEN DRIVMEDEL %d OF %d[/color]\n%s [b]%s[/b]\n%s") % [io.id, B.ICE_ORDERS.size(), dot(io.item), B.t(io.text), ip]
@@ -8587,6 +8596,9 @@ func _update_texts() -> void:
 	inspector_panel.visible = flow_id < 0 and inspector.text != "" and main.build_hint == ""
 
 var _bars := {}
+
+func _count_progress(count: int, amount: int) -> String:
+	return "%s   %d / %d" % [_bar(float(count) / amount, 244), count, amount]
 
 func _bar(f: float, width := 336) -> String:
 	var n := roundi(clampf(f, 0.0, 1.0) * 100)

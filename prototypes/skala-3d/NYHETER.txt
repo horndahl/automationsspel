@@ -2,6 +2,9 @@ SKALA 3D – NYHETER
 ==================
 19 december 2026
 ----------------
+- Rådgivaren har en egen ruta ovanför beställningarna. Klicka på
+  rubriken för att fälla ihop eller visa råden. Alla kundorder
+  ligger tillsammans med delmål och genvägar nedanför.
 - Rådgivaren visar frivilliga tips under rubriken Under tiden.
   Du kan till exempel börja göra wafer medan motorlagret fylls.
 - Öppna ett lager och välj Bevaka. Välj vara och antal och tryck

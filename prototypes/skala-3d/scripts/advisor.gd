@@ -1,5 +1,5 @@
 extends PanelContainer
-## Lokala råd i orderpanelen. Läser samma uppgifter som forskningen och
+## Eget kort ovanför kundernas beställningar. Läser samma uppgifter som forskningen och
 ## lastkajen. Knapparna öppnar en vy, de betalar eller bygger aldrig något.
 const B = preload("res://scripts/sim/balance.gd")
 const Trial = preload("res://scripts/sim/prototype.gd")
@@ -15,7 +15,10 @@ var later: Button
 var _quiet := []
 var _muted := false
 var message: Label
-var heading: Label
+var heading: Button
+var extras: VBoxContainer
+var folded := false
+var _fold_chosen := false
 var research_link: Button
 var more: Button
 var van_link: Button
@@ -26,10 +29,17 @@ var _stamp := []
 
 func setup(view) -> void:
 	hud = view
-	add_theme_stylebox_override("panel", hud._flat(Color("143442"), Color("31646e"), 9, 6))
+	var style: StyleBoxFlat = hud._flat(Color("112e3df7"), Color("39727d"), 12, 8)
+	style.set_corner_radius_all(10)
+	style.shadow_color = Color(0.015, 0.035, 0.06, 0.32)
+	style.shadow_size = 5
+	style.shadow_offset = Vector2(0, 3)
+	add_theme_stylebox_override("panel", style)
+	var content: VBoxContainer = hud._column(6)
+	add_child(content)
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 9)
-	add_child(row)
+	content.add_child(row)
 	var face := Control.new()
 	face.custom_minimum_size = Vector2(40, 42)
 	face.size_flags_vertical = Control.SIZE_SHRINK_CENTER
@@ -38,13 +48,19 @@ func setup(view) -> void:
 	row.add_child(face)
 	var body: VBoxContainer = hud._column(3)
 	body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	body.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	row.add_child(body)
 	var head := HBoxContainer.new()
 	head.add_theme_constant_override("separation", 6)
 	body.add_child(head)
-	heading = hud._group_label(B.t("Advisor"))
-	heading.add_theme_color_override("font_color", Color("70ebcd"))
+	heading = hud._button("", _toggle_fold)
+	heading.flat = true
+	heading.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	heading.add_theme_font_size_override("font_size", 13)
+	heading.add_theme_stylebox_override("normal", hud._flat(Color.TRANSPARENT, Color.TRANSPARENT, 0, 3))
+	heading.add_theme_stylebox_override("hover", hud._flat(Color("224655"), Color.TRANSPARENT, 0, 3))
 	heading.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_update_heading()
 	head.add_child(heading)
 	action = hud._button("", _open)
 	action.icon = hud.ui_icon("hoger")
@@ -70,8 +86,10 @@ func setup(view) -> void:
 	message = hud._small("")
 	message.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	body.add_child(message)
+	extras = hud._column(4)
+	content.add_child(extras)
 	var options := HBoxContainer.new()
-	body.add_child(options)
+	extras.add_child(options)
 	research_link = _extra("forskning", func(): hud._focus_research(project_id))
 	options.add_child(research_link)
 	more = hud._top("", "hoger", _next_project, B.t("Next project you can supply"))
@@ -79,8 +97,35 @@ func setup(view) -> void:
 	more.add_theme_font_size_override("font_size", 12)
 	options.add_child(more)
 	van_link = _extra("bil", hud.show_pack)
-	body.add_child(van_link)
+	extras.add_child(van_link)
 	hide()
+
+func _update_heading() -> void:
+	var parallel: bool = not folded and tip.get("parallel", false)
+	heading.text = (B.t("In the meantime") if parallel else B.t("Advisor")).to_upper() + ("  ▾" if folded else "  ▴")
+	heading.tooltip_text = B.t("Expand advisor") if folded else B.t("Collapse advisor")
+	heading.add_theme_color_override("font_color", Color("b4de92") if parallel else Color("70ebcd"))
+
+func _toggle_fold() -> void:
+	_fold_chosen = true
+	_set_folded(not folded)
+
+## När höjden är knapp får kunderna förtur tills spelaren har valt själv.
+func fit_space(short: bool) -> void:
+	if not _fold_chosen:
+		_set_folded(short)
+
+func _set_folded(value: bool) -> void:
+	if folded == value:
+		return
+	folded = value
+	_update_heading()
+	_update_body()
+
+func _update_body() -> void:
+	later.visible = not folded and not tip.is_empty()
+	message.visible = not folded and not _muted and not tip.is_empty()
+	extras.visible = not folded and (research_link.visible or van_link.visible)
 
 func _extra(icon: String, cb: Callable) -> Button:
 	var btn: Button = hud._top("", icon, cb)
@@ -203,6 +248,7 @@ func refresh() -> void:
 	if not main.advisor_on:
 		_quiet.clear()
 		_stamp.clear()
+		_fold_chosen = false
 		hide()
 		return
 	if hud.streamlined() or main.selected_robot >= 0 or main.selected_carrier >= 0:
@@ -220,12 +266,10 @@ func refresh() -> void:
 		if next != tip or muted != _muted:
 			_muted = muted
 			tip = next
-			heading.text = B.t("In the meantime").to_upper() if tip.get("parallel", false) else B.t("Advisor").to_upper()
-			heading.add_theme_color_override("font_color", Color("b4de92") if tip.get("parallel", false) else Color("70ebcd"))
+			_update_heading()
 			later.text = B.t("Show tip") if muted else ""
 			later.icon = hud.ui_icon("spela" if muted else "paus")
 			later.tooltip_text = B.t("Show this tip again") if muted else B.t("Set this tip aside. New goals and other issues still appear.")
-			later.visible = not tip.is_empty()
 			message.text = tip.get("text", "")
 			action.text = B.t(tip.action) if tip.get("action", "") != "" else ""
 			# Reservera plats även för pilen och den bredare ramen vid hovring.
@@ -246,7 +290,7 @@ func refresh() -> void:
 			van_link.tooltip_text = B.t("Supply van") + "  ·  Q"
 	# Kretskort och sondmoduler har redan en klickbar rad med material och takt.
 	action.visible = not _muted and action.text != "" and (hud.step_target == "" or hud.step_target != tip.target or tip.action == "Show stop")
-	message.visible = not _muted and not tip.is_empty()
+	_update_body()
 	visible = not tip.is_empty() or research_link.visible or van_link.visible
 
 ## Endast konkreta delar i ryggsäcken och på verkstadens hylla.

@@ -617,7 +617,11 @@ Tryck **Esc** eller välj **Fortsätt** för att spela. Öppna **Esc → Min fab
 
 ### Rådgivaren
 
-[Rådgivaren i orderpanelen](screenshots/radgivare.png) är på från start. [Flera råd kan visas samtidigt](screenshots/radgivare-flera.png). Du kan bläddra mellan projekt där ryggsäcken täcker de delar som återstår efter det som redan finns i verkstaden. Klicka på ett råd för att öppna projektet eller packbilen. Du bestämmer när du vill lämna in material eller köpa bilen. Öppna kartan från rådet för att markera rätt malm. När motorordern är klar visar rådgivaren hur du gör den första containern. Senare kan du gå direkt till rätt forskningsprojekt och se vad som saknas. Före projektstart räknas materialet i hela fabriken. Sedan tipsar rådgivaren om det som ännu saknas i verkstaden. Du väljer själv när forskningen ska starta.
+[Rådgivaren](screenshots/radgivare-kundorder.png) är på från start och har en egen ruta längst upp till höger. Klicka på rubriken för att [fälla ihop kortet](screenshots/radgivare-hopfalld.png). Klicka igen för att visa råden. På låga skärmar kan kortet börja hopfällt för att ge plats åt beställningarna.
+
+Norrsken, Bergslaget och Frostviken har egna beställningar. De står tillsammans under rådgivaren. Delmål, lagerbevakning och genvägar följer under kundernas beställningar. När du rullar i orderpanelen ligger rådgivaren kvar.
+
+Flera råd kan visas samtidigt. Du kan bläddra mellan projekt där ryggsäcken täcker de delar som återstår efter det som redan finns i verkstaden. Klicka på ett råd för att öppna projektet eller packbilen. Du bestämmer när du vill lämna in material eller köpa bilen. Öppna kartan från rådet för att markera rätt malm. När motorordern är klar visar rådgivaren hur du gör den första containern. Senare kan du gå direkt till rätt forskningsprojekt och se vad som saknas. Före projektstart räknas materialet i hela fabriken. Sedan tipsar rådgivaren om det som ännu saknas i verkstaden. Du väljer själv när forskningen ska starta.
 
 Ett kort tips kan också dyka upp utan att spelet pausas. **Visa borr** pekar ut en borr som tömt sitt fält. **Visa kajen** hjälper dig hitta en vara som väntar på en beställning. När du har forskat fram Smältverk kan du få tips om att spara en bunt stål till byggen. Har du redan en stållinje kan du gå direkt till den. Krysset i ett sådant tips stänger bara det tipset.
 

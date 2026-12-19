@@ -744,6 +744,8 @@ const T := {
 	"Research Furnace to make wafers and unlock circuit boards.": "Forska på Ugn så kan du göra wafer och låsa upp kretskort.",
 	"You have everything for %s. Open Research to start the project.": "Du har allt som behövs för %s. Öppna Forskning för att starta projektet.",
 	"In the meantime": "Under tiden",
+	"Expand advisor": "Fäll ut rådgivaren",
+	"Collapse advisor": "Fäll ihop rådgivaren",
 	"Power modules in storage · %d. Use a separate belt to the same dock so the fuel deliveries can keep running.": "Kraftmoduler i lager · %d. Dra ett eget band till samma kaj så kan du fortsätta leverera drivceller samtidigt.",
 	"Your first boards and steel cover the Grinder. Research it now to make lenses while the rest of the boards arrive.": "Kretskorten och stålet räcker till Slipverk. Forska fram det nu så kan du göra linser medan resten av korten tillverkas.",
 	"These trees grow at half speed. Select the bed and use Mulch to improve the soil with spare saplings.": "Här växer träden i halv fart. Välj bädden och tryck på Mylla ner skott för att förbättra jorden med överblivna skott.",
