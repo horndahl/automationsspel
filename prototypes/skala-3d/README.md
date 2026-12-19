@@ -617,9 +617,11 @@ Tryck **Esc** eller välj **Fortsätt** för att spela. Öppna **Esc → Min fab
 
 ### Rådgivaren
 
-[Rådgivaren](screenshots/radgivare-kundorder.png) är på från start och har en egen ruta längst upp till höger. Klicka på rubriken för att [fälla ihop kortet](screenshots/radgivare-hopfalld.png). Klicka igen för att visa råden. På låga skärmar kan kortet börja hopfällt för att ge plats åt beställningarna.
+[Rådgivaren](screenshots/radgivare-kundorder.png) är på från start och delar den övre högra rutan med **Bevakning**. Klicka på respektive rubrik för att [fälla ihop eller visa detaljerna](screenshots/radgivare-hopfalld.png). På låga skärmar kan sektionerna börja hopfällda för att ge plats åt beställningarna.
 
-Norrsken, Bergslaget och Frostviken har egna beställningar. De står tillsammans under rådgivaren. Delmål, lagerbevakning och genvägar följer under kundernas beställningar. När du rullar i orderpanelen ligger rådgivaren kvar.
+**Bevakning** visas när du följer ett lagersaldo eller har driftstopp i fabriken. Klicka på saldot för att hitta lagret eller på **Driftstopp** för att öppna kartan. Båda genvägarna fungerar även när sektionen är hopfälld. Fäll ut den för att hoppa till nästa stopp med **Visa stopp** eller ändra **Skyltar i världen**. Bevakningen fungerar även med råden avstängda.
+
+Norrsken, Bergslaget och Frostviken har egna beställningar i rutan nedanför. Där finns även delmålen, uppdragstexterna och genvägen till kajens behov. När du rullar bland beställningarna ligger rådgivaren och bevakningen kvar.
 
 Flera råd kan visas samtidigt. Du kan bläddra mellan projekt där ryggsäcken täcker de delar som återstår efter det som redan finns i verkstaden. Klicka på ett råd för att öppna projektet eller packbilen. Du bestämmer när du vill lämna in material eller köpa bilen. Öppna kartan från rådet för att markera rätt malm. När motorordern är klar visar rådgivaren hur du gör den första containern. Senare kan du gå direkt till rätt forskningsprojekt och se vad som saknas. Före projektstart räknas materialet i hela fabriken. Sedan tipsar rådgivaren om det som ännu saknas i verkstaden. Du väljer själv när forskningen ska starta.
 

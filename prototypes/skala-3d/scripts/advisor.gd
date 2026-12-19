@@ -1,5 +1,5 @@
-extends PanelContainer
-## Eget kort ovanför kundernas beställningar. Läser samma uppgifter som forskningen och
+extends VBoxContainer
+## Råd i fabrikens övre ruta. Läser samma uppgifter som forskningen och
 ## lastkajen. Knapparna öppnar en vy, de betalar eller bygger aldrig något.
 const B = preload("res://scripts/sim/balance.gd")
 const Trial = preload("res://scripts/sim/prototype.gd")
@@ -16,6 +16,7 @@ var _quiet := []
 var _muted := false
 var message: Label
 var heading: Button
+var face: Control
 var extras: VBoxContainer
 var folded := false
 var _fold_chosen := false
@@ -29,18 +30,11 @@ var _stamp := []
 
 func setup(view) -> void:
 	hud = view
-	var style: StyleBoxFlat = hud._flat(Color("112e3df7"), Color("39727d"), 12, 8)
-	style.set_corner_radius_all(10)
-	style.shadow_color = Color(0.015, 0.035, 0.06, 0.32)
-	style.shadow_size = 5
-	style.shadow_offset = Vector2(0, 3)
-	add_theme_stylebox_override("panel", style)
-	var content: VBoxContainer = hud._column(6)
-	add_child(content)
+	add_theme_constant_override("separation", 6)
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 9)
-	content.add_child(row)
-	var face := Control.new()
+	add_child(row)
+	face = Control.new()
 	face.custom_minimum_size = Vector2(40, 42)
 	face.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	face.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -87,7 +81,7 @@ func setup(view) -> void:
 	message.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	body.add_child(message)
 	extras = hud._column(4)
-	content.add_child(extras)
+	add_child(extras)
 	var options := HBoxContainer.new()
 	extras.add_child(options)
 	research_link = _extra("forskning", func(): hud._focus_research(project_id))
@@ -119,6 +113,7 @@ func _set_folded(value: bool) -> void:
 	if folded == value:
 		return
 	folded = value
+	face.custom_minimum_size = Vector2(30, 32) if folded else Vector2(40, 42)
 	_update_heading()
 	_update_body()
 
@@ -156,6 +151,8 @@ func _show_project() -> void:
 
 # En liten verkstadsrobot. Ritas bara när kortet behöver ritas om.
 static func _portrait(c: Control) -> void:
+	if c.size.x < 40:
+		c.draw_set_transform(Vector2.ZERO, 0, Vector2.ONE * (c.size.x / 40.0))
 	var orange := Color("ff9c36")
 	var visor := Color("0a1a2c")
 	c.draw_circle(Vector2(20, 23), 19, Color("0c2434"), true, -1, true)

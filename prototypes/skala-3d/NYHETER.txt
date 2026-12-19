@@ -2,6 +2,10 @@ SKALA 3D – NYHETER
 ==================
 19 december 2026
 ----------------
+- Bevakning finns nu under rådgivaren. Här ser du lagersaldot du
+  följer, driftstopp och valet Skyltar i världen. Klicka på rubriken
+  för att fälla ihop sektionen. Genvägarna till lagret och kartan
+  finns kvar även när du stänger av råden.
 - Ett klick på Bygg och starta räcker även när lagersaldona
   uppdateras medan du håller ned musknappen.
 - Rådgivaren har en egen ruta ovanför beställningarna. Klicka på

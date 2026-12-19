@@ -8,6 +8,7 @@ const MotorPlan = preload("res://scripts/motor_plan.gd")
 
 var hud
 var jump: Button
+var shortcut: Button
 var bar: ProgressBar
 var depot := {}
 var item := ""
@@ -23,6 +24,9 @@ func setup(ui) -> void:
 	col.size_flags_horizontal = SIZE_EXPAND_FILL
 	add_child(col)
 	jump = hud._button("", _show_depot)
+	shortcut = hud._top("", "lager", _show_depot)
+	shortcut.add_theme_font_size_override("font_size", 13)
+	shortcut.add_theme_constant_override("icon_max_width", 21)
 	jump.add_theme_font_size_override("font_size", 14)
 	jump.add_theme_constant_override("icon_max_width", 23)
 	jump.alignment = HORIZONTAL_ALIGNMENT_LEFT
@@ -49,6 +53,7 @@ func start(d: Dictionary, it: String, n: int) -> void:
 	_last = -1
 	notified = false
 	jump.icon = hud.item_icon(it)
+	shortcut.icon = jump.icon
 	bar.max_value = target
 	show()
 	refresh()
@@ -73,7 +78,10 @@ func refresh() -> void:
 	bar.value = n
 	jump.text = "%s   %d / %d   ·   %s" % [name_text, n, target, B.t("Target reached") if ready else B.t("Show storage")]
 	jump.tooltip_text = D.title(depot) + "  ·  " + B.t("Show storage")
-	jump.add_theme_color_override("font_color", Color("b4de92") if ready else Color("deebf6"))
+	shortcut.text = "%d/%d" % [n, target]
+	shortcut.tooltip_text = name_text + "  ·  " + jump.tooltip_text
+	for btn in [jump, shortcut]:
+		btn.add_theme_color_override("font_color", Color("b4de92") if ready else Color("deebf6"))
 	if ready and not notified:
 		notified = true
 		hud.push_message(B.t("%s has reached the target of %d × %s.") % [D.title(depot), target, name_text])

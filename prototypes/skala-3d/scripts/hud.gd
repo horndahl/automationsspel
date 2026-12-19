@@ -1193,6 +1193,13 @@ func _vehicle_offer(kind: String, target := 0) -> void:
 	confirm.popup_centered()
 
 var right_col: VBoxContainer
+var factory_panel: PanelContainer
+var factory_scroll: ScrollContainer
+var monitoring: VBoxContainer
+var monitor_heading: Button
+var monitor_details: VBoxContainer
+var monitor_stops: Button
+var _monitor_chosen := false
 var order_scroll: ScrollContainer
 var order_open := false # uppdragstexterna utfällda
 var order_btn: Button
@@ -1503,10 +1510,7 @@ func _build_order() -> void:
 	right_col.add_theme_constant_override("separation", 8)
 	right_col.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(right_col)
-	# Råden stannar överst även när spelaren rullar bland uppdrag och driftstopp.
-	advisor = Advisor.new()
-	advisor.setup(self)
-	right_col.add_child(advisor)
+	_build_factory_panel()
 	var p := _panel()
 	var ovb := VBoxContainer.new()
 	ovb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -1515,8 +1519,6 @@ func _build_order() -> void:
 	ovb.add_child(order_label)
 	side_orders = _rich(356)
 	ovb.add_child(side_orders)
-	stock_watch.setup(self)
-	ovb.add_child(stock_watch)
 	drill_button = _button("", _select_first_drill)
 	drill_button.icon = Models.icons.tool_icon({"kind":"drill"})
 	drill_button.add_theme_constant_override("icon_max_width", 30)
@@ -1557,33 +1559,6 @@ func _build_order() -> void:
 	dock_button = _top("", "bil", func(): notice.open_dock(), B.t("See what the dock needs now."))
 	dock_button.add_theme_font_size_override("font_size", 13)
 	options.add_child(dock_button)
-	# det som står still, i klartext. Ett klick öppnar kartan, där felen är utmärkta.
-	trouble_btn = _button("", func(): show_map(true), B.t("Show on the map (M): what has stopped is marked in red and orange"))
-	trouble_btn.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	trouble_btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
-	trouble_btn.custom_minimum_size = Vector2(356, 0)
-	trouble_btn.add_theme_font_size_override("font_size", 14)
-	trouble_btn.add_theme_color_override("font_color", Color("ffb347"))
-	trouble_btn.visible = false
-	ovb.add_child(trouble_btn)
-	# skyltarna i världen: bara en symbol, också text, eller inga alls
-	alert_btn = _button("", func():
-		var gv = main.world_view
-		gv.set_alert_mode(GridView.ALERT_MODES[(GridView.ALERT_MODES.find(gv.alert_mode) + 1) % GridView.ALERT_MODES.size()])
-		_trouble_t = 0.0, B.t("Switch how stopped things are marked in the world: symbol, text or nothing"))
-	alert_btn.add_theme_font_size_override("font_size", 13)
-	alert_btn.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
-	alert_btn.visible = false
-	var actions := HBoxContainer.new()
-	ovb.add_child(actions)
-	issue_btn = _button("", func():
-		main.watch_trouble()
-		_trouble_t = 0.0, B.t("Move the camera to the cause. Walk or press Esc to return."))
-	issue_btn.add_theme_font_size_override("font_size", 13)
-	issue_btn.add_theme_color_override("font_color", MINT)
-	issue_btn.visible = false
-	actions.add_child(issue_btn)
-	actions.add_child(alert_btn)
 	# kameran följer en lärling: ett klick (eller Esc, eller att gå) tar den tillbaka
 	watch_btn = _cta("", func():
 		if main.is_remote():
@@ -1601,6 +1576,102 @@ func _build_order() -> void:
 	order_scroll.add_child(ovb)
 	p.add_child(order_scroll)
 	right_col.add_child(p)
+
+## Bevakningen hör till fabriken och finns kvar när spelaren stänger av råden.
+func _build_factory_panel() -> void:
+	factory_panel = _panel(Color("112e3df7"))
+	var style: StyleBoxFlat = factory_panel.get_theme_stylebox("panel")
+	style.border_color = Color("39727d")
+	style.content_margin_top = 7
+	style.content_margin_bottom = 7
+	right_col.add_child(factory_panel)
+	factory_scroll = _scroll(372)
+	factory_panel.add_child(factory_scroll)
+	var content := _column(6)
+	factory_scroll.add_child(content)
+	advisor = Advisor.new()
+	advisor.setup(self)
+	content.add_child(advisor)
+	monitoring = _column(4)
+	content.add_child(monitoring)
+	var head := HBoxContainer.new()
+	monitoring.add_child(head)
+	monitor_details = _column(4)
+	monitoring.add_child(monitor_details)
+	monitor_heading = _top("", "bell", func():
+		_monitor_chosen = true
+		_expand_monitoring(not monitor_details.visible))
+	monitor_heading.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	monitor_heading.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	monitor_heading.add_theme_font_size_override("font_size", 13)
+	monitor_heading.add_theme_color_override("font_color", Color("9dc5da"))
+	monitor_heading.add_theme_stylebox_override("normal", _flat(Color.TRANSPARENT, Color.TRANSPARENT, 0, 3))
+	monitor_heading.add_theme_stylebox_override("hover", _flat(Color("224655"), Color.TRANSPARENT, 0, 3))
+	head.add_child(monitor_heading)
+	alert_btn = _top("", "reglage", func():
+		var gv = main.world_view
+		gv.set_alert_mode(GridView.ALERT_MODES[(GridView.ALERT_MODES.find(gv.alert_mode) + 1) % GridView.ALERT_MODES.size()])
+		_trouble_t = 0.0, B.t("Switch how stopped things are marked in the world: symbol, text or nothing"))
+	alert_btn.add_theme_font_size_override("font_size", 13)
+	alert_btn.hide()
+	head.add_child(alert_btn)
+	stock_watch.setup(self)
+	monitor_details.add_child(stock_watch)
+	head.add_child(stock_watch.shortcut)
+	var open_map := func(): show_map(true)
+	monitor_stops = _top("", "karta", open_map)
+	monitor_stops.add_theme_font_size_override("font_size", 13)
+	head.add_child(monitor_stops)
+	var stops := HBoxContainer.new()
+	monitor_details.add_child(stops)
+	trouble_btn = _top("", "karta", open_map)
+	trouble_btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	trouble_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	trouble_btn.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	for btn in [trouble_btn, monitor_stops]:
+		btn.add_theme_color_override("font_color", Color("ffb347"))
+		btn.add_theme_color_override("icon_normal_color", Color("ffb347"))
+	trouble_btn.hide()
+	stops.add_child(trouble_btn)
+	issue_btn = _top("", "hoger", func():
+		main.watch_trouble()
+		_trouble_t = 0.0, B.t("Move the camera to the cause. Walk or press Esc to return."))
+	issue_btn.icon_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	issue_btn.add_theme_color_override("font_color", MINT)
+	issue_btn.hide()
+	stops.add_child(issue_btn)
+	_expand_monitoring(true)
+	factory_panel.hide()
+
+func _expand_monitoring(expanded: bool) -> void:
+	monitor_details.visible = expanded
+	monitor_heading.text = B.t("Monitoring").to_upper() + ("  ▴" if expanded else "  ▾")
+	monitor_heading.tooltip_text = B.t("Collapse monitoring") if expanded else B.t("Expand monitoring")
+
+func _fit_factory_panel(total: float) -> float:
+	monitoring.visible = stock_watch.visible or trouble_btn.visible
+	factory_panel.visible = not streamlined() and (advisor.visible or monitoring.visible)
+	if not factory_panel.visible:
+		return total
+	var expand := total >= 430
+	if monitoring.visible:
+		if not _monitor_chosen and monitor_details.visible != expand:
+			_expand_monitoring(expand)
+		stock_watch.shortcut.visible = stock_watch.visible and not monitor_details.visible
+		monitor_stops.visible = trouble_btn.visible and not monitor_details.visible
+		alert_btn.visible = trouble_btn.visible and monitor_details.visible
+	if advisor.visible:
+		# Samma höjdbudget även om avståndsraden försvinner eller spelaren fäller ihop bevakningen.
+		var room := total
+		if monitoring.visible:
+			room -= 136.0 if expand else 38.0
+		advisor.fit_space(room < 300 or (side_orders.visible and room < 456))
+	# Även manuellt utfällda råd ska lämna plats åt uppdrag och valt objekt.
+	var padding := factory_panel.get_theme_stylebox("panel").get_minimum_size().y + right_col.get_theme_constant("separation")
+	var limit := maxf(0, total - padding - minf(total * 0.38, 156.0))
+	var height := minf(limit, factory_scroll.get_child(0).get_combined_minimum_size().y)
+	factory_scroll.custom_minimum_size.y = height
+	return maxf(0, total - height - padding)
 
 ## Ge arbetsbänken plats mellan sidopanelerna, men behåll zoom med hjulet.
 func bench_space() -> Rect2:
@@ -1644,9 +1715,7 @@ func _fit_context() -> void:
 	# Byggradens verkliga överkant tar hänsyn till skalningen på små skärmar.
 	# Lämna 10 px till byggraden och 18 px till panelens övre och undre kant.
 	var total := maxf(100.0, floorf(tools_panel.get_global_rect().position.y - y) - 28.0)
-	if advisor.visible:
-		advisor.fit_space(total < 300 or (side_orders.visible and total < 456))
-		total = maxf(0, total - advisor.get_combined_minimum_size().y - right_col.get_theme_constant("separation"))
+	total = _fit_factory_panel(total)
 	var reserve := minf(want + 26.0, total * 0.54) if context_panel.visible else 0.0
 	# Ge biblioteket mer plats. Sidouppdragen finns kvar om man rullar i orderpanelen.
 	if port_search != null or (hall_picker != null and hall_picker.search.visible) or (main.view == "bench" and Exam.active(main.s)):
@@ -8251,7 +8320,7 @@ var _last_summary_pos := Vector2.INF
 var _nearest_stop := ""
 const ALERT_NAMES := {"symbol": "Signs in the world: symbol", "text": "Signs in the world: text", "av": "Signs in the world: off"}
 
-## Raden under beställningarna: vad som står still och var det närmaste felet ligger.
+## Bevakningen visar vad som står still och var det närmaste felet ligger.
 func _update_trouble(dt: float) -> void:
 	_trouble_t -= dt
 	if _trouble_t > 0.0 or trouble_btn == null:
@@ -8265,7 +8334,7 @@ func _update_trouble(dt: float) -> void:
 	issue_btn.visible = not list.is_empty()
 	issue_btn.text = B.t("Show stop") if main.issue_focus.is_empty() else B.t("Next stop")
 	trouble_btn.visible = not list.is_empty()
-	alert_btn.visible = not list.is_empty()
+	trouble_btn.get_parent().visible = trouble_btn.visible
 	if list.is_empty():
 		return
 	var an: String = B.t(ALERT_NAMES[main.world_view.alert_mode])
@@ -8274,10 +8343,12 @@ func _update_trouble(dt: float) -> void:
 	if not is_same(list, _last_summary) or _last_summary_pos != s.player:
 		_last_summary_pos = s.player
 		_nearest_stop = Game.trouble_where(list, s.player)
-	var t: String = B.t("Stops (%d)") % list.size() + ("  ·  " + _nearest_stop if _nearest_stop != "" else "") + "   (M)"
+	var t: String = B.t("Stops (%d)") % list.size() + "   (M)" + ("\n" + _nearest_stop if _nearest_stop != "" else "")
 	if not is_same(list, _last_summary):
 		_last_summary = list
 		trouble_btn.tooltip_text = Game.trouble_summary(list) + "\n" + B.t("Show on the map (M): what has stopped is marked in red and orange")
+		monitor_stops.text = B.t("Stops (%d)") % list.size()
+		monitor_stops.tooltip_text = trouble_btn.tooltip_text
 	if trouble_btn.text != t:
 		trouble_btn.text = t
 
