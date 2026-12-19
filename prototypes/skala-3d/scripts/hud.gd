@@ -429,6 +429,7 @@ var help_panel: PanelContainer
 const ProductionPanel = preload("res://scripts/production_panel.gd")
 var production_panel: ProductionPanel
 var distribution_panel: PanelContainer
+var storage_peek := preload("res://scripts/storage_peek.gd").new()
 var storage_panel := preload("res://scripts/storage_panel.gd").new()
 var distribution_btn: Button
 const ExpeditionPanel = preload("res://scripts/expedition_panel.gd")
@@ -474,6 +475,7 @@ func _ready() -> void:
 	_build_messages()
 	notice.setup(self)
 	_build_hint()
+	storage_peek.setup(self)
 	_build_help()
 	_build_preview()
 	_build_bag()
@@ -2031,6 +2033,7 @@ func _set_window(panel: Control, v: bool) -> void:
 	if menu_visible():
 		show_menu(false)
 	if panel != active_page:
+		storage_peek.dismiss()
 		if active_page == distribution_panel and delivery_page != null:
 			delivery_page.close_picker()
 		if active_page == storage_panel:
@@ -2076,6 +2079,7 @@ func _update_window_speed() -> void:
 func close_window() -> void:
 	if active_page == null:
 		return
+	storage_peek.dismiss()
 	close_motor_test()
 	get_viewport().gui_release_focus()
 	var storage := active_page == storage_panel
@@ -8259,6 +8263,7 @@ func update(dt: float) -> void:
 	routing.refresh(flow_id)
 	_make_bb_icons()
 	_update_hint()
+	storage_peek.refresh(dt)
 	_update_tool_costs(dt)
 	main._pf("h:toolcost")
 	var now0 := Time.get_ticks_msec()
@@ -8728,6 +8733,8 @@ func _inspect() -> String:
 			return B.t("[b]In port[/b] %s %s (test run: unlimited)") % [dot(e.item), B.item_name(e.item)]
 		"sink":
 			if e.role == "depot":
+				if storage_peek.depot != null:
+					return ""
 				if e.has("hub"):
 					return "[b]" + Grid.hub_title(e) + "[/b]" + B.t("  ·  %d of %d slots") % [Grid.inv_slots(e), B.HUB_SLOTS] + "\n" + B.t("Point a belt at any side to open a blue input.") + "\n" + B.t("Click to set the item and speed for each belt.")
 				var front: String = [B.t("north"), B.t("east"), B.t("south"), B.t("west")][int(e.rot) % 4]

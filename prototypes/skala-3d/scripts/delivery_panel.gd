@@ -108,7 +108,9 @@ func setup(ui, id: int, link: bool) -> void:
 	map.mouse_force_pass_scroll_events = false
 	map.draw.connect(_draw_map)
 	map.gui_input.connect(_input_map)
-	map.mouse_exited.connect(func(): hover = 0)
+	map.mouse_exited.connect(func():
+		hover = 0
+		map.queue_redraw())
 	left.add_child(map)
 	hints = _note("")
 	left.add_child(hints)
@@ -210,14 +212,19 @@ func _input_map(ev: InputEvent) -> void:
 		if ev.button_mask & (MOUSE_BUTTON_MASK_RIGHT | MOUSE_BUTTON_MASK_MIDDLE):
 			_fit_all = false
 			centre = (centre - ev.relative * span / map.size.x).clamp(WORLD.position, WORLD.end)
-		hover = _near(ev.position)
+			hover = 0
+		else:
+			hover = _near(ev.position)
 		map.queue_redraw()
 	if not (ev is InputEventMouseButton and ev.pressed):
 		return
 	map.accept_event()
 	if ev.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
 		_zoom(0.72 if ev.button_index == MOUSE_BUTTON_WHEEL_UP else 1.0 / 0.72, ev.position)
+		hover = _near(ev.position)
 	elif ev.button_index == MOUSE_BUTTON_LEFT:
+		hover = 0
+		map.queue_redraw()
 		if not editing:
 			for car in s.couriers:
 				if _pixel(car.pos).distance_to(ev.position) < 10:
@@ -314,11 +321,6 @@ func _draw_map() -> void:
 			map.draw_circle(p, 12, Color("ff7764") if v.state == "blocked" else GOLD, false, 2.5, true)
 		map.draw_circle(p, 8, INK)
 		map.draw_colored_polygon(PackedVector2Array([p+dir*7,p-dir*5+side*5,p-dir*5-side*5]),Color(D.VEHICLES[v.kind].color))
-	var e = D.depot(s, hover)
-	if e != null:
-		var p := _pixel(Grid.storage_center(e))
-		_tag(p + Vector2(0,-22 if p.y>44 else 36), D.title(e), Color.WHITE, 15)
-
 func _home(id: int) -> void:
 	selected_vehicle = 0
 	home = id

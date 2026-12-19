@@ -1614,6 +1614,15 @@ func pickup_cell(ground: Vector3, ray: Vector3, frac: float):
 	var best := radius * radius
 	var found = null
 	var idx: Dictionary = grid.index()
+	# Med sned kamera kan markrutan ligga bakom taket. Använd samma träff
+	# för snabbvyn och vänsterklick, även när det går ett band bakom lagret.
+	if is_world:
+		for roof in [1.37, 0.70]:
+			var p := ground + slope * float(roof)
+			var cell := Vector2i(floori(p.x), floori(p.z))
+			var depot = idx.get(cell)
+			if depot != null and depot.kind == "sink" and depot.role == "depot" and depot.has("hub") == (roof > 1.0):
+				return cell
 	for y in range(floori(minf(low.z, high.z) - radius), floori(maxf(low.z, high.z) + radius) + 1):
 		for x in range(floori(minf(low.x, high.x) - radius), floori(maxf(low.x, high.x) + radius) + 1):
 			var cell := Vector2i(x, y)

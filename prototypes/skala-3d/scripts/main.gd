@@ -7224,8 +7224,46 @@ func _test_belt_pickup() -> void:
 	hover = null
 	adopt(Game.new_game())
 
+func _test_storage_peek(home: Dictionary) -> void:
+	var peek = hud.storage_peek
+	hover = Vector2i(home.x, home.y)
+	hud._update_hint()
+	peek.refresh(0.03)
+	_st("en snabb passage över lagret ger ingen miniruta", not peek.visible)
+	hover += Vector2i.ONE
+	peek.refresh(0.17)
+	_st("alla delar av centrallagret delar miniruta, saldo och behov", peek.visible and is_same(peek.depot, home)
+		and peek.stock.size() == 5 and peek.needs.size() == 3 and peek.mouse_filter == Control.MOUSE_FILTER_IGNORE and hud._inspect().is_empty())
+	var screen := Vector2(1280,720)
+	var pointer := Vector2(620,410)
+	var box := Rect2(peek._place(pointer, screen), peek.size)
+	_st("minirutan lämnar plats för klick precis ovanför pekaren", box.end.y == pointer.y - 14 and box.get_center().x == pointer.x)
+	var inside := true
+	for edge in [Vector2(1,1), Vector2(1279,1), Vector2(1,719), Vector2(1279,719)]:
+		box = Rect2(peek._place(edge, screen), peek.size)
+		inside = inside and Rect2(Vector2.ZERO, screen).encloses(box) and not box.has_point(edge)
+	_st("minirutan ryms i alla fyra hörn utan att täcka pekaren", inside)
+	home.inv.stal = 480
+	peek.refresh(0.17)
+	_st("inleverans visas direkt och uppfyllt behov lämnar plats åt brister", peek.stock.has("stal") and peek.needs.back() == "stal")
+	home.inv.erase("stal")
+	hover = Vector2i(26,64)
+	peek.refresh(0.20)
+	_st("ett vanligt lager visar sina egna varor och behov", peek.visible and peek.stock == ["ram"] and peek.needs == ["plat"])
+	hover = null
+	peek.refresh(0.01)
+	_st("minirutan stängs direkt när pekaren lämnar lagret", not peek.visible)
+	hover = Vector2i(home.x, home.y)
+	peek.refresh(0.2)
+
 func _test_depot_picker(p, home: Dictionary) -> void:
+	p.hover = s.world.at(26,64).id
+	hud.storage_peek.refresh(0.2)
+	_st("distributionskartan visar behoven före val av mål", hud.storage_peek.visible and hud.storage_peek.needs == ["plat"] and p.dest == 0)
 	p.find_child("Home", true, false).pressed.emit()
+	hud.storage_peek.refresh(0.01)
+	_st("jämförelselistan döljer minirutan", not hud.storage_peek.visible)
+	p.hover = 0
 	_st("utgångslagret går också att välja med innehåll och behov", p.selector.rows.size() == s.depots().size() and p.selector.rows.has(home.id))
 	var esc := InputEventKey.new()
 	esc.keycode = KEY_ESCAPE
@@ -7289,7 +7327,10 @@ func _test_distribution() -> void:
 	hud.page_tabs[hud.distribution_panel].pressed.emit()
 	_st("sidomenyn och U öppnar och stänger samma sida", hud.distribution_panel.visible and hud.page_shortcut(KEY_U) and not hud.window_visible())
 	var a = s.world.at(24,44)
+	_test_storage_peek(a)
 	left_press(Vector2i(24,44))
+	_st("ett klick öppnar samma lager och ersätter minirutan", hud.storage_panel.visible and hud.storage_panel.depot.id == a.id and not hud.storage_peek.visible)
+	hover = null
 	var open: Button = hud.storage_panel.find_child("CreateLink",true,false)
 	_st("samma ikon för Skapa förbindelse direkt från ett centrallager", open != null and open.icon == hud.ui_icon("transport_link"))
 	if open != null:

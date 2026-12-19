@@ -2,6 +2,8 @@ SKALA 3D – NYHETER
 ==================
 19 december 2026
 ----------------
+- Håll pekaren över ett lager för att se varor och behov.
+  Klicka för detaljer. Snabbvyn finns även på distributionskartan.
 - Klicka på ett lager för att se innehåll, ryggsäck, behov,
   band och leveransregler i samma fönster.
 - Välj lager i listan under Skapa förbindelse. Sök på namn, vara

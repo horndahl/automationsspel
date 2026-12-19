@@ -267,6 +267,7 @@ Kör [Prova-distribution.cmd](Prova/Prova-distribution.cmd) för att följa en [
 
 [**Prova-lagerbehov.cmd**](Prova/Prova-lagerbehov.cmd) öppnar [lagerfönstret](screenshots/lagerfonster.png) i en separat provfabrik. En lärling hämtar ramar. Litium ligger 61 rutor bort. Prova att lägga till ett behov av kristall som ligger precis innanför gränsen.
 
+- Håll muspekaren över ett lager i fabriken eller på distributionskartan. [Snabbvyn](screenshots/lager-snabbvy.png) visar upp till nio varuslag och tre behov. Saldot står före målet. Orange visar vad som behöver fyllas på och grönt visar uppfyllda behov. Saknade varor visas först bland behoven.
 - Klicka på ett lager eller centrallager. Till vänster ser du lagret och ryggsäcken. Klicka på en vara för att flytta en bunt. I mitten ställer du in **Behov**. Till höger väljer du band, filter och reserver.
 - **60 rutor** öppnar [kartan över området](screenshots/behov-karta.png). Fyllda gröna punkter är lager inom räckvidd och tomma ringar ligger utanför. Gränsen syns även på marken och minikartan när du väljer eller placerar lager.
 - Avståndet räknas fågelvägen från mitt till mitt. Exakt 60 rutor fungerar. Lärlingen måste dessutom vara högst 60 rutor från lagret där den ska hämta varan.

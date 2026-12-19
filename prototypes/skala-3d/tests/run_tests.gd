@@ -3217,6 +3217,15 @@ func _belt_pickup_tests() -> void:
 	view.grid.offer(null, 3, 0, "koppar", 1)
 	end.prog = Grid.belt_step
 	check("en vara i skarven väljer bandet som faktiskt bär den", view.pickup_cell(Vector3(4.05, 0, 0.28), ray, 0.0) == Vector2i(3, 0))
+	view.is_world = true
+	var depot := Grid.make_sink(5, 1, 0, "depot")
+	view.grid.add(depot)
+	var hub := Grid.make_sink(9, 2, 0, "depot")
+	hub.merge({"w":2, "h":2, "hub":1}, true)
+	view.grid.add(hub)
+	check("pekaren över lagertaket når lagret framför markrutan", view.pickup_cell(Vector3(5.5, 0, 0.9), ray, 0.0) == Vector2i(5, 1))
+	check("centrallagrets tak kan träffas från sidan", view.pickup_cell(Vector3(8.7, 0, 3.2), Vector3(-1, -1, 0), 0.0) == Vector2i(10, 3))
+	check("pekaren precis bredvid lagret träffar inget tak", view.pickup_cell(Vector3(6.1, 0, 0.9), ray, 0.0) == null)
 	view.free()
 
 func _bridge_tests() -> void:

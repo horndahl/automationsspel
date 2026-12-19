@@ -5,6 +5,12 @@ extends RefCounted
 const NAME := "Svenska"
 
 const T := {
+	"+%d more": "+%d fler",
+	"%d / %d slots": "%d / %d platser",
+	"Empty": "Tomt",
+	"None": "Inga",
+	"Stock / target": "Saldo / mål",
+	"Click for details": "Klicka för detaljer",
 	"Connect %s to…": "Anslut %s till…",
 	"Choose home storage": "Välj utgångslager",
 	"Back to map": "Till kartan",
