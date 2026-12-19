@@ -35,8 +35,8 @@ func refresh(ui, e: Dictionary) -> void:
 	var changed := not is_same(e, depot)
 	var key := [s.item_stamp(), s.depots().size(), s.order_idx, s.side_idx, s.ice_idx, s.has_unlock("barare"),
 		e.rot, GridView.inlets(hud.main.world_view.nodes.get(e.id)), e.get("per_min", 0), e.get("drop_filter", ""),
-		hash(e.get("want", {})), hash(e.get("minimum", {})), hash(e.get("terminal", {})), hash(e.get("fill_to", {})),
-		e.counts.keys()[0] if e.counts.size() == 1 else "", _tile_size()]
+		hash(e.get("want", {})), hash(e.get("keep", {})), hash(e.get("minimum", {})), hash(e.get("terminal", {})), hash(e.get("fill_to", {})),
+		e.counts.keys()[0] if e.counts.size() == 1 else "", _tile_size(), _wide_requests()]
 	# Utmatningens nedräkning ändras varje steg. Bygg bara om när spelaren ändrar portens filter eller takt.
 	if e.has("hub"):
 		for lane in e.lanes:
@@ -81,7 +81,7 @@ func refresh(ui, e: Dictionary) -> void:
 		bag.empty.visible = s.store.values().all(func(n): return n <= 0)
 		put.disabled = bag.empty.visible
 	for it in wishes:
-		wishes[it].amount.text = "%d /" % e.inv.get(it, 0)
+		wishes[it].amount.text = str(e.inv.get(it, 0))
 	# Fasta rader medan band, lärlingar och fordon ändrar saldon.
 	if _last_poll == s.tick_n / 5:
 		return
@@ -341,10 +341,22 @@ func _requests(col: VBoxContainer, s) -> void:
 		note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		col.add_child(note)
 	else:
-		col.add_child(hud._group_label(B.t("Item  ·  stock / target")))
+		var line := _row(4)
+		var title_item: Label = hud._group_label(B.t("Item"))
+		title_item.size_flags_horizontal = SIZE_EXPAND_FILL
+		line.add_child(title_item)
+		for cell in [[B.t("Stock"), 46], [B.t("Fill to"), Freight.REQUEST_WIDTH + (72 if _wide_requests() else 0)], [B.t("Keep"), Freight.REQUEST_WIDTH], ["", 32]]:
+			var heading: Label = hud._group_label(cell[0])
+			heading.custom_minimum_size.x = cell[1]
+			heading.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+			line.add_child(heading)
+		col.add_child(line)
 		for it in B.ITEMS:
 			if want.has(it):
 				_request_row(col, it, want[it])
+		var help: Label = hud._grey(Freight.request_hint())
+		help.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		col.add_child(help)
 	col.add_child(HSeparator.new())
 	var add: Label = hud._small(B.t("Add a request · surplus in range"))
 	add.modulate = GREEN
@@ -373,6 +385,9 @@ func _requests(col: VBoxContainer, s) -> void:
 func _want(item: String, n: int) -> void:
 	hud.main.act("lager_want", [depot.x, depot.y, item, n])
 
+func _wide_requests() -> bool:
+	return get_viewport_rect().size.x >= 1600
+
 func _request_row(col: VBoxContainer, item: String, target: int) -> void:
 	var row := _row(4)
 	col.add_child(row)
@@ -384,22 +399,30 @@ func _request_row(col: VBoxContainer, item: String, target: int) -> void:
 	label.size_flags_horizontal = SIZE_EXPAND_FILL
 	row.add_child(label)
 	var amount: Label = hud._small("")
+	amount.custom_minimum_size.x = 46
+	amount.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	row.add_child(amount)
-	var choices := Freight.stock_targets(depot)
-	if target not in choices:
-		choices.append(target)
-		choices.sort()
-	var select: OptionButton = hud._options(choices.map(func(v): return [v, str(v)]), target, func(n): _want(item, n))
-	select.name = "Wish_" + item
-	select.tooltip_text = B.t("Keep in this storage")
-	row.add_child(select)
-	row.add_child(hud._button("−", _want.bind(item, maxi(0, target - B.STACK)), B.t("Wish for 20 fewer")))
-	row.add_child(hud._button("+", _want.bind(item, mini(Grid.storage_slots(depot) * B.STACK, target + B.STACK)), B.t("Wish for 20 more")))
-	row.add_child(hud._button("×", _want.bind(item, -1), B.t("Remove the wish")))
+	if _wide_requests():
+		_request_button(row, "−", _want.bind(item, maxi(0, target - B.STACK)), B.t("Wish for 20 fewer"))
+	row.add_child(Freight.request_picker(hud, depot, item))
+	if _wide_requests():
+		_request_button(row, "+", _want.bind(item, mini(Grid.storage_slots(depot) * B.STACK, target + B.STACK)), B.t("Wish for 20 more"))
+	row.add_child(Freight.request_picker(hud, depot, item, true))
+	_request_button(row, "×", _want.bind(item, -1), B.t("Remove the wish"))
+	if depot.get("keep", {}).has(item):
+		var summary: Label = hud._small(Freight.request_summary(depot, item))
+		summary.modulate = GOLD if Freight.Game.haul_limit(depot, item) > depot.keep[item] else GREEN
+		summary.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		col.add_child(summary)
 	var status: RichTextLabel = hud._rich(0)
 	status.add_theme_font_size_override("normal_font_size", 13)
 	col.add_child(status)
 	wishes[item] = {"amount": amount, "status": status}
+
+func _request_button(row: HBoxContainer, caption: String, cb: Callable, tip: String) -> void:
+	var button: Button = hud._button(caption, cb, tip)
+	button.custom_minimum_size.x = 32
+	row.add_child(button)
 
 func _settings(col: VBoxContainer, s) -> void:
 	col.add_child(_heading(B.t("Belts"), "transport_link"))

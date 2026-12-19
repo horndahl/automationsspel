@@ -66,8 +66,8 @@ func _icon(px: int) -> TextureRect:
 	return rect
 
 func _set_icon(rect: TextureRect, row: Report.Row) -> void:
-	rect.texture = hud.ui_icon("droppe") if row.liquid else hud.item_icon(row.item)
-	rect.modulate = B.FLUIDS[row.item].color if row.liquid else Color.WHITE
+	rect.texture = hud.item_icon(row.item)
+	rect.texture_filter = TEXTURE_FILTER_LINEAR_WITH_MIPMAPS if row.liquid else TEXTURE_FILTER_PARENT_NODE
 
 func _tab(text: String, cb: Callable) -> Button:
 	var btn: Button = hud._button(text, cb)

@@ -137,6 +137,7 @@ func _init() -> void:
 	_haul_range_tests()
 	_distribution_tests()
 	_fleet_limit_tests()
+	_buffer_tests()
 	_probe_tests()
 	_truck_route_tests()
 	_buy_line_truck_tests()
@@ -6020,6 +6021,54 @@ func _distribution_tests() -> void:
 	check("samma bil försörjer två mottagare och levererar returlasten", s.world.at(26,64).inv.plat == 280 and s.world.at(44,63).inv.motor == 140 and s.world.at(24,44).inv.ram == 120)
 	check("alla fordon återvänder när behovet är täckt", s.couriers.all(func(unit): return unit.to == 0 and unit.state == "idle" and unit.carry.is_empty()) and s.world.at(24,44).inv.stal == 480 and s.world.at(24,44).inv.litium == 120)
 	check("ett stopp kan tas bort när fordonet är hemma", s.distribution_remove(1,s.world.at(44,63).id) == null and s.couriers[0].legs.size() == 1)
+
+func _buffer_tests() -> void:
+	print("buffertlager")
+	var s = Demo.freight_yard()
+	var a = s.world.at(38, 30)
+	var b = s.world.at(38, 43)
+	var c = s.world.add(Grid.make_sink(27, 43, 0, "depot"))
+	a.inv = {"stal": 300}
+	b.inv = {}
+	c.inv = {}
+	s.lager_want(b.x, b.y, "stal", 150)
+	s.lager_want(c.x, c.y, "stal", 100)
+	check("vanliga behov skyddar fortfarande hela målet", Game.haul_limit(b, "stal") == 150 and s.haul_short(b, "stal") == 150)
+	var op := cmd("lager_keep", [b.x, b.y, "stal", 100], s.player)
+	var guest = Game.from_bytes(s.to_bytes())
+	check("bufferten fungerar även i nätspel", Game.valid_cmd(op) and s.exec_cmd(op) == null and guest.exec_cmd(op) == null
+		and s.checksum() == guest.checksum() and Game.haul_limit(b, "stal") == 100)
+	check("ogiltiga gränser och varor nekas", not Game.valid_cmd(cmd("lager_keep", [b.x, b.y, "stal", -1], s.player))
+		and s.lager_keep(b.x, b.y, "stal", 151) != null and s.lager_keep(b.x, b.y, "motor", 0) != null)
+	var plan := preload("res://scripts/delivery_path.gd").new()
+	s.distribution_link(a.id, b.id, "van", 0, plan.plan(plan.snapshot(s, a, b, "van")))
+	s.distribution_link(b.id, c.id, "moped", 0, plan.plan(plan.snapshot(s, b, c, "moped")))
+	ticks(s, 12)
+	var saved = Game.from_text(s.to_text())
+	ticks(s, 1000)
+	ticks(saved, 1000)
+	check("två turer med 50 stål till nästa lager och påfyllning till 150", a.inv.get("stal") == 50 and b.inv.get("stal") == 150
+		and c.inv.get("stal") == 100 and s.couriers.size() == 2 and s.couriers[1].trips == 2, [a.inv,b.inv,c.inv])
+	check("sparad buffert fylls på även efter laddning", saved.world.at(b.x,b.y).get("keep") == {"stal":100}
+		and saved.world.at(b.x,b.y).inv == b.inv and saved.world.at(c.x,c.y).inv == c.inv)
+	s.lager_minimum(b.x,b.y,"stal",125)
+	check("högre lägsta saldo skyddas även mot vidare leverans", s.haul_spare(b,"stal") == 25)
+	s.lager_minimum(b.x,b.y,"stal",0)
+	s.lager_keep(c.x,c.y,"stal",80)
+	c.inv.stal = 75
+	a.inv.clear()
+	var job = s._find_haul({"x":b.x,"y":b.y})
+	check("lärlingar ser bara vad nästa buffert behöver upp till sitt skydd", s.nearby_surplus(c).get("stal") == 5
+		and job != null and job.n == 5, job)
+	ticks(s, 500)
+	check("två buffertar skickar inte samma last i en slinga", b.inv.get("stal") == 145 and c.inv.get("stal") == 80
+		and s.couriers[1].trips == 3 and s.couriers[1].state == "idle")
+	s.lager_keep(b.x, b.y, "stal", 0)
+	check("ett rent mellanlager lämnar ut allt", s.haul_spare(b, "stal") == 145 and s.haul_short(b, "stal") == 5)
+	s.lager_want(b.x, b.y, "stal", -1)
+	s.lager_want(b.x, b.y, "stal", 150)
+	s.lager_want(c.x, c.y, "stal", 40)
+	check("raderade och sänkta behov har inget gammalt buffertvärde", not b.has("keep") and not c.has("keep") and Game.haul_limit(b, "stal") == 150 and Game.haul_limit(c, "stal") == 40)
 
 func _fleet_limit_tests() -> void:
 	var s = Demo.freight_yard()

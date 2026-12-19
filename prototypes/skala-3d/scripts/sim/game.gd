@@ -2542,6 +2542,7 @@ const CMD_ARGS := {
 	"lager_fill": [TYPE_INT, TYPE_STRING, TYPE_INT],
 	"lager_minimum": [TYPE_INT, TYPE_INT, TYPE_STRING, TYPE_INT],
 	"lager_want": [TYPE_INT, TYPE_INT, TYPE_STRING, TYPE_INT],
+	"lager_keep": [TYPE_INT, TYPE_INT, TYPE_STRING, TYPE_INT],
 	"lager_rate": [TYPE_INT, TYPE_INT, TYPE_INT],
 	"lager_filter": [TYPE_INT, TYPE_INT, TYPE_STRING],
 	"hub_output": [TYPE_INT, TYPE_INT, TYPE_INT, TYPE_STRING, TYPE_INT],
@@ -2703,6 +2704,7 @@ static func valid_cmd(c) -> bool:
 		"lager_fill": return a[0] > 0 and a[1] in B.ITEMS and a[2] >= 0 and a[2] <= B.HUB_CAP
 		"lager_minimum": return a[2] in B.ITEMS and a[3] >= 0 and a[3] <= B.HUB_CAP
 		"lager_want": return a[2] in B.ITEMS and a[3] >= -1 and a[3] <= B.HUB_CAP
+		"lager_keep": return a[2] in B.ITEMS and a[3] >= 0 and a[3] <= B.HUB_CAP
 		"truck_take", "truck_put": return (a[0] == "" or a[0] in B.ITEMS) and a[1] >= 0
 	return true
 
@@ -4052,8 +4054,31 @@ func lager_want(x: int, y: int, item: String, n: int):
 		e.get("urgent", []).erase(item)
 	else:
 		e.want[item] = mini(n, Grid.storage_slots(e) * B.STACK)
+	if e.get("keep", {}).has(item) and n <= int(e.keep[item]):
+		_clear_keep(e, item)
 	log_event("lager_want", {"item": item, "n": n})
 	return null
+
+## Utan ett eget värde följer skyddet alltid målet, även i äldre sparningar.
+func lager_keep(x: int, y: int, item: String, n: int):
+	var e = _depot_at(x, y)
+	if e == null:
+		return B.t("That is not a storage.")
+	var goal: int = e.get("want", {}).get(item, -1)
+	if item not in B.ITEMS or n < 0 or n > goal:
+		return B.t("Invalid minimum stock.")
+	if n == goal:
+		_clear_keep(e, item)
+	else:
+		if not e.has("keep"):
+			e["keep"] = {}
+		e.keep[item] = n
+	return null
+
+static func _clear_keep(e: Dictionary, item: String) -> void:
+	e.get("keep", {}).erase(item)
+	if e.get("keep", {}).is_empty():
+		e.erase("keep")
 
 ## Summan av varje vara över alla lager.
 func stock_totals() -> Dictionary:
@@ -4071,7 +4096,8 @@ func depots_with(item: String) -> Array:
 ## Reglerna avser samma varor. Ett lägsta saldo på 20 och ett behov på 10 skyddar 20.
 static func haul_limit(e: Dictionary, item: String) -> int:
 	var reserve: int = e.terminal.reserve if e.has("terminal") and e.terminal.item == item else 0
-	return maxi(reserve, maxi(int(e.get("minimum", {}).get(item, 0)), int(e.get("want", {}).get(item, 0))))
+	var keep: int = e.get("keep", {}).get(item, e.get("want", {}).get(item, 0))
+	return maxi(reserve, maxi(int(e.get("minimum", {}).get(item, 0)), keep))
 
 ## Så mycket av varan lagret kan lämna ifrån sig, utöver det som lärlingar redan är på väg att hämta.
 func haul_spare(e: Dictionary, item: String, except = null) -> int:
@@ -4088,6 +4114,16 @@ func haul_spare(e: Dictionary, item: String, except = null) -> int:
 			out -= int(h.n)
 	return out
 
+## Två buffertar får hjälpa varandra upp till skyddat saldo. Därutöver
+## skickar de bara överskott över hela målet, annars pendlar samma last.
+func haul_offer(src: Dictionary, dst: Dictionary, item: String, except = null) -> int:
+	var spare := haul_spare(src, item, except)
+	if spare <= 0 or not src.get("keep", {}).has(item) or not dst.get("keep", {}).has(item):
+		return spare
+	var extra := spare - maxi(0, int(src.want[item]) - haul_limit(src, item))
+	var gap := haul_limit(dst, item) - int(dst.get("inv", {}).get(item, 0)) - haul_incoming(dst, item, except)
+	return mini(spare, maxi(0, maxi(extra, gap)))
+
 ## Vad andra lager i cirkeln kan avvara. Önskemål och pågående
 ## hämtningar är redan avdragna. Bara den öppna lagerpanelen frågar.
 func nearby_surplus(target: Dictionary) -> Dictionary:
@@ -4097,7 +4133,7 @@ func nearby_surplus(target: Dictionary) -> Dictionary:
 		if is_same(src, target) or center.distance_to(Grid.storage_center(src)) > B.HAUL_RANGE:
 			continue
 		for it in src.get("inv", {}):
-			var spare := haul_spare(src, it)
+			var spare := haul_offer(src, target, it)
 			if spare > 0:
 				out[it] = int(out.get(it, 0)) + spare
 	return out
@@ -4168,7 +4204,7 @@ func haul_status(e: Dictionary, item: String) -> Dictionary:
 				if is_same(source, e):
 					continue
 				var distance := Grid.storage_center(source).distance_to(dp)
-				if distance < nearest and haul_spare(source, item) > 0:
+				if distance < nearest and haul_offer(source, e, item) > 0:
 					nearest = distance
 					if nearest <= B.HAUL_RANGE:
 						break
@@ -4232,7 +4268,7 @@ func _find_haul(r: Dictionary):
 				var walk := here.distance_to(sp)
 				if leg > B.HAUL_RANGE or walk > B.HAUL_RANGE or walk + leg + bias >= bd:
 					continue
-				var spare := haul_spare(src, it)
+				var spare := haul_offer(src, d, it)
 				if spare <= 0:
 					continue
 				bd = walk + leg + bias
@@ -4287,7 +4323,7 @@ func _tick_hauler(r: Dictionary, spd: float, quick: int) -> bool:
 	r.erase("route")
 	# Lagren kan ha fyllts eller fått nya önskemål under promenaden.
 	if not h.got:
-		var take := mini(int(h.n), mini(haul_spare(src, h.it, h), haul_short(dst, h.it, h)))
+		var take := mini(int(h.n), mini(haul_offer(src, dst, h.it, h), haul_short(dst, h.it, h)))
 		if take <= 0:
 			r["haul"] = null # någon annan hann ta det
 			return false

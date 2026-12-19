@@ -2,6 +2,10 @@ SKALA 3D – NYHETER
 ==================
 20 december 2026
 ----------------
+- Lager kan skicka vidare varor som de själva beställer. Välj
+  Fyll till 150 och Behåll 100 för att kunna skicka vidare 50.
+- Alla fem vätskor har egna symboler i recept och produktion.
+  Leta efter grodden i den ljusgröna droppen för näring.
 - Du kan ha 24 distributionsfordon i stället för 12. När du skapar
   en förbindelse ser du hur många platser som används.
 - Garaget har två öppningar mot kolfältet. Lärlingarna går genom

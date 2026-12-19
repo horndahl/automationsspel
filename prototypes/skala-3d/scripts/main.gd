@@ -1647,7 +1647,7 @@ func _done(c: Dictionary, r) -> void:
 					play("click", -10.0)
 					if teach != null:
 						_teach_coal(c.a[0], c.a[1])
-		"lager_want", "lager_fill", "lager_rate", "lager_filter", "lager_minimum", "hub_output", "hub_name", "set_terminal":
+		"lager_want", "lager_keep", "lager_fill", "lager_rate", "lager_filter", "lager_minimum", "hub_output", "hub_name", "set_terminal":
 			if c.op == "set_terminal":
 				hud.terminal_updated()
 			if c.op == "lager_fill" and hud.production_panel.visible:
@@ -7304,6 +7304,12 @@ func _test_liquid_book() -> void:
 	var post_card = hud.book_right.find_child("Liquid_post", true, false)
 	_st("näring har två källor och leder till bevattnaren", pages.size() == 5 and hud.book_item == "naring"
 		and pages.naring.sources.size() == 2 and pages.naring.uses[0].vt == "post" and post_card != null)
+	var drops := {}
+	for f in B.FLUIDS:
+		var icon = hud.book_rows[f].icon
+		if icon != null and icon == hud.item_icon(f):
+			drops[icon] = true
+	_st("varje vätska har en egen återanvänd ikon", drops.size() == B.FLUIDS.size())
 	hud.book_search.text = B.t(B.FLUID_PARTS.post.name)
 	hud._update_book()
 	_st("sökning på bevattnaren hittar vatten och näring", hud.book_rows.vatten.visible and hud.book_rows.naring.visible and not hud.book_rows.rasav.visible)
@@ -7343,6 +7349,7 @@ func _test_liquid_book() -> void:
 	hud.show_production(true)
 	var panel = hud.production_panel
 	panel._rows.naring.button.pressed.emit()
+	_st("produktionen visar samma näringsikon som receptboken", panel._image.texture == hud.item_icon("naring"))
 	var can_open: bool = panel._recipe.visible
 	panel._recipe.pressed.emit()
 	_st("produktionens vätskerad öppnar rätt recept", can_open and hud.book_visible() and hud.book_item == "naring")
@@ -7551,6 +7558,18 @@ func _test_distribution() -> void:
 	_test_storage_peek(a)
 	left_press(Vector2i(24,44))
 	_st("ett klick öppnar samma lager och ersätter minirutan", hud.storage_panel.visible and hud.storage_panel.depot.id == a.id and not hud.storage_peek.visible)
+	var keep = hud.storage_panel.find_child("Keep_stal", true, false)
+	if keep != null:
+		keep.item_selected.emit(0)
+	_st("lagret kan skicka vidare hela påfyllningen", a.get("keep", {}).get("stal") == 0 and a.want.stal == 480)
+	hud.show_distribution(true, a.id)
+	var other = hud.delivery_page.find_child("Keep_stal", true, false)
+	_st("samma gräns syns i distribution", other != null and other.text == "0")
+	if other != null:
+		other.item_selected.emit(other.item_count - 1)
+	_st("hela målet kan skyddas igen från distribution", not a.has("keep") and Game.haul_limit(a,"stal") == 480)
+	hud.close_window()
+	left_press(Vector2i(24,44))
 	hover = null
 	var open: Button = hud.storage_panel.find_child("CreateLink",true,false)
 	_st("samma ikon för Skapa förbindelse direkt från ett centrallager", open != null and open.icon == hud.ui_icon("transport_link"))
@@ -8538,7 +8557,7 @@ func _selftest(f: int) -> void:
 				_st("välj 2 000 direkt i lärlingarnas önskemål", depot.want.plat == B.HUB_CAP)
 				Grid.inv_add(depot, "plat", 1)
 				hud.refresh_context()
-				_st("antalet vid önskemålet följer inleveranser", hud.storage_panel.wishes.plat.amount.text == "%d /" % depot.inv.plat)
+				_st("antalet vid önskemålet följer inleveranser", hud.storage_panel.wishes.plat.amount.text == str(depot.inv.plat))
 				var edit = hud.storage_panel.find_child("HubName", true, false)
 				edit.text = " Sundby "
 				edit.text_submitted.emit(edit.text)

@@ -732,11 +732,13 @@ static func ui_icon(name: String) -> ImageTexture:
 			box.call(6, 12, 9.5, 18)
 			box.call(12, 5, 15.5, 18)
 			box.call(18, 8, 21.5, 18)
-		"droppe", "droppe_stor":
+		"droppe":
 			dot.call(Vector2(12, 14), 7.5)
 			for j in 12:
 				dot.call(Vector2(12, 2 + j), 0.6 + j * 0.62)
-			dot.call(Vector2(9, 15), 1.8, clear)
+			for j in 6:
+				dot.call(Vector2(8 + j * j * 0.1, 15 - j), 1.1, clear)
+			dot.call(Vector2(9.4, 18), 0.85, clear)
 		"kompakt", "normal":
 			for dir in [Vector2(-1, -1), Vector2(1, -1), Vector2(-1, 1), Vector2(1, 1)]:
 				var p: Vector2 = Vector2(12, 12) + dir * (3 if name == "kompakt" else 8)
@@ -840,8 +842,7 @@ static func ui_icon(name: String) -> ImageTexture:
 			ring.call(Vector2(12, 12), 8.6, 2.0)
 			line.call([Vector2(9.4, 9.6), Vector2(10.1, 7.7), Vector2(12, 6.9), Vector2(13.9, 7.7), Vector2(14.5, 9.5), Vector2(13.6, 11.2), Vector2(12, 12.4), Vector2(12, 14)], 1.8)
 			dot.call(Vector2(12, 16.9), 1.25)
-	if name != "droppe_stor":
-		img.resize(36, 36, Image.INTERPOLATE_LANCZOS)
+	img.resize(36, 36, Image.INTERPOLATE_LANCZOS)
 	var tex := ImageTexture.create_from_image(img)
 	_ui_icons[name] = tex
 	return tex
@@ -5344,14 +5345,10 @@ func _group_label(text: String) -> Label:
 func _item_button(it: String, selected := false, in_list := false) -> Button:
 	var b := Button.new()
 	b.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	b.text = "  " + (B.fluid_name(it) if B.FLUIDS.has(it) else B.item_name(it))
+	b.icon = item_icon(it)
 	if B.FLUIDS.has(it):
-		b.text = "  " + B.fluid_name(it)
-		b.icon = ui_icon("droppe")
-		for state in ["normal", "hover", "pressed", "hover_pressed", "focus"]:
-			b.add_theme_color_override("icon_" + state + "_color", B.FLUIDS[it].color)
-	else:
-		b.text = "  " + B.item_name(it)
-		b.icon = item_icon(it)
+		b.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	b.add_theme_constant_override("icon_max_width", 26)
 	b.alignment = HORIZONTAL_ALIGNMENT_LEFT
 	b.focus_mode = Control.FOCUS_NONE
@@ -5549,9 +5546,7 @@ func _rebuild_book() -> void:
 	var head := HBoxContainer.new()
 	head.add_theme_constant_override("separation", 12)
 	var ic := TextureRect.new()
-	ic.texture = ui_icon("droppe_stor") if liquid else item_icon(item)
-	if liquid:
-		ic.modulate = B.FLUIDS[item].color
+	ic.texture = item_icon(item)
 	ic.custom_minimum_size = Vector2(64, 64)
 	ic.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	ic.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED

@@ -397,7 +397,8 @@ func _key() -> int:
 	var e = D.depot(s, home)
 	return hash([s.item_stamp(), s.depots().map(func(d): return [d.id,d.get("title","")]),
 		s.couriers.map(func(v): return [v.id,v.legs.size()]),
-		[e.get("want",{}), e.get("urgent",[]), e.get("disabled_supply",[]), e.get("drop_filter","")] if e != null else null])
+		[e.get("want",{}), e.get("keep",{}), e.get("minimum",{}), e.get("terminal",{}),
+			e.get("urgent",[]), e.get("disabled_supply",[]), e.get("drop_filter","")] if e != null else null])
 
 func _pick_menu(items: Array, current, cb: Callable) -> OptionButton:
 	var menu: OptionButton = hud._options(items,current,cb)
@@ -478,9 +479,9 @@ func _needs(e: Dictionary) -> void:
 		body.add_child(_note(B.t("Set the stock to keep here. Other storages only send their surplus.")))
 	else:
 		var table := GridContainer.new()
-		table.columns = 6
+		table.columns = 7
 		table.add_theme_constant_override("h_separation", 6)
-		for heading in [B.t("Item"),B.t("Stock"),B.t("Target"),B.t("En route"),"",""]:
+		for heading in [B.t("Item"),B.t("Stock"),B.t("Fill to"),B.t("Keep"),B.t("En route"),"",""]:
 			table.add_child(hud._group_label(heading))
 		for item in B.ITEMS:
 			if not wants.has(item):
@@ -502,14 +503,8 @@ func _needs(e: Dictionary) -> void:
 			table.add_child(tag)
 			var count: Label = hud._small("")
 			table.add_child(count)
-			var options: Array = hud.FreightPanel.stock_targets(e)
-			if not options.has(wants[it]):
-				options.append(wants[it])
-				options.sort()
-			var pick := _pick_menu(options.map(func(n): return [n,str(n)]),wants[it],func(n): hud.main.act("lager_want",[e.x,e.y,it,n]))
-			pick.size_flags_horizontal = SIZE_FILL
-			pick.custom_minimum_size.x = 78
-			table.add_child(pick)
+			table.add_child(hud.FreightPanel.request_picker(hud, e, it))
+			table.add_child(hud.FreightPanel.request_picker(hud, e, it, true))
 			var arriving: Label = hud._small("")
 			arriving.mouse_filter = MOUSE_FILTER_PASS
 			table.add_child(arriving)
@@ -521,6 +516,7 @@ func _needs(e: Dictionary) -> void:
 			table.add_child(prio)
 			table.add_child(hud._button("×",func(): hud.main.act("lager_want",[e.x,e.y,it,-1]),B.t("Remove the wish")))
 		body.add_child(table)
+		body.add_child(_note(hud.FreightPanel.request_hint()))
 	body.add_child(hud._group_label(B.t("Accept deliveries from")))
 	var modes := HFlowContainer.new()
 	for m in D.MODES:

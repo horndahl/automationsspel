@@ -272,7 +272,15 @@ Kör [Prova-distribution.cmd](Prova/Prova-distribution.cmd) för att följa en [
 
 **Fordonsplatser.** Du kan ha **24 distributionsfordon** i världen. Flakmopeder, distributionsbilar, skåplastbilar och lastdrönare delar på platserna. När du skapar en förbindelse visar **Nytt fordon** hur många som används. Vid 24/24 kan du fortfarande välja **+ Stopp** på ett befintligt fordon. Inspelade linjer har sex egna platser.
 
-**Lagerregler.** Lärlingar, distributionsfordon och inspelade linjer räknar av varandras bokningar. Ett behov skyddar lagrets eget saldo vid hämtning. **Terminal** styr varufiltret för inspelade linjer. En reserv där skyddar också varan vid annan automatisk hämtning.
+**[Buffertlager](screenshots/buffertlager.png)** låter dig beställa mer än du vill behålla. Välj **Behov** i ett lager eller öppna **Distribution** med **U**. För att få stål från stålverket via mellanlagret till en avlägsen fabrik gör du så här.
+
+1. Låt stålverket mata sitt lager och skapa en förbindelse till mellanlagret.
+2. Välj stål i mellanlagret. Sätt **Fyll till** på 150 och **Behåll** på 100. När det finns 150 kan nästa fordon hämta 50. Efter hämtningen begär mellanlagret påfyllning till 150 igen.
+3. Skapa en förbindelse från mellanlagret till fabriken. Begär 100 stål där och låt **Behåll** följa målet. Två leveranser om 50 fyller ett tomt fabrikslager.
+
+**Behåll** följer målet tills du väljer ett lägre antal. Välj 0 om hela leveransen får gå vidare. Välj samma antal i båda fälten för att återställa skyddet. Två buffertar för samma vara kan hjälpa varandra upp till det skyddade antalet. Därefter skickar de bara vidare varor utöver det egna påfyllningsmålet till varandra. Det hindrar att samma last åker fram och tillbaka.
+
+**Lagerregler.** Lärlingar, distributionsfordon och inspelade linjer räknar av varandras bokningar. **Terminal** styr varufiltret för inspelade linjer. En högre transportreserv eller ett högre **Lägsta saldo** gäller även när ett lager skickar varor vidare. Använd **Lägsta saldo** om också band och byggen ska lämna kvar en reserv.
 
 **Om fordonet står still.** Kontrollera mottagarens behov, lediga platser, vilka transportsätt som är aktiverade och om det finns överskott. Ett hinder som byggs över vägen stoppar fordonet tills vägen blir fri. Får lasten inte plats vid ankomst åker den med tillbaka. Vill du byta väg kan du skrota fordonet och välja en ny förbindelse.
 
@@ -558,7 +566,9 @@ I [**Prova rörkorsning**](Prova/Prova-rorkorsning.cmd) går det gröna närings
 
 ![En blå vattenledning över ett grönt näringsrör](screenshots/rorkorsning.png)
 
-Markera det gröna röret och tryck **K**. Du kan också välja **Recept → Vätskor → Näring**. Sök på en vätska eller en byggnad, till exempel **Bevattnare**. Välj en ingrediens för att följa tillverkningen bakåt. Med **Välj byggnad** får du placeringsverktyget.
+Markera det gröna röret och tryck **K**. Du kan också välja [**Recept → Vätskor → Näring**](screenshots/vatskeikoner.png). Varje droppe har samma symbol i recepten och i produktionsöversikten. Näring har en grodd, vatten har vågor, råsav har en gran, biodrivmedel har en låga och tjärharts har en kristall.
+
+Sök på en vätska eller en byggnad, till exempel **Bevattnare**. Välj en ingrediens för att följa tillverkningen bakåt. Med **Välj byggnad** får du placeringsverktyget.
 
 Efter forskningen **Vätskor** hittar du vatten, råsav och biodrivmedel. **Fraktionering** ger även tjärharts och näring. För enbart näring väljer du receptet med 2 L biodrivmedel och 1 L vatten i spjälkaren. Det ger 2 L näring på fyra sekunder. Led näringen till en **bevattnare** högst fem rutor från odlingsbädden. Både vatten och näring återställer jordens bördighet. Näring fördubblar även trädens tillväxt.
 

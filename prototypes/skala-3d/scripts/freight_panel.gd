@@ -62,10 +62,49 @@ static func _icon(img: Texture2D, px := 32) -> TextureRect:
 
 ## Snabbval för både terminalens mål och vad lärlingarna ska fylla på.
 static func stock_targets(e: Dictionary) -> Array:
-	var choices := [0, 1, 2, 4, 5, 8, 10, 12, 15, 20, 30, 40, 60, 80, 100, 120, 160, 200, 300, B.LAGER_CAP]
+	var choices := [0, 1, 2, 4, 5, 8, 10, 12, 15, 20, 30, 40, 50, 60, 80, 100, 120, 150, 160, 200, 300, B.LAGER_CAP]
 	if e.has("hub"):
 		choices.append_array([500, 600, 800, 1000, 1200, 1500, 1800, B.HUB_CAP])
 	return choices
+
+## Samma val i lagerfönstret och på distributionskartan.
+const REQUEST_WIDTH := 76
+
+static func request_hint() -> String:
+	return B.t("Set Keep below Fill to so the storage can supply others.")
+
+static func request_picker(ui, e: Dictionary, item: String, keep := false) -> OptionButton:
+	var goal: int = e.want[item]
+	var held: int = e.get("keep", {}).get(item, goal)
+	var value := held if keep else goal
+	var cap := goal if keep else Grid.storage_slots(e) * B.STACK
+	var options := stock_targets(e).filter(func(n): return n <= cap)
+	for n in [value, goal, maxi(0, value - B.STACK), mini(cap, value + B.STACK)]:
+		if not options.has(n):
+			options.append(n)
+	options.sort()
+	var action := "lager_keep" if keep else "lager_want"
+	var pick: OptionButton = ui._options(options.map(func(n): return [n, str(n)]), value,
+		func(n): ui.main.act(action, [e.x, e.y, item, n]))
+	pick.name = ("Keep_" if keep else "Wish_") + item
+	pick.fit_to_longest_item = false
+	pick.custom_minimum_size.x = REQUEST_WIDTH
+	pick.add_theme_font_size_override("font_size", 14)
+	pick.tooltip_text = B.t("Deliveries refill this storage up to the target.")
+	if keep:
+		pick.tooltip_text = B.t("Fill to 150 and keep 100 to pass on up to 50. Set both numbers equal to protect the full target.")
+		pick.disabled = goal == 0
+		if held < goal:
+			var limit := Game.haul_limit(e, item)
+			pick.add_theme_color_override("font_color", GOLD if limit > held else MINT)
+			pick.tooltip_text += "\n" + request_summary(e, item)
+	return pick
+
+static func request_summary(e: Dictionary, item: String) -> String:
+	var limit := Game.haul_limit(e, item)
+	if limit > int(e.keep[item]):
+		return B.t("Minimum stock or terminal reserve protects %d.") % limit
+	return B.t("Can pass on up to %d when refilled.") % (int(e.want[item]) - limit)
 
 ## Etiketter ignorerar normalt musen. Ge hela ordet samma hjälp som varuvalet.
 static func _help_label(caption: String, tip: String, px := 14, expand := true) -> Label:

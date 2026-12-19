@@ -189,7 +189,7 @@ static func _manifest(s, src: Dictionary, dst: Dictionary, kind: String) -> Dict
 		for it in dst.get("want", {}):
 			if priority(dst, it) != urgent or int(src.get("inv", {}).get(it, 0)) <= 0:
 				continue
-			var n := mini(s.haul_spare(src, it), s.haul_short(dst, it))
+			var n := mini(s.haul_offer(src, dst, it), s.haul_short(dst, it))
 			if n <= 0:
 				continue
 			n = mini(n, Grid.inv_room({"inv":cargo}, it, slots))
