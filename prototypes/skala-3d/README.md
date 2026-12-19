@@ -592,6 +592,14 @@ Beställningarna 1–6 leder fram till sondmodulen. Den sjunde kräver månlanda
 - **Berg och sjöar** finns i de nya markerna. Där går det inte att bygga, gå eller köra, så du får bygga och köra runt dem. Den gamla världen och marken runt varje malmfält är alltid fri, och alla fält går att nå med bil.
 - **Kartan** öppnas med **M**. Den visar utforskade områden, det du har byggt och var du står. Med **Zooma in** och **Hela världen** växlar du mellan din närmiljö och översikten.
 
+### Välkommen tillbaka
+
+När du öppnar en befintlig fabrik i enspelarläge får du en [pausad översikt](screenshots/valkommen-tillbaka.png). Här ser du den senaste aktiviteten som spelet känner igen, målet och vad som återstår. För en taktorder ser du också hur mycket som fattas per minut vid kajen. Under **Forskning** ser du vad verkstaden väntar på, om lärlingarna är på väg eller om ryggsäcken räcker.
+
+**Visa stopp** flyttar kameran till problemet och lämnar spelaren på plats. Ett stopp på den aktuella orderns produktionslinje går före ett närmare stopp i en annan del av fabriken. När exakt en bandruta saknas kan du välja **Visa luckan**. Du bestämmer själv hur du vill laga den.
+
+Tryck **Esc** eller välj **Fortsätt** för att spela. Öppna **Esc → Min fabrik** när du vill se läget igen. Även med rådgivaren avstängd ser du mål, driftstopp och pågående forskning.
+
 ### Rådgivaren
 
 [Rådgivaren i orderpanelen](screenshots/radgivare.png) är på från start. [Flera råd kan visas samtidigt](screenshots/radgivare-flera.png). Du kan bläddra mellan projekt där ryggsäcken täcker de delar som återstår efter det som redan finns i verkstaden. Klicka på ett råd för att öppna projektet eller packbilen. Du bestämmer när du vill lämna in material eller köpa bilen. Öppna kartan från rådet för att markera rätt malm. När motorordern är klar visar rådgivaren hur du gör den första containern. Senare kan du gå direkt till rätt forskningsprojekt och se vad som saknas. Före projektstart räknas materialet i hela fabriken. Sedan tipsar rådgivaren om det som ännu saknas i verkstaden. Du väljer själv när forskningen ska starta.
@@ -600,7 +608,9 @@ Ett kort tips kan också dyka upp utan att spelet pausas. **Visa borr** pekar ut
 
 **Om ingen lämnar in material.** Öppna **F** och kontrollera att lärlingarna är påslagna. De hämtar överskott från lager. När en lärling inte kan nå lagret släpps bokningen så att en annan kan ta över. Om vägen stängs efter lastning behåller lärlingen varan. Du kan också gå fram till verkstaden och lämna in delar från ryggsäcken.
 
-Krysset på rådgivarens fasta kort stänger av råden. Du kan alltid slå på eller av dem under **Esc → Inställningar → Rådgivaren**. Valet sparas lokalt i vanliga spel. I kompaktläge döljs hela orderpanelen tills du trycker **F2** igen.
+Om en bärare eller ett distributionsfordon har suttit fast i fem spelsekunder kan **Visa rutt** ta dig till rätt linje eller förbindelse. Saknas ett lager kan du få rådet direkt. Efter två handskördar kan du få en genväg till skördaren eller dess forskning. Lärlingarnas skördar räknas för sig och en bädd som redan har en skördare behöver inget tips.
+
+Pausknappen på rådgivarens kort lägger undan det aktuella rådet tillfälligt. **Visa råd** tar tillbaka det. Andra problem och nya mål kan fortfarande visas. Krysset på rådgivarens fasta kort stänger av råden. Du kan alltid slå på eller av dem under **Esc → Inställningar → Rådgivaren**. Valet sparas lokalt i vanliga spel. I kompaktläge döljs hela orderpanelen tills du trycker **F2** igen.
 
 ### Forskning
 

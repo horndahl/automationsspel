@@ -35,6 +35,7 @@ var args := {}
 const MINI_CFG := "user://skala3d_karta.cfg"
 const ADVISOR_CFG := "user://skala3d_radgivare.cfg"
 var advisor_on := true
+var return_stamp := 0 # tid på källfilen, bara tills spelaren fortsätter
 var mini_zoom := Hud.MINI_DEFAULT
 var saving := true
 var acc := 0.0
@@ -265,6 +266,8 @@ func _ready() -> void:
 		s = Game.from_text(lf.get_as_text()) if lf != null else null
 		if s == null:
 			s = _fresh_game()
+		elif args.has("meny"):
+			return_stamp = FileAccess.get_modified_time(args.load)
 	elif args.has("demo"):
 		s = Demo.build(args.demo if args.demo != "1" else "golv")
 		# Demot startar i en färdig fabrik. Visa bara händelser som sker medan man spelar.
@@ -275,12 +278,16 @@ func _ready() -> void:
 		s = _load()
 		if s == null:
 			s = _fresh_game()
+		elif args.has("meny"):
+			return_stamp = FileAccess.get_modified_time(save_path)
 	elif args.has("new") or args.has("selftest") or args.has("shot") or args.has("host") or args.has("join"):
 		s = _fresh_game()
 	else:
 		s = _load()
 		if s == null:
 			s = _fresh_game()
+		else:
+			return_stamp = FileAccess.get_modified_time(save_path)
 	if args.has("at"):
 		# för skärmbilder: ställ gubben på en plats, t.ex. --at=55,18
 		var xy: PackedStringArray = str(args.at).split(",")
@@ -461,7 +468,7 @@ func _ready() -> void:
 	if args.has("meny") or (saving and not args.has("save")):
 		# spelet börjar i huvudmenyn. --meny=ladda visar en viss sida (för skärmbilder).
 		hud.show_help(false)
-		hud.show_menu(true, args.get("meny", ""))
+		hud.show_menu(true, "" if args.get("meny") == "1" else args.get("meny", ""))
 	_update_camera(1.0)
 
 func _notification(what: int) -> void:
@@ -642,8 +649,10 @@ func load_save(path: String):
 	var g = Game.from_text(f.get_as_text()) if f != null else null
 	if g == null:
 		return B.t("The save could not be read.")
+	var saved_at := FileAccess.get_modified_time(path)
 	keep_current()
 	adopt(g)
+	return_stamp = saved_at
 	paused = false
 	_save()
 	hud.refresh_all()
@@ -666,6 +675,7 @@ func halted() -> bool:
 ## Byter till en annan värld: den som värden skickade, eller min egen igen när jag lämnar.
 ## `keep` behåller vyn och verktyget (när världen bara hämtas om).
 func adopt(g, keep := false) -> void:
+	return_stamp = 0
 	_road_check = 0
 	hud.end_flow()
 	clear_parking(parking)
@@ -3682,6 +3692,8 @@ func _handle_events() -> void:
 				var bd: Vector2i = ev.cell
 				var bed_at := Vector3(bd.x + 1.5, 0.6, bd.y + 1.5)
 				if int(ev.get("cut", 0)) > 0:
+					if not ev.get("robot", false) and ev.get("own", true):
+						hud.notice.harvested(bd)
 					_spawn_particles(bed_at + Vector3(0, 0.6, 0), B.item_color("savbark"), 10)
 					_spawn_particles(bed_at + Vector3(0, 1.0, 0), Color(0.55, 0.8, 0.3), 12)
 					audio.play_at("chop", bed_at, -9.0)
@@ -6669,12 +6681,52 @@ func _test_garage_advice() -> void:
 	_leave_bench()
 	set_tool({"kind":"select"})
 
+func _test_return_panel() -> void:
+	adopt(Game.new_game())
+	hud.show_menu(true)
+	_st("en ny värld får ingen återblick", hud.menu_page.find_child("ReturnPanel", true, false) == null)
+	hud.show_menu(false)
+	var factory = Demo.probe_line()
+	factory.start_research("band1")
+	factory.store.motor = 42
+	var line = factory.world.at(42, 16)
+	line.flow.status = "starve"
+	line.flow.reason = "servo"
+	line.flow.why = ["starve", "servo"]
+	line.flow.util = 0.0
+	factory.tick_n += 10
+	adopt(Game.from_text(factory.to_text()))
+	return_stamp = 1700000000
+	var before: String = s.to_text()
+	hud.show_menu(true)
+	var panel = hud.menu_page.find_child("ReturnPanel", true, false)
+	_st("återblicken pausar en inläst fabrik utan att ändra sparningen", halted() and s.to_text() == before and panel != null and panel.find_child("Greeting", true, false).text == B.t("Welcome back"))
+	var jump = panel.find_child("IssueAction", true, false)
+	_st("återblicken visar uppdrag, driftstopp och pågående forskning", jump != null and panel.find_child("GoalAction", true, false) != null and panel.find_child("ProjectAction", true, false) != null)
+	if jump != null:
+		jump.pressed.emit()
+		_st("visa stopp leder till rätt linje utan att flytta spelaren", not hud.menu_visible() and issue_focus.get("id") == line.id and not is_remote() and s.player == factory.player)
+	stop_watch()
+	set_advisor(false)
+	hud.show_menu(true)
+	panel = hud.menu_page.find_child("ReturnPanel", true, false)
+	_st("Min fabrik visar sakuppgifter utan råd efter återkomsten", panel.find_child("Greeting", true, false).text == B.t("My factory") and panel.find_child("Tip", true, false) == null and panel.find_child("IssueAction", true, false) != null)
+	panel.find_child("ProjectAction", true, false).pressed.emit()
+	_st("från översikten till aktiv forskning", not hud.menu_visible() and hud.research_visible() and hud.research_sel == "band1")
+	hud.close_window()
+	set_advisor(true)
+
 func _test_advisor() -> void:
 	hud.compact = false
+	_test_return_panel()
 	_test_garage_advice()
 	adopt(Game.new_game())
 	var guide = hud.advisor
 	_st("rådgivaren är på från start", advisor_on and guide.visible and guide.tip.target == "metall")
+	guide.later.pressed.emit()
+	_st("pausa bara ett råd, andra ämnen får visas", advisor_on and guide.visible and not guide.message.visible and not guide.action.visible and guide.later.text == B.t("Show tip") and not guide.quiet({"target":"koppar","action":"Map"}))
+	guide.later.pressed.emit()
+	_st("det pausade rådet kan hämtas tillbaka", guide.message.visible and guide.action.visible)
 	guide.action.pressed.emit()
 	_st("rådet öppnar kartan med metall markerad", hud.map_visible() and hud.map_panel.ore == "metall" and hud.map_panel.resources.metall.button_pressed)
 	hud._update_map()
@@ -6827,6 +6879,26 @@ func _test_advisor_notices() -> void:
 	hud.close_window()
 	panel.refresh(17.0)
 	_st("stålrådet upprepas inte", not panel.visible)
+	s.unlocks.append_array(["odling", "skordare"])
+	var bed := Vector2i(-140, 102)
+	s.world.add(Grid.make_bed(bed.x, bed.y))
+	s.events.append({"kind":"bed_tended", "cell":bed, "cut":1, "robot":true})
+	s.events.append({"kind":"bed_tended", "cell":bed, "cut":1})
+	_handle_events()
+	_st("en handskörd och en lärlingsskörd räcker inte för skördarrådet", not panel._offer_harvester(s))
+	s.events.append({"kind":"bed_tended", "cell":bed, "cut":1})
+	_handle_events()
+	_st("upprepad handskörd ger ett skördarråd", panel._offer_harvester(s) and panel.kind == "harvest")
+	panel.link.pressed.emit()
+	_st("skördarrådet väljer verktyget utan att bygga", tool.get("vt") == "skordare" and not panel.visible)
+	set_tool({"kind":"select"})
+	adopt(Demo.floor_phase())
+	s.unlocks.append_array(["odling","skordare"])
+	s.world.add(Grid.make_bed(bed.x, bed.y))
+	s.world.add(Grid.make_fluid("skordare", bed.x - 2, bed.y, 0))
+	panel.harvested(bed)
+	panel.harvested(bed)
+	_st("inget skördarråd om bädden redan har en skördare", not panel._offer_harvester(s))
 
 func _test_power_map() -> void:
 	var tools = Demo.floor_phase()
@@ -7207,6 +7279,12 @@ func _test_distribution() -> void:
 	stop_watch()
 	hud.show_distribution(true, s.world.at(26,64).id)
 	_st("en direktlänk väljer det andra lagret", hud.delivery_page.home == s.world.at(26,64).id and not hud.delivery_page.editing)
+	hud.close_window()
+	var moped = Game.Distribution.vehicle(s, 2)
+	moped.state = "blocked"
+	moped.waiting = s.tick_n - 5 * B.TPS
+	hud.advisor.open_tip(Hud.Advisor.route_tip(s))
+	_st("vägrådet öppnar rätt förbindelse utan att ändra rutten", hud.open_window() == "distribution" and hud.delivery_page.selected_vehicle == 2 and hud.delivery_page.home == moped.home and moped.state == "blocked")
 	adopt(Game.new_game())
 	_st("byte av spel släpper den gamla distributionskartan", hud.delivery_page == null and not hud.window_visible() and not hud.distribution_btn.visible)
 
@@ -7575,7 +7653,15 @@ func _selftest(f: int) -> void:
 				new_game()
 				_st("nytt spel börjar om", s.library.is_empty() and s.tick_n == 0)
 				_st("nytt spel lägger undan det gamla", list_saves().any(func(q): return q.name.begins_with("Auto ")))
-				_st("ladda ger spelet tillbaka", load_save(saves_dir().path_join("Prov ett.sav")) == null and s.library.size() == n_lib)
+				hud.show_menu(true, "ladda")
+				for row in hud.menu_saves.get_child(0).get_children():
+					if row.get_child(0).text == "Prov ett":
+						row.get_child(2).pressed.emit()
+						break
+				_st("ladda ger spelet tillbaka", s.library.size() == n_lib and return_stamp > 0)
+				var welcome = hud.menu_page.find_child("Greeting", true, false)
+				_st("namngiven sparning öppnar pausad återblick", hud.menu_visible() and halted() and welcome != null and welcome.text == B.t("Welcome back"))
+				hud.show_menu(false)
 				delete_save(saves_dir().path_join("Prov ett.sav"))
 				_st("ta bort en sparning", not list_saves().any(func(q): return q.name == "Prov ett"))
 			# språkbytet prövas utan att valet sparas

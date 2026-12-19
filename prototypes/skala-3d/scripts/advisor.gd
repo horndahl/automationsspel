@@ -11,6 +11,9 @@ const ProbePlan = preload("res://scripts/probe_plan.gd")
 var hud
 var action: Button
 var dismiss: Button
+var later: Button
+var _quiet := []
+var _muted := false
 var message: Label
 var research_link: Button
 var more: Button
@@ -49,6 +52,14 @@ func setup(view) -> void:
 	action.add_theme_constant_override("icon_max_width", 14)
 	action.add_theme_stylebox_override("normal", hud._flat(Color("224655"), Color("396274"), 7, 3))
 	head.add_child(action)
+	later = hud._button("", _toggle_tip)
+	later.name = "AdvisorLater"
+	later.hide()
+	later.flat = true
+	later.add_theme_font_size_override("font_size", 13)
+	later.add_theme_constant_override("icon_max_width", 14)
+	later.add_theme_color_override("icon_normal_color", Color("b7d0de"))
+	head.add_child(later)
 	dismiss = hud._button("", _disable, B.t("Turn off the advisor. Turn it back on in Settings."))
 	dismiss.flat = true
 	dismiss.icon = hud.ui_icon("stang")
@@ -125,14 +136,23 @@ func _disable() -> void:
 	hud.push_message(B.t("Advisor off. You can turn it back on in Esc → Settings."))
 
 func _open() -> void:
+	open_tip(tip)
+
+## Även översikten använder rådets egen destination.
+func open_tip(advice: Dictionary) -> void:
 	var main = hud.main
-	match tip.get("action", ""):
+	match advice.get("action", ""):
+		"Show route":
+			if advice.has("courier"):
+				hud.show_distribution(true, advice.home, false, advice.courier)
+			else:
+				hud.show_lines(advice.line, advice.carrier)
 		"Map":
-			hud.show_ore(tip.target)
+			hud.show_ore(advice.target)
 		"Show grid": hud.show_power_map()
-		"Show drill", "Show workshop", "Show line":
-			if tip.has("focus"):
-				main.focus_issue(tip.focus)
+		"Show drill", "Show workshop", "Show line", "Show gap":
+			if advice.has("focus"):
+				main.focus_issue(advice.focus)
 		"Find bench": main.guide_to_bench()
 		"Workbench":
 			if main.view != "bench" and main.s.near_workbench():
@@ -151,14 +171,35 @@ func _open() -> void:
 		"Library":
 			hud.lib_tab = "container"
 			hud.show_library(true)
-		"Research": hud._focus_research(tip.target)
-		"Recipes": hud.show_book(true, tip.target)
+		"Research": hud._focus_research(advice.target)
+		"Recipes": hud.show_book(true, advice.target)
 		"Expedition": hud.show_expedition(true)
 		"Production": hud.show_production(true)
 
+# Pausen hör till ämnet, så ett ändrat antal i en text väcker inte samma råd.
+# Ett nytt mål eller ett annat fel kan fortfarande visas direkt.
+func _topic(advice: Dictionary) -> Array:
+	var s = hud.main.s
+	return [s.get_instance_id(), s.phase, s.order_idx, hud.main.view, s.research_active, s.research_done.size(),
+		advice.get("action"), advice.get("target"), advice.get("focus", {}).get("id"),
+		advice.get("courier"), advice.get("carrier"), advice.get("text") if advice.get("action") == "" else null]
+
+func quiet(advice: Dictionary) -> bool:
+	return not _quiet.is_empty() and _quiet == _topic(advice)
+
+func _toggle_tip() -> void:
+	_quiet = [] if quiet(tip) else _topic(tip)
+	_stamp.clear()
+	refresh()
+
 func refresh() -> void:
 	var main = hud.main
-	if not main.advisor_on or hud.streamlined() or main.selected_robot >= 0 or main.selected_carrier >= 0:
+	if not main.advisor_on:
+		_quiet.clear()
+		_stamp.clear()
+		hide()
+		return
+	if hud.streamlined() or main.selected_robot >= 0 or main.selected_carrier >= 0:
 		hide()
 		return
 	var s = main.s
@@ -169,8 +210,14 @@ func refresh() -> void:
 	if key != _stamp:
 		_stamp = key
 		var next := suggest(s, main.view, hud.motor_plan, hud.assembly_plan)
-		if next != tip:
+		var muted := quiet(next)
+		if next != tip or muted != _muted:
+			_muted = muted
 			tip = next
+			later.text = B.t("Show tip") if muted else ""
+			later.icon = hud.ui_icon("spela" if muted else "paus")
+			later.tooltip_text = B.t("Show this tip again") if muted else B.t("Set this tip aside. New goals and other issues still appear.")
+			later.visible = not tip.is_empty()
 			message.text = tip.get("text", "")
 			action.text = B.t(tip.action) if tip.get("action", "") != "" else ""
 			# Reservera plats även för pilen och den bredare ramen vid hovring.
@@ -190,9 +237,9 @@ func refresh() -> void:
 			van_link.icon = hud.pack_icon()
 			van_link.tooltip_text = B.t("Supply van") + "  ·  Q"
 	# Kretskort och sondmoduler har redan en klickbar rad med material och takt.
-	action.visible = action.text != "" and (hud.step_target == "" or hud.step_target != tip.target or tip.action == "Show stop")
-	message.visible = not tip.is_empty()
-	visible = message.visible or research_link.visible or van_link.visible
+	action.visible = not _muted and action.text != "" and (hud.step_target == "" or hud.step_target != tip.target or tip.action == "Show stop")
+	message.visible = not _muted and not tip.is_empty()
+	visible = not tip.is_empty() or research_link.visible or van_link.visible
 
 ## Endast konkreta delar i ryggsäcken och på verkstadens hylla.
 ## Material för ett pågående projekt får aldrig lovas till nästa.
@@ -279,6 +326,12 @@ static func suggest(s, view: String, motors: MotorPlan = null, assembly: Assembl
 			return {}
 		return _tip(B.t("Your lander is ready. Choose a plate line and an apprentice for a trial run."), "Expedition", "moon")
 	if order.kind == "expedition":
+		var power := factory_tip(s)
+		if not power.is_empty():
+			return power
+		var route := route_tip(s)
+		if not route.is_empty():
+			return route
 		if s.research_active != "" and s.research_waiting():
 			return _project(s, s.research_active)
 		return _expedition(s)
@@ -289,6 +342,9 @@ static func suggest(s, view: String, motors: MotorPlan = null, assembly: Assembl
 	var problem := factory_tip(s)
 	if not problem.is_empty():
 		return problem
+	var delivery := route_tip(s)
+	if not delivery.is_empty():
+		return delivery
 	if s.research_active != "" and s.research_waiting():
 		return _project(s, s.research_active)
 	if s.flow_hold > 0:
@@ -339,10 +395,41 @@ static func suggest(s, view: String, motors: MotorPlan = null, assembly: Assembl
 			return _tip(B.t("Choose New hall on the drawing board (Tab). Supply Final assembly with modules, navigators and frames."), "Recipes", order.item)
 	return {}
 
+## Ge fordonet tid att hitta en egen omväg först. Läs bara sparade
+## uppgifter och öppna rätt linje utan att ändra rutten.
+static func route_tip(s) -> Dictionary:
+	for c in s.carriers:
+		if c.state == "lost" or (c.state == "blocked" and s.tick_n - int(c.get("waiting", 0)) >= 5 * B.TPS):
+			var text := B.t("%s cannot find a storage. Check the stops on its line.") if c.state == "lost" else B.t("%s is stuck. Check the route and try a detour.")
+			var info := _tip(text % s.Freight.vehicle_name(c), "Show route")
+			info.carrier = c.id
+			info.line = c.line
+			return info
+	for v in s.couriers:
+		if v.state == "lost" or (v.state == "blocked" and s.tick_n - int(v.get("waiting", 0)) >= 5 * B.TPS):
+			var name := B.t(s.Distribution.VEHICLES[v.kind].label) + " " + str(v.id)
+			var text := B.t("%s cannot find a storage. Check its link.") if v.state == "lost" else B.t("%s is stuck. Check the route and try a detour.")
+			var info := _tip(text % name, "Show route")
+			info.courier = v.id
+			info.home = v.home
+			return info
+	return {}
+
 static func _locate(text: String, action: String, e: Dictionary) -> Dictionary:
 	var advice := _tip(text, action)
 	advice.focus = {"id":e.id, "kind":e.kind, "x":e.x + e.w * 0.5, "y":e.y + e.h * 0.5}
 	return advice
+
+## Ett entydigt avbrott kan visas på rätt ruta. Ett tomt band räcker inte.
+static func belt_tip(s, t: Dictionary) -> Dictionary:
+	if t.get("kind") != "starve":
+		return {}
+	var line = s.world.find_id(t.id)
+	if line == null or s.world.input_gap(line, t.item, s).is_empty():
+		return {}
+	var info := _tip(B.t("One belt tile is missing. Reconnect the belt carrying %s.") % B.item_name(t.item).to_lower(), "Show gap")
+	info.focus = t
+	return info
 
 static func drill_tip(e: Dictionary) -> Dictionary:
 	var text := B.t("No %s left under the drill. Move it to a fresh patch and reconnect the belt.") % B.item_name(e.item).to_lower()
@@ -418,6 +505,8 @@ static func factory_tip(s) -> Dictionary:
 	var local = null
 	var distance := 32.0 * 32.0
 	var dark = null
+	var nearest := {}
+	var near_sq := 20.0 * 20.0
 	for t in s.troubles():
 		var d: float = s.player.distance_squared_to(Vector2(t.x, t.y))
 		if t.kind == "empty" and d < distance:
@@ -428,6 +517,9 @@ static func factory_tip(s) -> Dictionary:
 				distance = d
 		elif t.kind == "noel" and dark == null and d < 20.0 * 20.0:
 			dark = t
+		elif t.kind == "starve" and d < near_sq:
+			near_sq = d
+			nearest = t
 	var idx := -1
 	var shortfall := 0.0
 	for i in s.power_nets.size():
@@ -443,13 +535,15 @@ static func factory_tip(s) -> Dictionary:
 		return tip
 	if local != null:
 		return drill_tip(local)
-	if s.power_nets.is_empty() and not s.containers().is_empty():
+	# Nätet byggs först i nästa simuleringssteg efter inläsning.
+	if s.power_rev > 0 and s.power_nets.is_empty() and not s.containers().is_empty():
 		return _garage_power(s, 0)
-	if dark != null:
+	if dark != null and s.power_rev > 0:
 		var part = s.world.find_id(dark.id)
 		if part != null and part.get("net", -1) < 0:
 			return _locate(B.t("Outside the grid. Run a line of poles to within %d tiles of the machine.") % B.POWER_REACH, "Show grid", part)
-	return {}
+	# Spåra högst en kort bandsträcka per avläsning, även i en stor fabrik.
+	return belt_tip(s, nearest)
 
 ## Följ varans faktiska väg. Endast en säker träff får en klickbar
 ## bandmarkering. Spelaren sköter själva ändringen och kan ångra den.

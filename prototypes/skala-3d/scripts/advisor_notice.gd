@@ -20,6 +20,8 @@ var _remaining := 0.0
 var _cooldown := 0.0
 var _poll := 0.0
 var _drill := -1
+var _harvests := 0
+var _bed := Vector2i.ZERO
 
 func setup(ui) -> void:
 	hud = ui
@@ -74,6 +76,13 @@ func _show_target() -> void:
 	if _world != main.s.get_instance_id():
 		dismiss()
 		return
+	if kind == "harvest":
+		if main.s.has_unlock("skordare"):
+			main.set_tool({"kind":"vatska", "vt":"skordare"})
+		else:
+			hud._focus_research("skordare")
+		dismiss()
+		return
 	if kind == "repeat":
 		hud.production_panel.open_base(item)
 		dismiss()
@@ -94,9 +103,44 @@ func _sync_world() -> void:
 		dismiss()
 		_world = id
 		_seen.clear()
+		_harvests = 0
 		_drill = -1
 		_cooldown = 0
 		_poll = 0
+
+## Bara spelarens egna skördar räknas. En rad med lärlingar eller
+## ett redan automatiserat fält ska inte trigga samma påminnelse.
+func harvested(cell: Vector2i) -> void:
+	_sync_world()
+	if not hud.main.advisor_on or _seen.has("harvest"):
+		return
+	_harvests += 1
+	_bed = cell
+
+func _offer_harvester(s) -> bool:
+	if _harvests < 2 or _seen.has("harvest") or s.lunar:
+		return false
+	_harvests = 0
+	var bed = s.world.at(_bed.x, _bed.y)
+	if bed == null or bed.kind != "odling" or not s.research_open():
+		return false
+	for e in s._catalog().fluids:
+		if e.get("vt") == "skordare" and Grid.gap(e, bed) <= B.HARVEST_RADIUS:
+			return false
+	if s.research_state("skordare") == "locked":
+		return false
+	_seen.harvest = true
+	kind = "harvest"
+	icon.texture = hud._research_icon("vatska:skordare")
+	title.text = B.t("Harvester")
+	message.text = B.t("Harvesting by hand again? A harvester can tend several beds. Feed it saplings by belt and leave room for the bark.")
+	message.show()
+	locate.get_parent().hide()
+	link.text = B.t("Select tool") if s.has_unlock("skordare") else B.t("Research")
+	link.icon = hud.ui_icon("hoger" if s.has_unlock("skordare") else "forskning")
+	link.show()
+	_remaining = 16.0
+	return true
 
 func drill_empty(id: int) -> void:
 	_sync_world()
@@ -180,6 +224,8 @@ func _offer() -> void:
 			_dock(it)
 			return
 	if _drill < 0:
+		if _offer_harvester(s):
+			return
 		if not s.lunar and s.has_unlock("lager"):
 			for it in s.production.repeats:
 				if not s.production.repeats[it]:

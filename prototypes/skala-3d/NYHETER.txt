@@ -2,6 +2,11 @@ SKALA 3D – NYHETER
 ==================
 19 december 2026
 ----------------
+- Välkommen tillbaka visar vad du gjorde senast, vad som fattas
+  vid kajen och hur forskningen går. Öppna igen med Esc i enspelarläge.
+- Visa luckan pekar ut en saknad bandruta. Visa rutt tar dig till
+  ett fordon som fastnat. Du kan pausa ett råd och behålla de andra.
+- Efter upprepad handskörd kan du få tips om skördaren.
 - Flakbil och skåplastbil växlar smidigare mellan ryggsäck och
   lager när du kör förbi. Lastknapparna följer närmaste lager.
 - Lärlingar hittar byggmaterial snabbare. Fordon återanvänder

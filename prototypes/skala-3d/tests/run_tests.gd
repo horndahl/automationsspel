@@ -4310,7 +4310,30 @@ func _garage_advice_tests() -> void:
 	s.set_rot("bench", 5, 1, 3)
 	check("felvänd delare räknas inte som en anslutning", not grid.bench_route("plat", s.bench.frame, "motor").connected)
 
+func _return_tests() -> void:
+	var overview = preload("res://scripts/return_panel.gd")
+	var saved = Demo.probe_line()
+	var line = saved.world.at(42, 16)
+	var stop := {"id":line.id, "x":44.0, "y":17.0, "kind":"starve"}
+	var other := {"id":-5, "x":saved.player.x, "y":saved.player.y, "kind":"noel"}
+	check("återblicken hittar stopp på orderns linje före närmare fel", overview.priority_stop(saved, [other, stop]) == stop)
+	saved.log_event("build", {"kind":"power"})
+	saved.log_event("copy_placed", {"module":"removed"})
+	check("återblicken hoppar över borttagna ritningar", overview.recent(saved) == B.t("Expanded the power grid"))
+	var delivery = Game.new_game()
+	delivery.tick_n = 700
+	delivery.couriers.append({"kind":"van", "home":12, "id":9, "state":"blocked", "waiting":700})
+	check("kort omväg lämnas åt föraren", Advisor.route_tip(delivery).is_empty())
+	delivery.tick_n += 5 * B.TPS
+	check("stopp i distributionen pekar ut rätt bil", Advisor.route_tip(delivery).get("courier") == 9 and Advisor.route_tip(delivery).get("home") == 12)
+	delivery.couriers[0].state = "driving"
+	delivery.carriers.append({"id":4, "line":8, "state":"lost"})
+	check("en förlorad hållplats leder till rätt linje", Advisor.route_tip(delivery).get("carrier") == 4 and Advisor.route_tip(delivery).get("line") == 8)
+	delivery.carriers.clear()
+	check("inga vägråd när alla kör igen", Advisor.route_tip(delivery).is_empty())
+
 func _advisor_tests() -> void:
+	_return_tests()
 	var guide = Game.new_game()
 	guide.store = {"motor":40,"stal":20}
 	check("inga extra forskningsråd i garaget", Advisor.ready_projects(guide).is_empty() and Advisor.pack_tip(guide).is_empty())
@@ -4737,6 +4760,8 @@ func _trouble_tests() -> void:
 	check("effekt och driftstid begränsar uppskattad takt", is_equal_approx(Graph.estimate({"pw": 0.5, "flow": {"util": 0.75}}, 12.0), 4.5))
 	check("ett band i luckan får rätt riktning även om verktyget är vänt åt söder", Planner.snap(s, "floor", Vector2i(35, 18), 2) == 0)
 	var gap: Dictionary = s.world.input_gap(inst, "koppar", s)
+	var fix := Advisor.belt_tip(s, copper)
+	check("rådgivaren pekar ut den avbrutna kopparmatningen", fix.get("action") == "Show gap" and fix.focus.id == inst.id)
 	check("rätt lucka och riktning hittas från kopparporten", gap.get("cell") == Vector2i(35, 18) and gap.get("rot") == 0 and gap.path.size() >= 2, gap)
 	var metal = starve.filter(func(t): return t.item == "metall")[0]
 	check("ett tomt fält ger ingen falsk bandlucka", s.world.input_gap(s.world.find_id(metal.id), "metall", s).is_empty())
@@ -4749,7 +4774,7 @@ func _trouble_tests() -> void:
 	lane.item = "koppar"
 	# lagar man bandet försvinner felet efter en stund
 	Demo.line(s, [Vector2i(35, 19), Vector2i(35, 17)])
-	check("markeringen försvinner direkt när bandet är lagat", s.world.input_gap(inst, "koppar", s).is_empty())
+	check("markeringen försvinner direkt när bandet är lagat", s.world.input_gap(inst, "koppar", s).is_empty() and Advisor.belt_tip(s, copper).is_empty())
 	ticks(s, B.TICKS_PER_MIN)
 	check("lagat band: bara den som saknar metall står kvar", s.troubles().filter(func(t): return t.kind == "starve").map(func(t): return t.item) == ["metall"], s.troubles())
 	var repaired := Graph.trace(s, inst)

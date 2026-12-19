@@ -15,6 +15,7 @@ const EngineeringPanel = preload("res://scripts/engineering_panel.gd")
 const ProbePlan = preload("res://scripts/probe_plan.gd")
 const AssemblyPlan = preload("res://scripts/assembly_plan.gd")
 const Advisor = preload("res://scripts/advisor.gd")
+const ReturnPanel = preload("res://scripts/return_panel.gd")
 const Graph = preload("res://scripts/supply_graph.gd")
 const RoutingOverlay = preload("res://scripts/routing_overlay.gd")
 var routing: RoutingOverlay
@@ -2219,15 +2220,23 @@ func show_menu(v: bool, page := "") -> void:
 	menu_layer.visible = v
 	if v:
 		tool_picker.hide()
+	else:
+		main.return_stamp = 0
 	get_viewport().gui_release_focus()
 	if v:
 		close_window()
 		main.cancel_pointer()
 		_menu_page(page)
 
+func _has_summary() -> bool:
+	return main.net != null and not main.net.active and (main.s.tick_n > 0 or main.s.play_ms > 0 or main.s.phase == "floor")
+
 func _fit_menu() -> void:
 	var vp := get_viewport().get_visible_rect().size
-	menu_page.custom_minimum_size.x = clampf(vp.x * 0.45, 488, 804)
+	if menu_now == "" and _has_summary():
+		menu_page.custom_minimum_size = Vector2(clampf(vp.x * 0.55, 540, 840), clampf(vp.y - 164, 442, 546))
+	else:
+		menu_page.custom_minimum_size = Vector2(clampf(vp.x * 0.45, 488, 804), 404)
 	if menu_saves != null:
 		var list_height: float = menu_saves.get_child(0).get_combined_minimum_size().y
 		menu_saves.custom_minimum_size.y = clampf(list_height, 300, maxf(300, vp.y - 288))
@@ -2254,6 +2263,8 @@ func _menu_page(page: String) -> void:
 		["hjalp", B.t("Help"), func(): show_help(true), "H"],
 		["avsluta", B.t("Quit"), func(): main.quit_game(), B.t("The game is saved first") if main.saving else ""],
 	]
+	if _has_summary():
+		items.insert(1, ["produktion", B.t("My factory"), func(): _menu_page(""), ""])
 	for it in items:
 		var b := _top(it[1], it[0], it[2], it[3])
 		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
@@ -2261,8 +2272,8 @@ func _menu_page(page: String) -> void:
 		b.add_theme_font_size_override("font_size", 16)
 		b.add_theme_constant_override("icon_max_width", 22)
 		b.add_theme_constant_override("h_separation", 10)
-		b.toggle_mode = it[0] in ["ladda", "spara", "reglage"]
-		b.button_pressed = it[0] == ("reglage" if page == "installningar" else page)
+		b.toggle_mode = it[0] in ["ladda", "spara", "reglage", "produktion"]
+		b.button_pressed = it[0] == {"installningar":"reglage", "":"produktion"}.get(page, page)
 		if it[0] == "spela":
 			b.add_theme_stylebox_override("normal", _flat(Color("1d4947"), Color("39776e")))
 		elif it[0] == "avsluta":
@@ -2286,6 +2297,12 @@ func _menu_page(page: String) -> void:
 	_fit_menu()
 
 func _menu_front() -> void:
+	if _has_summary():
+		var panel := ReturnPanel.new()
+		menu_page.add_child(panel)
+		panel.setup(self, main.return_stamp)
+		menu_status.text = B.t("Paused") + "  ·  " + (B.t("The game saves automatically every ten seconds and when you quit.") if main.saving else B.t("Autosave is off. Choose Save game to keep a copy before you leave."))
+		return
 	var s = main.s
 	var mins := int(s.play_ms / 60000.0)
 	var ord: String = B.t("all orders done") if s.order_idx >= B.ORDERS.size() else B.t("order %d of %d") % [s.order_idx + 1, B.ORDERS.size()]
@@ -2353,7 +2370,7 @@ func _save_rows(with_load: bool) -> void:
 					main.err(r)
 				else:
 					push_message(B.t("Loaded %s.") % nm)
-					show_menu(false)))
+					show_menu(_has_summary())))
 		row.add_child(_button(B.t("Remove"), func():
 			ask(B.t("Remove the save %s?\nIt cannot be brought back.") % nm, B.t("Remove"), func():
 				main.delete_save(path)
