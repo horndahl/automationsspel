@@ -495,7 +495,7 @@ func _save_async() -> void:
 		if save_thread.is_alive():
 			return # förra sparningen skriver fortfarande: nästa tur
 		save_thread.wait_to_finish()
-	var snap: Dictionary = s.snapshot()
+	var snap: Dictionary = s.snapshot(true)
 	var path := save_path
 	save_thread = Thread.new()
 	save_thread.start(func():
@@ -5843,8 +5843,12 @@ func _process(dt: float) -> void:
 	world_view.far_view = zoom >= GridView.FAR_ZOOM and view == "floor"
 	bench_view.far_view = view == "bench" and s.bench_level() >= 2 and zoom > 0.66
 	var motion_dt := 0.0 if halted() else dt
-	world_view.animate(motion_dt, frac)
-	bench_view.animate(motion_dt, frac)
+	# Kameran hoppar mellan två åtskilda platser. Båda simuleringarna
+	# fortsätter, men bara den synliga vyn behöver placera ut varorna.
+	if view == "bench":
+		bench_view.animate(motion_dt, frac)
+	else:
+		world_view.animate(motion_dt, frac)
 	_pf("animate")
 	_render_insyn(frac)
 	_update_grass()
@@ -6002,8 +6006,12 @@ func _test_truck_stops() -> void:
 	hud.refresh_context()
 	var slot: Button = hud._truck_stock.grid.get_child(0)
 	var unload: Button = hud._box_ui.cells.motor
+	s.player = Vector2(-158, 100)
+	hud.refresh_context()
+	_st("ute på vägen visas ryggsäcken och inga lastknappar för lagret", hud._truck_stop == null and hud._truck_stock.bag.visible and not hud._truck_stock.transfer.visible)
 	s.player = Grid.storage_center(second) + Vector2.RIGHT
 	hud.refresh_context()
+	_st("lagerpanelen kommer tillbaka utan ryggsäck", hud._truck_stock.transfer.visible and not hud._truck_stock.bag.visible)
 	_st("lastpanelen behåller platserna när bilen byter lager", is_same(slot, hud._truck_stock.grid.get_child(0)) and is_same(unload, hud._box_ui.cells.motor))
 	slot.pressed.emit()
 	hud.refresh_context()
@@ -7454,7 +7462,16 @@ func _selftest(f: int) -> void:
 				var tl = s.world.at(cp.x, cp.y)
 				if tl != null and tl.kind == "sink":
 					_st("lagret intill hittas från förarplatsen", s.truck_depot() == tl)
-					act("truck_unload", [cp.x, cp.y, "", 0])
+					hud.refresh_context()
+					var crate: Button = hud._flat_ui.grid.get_child(0)
+					var tip := crate.tooltip_text
+					s.player = Vector2(-158, 100)
+					hud.refresh_context()
+					_st("flakets knapp beskriver ryggsäcken utom räckhåll", hud._truck_stop == null and crate.tooltip_text != tip)
+					s.player = keep_pos
+					hud.refresh_context()
+					_st("samma flakknapp växlar tillbaka till lagret", is_same(crate, hud._flat_ui.grid.get_child(0)) and crate.tooltip_text == tip)
+					crate.pressed.emit()
 					_st("flaket lossas i lagret", int(tl.inv.get("plat", 0)) == 20 and Grid.inv_total(s.bed()) == 0)
 					hud.refresh_context()
 					# bäraren: rutten spelas in från lastbilen, och bäraren byggs av den

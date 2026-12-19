@@ -4173,7 +4173,10 @@ func _find_haul(r: Dictionary):
 	var best = null
 	var bd := 1e18
 	var cap := robot_carry_max()
-	var targets := depots()
+	var groups := _catalog()
+	var sources: Array = groups.depots
+	var centers: PackedVector2Array = groups.centers
+	var targets := sources
 	# Verkstaden är bara ett mål. Den får aldrig ingå i lagersaldot för byggen.
 	if workshop_haul and research_active != "" and not targets.is_empty():
 		targets = targets + [workbench()]
@@ -4183,18 +4186,23 @@ func _find_haul(r: Dictionary):
 			continue
 		var dp := Grid.storage_center(d)
 		for it in want:
+			if d.kind != "workbench" and d.has("inv") and int(d.inv.get(it, 0)) >= int(want[it]):
+				continue
 			if not accepts_drop(d, it):
 				continue
-			var bias := -1000.0 if Distribution.priority(d, it) else 0.0
 			var short := haul_short(d, it)
 			if short <= 0:
 				continue
-			for src in depots():
-				if is_same(src, d):
+			var bias := -1000.0 if Distribution.priority(d, it) else 0.0
+			for i in sources.size():
+				var src: Dictionary = sources[i]
+				# Bara lager med varan kan bli aktuella. Räkna av bokningar
+				# först när avståndet också kan slå det bästa alternativet.
+				if not src.has("inv") or not src.inv.has(it) or is_same(src, d):
 					continue
 				if r.has("retry_pickup") and r.retry_pickup.get(src.id, 0) > tick_n:
 					continue
-				var sp := Grid.storage_center(src)
+				var sp := centers[i]
 				var leg := sp.distance_to(dp)
 				var walk := here.distance_to(sp)
 				if leg > B.HAUL_RANGE or walk > B.HAUL_RANGE or walk + leg + bias >= bd:
@@ -5649,21 +5657,35 @@ static func _wait_for_material(r: Dictionary, q, missing: Dictionary) -> void:
 		r.shortage = {"x": q.x, "y": q.y, "items": missing}
 
 ## Närmaste lager som har något av det som står i `need`.
-func _depot_with(from: Vector2, need: Dictionary):
+## Samma varv hittar närmaste hämtning och räknar vid behov av det
+## som finns till bygget. Ett närmare lager kan ha en annan del av lasten.
+func _depot_with(from: Vector2, need: Dictionary, missing = null):
+	var groups := _catalog()
+	var centers: PackedVector2Array = groups.centers
 	var best = null
 	var bd := 1e18
-	for e in depots():
-		var any := false
-		for it in need:
-			if Grid.stock_free(e, it) > 0:
-				any = true
-				break
-		if not any:
+	for i in centers.size():
+		var e: Dictionary = groups.depots[i]
+		if not e.has("inv"):
 			continue
-		var d := from.distance_squared_to(Grid.storage_center(e))
-		if d < bd:
-			bd = d
-			best = e
+		var d := from.distance_squared_to(centers[i])
+		if d >= bd and (missing == null or missing.is_empty()):
+			continue
+		for it in need:
+			if not e.inv.has(it):
+				continue
+			var n := Grid.stock_free(e, it)
+			if n <= 0:
+				continue
+			if d < bd:
+				bd = d
+				best = e
+			if missing == null or missing.is_empty():
+				break
+			if missing.has(it):
+				missing[it] -= n
+				if missing[it] <= 0:
+					missing.erase(it)
 	return best
 
 func _site_cost(q: Dictionary) -> Dictionary:
@@ -5728,12 +5750,12 @@ func _tick_builder(r: Dictionary, spd: float, quick: int) -> bool:
 		r.prog = 0
 	var need2 := _missing(_site_cost(q), r.carry)
 	if not need2.is_empty():
-		var missing := _short_in_storage(need2.duplicate())
+		var missing := need2.duplicate()
+		var dep2 = _depot_with(here, need2, missing)
 		if not missing.is_empty():
 			q.by = 0 # materialet tog slut på vägen: släpp platsen
 			_wait_for_material(r, q, missing)
 			return true
-		var dep2 = _depot_with(here, need2)
 		var cen2 := Grid.storage_center(dep2)
 		if not RobotPath.walk(self, r, cen2, Vector2i(dep2.x, dep2.y), spd, "fetch"):
 			return true
@@ -6691,14 +6713,25 @@ const FIELDS := ["first_landing", "first_motor_docked", "power_kit", "tick_n", "
 func to_text() -> String:
 	return var_to_str(to_dict())
 
-## En fristående kopia av sparningen, för att skriva den i en annan tråd medan spelet går vidare.
-## Loggens rader ändras aldrig efter att de har lagts till, så där räcker en ny lista. Resten kopieras på djupet.
-func snapshot() -> Dictionary:
+## Loggrader ändras aldrig. Autospararen läser också förseglade versioner
+## och färdiga elmätningar direkt. Spelbara kopior får egna ritningar.
+func snapshot(for_disk := false) -> Dictionary:
 	var d := to_dict()
-	var lg: Array = d.log
-	d.log = []
+	d.log = null
+	if for_disk:
+		d.library = null
+		d.power_meter = null
 	d = d.duplicate(true)
-	d.log = lg.duplicate()
+	d.log = log.duplicate()
+	if for_disk:
+		d.library = []
+		for m in library:
+			# Namn och versionslistor kan ändras. En redigering i ritbordet
+			# arbetar på en kopia och publicerar en ny version.
+			var module: Dictionary = m.duplicate()
+			module.versions = m.versions.duplicate()
+			d.library.append(module)
+		d.power_meter = power_meter.snapshot()
 	return d
 
 ## För nätet: binärt, så att decimaltalen kommer fram exakt. Text avrundar dem i sista siffran,

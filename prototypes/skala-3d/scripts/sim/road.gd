@@ -61,11 +61,17 @@ static func _path(s, v: Dictionary, goal: Dictionary, radius: int) -> PackedVect
 	grid.default_compute_heuristic = AStarGrid2D.HEURISTIC_OCTILE
 	grid.default_estimate_heuristic = AStarGrid2D.HEURISTIC_OCTILE
 	grid.update()
+	# Lärlingarnas gångnät känner redan till vatten, berg och byggnader.
+	# Använd det när det finns. Utan nät räcker en lokal sökning.
+	var obstacles: AStarGrid2D = s.walk_map.grid
+	if obstacles != null:
+		s.walk_map.prepare(s)
 	var scan := area.grow(radius)
 	for y in range(scan.position.y, scan.end.y):
 		for x in range(scan.position.x, scan.end.x):
 			var c := Vector2i(x, y)
-			if not Walk.clear_cell(s, c):
+			var blocked_cell := obstacles.is_point_solid(c) if obstacles != null else not Walk.clear_cell(s, c)
+			if blocked_cell:
 				grid.fill_solid_region(Rect2i(c, Vector2i.ONE).grow(radius))
 	var box: bool = v.has("truck") or v.kind == "box"
 	var a = _anchor(s, grid, start, v.dir, box)

@@ -1592,6 +1592,17 @@ func _factory_start_tests() -> void:
 	check("20 av 20 skyddas mot band, byggare, inköp, forskning och transporter", out.item == null
 		and s.have("plat") == 0 and s.research_stock("plat") == 0 and s.haul_spare(d, "plat") == 0
 		and s._short_in_storage({"plat":1}) == {"plat":1} and s._depot_with(s.player, {"plat":1}) == null)
+	var other := Grid.make_sink(38, 32, 1, "depot")
+	other.inv = {"plat":5, "trad":7}
+	s.world.add(other)
+	var need := {"plat":8, "trad":6}
+	var short := need.duplicate()
+	check("byggaren räknar flera material utan att ta reserverad plåt", is_same(s._depot_with(s.player, need, short), other) and short == {"plat":3})
+	d.inv.plat = 23
+	short = need.duplicate()
+	check("byggaren väljer närmaste delleverans och räknar med resten längre bort", is_same(s._depot_with(s.player, need, short), d) and short.is_empty())
+	d.inv.plat = 20
+	s.world.remove(other.id)
 	var request := {"x":32, "y":33, "inv":{}, "want":{"plat":1}}
 	var waiting: Dictionary = s.haul_status(request, "plat")
 	check("behovet pekar ut lagret vars saldo är skyddat", waiting.why == "minimum" and Hud.haul_status_text(waiting).contains("(30, 30)"))
@@ -1930,8 +1941,11 @@ func _meter_tests() -> void:
 	var old: Dictionary = s.to_dict()
 	old.erase("power_meter")
 	check("äldre sparningar börjar mäta vid laddning", Game.from_dict(old).power_meter.seconds == 0)
+	var disk: Dictionary = s.snapshot(true)
+	var saved_text: String = s.to_text()
 	for i in 604:
 		meter.sample(s)
+	check("autosparad elhistorik står still när nya mätningar slås ihop", var_to_str(disk) == saved_text)
 	var all: Dictionary = meter.trace("",0)
 	check("hela mätningen viktas efter tid även med påbörjat intervall", all.span == 665 and all.points.size() <= 120 and is_equal_approx(all.energy.x, 20.0/3600.0) and is_equal_approx(all.average.y, 20.0+20.0/665))
 	check("de senaste tio minuterna behåller sekundupplösning", meter.trace("",600).points.size() == 600 and meter.trace("drill",600).average.x == 0)
@@ -5792,6 +5806,8 @@ func _distribution_tests() -> void:
 	b.inv = {}
 	s.lager_want(b.x,b.y,"stal",160)
 	s.distribution_link(a.id,b.id,"van",0,path)
+	# Den vanliga spelvyn har redan byggt gångnätet när spelaren bygger på vägen.
+	s.walk_map.prepare(s)
 	var wall = s.world.add(Grid.make_sink(39,38,0,"depot"))
 	ticks(s,150)
 	v = s.couriers[0]
@@ -7019,9 +7035,12 @@ func _probe_tests() -> void:
 	var orig: Dictionary = restored.get_version(mid, 1)
 	check("den gamla ritningen behåller 10/min", servo >= 0 and orig.card.outputs[0].rate == 10.0)
 	restored.set_recipe(servo, "servo_par")
+	var saved: Dictionary = restored.snapshot(true)
+	var before: String = restored.to_text()
 	var change: Dictionary = restored.seal().preview
 	check("samma portar, två motorer per kort och 20 servon i minuten", change.new_ports == 0 and change.port_changes.is_empty() and change.next.card.inputs[0].rate == 20.0 and change.next.card.inputs[1].rate == 10.0 and change.next.card.outputs[0].rate == 20.0)
 	restored.apply_reseal(change, "update")
+	check("autosparad ritning ändras inte vid ny försegling", var_to_str(saved) == before and Game.from_text(before).get_module(mid).versions.size() == 1)
 	check("en redan uppgraderad ritning föreslås inte igen", Plan.bench_servo(restored) < 0 and Plan.servo_module(restored) == "" and orig.card.outputs[0].rate == 10.0)
 	ticks(restored, 2 * B.TICKS_PER_MIN)
 	plan.sample(restored)

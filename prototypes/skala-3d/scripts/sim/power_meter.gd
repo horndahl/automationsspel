@@ -101,6 +101,8 @@ func sample(s) -> void:
 		_tail = {}
 		if _bins.size() >= MAX_BINS:
 			for i in range(0, MAX_BINS, 2):
+				# Slå ihop i en ny post. En tidigare sparbild behåller originalen.
+				_bins[i] = _bins[i].duplicate()
 				_add(_bins[i], _bins[i + 1])
 			_bins = _bins.slice(0, MAX_BINS, 2)
 			_stride *= 2
@@ -138,6 +140,16 @@ func trace(key: String, period: int) -> Dictionary:
 
 func data() -> Dictionary:
 	return {"seconds":seconds, "recent":_recent, "bins":_bins, "stride":_stride, "tail":_tail}
+
+## Endast sista radens sluttid och det pågående intervallet kan ändras.
+func snapshot() -> Dictionary:
+	var copy := data()
+	copy.recent = _recent.duplicate()
+	if not _recent.is_empty():
+		copy.recent[-1] = _recent.back().duplicate()
+	copy.bins = _bins.duplicate()
+	copy.tail = _tail.duplicate()
+	return copy
 
 func restore(saved: Dictionary) -> void:
 	if not saved.is_empty():

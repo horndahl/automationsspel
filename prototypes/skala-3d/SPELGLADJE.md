@@ -6,6 +6,28 @@ Skala 3D · genomgång inför 1.0 · 18 december 2026
 
 **Uppföljning 19 december.** [Basproduktion](screenshots/basproduktion.png) och [klickbara delmål](screenshots/delmal.png) finns nu i spelet. [Två omgångar från garaget till månen](GENOMSPELNING.md) visar 50 min 38 s kortare simulerad tid när tre linjer behålls och förbereds i förväg. Priset var 22 extra byggdelar och 692 fler rutor till fots.
 
+## Körprov i en sparad fabrik · 19 december
+
+En kopia av en pågående fabrik med 1 068 byggdelar, 20 lärlingar, fyra distributionsfordon och en packbil kördes vid ×4. Före ändringen användes `3373026`. Godot 4.7.2, Vulkan Forward+, RTX 2070 SUPER, fri bildfrekvens och avstängt ljud. Windows gav spelytan 2 560 × 1 421 vid begärda 2 560 × 1 440. Vi mätte även vid 1 600 × 900.
+
+Varje prov börjar efter 100 uppvärmningsbilder. Kameran svänger vid fabriken och i utzoomat läge i 540 bilder vardera. Gång och fordon följer samma sträcka på 42 rutor förbi två lager. Flakbil och skåplastbil lades till tillfälligt i testvärlden. Varje delprov utlöser en autosparning till en separat fil. Efteråt läses den sista sparningen in igen.
+
+| ×4 | Bilder/s i stora vyn | p99 i ms | Längsta bildruta i ms | p99 i ms vid 1 600 × 900 |
+|---|---:|---:|---:|---:|
+| Vid fabriken | 121,6 → 121,7 | 12,90 → 11,85 | 14,50 → 13,48 | 13,32 → 10,79 |
+| Till fots | 118,9 → 122,7 | 12,15 → 10,87 | 15,04 → 12,76 | 11,83 → 10,87 |
+| Bil | 107,9 → 108,2 | 14,66 → 13,09 | 18,80 → 15,57 | 13,69 → 14,17 |
+| Flakbil | 105,4 → 110,0 | 21,21 → 13,91 | 21,97 → 14,27 | 22,42 → 12,81 |
+| Skåplastbil | 102,7 → 107,0 | 19,06 → 13,47 | 27,25 → 14,21 | 14,25 → 14,86 |
+| Utzoomad vy | 112,4 → 113,8 | 12,32 → 13,86 | 15,47 → 17,99 | 11,98 → 10,95 |
+
+99 procent av bildrutorna ryms inom tiden i p99-kolumnen. De två körningarna tillsammans gick från 10 av 5 309 bilder över 20 ms till 0 av 5 467. Simuleringen höll cirka 80 steg/s genom hela provet. Enstaka mätvärden varierar mellan körningar, särskilt i utzoomat läge.
+
+- **Lastpanelen** behåller nu knapparna på vägen mellan vanliga lager. Förr byggdes panelen om fyra gånger på provsträckan, med toppar på drygt 9 ms. Knappar och hjälptexter följer det aktuella lagret eller ryggsäcken.
+- **Lärlingar** hittar hämtställe och kontrollerar byggmaterial i samma sökning. Fordon som söker en omväg använder gångnätets hinder när nätet är tillgängligt. Bara vyn som kameran visar animeras. Både ritbordet och världen fortsätter simulera.
+- **Autosparningen** delar färdiga ritningsversioner och avslutade elmätningar med den läsande tråden. Medianen för arbetet på spelets huvudtråd gick från 5,76 till 4,39 ms i de tolv delproven. Själva filskrivningen sker i bakgrunden.
+- **Kontroll av spelregler** med samma sparning och 80 uppvärmningssteg gav samma kontrollsumma efter ytterligare 400, 800, 1 200 och 1 600 steg. I de tre sista intervallen sjönk medeltiden per steg från 1,54 till 1,29 ms.
+
 ## Flyt i stora fabriker · 19 december
 
 Det största hindret vid ×4 var kön in i en arbetande container. När den drog en hundradels vara väcktes banden på nytt, trots att nästa hela vara fortfarande inte fick plats. Nu väcks kön när någon inport faktiskt får plats. Lagret väntar också när bandet ut är upptaget. Ett plock från bandet väcker lagret direkt. Testet jämför 150 steg med en kontrollfabrik som prövar alla köer i varje steg, även vid strömavbrott, halv effekt och plock.

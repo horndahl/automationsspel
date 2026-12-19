@@ -6397,9 +6397,9 @@ func refresh_context() -> void:
 	if driving:
 		key += "|field:" + s.fieldwork.stage
 		var cargo: Dictionary = s.bed()
-		# Vanliga lager har samma tjugo platser. Byt destination och
-		# innehåll på plats, även när bilen passerar flera lager i rad.
-		var stop: int = -1 if td == null else (td.id if td.has("hub") else -2)
+		# På vägen och vid vanliga lager återanvänds samma panel.
+		# Centrallager har egna filter, sökruta och summerade saldon.
+		var stop: int = td.id if td != null and td.has("hub") else -1
 		key += "|last%d|%d|%d|%d" % [s.car_no, 0 if Game.is_box(cargo) else hash(cargo), hash(s.store), stop]
 		# Lastpanelen visar inga byggen. Behåll knapparna när en lärling
 		# skaffar material, en byggplats blir klar eller biblioteket ändras.
@@ -6473,6 +6473,7 @@ func refresh_context() -> void:
 	_wish_ui.clear()
 	_box_ui.clear()
 	_truck_stock.clear()
+	_flat_ui.clear()
 	_truck_stop = null
 	_fluid_id = -1
 	_robot_readout = null
@@ -7505,6 +7506,7 @@ func _lager_wants(sel: Dictionary) -> void:
 
 ## Från förarplatsen i lastbilen: flaket, lagret intill och ryggsäcken.
 var _truck_stock := {}
+var _flat_ui := {}
 var _truck_stop # lagret som lastpanelen visar, eller null ute på vägen
 
 func _truck_block() -> void:
@@ -7515,10 +7517,17 @@ func _truck_block() -> void:
 		_box_inventory(b)
 	else:
 		_flatbed_inventory(b)
-	if _truck_stop != null:
-		_vehicle_transfer(_truck_stop)
-	else:
-		_vehicle_backpack()
+	if _truck_stop != null and _truck_stop.has("hub"):
+		_vehicle_transfer(context_box, _truck_stop)
+		return
+	var transfer := _column(6)
+	var bag := _column(6)
+	context_box.add_child(transfer)
+	context_box.add_child(bag)
+	_vehicle_transfer(transfer, _truck_stop)
+	_vehicle_backpack(bag)
+	_truck_stock.bag = bag
+	_refresh_truck_stock(_truck_stop)
 
 func _cargo_count(n: int) -> int:
 	return 0 if Input.is_key_pressed(KEY_SHIFT) else n
@@ -7546,60 +7555,80 @@ func _update_box_totals() -> void:
 	_box_ui.title.text = B.t("Box truck · %d of %d slots") % [used, B.BOX_SLOTS]
 	_box_ui.bar.value = used
 	_box_ui.note.text = B.t("The cargo box is empty.") if used == 0 else B.t("Click for one stack · Shift-click for all")
-	_stock_cells(_box_ui, b.inv, func(item):
-		if _truck_stop != null:
-			main.act("truck_unload", [_truck_stop.x, _truck_stop.y, item, _cargo_count(B.STACK)])
-		else:
-			main.act("truck_take", [item, _cargo_count(B.STACK)]))
+	_stock_cells(_box_ui, b.inv, func(item): _unload_stack(item, _cargo_count(B.STACK)))
 
 func _flatbed_inventory(b: Dictionary) -> void:
 	var stacks: Array = Grid.inv_stacks(b)
 	context_box.add_child(_h(B.t("Flatbed · %d of %d slots") % [stacks.size(), B.TRUCK_SLOTS]))
-	context_box.add_child(_grey(B.t("Click a stack to unload it into the storage.") if _truck_stop != null else B.t("Click a stack to take it to the backpack.")))
+	var hint := _grey("")
+	context_box.add_child(hint)
 	var g := _slot_grid()
 	for i in B.TRUCK_SLOTS:
 		if i < stacks.size():
 			var it: String = stacks[i][0]
 			var n: int = stacks[i][1]
-			if _truck_stop != null:
-				g.add_child(_slot(it, n, B.t("Unload %d %s into the storage") % [n, B.item_name(it).to_lower()], func(): main.act("truck_unload", [_truck_stop.x, _truck_stop.y, it, n])))
-			else:
-				g.add_child(_slot(it, n, B.t("Take %d %s to the backpack") % [n, B.item_name(it).to_lower()], func(): main.act("truck_take", [it, n])))
+			g.add_child(_slot(it, n, "", _unload_stack.bind(it, n)))
 		else:
 			g.add_child(_slot(null, 0, ""))
 	context_box.add_child(g)
+	_flat_ui = {"hint":hint, "grid":g, "stacks":stacks}
+	_flatbed_hint()
 
-func _vehicle_transfer(dep: Dictionary) -> void:
+func _unload_stack(it: String, n: int) -> void:
+	if _truck_stop != null:
+		main.act("truck_unload", [_truck_stop.x, _truck_stop.y, it, n])
+	else:
+		main.act("truck_take", [it, n])
+
+func _flatbed_hint() -> void:
+	var docked := _truck_stop != null
+	_flat_ui.hint.text = B.t("Click a stack to unload it into the storage.") if docked else B.t("Click a stack to take it to the backpack.")
+	var tip := B.t("Unload %d %s into the storage") if docked else B.t("Take %d %s to the backpack")
+	for i in _flat_ui.stacks.size():
+		var stack: Array = _flat_ui.stacks[i]
+		_flat_ui.grid.get_child(i).tooltip_text = tip % [stack[1], B.item_name(stack[0]).to_lower()]
+
+func _vehicle_transfer(parent: VBoxContainer, dep) -> void:
 	var r := HBoxContainer.new()
 	r.add_theme_constant_override("separation", 8)
-	r.add_child(_cta(B.t("Load all"), func(): main.act("truck_load", [_truck_stop.x, _truck_stop.y, "", 0]), B.t("Load as much as the vehicle can carry"), true))
-	r.add_child(_cta(B.t("Unload all"), func(): main.act("truck_unload", [_truck_stop.x, _truck_stop.y, "", 0]), B.t("Unload as much as the storage can hold")))
-	context_box.add_child(r)
-	if dep.has("hub"):
-		_hub_stock(context_box, dep, true)
+	r.add_child(_cta(B.t("Load all"), _transfer_all.bind("truck_load"), B.t("Load as much as the vehicle can carry"), true))
+	r.add_child(_cta(B.t("Unload all"), _transfer_all.bind("truck_unload"), B.t("Unload as much as the storage can hold")))
+	parent.add_child(r)
+	if dep != null and dep.has("hub"):
+		_hub_stock(parent, dep, true)
 		return
 	var title := _h("")
 	var gap := MarginContainer.new()
 	gap.add_theme_constant_override("margin_top", 8)
 	gap.add_child(title)
-	context_box.add_child(gap)
-	context_box.add_child(_grey(B.t("Click a stack to load it.")))
+	parent.add_child(gap)
+	parent.add_child(_grey(B.t("Click a stack to load it.")))
 	var grid := _slot_grid()
 	for i in B.LAGER_SLOTS:
 		grid.add_child(_slot(null, 0, "", _load_stack.bind(i)))
-	context_box.add_child(grid)
-	_truck_stock = {"title":title, "grid":grid, "stacks":[], "stamp":-1}
-	_refresh_truck_stock(dep)
+	parent.add_child(grid)
+	_truck_stock = {"title":title, "grid":grid, "stacks":[], "stamp":-1, "transfer":parent}
+
+func _transfer_all(action: String) -> void:
+	if _truck_stop != null:
+		main.act(action, [_truck_stop.x, _truck_stop.y, "", 0])
 
 func _load_stack(i: int) -> void:
-	if _truck_stock.is_empty() or i >= _truck_stock.stacks.size():
+	if _truck_stop == null or _truck_stock.is_empty() or i >= _truck_stock.stacks.size():
 		return
 	var stack: Array = _truck_stock.stacks[i]
 	var n: int = _cargo_count(stack[1]) if Game.is_box(main.s.bed()) else stack[1]
 	main.act("truck_load", [_truck_stop.x, _truck_stop.y, stack[0], n])
 
-func _refresh_truck_stock(dep: Dictionary) -> void:
+func _refresh_truck_stock(dep) -> void:
+	var change := (_truck_stop == null) != (dep == null)
 	_truck_stop = dep
+	_truck_stock.transfer.visible = dep != null
+	_truck_stock.bag.visible = dep == null
+	if change and not _flat_ui.is_empty():
+		_flatbed_hint()
+	if dep == null:
+		return
 	var stamp := hash(dep.get("inv", {}))
 	if _truck_stock.stamp == stamp:
 		return
@@ -7621,18 +7650,18 @@ func _refresh_truck_stock(dep: Dictionary) -> void:
 			count.text = str(stack[1])
 	_truck_stock.stacks = stacks
 
-func _vehicle_backpack() -> void:
-	context_box.add_child(_p(B.t("[color=#aaaaaa]Drive up to a storage, within %d tiles, to load and unload without getting out.[/color]") % int(B.TRUCK_REACH)))
+func _vehicle_backpack(parent: VBoxContainer) -> void:
+	parent.add_child(_p(B.t("[color=#aaaaaa]Drive up to a storage, within %d tiles, to load and unload without getting out.[/color]") % int(B.TRUCK_REACH)))
 	var gap2 := MarginContainer.new()
 	gap2.add_theme_constant_override("margin_top", 8)
 	gap2.add_child(_grey(B.t("Backpack · Click to load a stack.")))
-	context_box.add_child(gap2)
-	_backpack_groups(context_box,
+	parent.add_child(gap2)
+	_backpack_groups(parent,
 		func(it, n): return B.t("Load %d %s from the backpack") % [mini(int(n), B.STACK), B.item_name(it).to_lower()],
 		func(it, _n): main.act("truck_put", [it, _cargo_count(B.STACK)]))
 	var r2 := HBoxContainer.new()
 	r2.add_child(_cta(B.t("All to the backpack"), func(): main.act("truck_take", ["", 0]), B.t("Move as much cargo as fits in the backpack")))
-	context_box.add_child(r2)
+	parent.add_child(r2)
 
 var _robot_readout: RichTextLabel
 
