@@ -967,7 +967,10 @@ func offer(ctx, x: int, y: int, item: String, dir: int) -> bool:
 			return true
 		"sink":
 			if e.role == "depot":
-				# lagret har eget innehåll och ett tak. Fullt lager tar inte emot, och då stannar bandet.
+				# Bara den fysiska inmatningen. En väntande vara ligger kvar
+				# på bandet och försöker igen efter nästa uttag ur lagret.
+				if e.has("fill_to") and e.fill_to.has(item) and e.get("inv", {}).get(item, 0) >= e.fill_to[item]:
+					return false
 				if inv_room(e, item) < 1:
 					return false
 				inv_add(e, item, 1)

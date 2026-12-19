@@ -1632,9 +1632,11 @@ func _done(c: Dictionary, r) -> void:
 					play("click", -10.0)
 					if teach != null:
 						_teach_coal(c.a[0], c.a[1])
-		"lager_want", "lager_rate", "lager_filter", "hub_output", "hub_name", "set_terminal":
+		"lager_want", "lager_fill", "lager_rate", "lager_filter", "hub_output", "hub_name", "set_terminal":
 			if c.op == "set_terminal":
 				hud.terminal_updated()
+			if c.op == "lager_fill" and hud.production_panel.visible:
+				hud.production_panel.refresh(true)
 			if own:
 				err(msg)
 			hud.context_key = ""
@@ -6136,6 +6138,52 @@ func _test_preflight() -> void:
 	_st("samma förhandsvisning öppnar för prov vid full last", s.loaded() and not f.primary.disabled and f.stage.flight.get_instance_id() == preview_id and s.flight == null)
 	hud.close_window()
 
+func _test_steady_production() -> void:
+	adopt(Demo.build("navigator"))
+	hud._update_texts()
+	var panel = hud.production_panel
+	var base = panel.base
+	_st("en navigator visar första delen som saknas", hud.step_kind == "set" and hud.step_target == "laser" and hud.step_text.text.count("0/1") == 1 and hud.step_text.text.count("1/1") == 2)
+	hud.step_button.pressed.emit()
+	_st("delmålet öppnar laserns recept", hud.book_visible() and hud.book_item == "laser")
+	hud.close_window()
+	s.store.merge({"laser":1, "sensor":1, "tryckkarl":1}, true)
+	hud._update_texts()
+	_st("en komplett sats öppnar navigatorn", hud.step_target == "navigator" and not hud.step_text.text.contains("0/1"))
+	var notice = hud.notice
+	notice._sync_world()
+	s.production.repeats = {"wafer":true}
+	notice._offer()
+	_st("andra omgången erbjuder frivillig basproduktion", notice.kind == "repeat" and notice.item == "wafer")
+	notice.link.pressed.emit()
+	_st("rådet leder till rätt vara utan dolda recept", panel.visible and base.visible and base.item == "wafer" and base.rows.has("stal") and not base.rows.has("manlandare"))
+	panel.search.text = "xyz"
+	panel.search.text_changed.emit("xyz")
+	_st("inget sökresultat visar inga gamla lagerregler", base.item == "" and base.stores.is_empty())
+	panel.open_base("navigator")
+	var depot = s.world.at(48,17)
+	var mid: String = s.world.at(42,16).module_id
+	var count: int = s.containers().size()
+	_st("följer utgången till rätt lager utan att välja råvarulagren", base.stores.keys() == [depot.id] and not depot.has("fill_to"))
+	if base.stores.has(depot.id):
+		base.stores[depot.id].pick.item_selected.emit(1)
+		_st("valet ändrar bara påfyllningen", depot.fill_to.navigator == 20 and depot.per_min == 4 and base.stores[depot.id].count.text == "0 / 20")
+		base.stores[depot.id].pick.item_selected.emit(0)
+		_st("målet kan tas bort igen", not depot.has("fill_to"))
+	base.body.find_child("Design_" + mid, true, false).pressed.emit()
+	_st("rätt ritning i biblioteket", hud.library_visible() and hud.lib_picker.active == mid)
+	hud.close_window()
+	panel.open_base("navigator")
+	base.body.find_child("Place_" + mid, true, false).pressed.emit()
+	_st("ställ ut väljer ritningen utan kostnad eller automatbygge", tool.kind == "copy" and tool.module_id == mid and s.containers().size() == count and not hud.window_visible())
+	set_tool({"kind":"select"})
+	s.order_idx = 7
+	hud._update_texts()
+	_st("lastens första minut leder till expeditionen", hud.step_kind == "cargo" and hud.step_text.text.contains(B.t("Minute %d · Still needed") % 1))
+	hud.step_button.pressed.emit()
+	_st("lastklick öppnar expeditionen", hud.expedition_panel.visible)
+	hud.close_window()
+
 func _test_order_pace() -> void:
 	adopt(Demo.build("navigator"))
 	hud._update_texts()
@@ -8322,6 +8370,7 @@ func _selftest(f: int) -> void:
 			_test_wind_map()
 			_test_tool_unlocks()
 			_test_first_drill()
+			_test_steady_production()
 			_test_order_pace()
 			_test_preflight()
 			_test_engineering()

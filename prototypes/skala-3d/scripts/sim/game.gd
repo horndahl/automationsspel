@@ -2510,6 +2510,7 @@ const CMD_ARGS := {
 	"load_feeder": [TYPE_INT, TYPE_INT],
 	"lager_take": [TYPE_INT, TYPE_INT, TYPE_STRING, TYPE_INT],
 	"lager_put": [TYPE_INT, TYPE_INT, TYPE_STRING, TYPE_INT],
+	"lager_fill": [TYPE_INT, TYPE_STRING, TYPE_INT],
 	"lager_minimum": [TYPE_INT, TYPE_INT, TYPE_STRING, TYPE_INT],
 	"lager_want": [TYPE_INT, TYPE_INT, TYPE_STRING, TYPE_INT],
 	"lager_rate": [TYPE_INT, TYPE_INT, TYPE_INT],
@@ -2670,6 +2671,7 @@ static func valid_cmd(c) -> bool:
 		"lager_take", "lager_put", "truck_load", "truck_unload": return (a[2] == "" or a[2] in B.ITEMS) and a[3] >= 0
 		"lager_rate": return a[2] in B.DEPOT_RATES
 		"lager_filter": return _valid_lager_filter(a[2])
+		"lager_fill": return a[0] > 0 and a[1] in B.ITEMS and a[2] >= 0 and a[2] <= B.HUB_CAP
 		"lager_minimum": return a[2] in B.ITEMS and a[3] >= 0 and a[3] <= B.HUB_CAP
 		"lager_want": return a[2] in B.ITEMS and a[3] >= -1 and a[3] <= B.HUB_CAP
 		"truck_take", "truck_put": return (a[0] == "" or a[0] in B.ITEMS) and a[1] >= 0
@@ -3972,6 +3974,24 @@ func supply_rule(id: int, rule: String, key: String, active: bool):
 	e[rule].erase(key)
 	if active:
 		e[rule].append(key)
+	return null
+
+## Tak för band in, inte för transporter eller uttag. Använd id så att ett
+## fördröjt kommando aldrig hamnar på ett nytt lager på samma ruta.
+func lager_fill(id: int, item: String, n: int):
+	var e = world.find_id(id)
+	if e == null or e.kind != "sink" or e.role != "depot":
+		return B.t("That is not a storage.")
+	if item not in B.ITEMS or n < 0 or n > Grid.storage_slots(e) * B.STACK:
+		return B.t("Invalid belt target.")
+	if n > 0:
+		if not e.has("fill_to"):
+			e["fill_to"] = {}
+		e.fill_to[item] = n
+	elif e.has("fill_to"):
+		e.fill_to.erase(item)
+		if e.fill_to.is_empty():
+			e.erase("fill_to")
 	return null
 
 ## Frivilligt skydd för alla automatiska uttag, oberoende av behov och terminal.

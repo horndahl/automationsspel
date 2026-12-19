@@ -169,14 +169,14 @@ static func _pipes(s, e: Dictionary, graph: Dictionary) -> void:
 	graph.truncated = not queue.is_empty()
 	branch.open = graph.count == 0
 
-static func trace(s, e: Dictionary) -> Dictionary:
+static func trace(s, e: Dictionary, output := "") -> Dictionary:
 	var graph := {"count": 0, "branches": [], "truncated": false, "area": Rect2(Vector2(e.x, e.y), Vector2(e.w, e.h))}
 	if e.kind == "instance":
 		var v = s.get_version(e.module_id, e.version)
 		if v != null:
 			for p in Grid.instance_ports(e, s):
 				for row in (v.card.inputs if p.dir == "in" else v.card.outputs):
-					if row.port == p.id:
+					if row.port == p.id and (output == "" or (p.dir == "out" and row.item == output and row.rate > 0)):
 						_belts(s, e, p, row.item, graph)
 	elif Grid.has_pipe_port(e):
 		_pipes(s, e, graph)

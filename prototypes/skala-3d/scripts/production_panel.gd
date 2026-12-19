@@ -11,6 +11,11 @@ const WIDTHS := [0, 92, 86, 87, 68]
 const Production = preload("res://scripts/sim/production.gd")
 const PERIODS := [60, 300, Production.HISTORY, Production.TOTAL]
 
+const BaseProduction = preload("res://scripts/base_production.gd")
+const BASE_TAB := 3
+var base := BaseProduction.new()
+var _columns := HBoxContainer.new()
+var _requested := ""
 var hud
 var report := Report.new()
 var selected := ""
@@ -80,7 +85,7 @@ func setup(owner_hud) -> void:
 	var bar := HBoxContainer.new()
 	bar.add_theme_constant_override("separation", 6)
 	body.add_child(bar)
-	for i in 3:
+	for i in 4:
 		var button := _tab("", func():
 			filter = i
 			_scroll.scroll_vertical = 0
@@ -107,12 +112,16 @@ func setup(owner_hud) -> void:
 			refresh(true))
 		_periods.append(btn)
 		bar.add_child(btn)
-	var columns := HBoxContainer.new()
-	columns.add_theme_constant_override("separation", 14)
-	columns.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	body.add_child(columns)
+	_filters[BASE_TAB].text = B.t("Steady production")
+	_filters[BASE_TAB].tooltip_text = B.t("Keep a line running and restock automatically after withdrawals.")
+	_columns.add_theme_constant_override("separation", 14)
+	_columns.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	body.add_child(_columns)
+	base.setup(hud)
+	body.add_child(base)
+	base.hide()
 	var left: VBoxContainer = hud._column(6)
-	columns.add_child(left)
+	_columns.add_child(left)
 	var table_head := HBoxContainer.new()
 	table_head.add_theme_constant_override("separation", 0)
 	left.add_child(table_head)
@@ -154,7 +163,7 @@ func setup(owner_hud) -> void:
 	# Dela bredden lika med tabellen tills någon sida når sin minsta bredd.
 	_detail.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_detail.custom_minimum_size.x = 320
-	columns.add_child(_detail)
+	_columns.add_child(_detail)
 	_setup_detail()
 	_scope = _label("", 13, MUTED)
 	_scope.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -219,9 +228,16 @@ func _setup_detail() -> void:
 			refresh(true), B.t("Follow the carrier for this item."))
 	actions.add_child(_freight)
 
+func open_base(it: String) -> void:
+	hud.show_production(true)
+	search.clear()
+	filter = BASE_TAB
+	_requested = it
+	_render()
+
 func refresh(force := false) -> void:
 	var s = hud.main.s
-	var key := [s.get_instance_id(), s.production.seconds, s.world.rev, s.bench.grid.rev, period, B.lang]
+	var key := [s.get_instance_id(), s.production.seconds, s.world.rev, s.bench.grid.rev, s.item_stamp(), period, B.lang]
 	if not force and _stamp == key:
 		return
 	if not _stamp.is_empty() and _stamp[0] != key[0]:
@@ -253,6 +269,11 @@ func _before(a: Report.Row, b: Report.Row) -> bool:
 	return a.title < b.title
 
 func _render() -> void:
+	_filters[BASE_TAB].visible = hud.main.s.phase == "floor" and not hud.main.s.lunar
+	if filter == BASE_TAB and not _filters[BASE_TAB].visible:
+		filter = 0
+	base.visible = filter == BASE_TAB
+	_columns.visible = not base.visible
 	var items: Array = report.rows.values()
 	var n_bad := 0
 	var n_fluid := 0
@@ -273,6 +294,12 @@ func _render() -> void:
 		_filters[i].set_pressed_no_signal(i == filter)
 	for i in PERIODS.size():
 		_periods[i].set_pressed_no_signal(period == PERIODS[i])
+		_periods[i].visible = not base.visible
+	if base.visible:
+		base.refresh(query, report, _requested)
+		_requested = ""
+		_scope.text = B.t("Stock counts all storages. Each target applies to one item at one storage. It never reserves goods.")
+		return
 	for i in _heads.size():
 		var b: Button = _heads[i]
 		b.text = b.get_meta("name") + ((" ↓" if _descending else " ↑") if _sort == i else "")

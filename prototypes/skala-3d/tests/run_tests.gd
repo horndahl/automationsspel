@@ -123,6 +123,7 @@ func _init() -> void:
 	_robot_chop_tests()
 	_smart_robot_tests()
 	_production_tests()
+	_steady_production_tests()
 	_vatska_tests()
 	_port_tests()
 	_fraktion_tests()
@@ -6605,6 +6606,91 @@ func _tend_full_tests() -> void:
 	ticks(s, 700)
 	check("med nio bark i famnen går den till lagret i stället för att stå kvar", int(lg.inv.get("savbark", 0)) >= bark0 + 9, [r, lg.inv])
 	check("och sedan skördar den bädden", bed.plots.count(B.GROW_TICKS) < 4, [bed.plots, r])
+
+func _steady_production_tests() -> void:
+	const Plan = preload("res://scripts/assembly_plan.gd")
+	print("Basproduktion och delmål")
+	var s = Game.new_game()
+	s.phase = "floor"
+	s.player = Vector2(30, 31)
+	s.store = {}
+	var d := Grid.make_sink(30, 30, 1, "depot")
+	s.world.add(d)
+	var belt := Grid.make_belt(29, 30, 1)
+	s.world.add(belt)
+	Grid.inv_add(d, "stal", 19)
+	var set_goal := cmd("lager_fill", [d.id, "stal", 20], s.player)
+	check("bara giltiga mål på rätt byggnad", Game.valid_cmd(set_goal) and not Game.valid_cmd(cmd("lager_fill", [d.id, "stal", -1], s.player))
+		and not Game.valid_cmd(cmd("lager_fill", [d.id, "sten", 10], s.player)) and s.lager_fill(d.id, "stal", 401) != null and s.lager_fill(belt.id, "stal", 20) != null)
+	var peer = Game.from_bytes(s.to_bytes())
+	check("samma bandmål på båda datorerna", peer.exec_cmd(set_goal) == null and s.exec_cmd(set_goal) == null and peer.checksum() == s.checksum())
+	for i in 2:
+		s.world.offer(s, 29, 30, "stal", 1)
+		ticks(s, B.TPS)
+	check("den tjugoförsta ligger kvar, andra varor går in och stål kan tas ut", d.inv.stal == 20 and belt.item == "stal"
+		and d.counts.stal == 1 and s.world.offer(s, 30, 30, "wafer", 0) and s.haul_spare(d, "stal") == 20)
+	s = Game.from_text(s.to_text())
+	d = s.world.at(30, 30)
+	ticks(s, B.TPS)
+	check("väntan tål omladdning", d.fill_to.stal == 20 and d.inv.stal == 20 and s.world.at(29, 30).item == "stal")
+	s.lager_take(30, 30, "stal", 1)
+	ticks(s, B.TPS)
+	check("fyller på automatiskt efter uttag utan att dubblera varan", d.inv.stal == 20 and s.store.get("stal", 0) == 1 and d.counts.stal == 2 and s.world.at(29, 30).item == null)
+	check("manuell påfyllning över målet tillåts", s.lager_put(30, 30, "stal", 1) == null and d.inv.stal == 21)
+	check("avstängt mål släpper åter igenom allt", s.lager_fill(d.id, "stal", 0) == null and not d.has("fill_to") and s.world.offer(s, 30, 30, "stal", 1) and d.inv.stal == 22)
+	var hub := Grid.make_sink(32, 30, 1, "depot")
+	hub.hub = 1
+	s.world.add(hub)
+	check("centrallagret har högre tak", s.lager_fill(hub.id, "wafer", B.HUB_CAP) == null and hub.fill_to.wafer == B.HUB_CAP)
+	var meter := Production.new()
+	for it in Production.STAPLES + ["motor"]:
+		meter.made(it, 20)
+	ticks(meter, 30 * B.TPS)
+	meter.made("wafer")
+	ticks(meter, B.TPS)
+	check("29 sekunders lucka utlöser inget råd", meter.repeats.is_empty())
+	var resumed := Production.new()
+	resumed.restore(meter.data(), true)
+	for it in Production.STAPLES + ["motor"]:
+		resumed.made(it)
+	ticks(resumed, B.TPS)
+	check("andra omgången känns igen efter sparning, inte kontinuerlig drift eller andra varor", resumed.repeats == {"stal":true, "kretskort":true}, resumed.repeats)
+	resumed.repeats.stal = false
+	ticks(resumed, 32 * B.TPS)
+	resumed.made("stal")
+	ticks(resumed, B.TPS)
+	check("redan visat råd upprepas inte", not resumed.repeats.stal)
+	s = Demo.floor_phase()
+	s.order_idx = 6
+	var plan := Plan.new()
+	var goal := plan.milestone(s, s.current_order())
+	check("börja med fyndet i stället för en låst montering", goal.kind == "map" and goal.target == "kol", goal)
+	s.unlocks.append_array(["kol","recipe:tryckkarl","recipe:navigator"])
+	s.store = {"tryckkarl":1, "sensor":1}
+	s.workshop = {"laser":1}
+	var depot = s.world.add(Grid.make_sink(30, 30, 1, "depot"))
+	Grid.inv_add(depot, "laser", 1)
+	s.lager_minimum(30, 30, "laser", 1)
+	goal = plan.milestone(s, s.current_order())
+	check("verkstad och skyddat lager är inte lediga delar", goal.target == "laser" and goal.parts.laser == Vector2i(0,1))
+	s.lager_minimum(30, 30, "laser", 0)
+	s.tick_n += B.TPS
+	goal = plan.milestone(s, s.current_order())
+	check("alla delar räcker till en navigator", goal.target == "navigator" and goal.parts.laser == Vector2i.ONE)
+	s.production.made("navigator")
+	ticks(s.production, B.TPS)
+	s.tick_n += B.TPS
+	goal = plan.milestone(s, s.current_order())
+	check("färdig navigator ger nästa faktiska forskningssteg", goal.kind == "research" and goal.target == "ram1", goal)
+	s.unlocks.append("slutmontering")
+	goal = plan.milestone(s, s.current_order())
+	check("första månlandarens delar hämtas ur receptet", goal.item == "manlandare" and goal.parts.ram.y == 4 and goal.parts.sondmodul.y == 2)
+	s.order_idx = 7
+	s.payload = {"is":range(50), "drivcell":range(11), "kraftmodul":range(4)}
+	goal = plan.milestone(s, s.current_order())
+	check("last i valfri ordning ger exakt vad som saknas till andra minuten", goal.minute == 2 and goal.missing == {"drivcell":1, "kraftmodul":4}, goal)
+	s.payload = {"is":range(50), "drivcell":range(30), "kraftmodul":range(20)}
+	check("alla leveranser klara ger provet som nästa mål", plan.milestone(s, s.current_order()).missing.is_empty())
 
 func _production_tests() -> void:
 	print("produktionsöversikt")

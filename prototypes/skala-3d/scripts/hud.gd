@@ -1187,6 +1187,7 @@ var _order_init := false
 var drill_button: Button
 var step_button: Button
 var step_target := ""
+var step_kind := ""
 var step_text: RichTextLabel
 var side_orders: RichTextLabel
 var motor_plan := MotorPlan.new()
@@ -1249,14 +1250,22 @@ func _open_order_step() -> void:
 		if o.kind == "count":
 			_open_motor_test()
 		return
-	if o.item not in ["kretskort", "sondmodul"]:
-		return
-	var project := ProbePlan.next_project(s)
-	if project == "" or (o.item == "kretskort" and project != "ugn"):
-		show_book(true, o.item)
-		book_details.scroll_vertical = 0
-		return
-	_focus_research(project)
+	match step_kind:
+		"research": _focus_research(step_target)
+		"map": show_ore(step_target)
+		"cargo": show_expedition(true)
+		"set", "running", "recipe":
+			show_book(true, step_target)
+			book_details.scroll_vertical = 0
+
+func show_ore(it: String) -> void:
+	map_vehicle = 0
+	map_panel.hub_id = 0
+	map_focus = null
+	map_item = ""
+	show_map(true)
+	map_zoom = main.s.exploration.fits_near(main.s.player, MAP_NEAR)
+	map_panel.highlight_ore(it)
 
 func _focus_research(project: String) -> void:
 	research_sel = project
@@ -1315,10 +1324,39 @@ func _moon_step(s, tight: bool, full: bool) -> void:
 	step_text.text = dot("manlandare") + "  [b]" + action + "[/b]  ·  O"
 	step_button.tooltip_text = B.t("Open Expedition to see the lander and the apprentice.")
 
+func _milestone(goal: Dictionary) -> void:
+	step_kind = goal.kind
+	step_target = goal.target
+	var parts := []
+	match step_kind:
+		"map":
+			parts.append(dot(step_target) + "  " + B.t("Find %s on the map") % B.item_name(step_target).to_lower())
+			step_button.tooltip_text = goal.tip
+		"running":
+			parts.append(dot(step_target) + "  " + B.t("Making the first %s") % B.item_name(step_target).to_lower())
+			step_button.tooltip_text = B.t("K: what leads to what")
+		"set":
+			parts.append("[b]%s[/b] · 1 %s" % [B.t("Goal"), B.item_name(goal.item).to_lower()])
+			for it in goal.parts:
+				var count: Vector2i = goal.parts[it]
+				var color := ProbePlan.GOOD if count.x == count.y else ProbePlan.LOW
+				parts.append("%s [color=#%s]%d/%d[/color]" % [dot(it), color.to_html(false), count.x, count.y])
+			step_button.tooltip_text = goal.tip
+		"cargo":
+			if goal.missing.is_empty():
+				parts.append(B.t("Cargo ready · Prepare the trial"))
+			else:
+				parts.append(B.t("Minute %d · Still needed") % goal.minute)
+				for it in goal.missing:
+					parts.append("%s %d" % [dot(it), goal.missing[it]])
+			step_button.tooltip_text = B.t("Extra deliveries needed to cover the next minute of loading. Open Expedition.")
+	step_text.text = "  ".join(parts)
+
 func _order_step(s, o, tight: bool) -> void:
+	step_kind = ""
 	step_target = ""
 	var first_motors: bool = o != null and o.item == "motor" and o.kind == "count"
-	step_button.visible = first_motors or (not tight and o != null and o.item in ["motor", "kretskort", "sondmodul"] and s.research_open())
+	step_button.visible = first_motors or (not tight and o != null and (o.item in ["motor", "kretskort", "sondmodul", "manlandare"] or o.kind == "expedition") and s.research_open())
 	if not step_button.visible:
 		return
 	if o.item == "motor":
@@ -1326,13 +1364,24 @@ func _order_step(s, o, tight: bool) -> void:
 		step_text.text = dot("motor") + "  [b]" + (B.t("Try the motor line") if first_motors else B.t("Tips for motor deliveries")) + "[/b]"
 		step_button.tooltip_text = B.t("Test a ready-made prototype without changing your factory.") if first_motors else MotorPlan.advice(motor_plan.sample(s))
 		return
-	var project := ProbePlan.next_project(s)
+	var goal := assembly_plan.milestone(s, o)
+	if not goal.is_empty() and goal.kind != "research":
+		_milestone(goal)
+		return
+	step_kind = "recipe"
+	if o.item == "manlandare" and goal.is_empty():
+		step_target = o.item
+		step_text.text = dot(o.item) + "  " + B.t("Moon lander") + "  ·  " + B.t("Recipes")
+		step_button.tooltip_text = B.t("K: what leads to what")
+		return
+	var project: String = goal.target if not goal.is_empty() else ProbePlan.next_project(s)
 	var parts := []
 	if o.item == "kretskort" and project != "ugn":
 		step_target = o.item
 		parts.append(dot("kretskort") + "  " + B.t("Circuit board") + "  ·  " + B.t("Recipes"))
 		step_button.tooltip_text = B.t("K: what leads to what")
 	elif project != "":
+		step_kind = "research"
 		step_target = project
 		var r = B.research_def(project)
 		var status := B.t("Research")
@@ -1462,6 +1511,8 @@ func _build_order() -> void:
 	step_text.offset_right = -28
 	step_text.offset_top = 8
 	step_button.add_child(step_text)
+	step_text.minimum_size_changed.connect(func():
+		step_button.custom_minimum_size.y = maxi(38, step_text.get_content_height() + 16))
 	ovb.add_child(step_button)
 	assembly_plan.build_strip(self, ovb)
 	side_orders = _rich(356)
@@ -6359,6 +6410,7 @@ func refresh_context() -> void:
 		key += "|ports%s|%d|%d|%d|%d" % [GridView.inlets(main.world_view.nodes.get(sel.id)), s.depots().size(), s.order_idx, s.side_idx, s.ice_idx]
 		key += "|%d|%d|%d|%d" % [0 if sel.has("hub") else hash(sel.get("inv", {})), hash(s.store), sel.get("per_min", 0), hash(sel.get("terminal", {}))]
 		key += "|" + sel.get("drop_filter", "") + "|" + str(hash(sel.get("minimum", {})))
+		key += "|%d|%d" % [sel.counts.size(), hash(sel.get("fill_to", {}))]
 		for it in sel.get("want", {}):
 			key += "|" + str(s.haul_status(sel, it))
 	if sel != null and sel.kind == "sorter":
@@ -7318,6 +7370,30 @@ func _lager_block(sel: Dictionary) -> void:
 		rate.visible = not links.y
 		delivery.add_child(rate)
 		lb.add_child(delivery)
+	# Ett eget band får ett snabbval direkt vid första inleveransen.
+	# Behåll även tidigare val om spelaren senare drar om banden.
+	var rules: Array = sel.get("fill_to", {}).keys()
+	if sel.counts.size() == 1:
+		var incoming: String = sel.counts.keys()[0]
+		if incoming in B.ITEMS and incoming not in rules:
+			rules.append(incoming)
+	if not rules.is_empty():
+		lb.add_child(_group_label(B.t("Belt input target")))
+		for it in rules:
+			var row := HBoxContainer.new()
+			if sel.get("fill_to", {}).has(it):
+				var link := _button(B.item_name(it), production_panel.open_base.bind(it), B.t("Steady production"))
+				link.icon = item_icon(it)
+				link.add_theme_constant_override("icon_max_width", 22)
+				link.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+				row.add_child(link)
+			else:
+				var label := _rich(0)
+				label.text = dot(it) + "  " + B.item_name(it)
+				label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+				row.add_child(label)
+			row.add_child(ProductionPanel.BaseProduction.fill_options(self, sel, it))
+			lb.add_child(row)
 	if s.has_unlock("barare"):
 		lb.add_child(FreightPanel.terminal_editor(self, sel))
 	_lager_wants(sel)

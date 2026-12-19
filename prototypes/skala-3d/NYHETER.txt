@@ -1,5 +1,17 @@
 SKALA 3D – NYHETER
 ==================
+19 december 2026
+----------------
+- Öppna Produktion (T) och välj Basproduktion. Ställ ut en
+  egen ritning och dra ett band till ett lager. Välj till
+  exempel Fyll till 40 så går bandet i gång igen efter uttag.
+  Utan gräns är standard. Använd helst ett band per vara.
+- Rådgivaren tipsar när du börjar på en ny omgång stål,
+  wafer eller kretskort. Öppna varan direkt från tipset.
+- Klicka på ett delmål för att hitta nästa del, forsknings-
+  projekt eller fyndighet. Vid Jordens sista order ser du
+  precis vad kajen saknar till nästa lastminut.
+
 18 december 2026
 ----------------
 - Elöversikt (F3) visar vad som drar el. Välj en maskintyp,

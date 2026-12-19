@@ -434,6 +434,25 @@ Jämför [alla 35 varor, de åtta fyndighetstyperna och utpostens tre nya maskin
 
 I demot kör en bärare hela sträckan till lagret vid **52, 23**. Den åker så fort första lasset är hämtat. Efter några turer klarar fabriken båda aluminiumbeställningarna automatiskt. Prova att bryta returbandet och följ vad som händer med elen när de laddade batterierna tar slut. Lägg tillbaka bandet för att starta om slingan.
 
+## Låt basproduktionen arbeta medan du bygger
+
+Öppna **Produktion (T) → [Basproduktion](screenshots/basproduktion.png)**. Stål, wafer och kretskort visas när recepten blir tillgängliga. Du kan också välja andra varor som dina ritningar ger. Listan till vänster visar hur mycket som ligger i alla lager tillsammans.
+
+1. Välj vara. **Bibliotek** öppnar din ritning. **Ställ ut** lägger den senaste versionen i handen. Du väljer plats och betalar vid bygget. Finns ingen ritning kan du öppna receptet och bygga en egen på ritbordet.
+2. Anslut kraft och råvaror. Dra ett eget band från utporten till ett lager. **Visa linjen** hittar den utställda kopian. Kartnålen vid lagret visar vart bandet går.
+3. Välj exempelvis **Fyll till 40** vid lagret. När den fyrtionde varan kommit in väntar nästa på bandet. Tar du ut en bunt fylls lagret på igen. Om lagret bara har fått en sorts vara via band kan du även välja målet direkt där efter första inleveransen.
+4. Välj **Utan gräns** för att ta bort målet. Så fungerar alla lager från början, även i äldre sparningar.
+
+Gränsen gäller bara band in för den valda varan i det lagret. Den skyddar inget saldo och beställer inga transporter. Lärlingar, fordon och egna insättningar kan fortfarande lämna mer. Dela upp blandade band före lagret så att en väntande vara inte blockerar resten.
+
+Rådgivaren ger ett valfritt tips när tillverkningen av stål, wafer eller kretskort har nått en bunt och börjar igen efter minst 30 spelsekunder utan produktion. Tipset visas högst en gång per vara och uteblir om du redan har ett påfyllningsmål för varan.
+
+## Följ nästa delmål
+
+Klicka på [delmålet vid ordern](screenshots/delmal.png). För det första kretskortet, den första sondmodulen, navigatorn och månlandaren visas delarna till ett exemplar. En saknad del öppnar sitt recept. När alla delar finns öppnas receptet för monteringen. Räknaren tar med ryggsäcken, fritt lagersaldo och inmatade delar i en enskild linje. Den flyttar ingenting. Redan inlämnat forskningsmaterial hör till verkstaden.
+
+Under **Jordens sista order** visar [nästa lastminut](screenshots/lastminut.png) vad som behöver komma till kajen härnäst. Alla tre varor får komma i valfri ordning. Har du redan levererat all is ser du bara de drivceller och kraftmoduler som återstår till delmålet. Klicka för att öppna expeditionen.
+
 ## Hitta brister i produktionen
 
 Tryck **T** eller välj stapeldiagrammet för att öppna [produktionsöversikten](screenshots/produktion.png). Läs av stycken eller liter per spelminut. Växla mellan **1 min**, **5 min** och **10 min**, klicka på en rubrik för att sortera och använd **Ctrl+F** för att söka. Välj en rad och håll musen över diagrammet för att jämföra produktionen med förbrukning och leveranser. Mellanslag pausar fabriken.

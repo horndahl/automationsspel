@@ -3,6 +3,11 @@ extends RefCounted
 ## totalsummorna och en glesare kurva följer med fabriken när den sparas.
 ## Varje sekund sparas en vektor per vara: tillverkat, förbrukat, levererat till kund.
 const B = preload("res://scripts/sim/balance.gd")
+const STAPLES := ["stal", "wafer", "kretskort"]
+# Endast rådgivning. En bunt och ett uppehåll på 30 spelsekunder
+# skiljer en ny serie från korta luckor mellan två leveranser.
+var _last_run := {}
+var repeats := {}
 const HISTORY := 600
 const TOTAL := 0
 const MAX_POINTS := 48
@@ -62,6 +67,10 @@ func tick() -> void:
 			_totals[it] = PackedFloat64Array([0.0, 0.0, 0.0])
 		var amount: Vector3 = _now[it]
 		var sum: PackedFloat64Array = _totals[it]
+		if amount.x > 0 and it in STAPLES and not repeats.has(it):
+			if _last_run.has(it) and total_seconds - _last_run[it] > 30 and sum[0] >= B.STACK - 0.001:
+				repeats[it] = true
+			_last_run[it] = total_seconds
 		for i in 3:
 			sum[i] += amount[i]
 	total_seconds += 1
@@ -77,6 +86,9 @@ func tick() -> void:
 		_samples[seconds % HISTORY] = _now
 	_now = {}
 	seconds += 1
+
+func has_unit(item: String) -> bool:
+	return _totals.has(item) and _totals[item][0] >= 0.999
 
 func totals() -> Dictionary:
 	var result := {}
@@ -102,7 +114,7 @@ func cumulative(item: String) -> PackedVector2Array:
 func data() -> Dictionary:
 	_flush_work()
 	return {"seconds": total_seconds, "partial": partial, "totals": _totals, "history": _history,
-		"stride": stride, "ticks": _ticks, "now": _now}
+		"stride": stride, "ticks": _ticks, "now": _now, "runs": _last_run, "repeats": repeats}
 
 func restore(saved: Dictionary, played: bool) -> void:
 	if saved.is_empty():
@@ -115,6 +127,8 @@ func restore(saved: Dictionary, played: bool) -> void:
 	stride = saved.stride
 	_ticks = saved.ticks
 	_now = saved.now
+	_last_run = saved.get("runs", {})
+	repeats = saved.get("repeats", {})
 
 ## Takter per minut för den uppmätta delen av perioden. Räkna bara vid avläsning.
 func rates(period: int) -> Dictionary:

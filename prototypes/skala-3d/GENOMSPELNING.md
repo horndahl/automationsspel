@@ -2,6 +2,25 @@
 
 Se [genomgången av spelglädje](SPELGLADJE.md) för de elva etapperna, jämförelsen av servorecept, rådgivaren och prioriteringar inför 1.0.
 
+## Fasta linjer och delmål · 19 december 2026
+
+Två omgångar från tomt garage klarade alla åtta huvudorder och tillverkade tio plåtar på månen med lärling 1. Båda använde Servopar, gick till fots, bar material, betalade för byggen, forskade på 29 projekt och läste tillbaka sparningar. Kraven är oförändrade.
+
+| Mått | Byt ritning mellan serier | Behåll tre linjer |
+|---|---:|---:|
+| Till tio plåtar på månen | 4 h 55 min 49 s | 4 h 05 min 11 s |
+| Väntan på villkor | 4 h 18 min 26 s | 3 h 26 min 04 s |
+| Väntesteg på minst 30 s för stål, wafer och kretskort | 23 st, 97 min 07 s | 10 st, 39 min 33 s |
+| Tid från order 6 till order 7 | 1 h 19 min 38 s | 56 min 25 s |
+| Gångsträcka | 11 374 rutor | 12 066 rutor |
+| Byggdelar vid målgång | 213 | 235 |
+
+**Vad som gjorde skillnad.** I den andra omgången fick stål, wafer och kretskort varsin linje med vindkraft och separata lager för råvaror och färdiga varor. Målet var 100 av varje färdig vara. Spelaren bar dit råvaror i förväg så att exempelvis stål kunde bli klart under ett annat bygge. Det gav 50 min 38 s kortare simulerad speltid. Skillnaden avser hela arbetssättet, inklusive att testet vet vilka mängder som kommer att behövas. Hur mycket en ny spelare vinner på rådet återstår att prova.
+
+**Upprepa provet.** Kör `godot --headless --path . -s res://tests/campaign.gd -- --timings` och lägg till `--steady` andra gången. Använd olika tomma kataloger för `--capture=<katalog>` om kontrollpunkter behövs. Använd samma produktionsval vid återstart efter etapp 3.
+
+**Gränsprov.** Vid [basproduktion](screenshots/basproduktion.png) med målet 20 stannade vara 21 på bandet och gick in efter ett uttag även efter omladdning. Ett nätkommando gav samma resultat på två kopior av fabriken. För [navigatorn](screenshots/delmal.png) räknas sensorn och tryckkärlet som redan matats in. Det saknas en laser. Rådgivaren visar att laserlinjen väntar på en lins. Vid [lastningen](screenshots/lastminut.png) räknas förskottsleveranser av från kommande minuter.
+
 ## Kajen, elnäten och väntetiderna · 18 december 2026
 
 **Vid kajen.** När Norrsken gick över till kretskort [stannade motorn synligt på sista bandrutan](screenshots/kajstopp.png). Under kampanjen plockade testspelaren tillbaka sju olika varor från kajbandet vid orderbyten. På ett blandat band kan den första varan hålla kvar resten. Välj **Kaj · Behov** för att se kön, klicka på varan för att ta den eller använd en sorterare. Vid en full minutkvot kommer bandet i gång av sig självt när det finns plats igen. I ett separat prov tog Bergslaget emot exakt 68 aluminium över sina två beställningar. Efter ytterligare 65 sekunder låg nästa enhet fortfarande på bandet.

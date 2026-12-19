@@ -5,6 +5,7 @@ const B = preload("res://scripts/sim/balance.gd")
 const Trial = preload("res://scripts/sim/prototype.gd")
 const Grid = preload("res://scripts/sim/grid.gd")
 const MotorPlan = preload("res://scripts/motor_plan.gd")
+const AssemblyPlan = preload("res://scripts/assembly_plan.gd")
 const ProbePlan = preload("res://scripts/probe_plan.gd")
 
 var hud
@@ -127,15 +128,9 @@ func _open() -> void:
 	var main = hud.main
 	match tip.get("action", ""):
 		"Map":
-			hud.map_vehicle = 0
-			hud.map_panel.hub_id = 0
-			hud.map_focus = null
-			hud.map_item = ""
-			hud.show_map(true)
-			hud.map_zoom = main.s.exploration.fits_near(main.s.player, hud.MAP_NEAR)
-			hud.map_panel.highlight_ore(tip.target)
+			hud.show_ore(tip.target)
 		"Show grid": hud.show_power_map()
-		"Show drill", "Show workshop":
+		"Show drill", "Show workshop", "Show line":
 			if tip.has("focus"):
 				main.focus_issue(tip.focus)
 		"Find bench": main.guide_to_bench()
@@ -173,7 +168,7 @@ func refresh() -> void:
 		s.store.hash(), s.workshop.hash(), s.research_done.size(), s.pack_vans.size(), s.in_car]
 	if key != _stamp:
 		_stamp = key
-		var next := suggest(s, main.view, hud.motor_plan)
+		var next := suggest(s, main.view, hud.motor_plan, hud.assembly_plan)
 		if next != tip:
 			tip = next
 			message.text = tip.get("text", "")
@@ -259,7 +254,7 @@ static func pack_tip(s) -> String:
 static func _tip(text: String, link := "", target := "") -> Dictionary:
 	return {"text": text, "action": link, "target": target}
 
-static func suggest(s, view: String, motors: MotorPlan = null) -> Dictionary:
+static func suggest(s, view: String, motors: MotorPlan = null, assembly: AssemblyPlan = null) -> Dictionary:
 	if s.phase == "bench":
 		return _garage(s, view)
 	if view == "bench":
@@ -326,9 +321,21 @@ static func suggest(s, view: String, motors: MotorPlan = null) -> Dictionary:
 				return _project(s, id)
 			return _tip(ProbePlan.new().guide(s), "Recipes", order.item)
 		"manlandare":
-			for id in ["tryck", "navigator", "slutmontering"]:
-				if not s.research_is_done(id):
-					return _project(s, id)
+			var plan := assembly if assembly != null else AssemblyPlan.new()
+			var goal := plan.milestone(s, order)
+			if goal.get("kind") == "set":
+				if goal.target == goal.item:
+					return _tip(B.t("The parts for one %s are ready. Open the recipe and connect the inputs.") % B.item_name(goal.item).to_lower(), "Recipes", goal.item)
+				if goal.item == "navigator":
+					var issue := plan.diagnose(s)
+					if not issue.get("issue", {}).is_empty():
+						var tip := _tip(plan.advice(s, issue), "Show line")
+						tip.focus = issue.issue
+						return tip
+				return _tip(B.t("Start with one %s. The next missing part is %s.") % [B.item_name(goal.item).to_lower(), B.item_name(goal.target).to_lower()], "Recipes", goal.target)
+			var id := AssemblyPlan.lander_project(s)
+			if id != "":
+				return _project(s, id)
 			return _tip(B.t("Choose New hall on the drawing board (Tab). Supply Final assembly with modules, navigators and frames."), "Recipes", order.item)
 	return {}
 

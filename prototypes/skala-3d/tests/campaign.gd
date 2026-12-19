@@ -4,6 +4,7 @@ extends SceneTree
 ## --capture=<befintlig katalog> skriver frivilliga kontrollpunkter utanför
 ## spelarens sparfiler. --resume=N fortsätter därifrån vid felsökning.
 ## --timings mäter uttrycklig väntan, skild från gång och manuellt arbete.
+## --steady bygger fasta linjer efter första omgången stål och kretskort.
 ## Med --capture sparas också rådgivarens förslag var tionde spelsekund.
 const Advisor = preload("res://scripts/advisor.gd")
 const B = preload("res://scripts/sim/balance.gd")
@@ -25,6 +26,7 @@ var advice: FileAccess
 var idle_ticks := 0
 # Kontrollomgång med samma leveranser och samma slutlager men enbart grundreceptet.
 var paired := not OS.get_cmdline_user_args().has("--single-servos")
+var steady := OS.get_cmdline_user_args().has("--steady")
 
 func _init() -> void:
 	started = Time.get_ticks_msec()
@@ -55,6 +57,10 @@ func _init() -> void:
 		s = Game.from_dict(data.state)
 		if s == null:
 			printerr("Kunde inte läsa kampanjen")
+			quit(1)
+			return
+		if stage > 3 and steady != data.get("steady", false):
+			printerr("Välj samma produktionssätt som vid kontrollpunkten (--steady eller utan).")
 			quit(1)
 			return
 		recipes = data.recipes
@@ -101,7 +107,7 @@ func _init() -> void:
 			if dest == null:
 				check(false, "Kan inte skriva kontrollpunkt")
 				break
-			dest.store_var({"state": s.snapshot(), "recipes": recipes, "walked": walked, "driven": driven, "actions": actions})
+			dest.store_var({"state": s.snapshot(), "steady": steady, "recipes": recipes, "walked": walked, "driven": driven, "actions": actions})
 			dest.close()
 	print("KAMPANJ ", "FEL" if failed else "OK", " etapp ", stage, "  ", s.tick_n, " steg, ", roundi(walked), " rutor till fots, ",
 		roundi(driven), " med bil, ", actions, " handlingar, ", s.research_done.size(), " projekt, ",
@@ -524,7 +530,52 @@ func workshop() -> void:
 	belt(Vector2i(20, 18))
 	depot(OUT)
 
+# Andra omgången. Betala för tre fasta linjer och egna in- och utlager.
+# Spelaren bär fortfarande dit råvarorna och hämtar samma antal som förut.
+const BASE_LINES := {"stal": Vector2i(5, 6), "wafer": Vector2i(13, 6), "kretskort": Vector2i(21, 6)}
+const OUTPUT := Vector2i(3, 0)
+const INLETS := [Vector2i(-2, 0), Vector2i(1, -2)]
+
+func steady_lines() -> void:
+	for it in BASE_LINES:
+		if failed:
+			return
+		var p: Vector2i = BASE_LINES[it]
+		supply("plat", 60)
+		supply("trad", 30)
+		supply("motor", 6)
+		line(it, p)
+		for i in B.RECIPES[it].inputs.size():
+			var rot: int = 1 + i
+			depot(p + INLETS[i], rot)
+			belt(p + INLETS[i] + Vector2i(Grid.DX[rot], Grid.DY[rot]), rot)
+		belt(p + Vector2i(2, 0))
+		depot(p + OUTPUT)
+		wind(p + Vector2i(-2, -3))
+		if failed:
+			return
+		var dst: Vector2i = p + OUTPUT
+		expect(s.lager_fill(s.world.at(dst.x, dst.y).id, it, 100), "Fyll till 100 " + it)
+
+func prepare(it: String, n: int) -> void:
+	if not steady or failed:
+		return
+	var inputs: Dictionary = B.RECIPES[it].inputs
+	for i in inputs.size():
+		var raw: String = inputs.keys()[i]
+		deposit(BASE_LINES[it] + INLETS[i], raw, n * int(inputs[raw]))
+
+func collect(it: String, n: int) -> void:
+	var out: Vector2i = BASE_LINES[it] + OUTPUT
+	if it == "kretskort":
+		prepare(it, n)
+	wait_for(func(): return stock(out, it) >= n, n * int(B.RECIPES[it].seconds) + 35, "%d %s" % [n, B.item_name(it)])
+	fetch(out, it, n)
+
 func batch(it: String, n: int, recipe := "") -> void:
+	if steady and stage >= 3 and it in BASE_LINES:
+		collect(it, n)
+		return
 	if failed:
 		return
 	design(it)
@@ -619,6 +670,10 @@ func second_factory() -> void:
 	walk(Vector2i(17, 25))
 	expect(s.teach_robot(1, [{"k": "mine", "c": Vector2i(18, 26), "p": s.player, "n": 10},
 		{"k": "feed", "c": CRYSTAL, "p": s.player}]), "Visa kristallbrytning")
+	if steady:
+		steady_lines()
+		prepare("wafer", 80)
+		prepare("stal", 90)
 	# Forska och leverera till Bergslaget medan lärlingen samlar kristall.
 	batch("kolfiber", 20)
 	batch("tryckkarl", 20)
@@ -627,6 +682,8 @@ func second_factory() -> void:
 	batch("kretskort", 80)
 	check(s.side_idx == 2 and stock(CRYSTAL, "kristall")>0, "tryckkärl och kristallbrytning")
 	batch("stal", 90)
+	prepare("wafer", 55 if paired else 80)
+	prepare("stal", 94)
 	research("slipverk")
 	supply("kretskort", 4)
 	supply("kristall", 130)
@@ -660,6 +717,7 @@ func probes() -> void:
 	# Ta fram den första sändningen innan vi bygger upp lagret till hallen.
 	batch("wafer", 55 if paired else 80)
 	batch("kretskort", 20 if paired else 45)
+	prepare("wafer", int(s.research_cost("slutmontering").sondmodul) + 35)
 	batch("sensor", 35)
 	batch("servo", 10)
 	save_view("research")
@@ -672,9 +730,14 @@ func probes() -> void:
 	save_view("probes")
 	ship(DOCK, "sondmodul", 25, 6)
 	batch("stal", 94)
+	prepare("stal", navigation_steel())
 	research("ram2")
-	check(s.order_idx == 6, "sondmoduler till kajen")
+	wait_for(func(): return s.order_idx == 6, 250, "sondmoduler till kajen")
 	note("Lager " + str(s.store))
+
+func navigation_steel() -> int:
+	# Lasern och tryckkärlet tar sammanlagt tre stål per navigator.
+	return 30 + 3 * int(s.research_cost("slutmontering").navigator)
 
 func navigation() -> void:
 	# Behåll samma reserv och leveranser när forskningskostnaden ändras.
@@ -683,16 +746,20 @@ func navigation() -> void:
 	var nav := int(price.navigator) + 5 + 13 # Fem landare och Bergslaget
 	var second := modules if paired else 2 * modules
 	batch("wafer", modules + 25)
+	prepare("wafer", modules + second)
 	batch("kretskort", modules + 25)
 	batch("wafer", modules)
 	batch("sensor", modules)
 	batch("wafer", second)
+	prepare("wafer", 2 * nav + 14)
 	batch("kretskort", second)
 	batch("servo", 2 * modules, "servo_par" if paired else "servo")
 	batch("ram", modules + 20)
 	batch("sondmodul", modules)
 	check(bag("sondmodul") == modules, "Moduler till forskning och fem landare")
-	batch("stal", 90 - 3 * (38 - nav))
+	batch("stal", navigation_steel())
+	prepare("stal", 50)
+	prepare("wafer", nav + 10)
 	batch("wafer", 2 * nav + 14)
 	batch("kretskort", 2 * nav + 14)
 	batch("wafer", nav + 10)
@@ -708,10 +775,12 @@ func navigation() -> void:
 	research("hall")
 	research("slutmontering")
 	batch("stal", 50)
-	check(s.side_idx == 4, "navigatorer till Bergslaget")
+	wait_for(func(): return s.side_idx == 4, 190, "navigatorer till Bergslaget")
 	note("Lager " + str(s.store))
 
 func landers() -> void:
+	prepare("stal", 80)
+	prepare("wafer", 60)
 	expect(s.new_hall(), "Ny hall")
 	ports(6, 6, ["sondmodul", "navigator", "ram"])
 	machine("slutmontering", 1, 1)
@@ -809,6 +878,7 @@ func cultivate() -> void:
 		deposit(BARK, "savbark", bag("savbark"))
 		if cycle == 0:
 			batch("stal", 80)
+			prepare("stal", 94)
 			batch("kolfiber", 56)
 			batch("tryckkarl", 86)
 			deposit(Vector2i(38, 39), "tryckkarl", 86)

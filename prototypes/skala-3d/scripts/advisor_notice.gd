@@ -74,6 +74,10 @@ func _show_target() -> void:
 	if _world != main.s.get_instance_id():
 		dismiss()
 		return
+	if kind == "repeat":
+		hud.production_panel.open_base(item)
+		dismiss()
+		return
 	if kind == "steel" and _focus.is_empty():
 		if main.s.has_unlock("lager"):
 			hud.show_book(true, "stal")
@@ -176,6 +180,25 @@ func _offer() -> void:
 			_dock(it)
 			return
 	if _drill < 0:
+		if not s.lunar and s.has_unlock("lager"):
+			for it in s.production.repeats:
+				if not s.production.repeats[it]:
+					continue
+				s.production.repeats[it] = false
+				if s.depots().any(func(d): return d.get("fill_to", {}).has(it)):
+					continue
+				kind = "repeat"
+				item = it
+				icon.texture = hud.item_icon(it)
+				title.text = B.item_name(it)
+				message.text = B.t("Making another batch? Keep the line, belt the output to storage and set a refill target while you build elsewhere.")
+				message.show()
+				locate.get_parent().hide()
+				link.text = B.t("Steady production")
+				link.icon = hud.ui_icon("produktion")
+				link.show()
+				_remaining = 16.0
+				return
 		# Kontrollera reserven en gång per spelvärld, när smältverket har låsts upp.
 		if s.has_unlock("smaltverk") and not _seen.has("steel") and not s.lunar:
 			_seen["steel"] = true

@@ -28,6 +28,104 @@ var _counts := {}
 var _buffer_stamp := []
 var _buffer
 
+## Följ första hela satsen även när en fabrik är byggd utan separata
+## mellanlager. När den första produkten finns handlar nästa mål om takten.
+static func _has_unit(s, it: String) -> bool:
+	return s.production.has_unit(it) or s.flow_rate(it) > 0 or s.research_stock(it, "slutmontering") > 0
+
+static func _first_set(s, it: String) -> Dictionary:
+	# Bara en kopia kan använda sina egna inmatade delar. Summera aldrig
+	# halvfärdiga satser från två skilda maskiner till en fiktiv hel sats.
+	var recipe: Dictionary = B.RECIPES[it].inputs
+	var available := {}
+	for raw in recipe:
+		available[raw] = s.research_stock(raw) - int(s.workshop.get(raw, 0))
+	var best := {}
+	var best_score := -1
+	for e in s.containers():
+		var v = s.get_version(e.module_id, e.version)
+		if v == null or not v.card.outputs.any(func(p): return p.item == it and p.rate > 0):
+			continue
+		if e.flow.status == "work":
+			return {"kind":"running", "target":it}
+		var loaded := {}
+		for p in v.card.inputs:
+			if p.item in recipe:
+				loaded[p.item] = loaded.get(p.item, 0.0) + e.flow.inbuf.get(p.port, 0.0)
+		var score := 0
+		for raw in loaded:
+			score += mini(maxi(0, recipe[raw] - available[raw]), floori(loaded[raw]))
+		if score > best_score:
+			best = loaded
+			best_score = score
+	var parts := {}
+	var missing := ""
+	for raw in recipe:
+		var need: int = recipe[raw]
+		var have: int = available[raw] + floori(best.get(raw, 0.0))
+		parts[raw] = Vector2i(mini(need, have), need)
+		if have < need and missing == "":
+			missing = raw
+	var tip := B.t("Parts for one %s. Counts your backpack, unprotected storage and parts already fed to one line.") % B.item_name(it).to_lower()
+	tip += "\n" + (B.t("Set ready. Open the assembly recipe.") if missing == "" else B.t("Open the recipe for %s.") % B.item_name(missing).to_lower())
+	return {"kind":"set", "target":it if missing == "" else missing, "item":it, "parts":parts, "tip":tip}
+
+## Räkna hela lastminuter som kajen redan kan försörja, oavsett
+## vilken leverans som kom först. Väntan och avbrott tar inte bort last.
+static func cargo_step(s) -> Dictionary:
+	var covered := B.LOAD_MINUTES
+	for it in B.EXPEDITION:
+		covered = mini(covered, int(s.received(it)) / int(B.EXPEDITION[it]))
+	var missing := {}
+	if covered < B.LOAD_MINUTES:
+		for it in B.EXPEDITION:
+			var n: int = (covered + 1) * B.EXPEDITION[it] - s.received(it)
+			if n > 0:
+				missing[it] = n
+	return {"kind":"cargo", "target":"cargo", "minute":covered + 1, "missing":missing}
+
+static func lander_project(s) -> String:
+	if s.has_unlock("slutmontering"):
+		return ""
+	for id in ["tryck", "navigator", "slutmontering"]:
+		if s.research_is_done(id):
+			continue
+		var project = B.research_def(id)
+		while project.has("needs") and not s.research_is_done(project.needs):
+			project = B.research_def(project.needs)
+		return project.id
+	return ""
+
+var _goal_key := []
+var _goal := {}
+
+func milestone(s, order: Dictionary) -> Dictionary:
+	if order.kind == "expedition":
+		return cargo_step(s)
+	if order.item not in ["kretskort", "sondmodul", "manlandare"]:
+		return {}
+	var key := [s.get_instance_id(), order.item, s.tick_n / (B.TPS / 2), s.world.rev,
+		s.item_stamp(), s.store.hash(), s.research_active, s.workshop.hash()]
+	if _goal_key != key:
+		_goal_key = key
+		_goal = _next(s, order.item)
+	return _goal
+
+static func _next(s, it: String) -> Dictionary:
+	if it == "manlandare" and not s.has_unlock("slutmontering"):
+		if s.recipe_known("navigator") and s.recipe_known("tryckkarl") and not _has_unit(s, "navigator"):
+			return _first_set(s, "navigator")
+		var id := lander_project(s)
+		if id == "":
+			return {}
+		var r = B.research_def(id)
+		if not s.research_condition(r):
+			return {"kind":"map", "target":r.when, "tip":s.research_block(id)}
+		return {"kind":"research", "target":id}
+	if s.recipe_known(it) and not _has_unit(s, it):
+		return _first_set(s, it)
+	return {}
+
 static func navigation_order(s) -> bool:
 	var o = s.current_side_order()
 	return o != null and o.item == "navigator"
