@@ -15,6 +15,8 @@ static func snapshot(s, a: Dictionary, b: Dictionary, kind: String, existing = n
 
 static func _obstacles(s) -> Array:
 	var blocks: Array[Rect2i] = []
+	if not s.lunar:
+		blocks.append_array(B.GARAGE_WALLS)
 	for e in s.world.entities:
 		if Game.SOLID.has(e.kind) or e.kind == "source" or (e.kind == "vatska" and B.FLUID_PARTS[e.vt].get("machine", false)):
 			blocks.append(Rect2i(e.x, e.y, e.get("w", 1), e.get("h", 1)))

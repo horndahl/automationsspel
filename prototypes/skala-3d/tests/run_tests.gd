@@ -105,6 +105,7 @@ func _init() -> void:
 	_model_tests()
 	_workshop_detail_tests()
 	_look_tests()
+	_shore_tests()
 	_tree_tests()
 	_bag_tests()
 	_lander_tests()
@@ -122,6 +123,7 @@ func _init() -> void:
 	_haul_tests()
 	_odling_tests()
 	_robot_chop_tests()
+	_garage_path_tests()
 	_smart_robot_tests()
 	_production_tests()
 	_steady_production_tests()
@@ -5044,6 +5046,48 @@ func _music_tests() -> void:
 	check("build.mp3 är bänkens spår", not FileAccess.file_exists("res://music/build.mp3") or str(files.get("ritbord", "")).ends_with("build.mp3"))
 	check("okänd mapp ger inga spår", Audio.music_files("res://finns_inte").is_empty())
 
+func _shore_tests() -> void:
+	var sc := Scenery.new()
+	var s = Demo.build("rorkorsning")
+	var pump = s.world.entities.filter(func(e): return e.get("vt") == "pump").front()
+	var intake := Vector2(pump.x + 1, pump.y + 1) + Game.pump_intake(pump)
+	var chunk := Vector2i((intake / Scenery.CHUNK).floor())
+	var shore := {}
+	var same := true
+	var joins := 0
+	var aligned := true
+	var smooth := true
+	for key in [chunk, chunk + Vector2i.DOWN, chunk + Vector2i.RIGHT]:
+		var job := sc._start(key)
+		var area: Rect2i = job.area
+		for y in range(area.position.y, area.end.y + 1):
+			sc._corner_row(job, y)
+		while not sc._land_step(job, false):
+			pass
+		if not job.has("surface"):
+			continue
+		var v: PackedVector3Array = job.surface.verts
+		var uv: PackedVector2Array = job.surface.uvs
+		var part := {}
+		for i in range(0, v.size(), 6):
+			# På diagonalen ska djupet i mitten vara medelvärdet av fyra hörn.
+			var middle := (uv[i].x + uv[i+2].x) * 0.5 + uv[i].y * 0.25
+			smooth = smooth and absf(middle - (uv[i].x + uv[i+1].x + uv[i+2].x + uv[i+5].x) * 0.25) < 0.000001
+			for j in [i, i+1, i+2, i+5]:
+				var pos := Vector2(v[j].x, v[j].z)
+				part[pos] = uv[j].x
+		for pos: Vector2 in part:
+			if shore.has(pos):
+				joins += 1
+				same = same and shore[pos] == part[pos]
+			var cell := Vector2i(pos.floor())
+			var ground := Game.terrain_at(cell.x, cell.y)
+			aligned = aligned and pos == Vector2(cell) + Vector2(0.5, 0.5) and (ground == "berg" or (part[pos] > 0) == (ground == "vatten"))
+		shore.merge(part)
+	sc.free()
+	check("sjön följer rutornas mitt och lämnar vatten under pumpens intag", aligned and shore.get(intake, 0.0) > 0.0024)
+	check("samma vattenhöjd i skarven och inget veck längs diagonalen", joins > 0 and same and smooth)
+
 func _tree_tests() -> void:
 	print("träd och ved")
 	var s = Game.new_game()
@@ -7016,6 +7060,65 @@ func _production_tests() -> void:
 	ticks(s, B.TPS * 8)
 	report.read(s, 60)
 	check("ett lagat band tar bort den lokala bristen direkt när kopparn når fram", report.rows.koppar.waiting == 0 and report.rows.koppar.target.is_empty())
+
+func _garage_path_tests() -> void:
+	var s = Game.new_game()
+	s.phase = "floor"
+	s.unlocks.append_array(["lager", "robot"])
+	s.store = {"plat": 60, "motor": 12, "trad": 60}
+	s.player = Vector2(13.5, 9.5)
+	var goal := Vector2i(12, 11)
+	var to := Vector2(goal) + RobotPath.HALF
+	var wall := Vector2i(12, 7)
+	var gate := Vector2i(10, 7)
+	var outpost := Game.new()
+	outpost.lunar = true
+	outpost.world = Grid.new()
+	outpost.walk_map.prepare(outpost)
+	check("provet och månen har ingen garagevägg", RobotPath.clear_cell(outpost, wall) and not outpost.walk_map.grid.is_point_solid(wall) and outpost.in_bounds("floor", wall.x, wall.y, 1, 1))
+	check("gång, körning och byggande följer samma portöppningar", s._blocked(Vector2(12.5, 7.5)) and not s._blocked(Vector2(10.5, 7.5))
+		and not s._box_clear(Vector2(12.5, 7.5), 0.0, -1) and s._box_clear(Vector2(9.5, 7.5), 0.0, -1)
+		and Game.ground_error(8, 7, 3) == "" and Game.ground_error(8, 7, 4) != "")
+	var roads: PackedByteArray = s.pack_driver._mask(s, Vector2i(12, 4))
+	check("packbilen får plats mitt i porten", roads[Game.PackVan._index(Vector2i(9, 7))] == 0 and roads[Game.PackVan._index(gate)] != 0 and roads[Game.PackVan._index(wall)] != 0)
+	s.player = Vector2(12.5, 7.5)
+	for step in 6:
+		s.move_player(Vector2.DOWN, 0.05)
+	for step in 6:
+		s.move_player(Vector2.UP, 0.05)
+	check("spelaren kan lämna väggen från en äldre sparning men inte gå tillbaka in", s.player.y >= 8.29)
+	s.player = Vector2(13.5, 9.5)
+	check("garageväggen spärrar även en lärlings startplats men porten är fri", s.buy_robot(wall.x, wall.y) != null and s.robots.is_empty() and not RobotPath.clear_cell(s, wall) and RobotPath.clear_cell(s, gate))
+	for y in [4, -20]:
+		var path := RobotPath._search(s, Vector2i(12, y), to, goal)
+		check("gångvägen från y=%d går genom öppningen utan att skära hörnet" % y, path.has(Vector2(gate) + RobotPath.HALF) and path.has(Vector2(gate + Vector2i.UP) + RobotPath.HALF) and not path.has(Vector2(wall) + RobotPath.HALF), path)
+	var r := {"id": 1, "x": 12.5, "y": 6.5, "route": {"i": 0, "work": goal, "to": to, "points": PackedVector2Array([Vector2(wall) + RobotPath.HALF, to])}}
+	RobotPath.walk(s, r, to, goal, 0.2, "walk")
+	check("en gammal gångväg genom väggen räknas om vid nästa steg", r.route.points.has(Vector2(gate) + RobotPath.HALF) and r.y < 7.0)
+	var blocks := []
+	for x in range(8, 11):
+		blocks.append(s.world.add(Grid.make_sink(x, 7, 0, "depot")))
+	var detour := RobotPath._search(s, Vector2i(12, -20), to, goal)
+	check("en blockerad port ger omväg genom den andra", detour.has(Vector2(15.5, 7.5)), detour)
+	for block in blocks:
+		s.world.remove(block.id)
+	s.walk_map.prepare(s)
+	check("efter rivning öppnas bara porten", not s.walk_map.grid.is_point_solid(gate) and s.walk_map.grid.is_point_solid(wall))
+	for x in [9, 16]:
+		var depot = s.world.add(Grid.make_sink(x, 2, 1, "depot"))
+		depot.inv = {"plat": 20}
+		s.buy_robot(x, 11)
+	s.start_research("bro")
+	s.set_workshop_haul(true)
+	var safe := true
+	var passages := {}
+	for i in 400:
+		s.tick()
+		for robot in s.robots:
+			if floori(robot.y) == 7:
+				safe = safe and not B.garage_wall(floori(robot.x), 7)
+				passages[[robot.id, robot.state]] = true
+	check("båda lärlingarna hämtar och lämnar genom portarna hela vägen till färdig prototyp", safe and passages.size() == 4 and s.trials.has("bro"), passages)
 
 func _smart_robot_tests() -> void:
 	print("smartare lärlingar")

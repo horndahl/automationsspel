@@ -69,6 +69,9 @@ func _mask(s, start: Vector2i) -> PackedByteArray:
 	if _roads == null or _rev != s.world.rev:
 		_roads = _land.duplicate()
 		_rev = s.world.rev
+		if not s.lunar:
+			for wall: Rect2i in B.GARAGE_WALLS:
+				_roads.fill_rect(Rect2i(wall.position - WORLD.position, wall.size).grow(1), Color.WHITE)
 		for e in s.world.entities:
 			if Walk._solid(s,e):
 				var tile := Vector2i(e.x,e.y) - WORLD.position

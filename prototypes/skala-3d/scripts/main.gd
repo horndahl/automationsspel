@@ -1991,7 +1991,7 @@ func _ground_mask() -> ImageTexture:
 					col.r = 1.0
 				img.set_pixel(px, py, col)
 	# betongen: garaget och plattan vid lastkajen
-	for r in [B.GARAGE, Rect2i(50, 14, B.WORLD_X1 - 50, 8)]:
+	for r in [B.GARAGE.grow_side(SIDE_TOP, 1), Rect2i(50, 14, B.WORLD_X1 - 50, 8)]:
 		for y in range(r.position.y, r.end.y):
 			for x in range(r.position.x, r.end.x):
 				var col := img.get_pixel(x - B.WORLD_X0, y - B.WORLD_Y0)
@@ -2149,23 +2149,37 @@ func _garage() -> MeshInstance3D:
 		S._part(base, S._cyl(0.096, 0.133, 0.115, 12), white, Vector3(edge, 0.45, end))
 	for offset in [2, 10]:
 		S._part(base, S._box(0.12, 0.02, 4), yellow, Vector3(right, 0.01, z + offset))
-	S._part(base, S._box(g.size.x, 1.4, 0.2), steel, Vector3(mid, 0.7, z - 0.1))
-	S._part(base, S._box(g.size.x, 0.2, 0.32), dark, Vector3(mid, 1.44, z))
-	for x in [left, mid, right]:
-		S._part(base, S._box(0.32, 3.2, 0.32), dark, Vector3(x, 1.6, z))
-		S._part(base, S._box(0.48, 0.46, 0.46), steel, Vector3(x, 0.23, z))
-		S._part(base, S._box(0.35, 0.22, 0.35), yellow, Vector3(x, 0.64, z))
-	for x in [mid - 3.5, mid + 3.5]:
-		S._part(base, S._box(6.78, 0.28, 0.62), dark, Vector3(x, 3, z + 0.12))
-		S._part(base, S._box(6.7, 0.09, 0.07), yellow, Vector3(x, 3.09, z + 0.45))
-		S._part(base, S._box(3.88, 0.105, 0.09), light, Vector3(x, 2.935, z + 0.45))
-		for k in range(-2, 3):
-			S._part(base, S._box(0.08, 1.33, 0.09), dark, Vector3(x + k * 1.28, 0.72, z + 0.034))
-		for side in [-1, 1]:
-			S._part(base, S._box(0.17, 1.02, 0.19), steel, Vector3(x + side * 2.98, 2.56, z), Vector3(0, 0, side * 0.81))
-			S._part(base, S._box(1.03, 0.75, 0.12), dark, Vector3(x + side * 1.92, 0.83, z + 0.055))
+	# Låt plåten sluta där gångvägarna börjar. Portarnas trösklar ligger
+	# i marknivå och den sammanhängande balken går över båda öppningarna.
+	var back := B.GARAGE_WALLS[0].position.y + 0.5
+	for wall: Rect2i in B.GARAGE_WALLS:
+		var center := wall.position.x + wall.size.x * 0.5
+		S._part(base, S._box(wall.size.x, 1.4, 0.2), steel, Vector3(center, 0.7, back))
+		S._part(base, S._box(wall.size.x, 0.2, 0.32), dark, Vector3(center, 1.44, back))
+		for x in range(wall.position.x + 1, wall.end.x, 2):
+			S._part(base, S._box(1.03, 0.75, 0.12), dark, Vector3(x, 0.83, back + 0.11))
 			for j in 3:
-				S._part(base, S._box(0.85, 0.075, 0.077), steel, Vector3(x + side * 1.92, 0.63 + j * 0.19, z + 0.139))
+				S._part(base, S._box(0.85, 0.075, 0.077), steel, Vector3(x, 0.63 + j * 0.19, back + 0.19))
+	for x in [left + 0.2, mid, right - 0.2]:
+		S._part(base, S._box(0.32, 3.2, 0.32), dark, Vector3(x, 1.6, back))
+		S._part(base, S._box(0.48, 0.46, 0.46), steel, Vector3(x, 0.23, back))
+		S._part(base, S._box(0.35, 0.22, 0.35), yellow, Vector3(x, 0.64, back))
+	S._part(base, S._box(g.size.x, 0.28, 0.62), dark, Vector3(mid, 3, back))
+	S._part(base, S._box(g.size.x - 0.4, 0.09, 0.07), yellow, Vector3(mid, 3.09, back + 0.316))
+	for i in range(1, B.GARAGE_WALLS.size()):
+		var a: float = B.GARAGE_WALLS[i-1].end.x
+		var b: float = B.GARAGE_WALLS[i].position.x
+		var center := (a + b) * 0.5
+		S._part(base, S._box(b - a, 0.105, 0.09), light, Vector3(center, 2.935, back + 0.326))
+		S._part(base, S._box(b - a, 0.028, 1.12), steel, Vector3(center, 0.012, back))
+		for side in [-1, 1]:
+			S._part(base, S._box(0.17, 1.02, 0.19), steel, Vector3(center + side * 2.88, 2.56, back), Vector3(0, 0, side * 0.81))
+			var jamb: float = center + side * ((b - a) * 0.5 + 0.1)
+			S._part(base, S._box(0.2, 1.6, 0.37), dark, Vector3(jamb, 0.8, back))
+			for j in 3:
+				S._part(base, S._box(0.21, 0.15, 0.39), yellow, Vector3(jamb, 0.24 + j * 0.42, back))
+			S._part(base, S._box(0.23, 0.09, 0.4), light, Vector3(jamb, 1.61, back))
+			S._part(base, S._box(0.085, 0.018, 1.09), yellow, Vector3(jamb - side * 0.25, 0.032, back))
 	var facade := MeshInstance3D.new()
 	facade.mesh = Models.one_surface(S.merged(base))
 	base.free()

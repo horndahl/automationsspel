@@ -2137,6 +2137,7 @@ const T := {
 	"The template disappears. What is already built stays.": "Mallen försvinner. Det som redan är byggt står kvar.",
 	"The template doesn't exist.": "Mallen finns inte.",
 	"The tiles are occupied.": "Rutorna är upptagna.",
+	"The garage wall is in the way. Use one of the two openings.": "Garageväggen är i vägen. Använd en av de två öppningarna.",
 	"The wave spreads the new version to all copies. Each copy pays the difference from the backpack.": "Vågen sprider den nya versionen till alla kopior. Varje kopia betalar mellanskillnaden ur ryggsäcken.",
 	"The whole chain": "Hela kedjan",
 	"The workbench stays.": "Arbetsbänken står kvar.",

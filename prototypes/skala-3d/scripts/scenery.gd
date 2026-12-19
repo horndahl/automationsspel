@@ -140,7 +140,7 @@ func _start(key: Vector2i) -> Dictionary:
 	var y_hi := mini(key.y * CHUNK + CHUNK, B.WORLD_Y1 + EDGE)
 	var area := Rect2i(x_lo, y_lo, x_hi - x_lo, y_hi - y_lo)
 	return {"key": key, "y": y_lo, "area": area, "kinds": [], "bio": {}, "land": 0,
-		# bergets och vattnets fält i rutornas hörn, en rad mer än rutorna åt varje håll
+		# Berget och växtligheten använder hörn. Strandnätet följer rutornas mittpunkter.
 		"hill": PackedFloat32Array(), "lake": PackedFloat32Array(), "shore": PackedFloat32Array(),
 		# bara bitarna vid garaget och lastkajen behöver fråga efter betongen
 		"base": area.intersects(B.GARAGE.grow(2)) or area.intersects(Rect2i(48, 12, 100, 12)),
@@ -190,22 +190,18 @@ func _corner_row(job: Dictionary, y: int) -> void:
 	var lake: PackedFloat32Array = job.lake
 	var shore: PackedFloat32Array = job.shore
 	for x in range(area.position.x, area.end.x + 1):
-		var hf := Game.hill_field(x, y)
-		hill.append(hf)
-		# Håll ihop smala vattendrag där mittpunkterna är våta men
-		# hörnen nästan torra. Bara hörn intill strandlinjen behöver provtas.
-		var water := Game.lake_field(x, y)
+		# Berget och sjön behöver bara mäta avståndet till malmfälten en gång per hörn.
+		var clearance := Game.keep_clear(x, y)
+		hill.append(Game.hill_field(x, y, clearance))
 		# Växtplaceringen måste använda exakt samma hörnvärden som Game.plant_kind.
+		var water := Game.lake_field(x, y, clearance)
 		lake.append(water)
-		if absf(water) < 0.012:
-			var wet := 0
-			for dx in [-0.5, 0.5]:
-				for dy in [-0.5, 0.5]:
-					wet += int(Game.lake_field(x + dx, y + dy) > 0.0)
-			if wet >= 2:
-				water = maxf(water, 0.011)
-			elif wet == 0:
-				water = minf(water, -0.01)
+		# Sjön använder i stället samma provpunkter som terrängen och pumpen.
+		# Långt från stranden är djupfärgen konstant och vi slipper ett extra brusprov.
+		if absf(water) < 0.16:
+			water = Game.lake_field(x + 0.5, y + 0.5)
+			# Lite marginal för krusningarna i shadern även i mycket smala sund.
+			water = maxf(water, 0.0025) if water > 0 else minf(water, -0.0025)
 		shore.append(water)
 	job.shore = shore
 	job.hill = hill
@@ -268,26 +264,22 @@ func _land_step(job: Dictionary, is_hill: bool) -> bool:
 			var x: float = area.position.x + i
 			var y: float = area.position.y + j
 			if not is_hill:
-				var p00 := Vector3(x, 0.035, y)
-				var p10 := Vector3(x + 1, 0.035, y)
-				var p01 := Vector3(x, 0.035, y + 1)
-				var p11 := Vector3(x + 1, 0.035, y + 1)
-				var triangles := [[p00, p10, p11, f00, f10, f11], [p00, p11, p01, f00, f11, f01]]
-				# Simuleringen testar i rutans mitt. Ett smalt vattenintag kan försvinna
-				# mellan fyra torra hörn. Ge det en egen mittpunkt och behåll kanterna.
-				if maxf(maxf(f00, f10), maxf(f01, f11)) > -0.024 and minf(minf(f00, f10), minf(f01, f11)) < 0:
-					var fmid := Game.lake_field(x + 0.5, y + 0.5)
-					if fmid > 0.0 and f00 + f11 < 0.012:
-						var mid := (p00 + p11) * 0.5
-						var wet := maxf(fmid, 0.018)
-						triangles = [[p00, p10, mid, f00, f10, wet], [p10, p11, mid, f10, f11, wet],
-							[p11, p01, mid, f11, f01, wet], [p01, p00, mid, f01, f00, wet]]
-				for tri in triangles:
-					for q in 3:
-						verts.append(tri[q])
-						norms.append(Vector3.UP)
-						uvs.append(Vector2(tri[q + 3], 0.0))
-						cols.append(Color.WHITE)
+				# Hörnen ligger över rutornas mitt. UV.y gör interpoleringen bilinjär
+				# över hela fyrhörningen så att de två trianglarnas diagonal försvinner.
+				var p00 := Vector3(x + 0.5, 0.035, y + 0.5)
+				var p10 := p00 + Vector3.RIGHT
+				var p01 := p00 + Vector3.BACK
+				var p11 := p10 + Vector3.BACK
+				var cross_term := f10 + f01 - f00 - f11
+				verts.append(p00)
+				verts.append(p10)
+				verts.append(p11)
+				verts.append(p00)
+				verts.append(p11)
+				verts.append(p01)
+				for depth in [f00, f10, f11, f00, f11, f01]:
+					uvs.append(Vector2(depth, cross_term))
+					norms.append(Vector3.UP)
 				continue
 			# hörnen: [plats, normal, fält]
 			var c00 := _hill_corner(hs, hw, i, j, x, y, f00)
@@ -324,7 +316,8 @@ func _land_step(job: Dictionary, is_hill: bool) -> bool:
 	arr.resize(Mesh.ARRAY_MAX)
 	arr[Mesh.ARRAY_VERTEX] = verts
 	arr[Mesh.ARRAY_NORMAL] = norms
-	arr[Mesh.ARRAY_COLOR] = cols
+	if is_hill:
+		arr[Mesh.ARRAY_COLOR] = cols
 	arr[Mesh.ARRAY_TEX_UV] = uvs
 	var mesh := ArrayMesh.new()
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)

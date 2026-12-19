@@ -617,7 +617,7 @@ Beställningarna 1–6 leder fram till sondmodulen. Den sjunde kräver månlanda
 - **Malmen** syns i stenen: blanka järnklumpar, kopparklumpar med grön ärg, blå kiselskärvor, blanka kolstycken och violetta kristallklungor. Stenen krymper när rutan töms.
 - **Skogen** har granar av två slag, tallar, björkar, breda lövträd och torrfuror, och på marken bärbuskar, stubbar med flugsvamp och timmertravar. Stammarna har fårad bark, kronorna består av många små lövklungor och granarna av taggiga grenkransar. Sten och berg har kornig yta.
 - **Hugga träd:** håll vänster musknapp på ett träd. Ett litet träd tar 4 hugg och ger 3 ved, ett stort 8 hugg och 8 ved. Trädet lämnar en stubbe och växer upp igen efter ett dygn (12 minuter), om du inte har byggt på rutan.
-- **Berg och sjöar** finns i de nya markerna. Där går det inte att bygga, gå eller köra, så du får bygga och köra runt dem. Den gamla världen och marken runt varje malmfält är alltid fri, och alla fält går att nå med bil.
+- **Berg och sjöar** finns i de nya markerna. Där går det inte att bygga, gå eller köra, så du får bygga och köra runt dem. Placera [vattenpumpen på stranden](screenshots/sjostrand.png) med sugledningen i sjön. Den gamla världen och marken runt varje malmfält är alltid fri, och alla fält går att nå med bil.
 - **Kartan** öppnas med **M**. Den visar utforskade områden, det du har byggt och var du står. Med **Zooma in** och **Hela världen** växlar du mellan din närmiljö och översikten.
 
 ### Välkommen tillbaka
@@ -660,7 +660,7 @@ Välj **Starta projekt**. Överst i forskningsfönstret ser du vilka delar som s
 |---|---|
 | Ryggsäck | Gå fram till verkstaden och tryck **F**. Välj **Lämna**. Siffran på knappen är antalet delar du kan lämna just nu. Håll pekaren över knappen för att se varorna. |
 | Band | Rikta ett band mot valfri sida eller dra med **Ctrl** till verkstaden. En blå ingång visar anslutningen. Projektet tar bara det som saknas. Varor som blir över stannar på bandet. Använd separata band för olika varor så att de inte blockerar varandra. |
-| Lärlingar | Slå på **Lärlingar** i forskningsfönstret. Lediga lärlingar hämtar överskott från lager inom 60 rutor och följer projektkön. De lämnar lagrens egna behov och reserver ifred. Hämtningen är avstängd från början. |
+| Lärlingar | Slå på **Lärlingar** i forskningsfönstret. Lediga lärlingar hämtar överskott från lager inom 60 rutor och följer projektkön. De lämnar lagrens egna behov och reserver ifred. Håll gärna en av [portarna mot kolfältet](screenshots/verkstadsportar.png) fri för en kortare gångväg. Hämtningen är avstängd från början. |
 | Fordon | Kör till ett lager vid garaget och anslut lagret med band till verkstaden. |
 
 Om du **avbryter eller byter projekt** stannar materialet i verkstaden. Nästa projekt kan återanvända det. Övriga delar får du tillbaka med **Hämta överskott** vid garaget. Det som inte ryms i ryggsäcken ligger kvar. En äldre sparning behåller det aktiva projektet, inbetalda delar och kön.

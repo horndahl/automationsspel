@@ -482,15 +482,15 @@ static func keep_clear(x: float, y: float) -> float:
 	return maxf(c, 1.0 - clampf((edge - 3.0) / 6.0, 0.0, 1.0))
 
 ## Över 0 är det berg. Värdet växer inåt berget, och höjden följer det.
-static func hill_field(x: float, y: float) -> float:
-	var k := keep_clear(x, y)
+static func hill_field(x: float, y: float, clearance := -1.0) -> float:
+	var k := keep_clear(x, y) if clearance < 0.0 else clearance
 	if k >= 1.0:
 		return -1.0
 	return noise(x, y, 36.0, 101) * 0.7 + noise(x, y, 13.0, 102) * 0.3 - HILL_T - k * 0.5
 
 ## Över 0 är det vatten.
-static func lake_field(x: float, y: float) -> float:
-	var k := keep_clear(x, y)
+static func lake_field(x: float, y: float, clearance := -1.0) -> float:
+	var k := keep_clear(x, y) if clearance < 0.0 else clearance
 	if k >= 1.0:
 		return -1.0
 	return noise(x, y, 44.0, 103) * 0.8 + noise(x, y, 15.0, 104) * 0.2 - LAKE_T - k * 0.5
@@ -533,11 +533,13 @@ static func _terrain_at(x: int, y: int) -> String:
 	return ""
 
 ## "" om marken under ytan är fri, annars varför det inte går att bygga där.
-static func ground_error(x: int, y: int, w := 1, h := 1) -> String:
+static func ground_error(x: int, y: int, w := 1, h := 1, on_moon := false) -> String:
 	if not B.in_world(x, y, w, h):
 		return B.t("Outside the world.")
 	for dy in h:
 		for dx in w:
+			if not on_moon and B.garage_wall(x + dx, y + dy):
+				return B.t("The garage wall is in the way. Use one of the two openings.")
 			var t := terrain_at(x + dx, y + dy)
 			if t == "berg":
 				return B.t("You can't build on the mountain.")
@@ -989,12 +991,16 @@ func workbench_ports() -> Array:
 
 # ---------- gubben ----------
 
-func _blocked(p: Vector2, r := B.PLAYER_R) -> bool:
+func _blocked(p: Vector2, r := B.PLAYER_R, moving := false) -> bool:
 	if p.x - r < B.WORLD_X0 or p.y - r < B.WORLD_Y0 or p.x + r > B.WORLD_X1 or p.y + r > B.WORLD_Y1:
 		return true
 	for o in [Vector2(-r, -r), Vector2(r, -r), Vector2(-r, r), Vector2(r, r), Vector2.ZERO]:
 		var cx := floori(p.x + o.x)
 		var cy := floori(p.y + o.y)
+		if not lunar and B.garage_wall(cx, cy):
+			# En äldre sparning kan börja mitt i väggen. Tillåt att lämna rutan.
+			if not moving or absf(player.x - cx - 0.5) >= 0.5 + r or absf(player.y - cy - 0.5) >= 0.5 + r:
+				return true
 		var e = world.at(cx, cy)
 		if e != null and SOLID.has(e.kind):
 			return true
@@ -1008,9 +1014,9 @@ func move_player(dir: Vector2, dt: float) -> void:
 	var sp := float(fx("speed", B.PLAYER_SPEED))
 	var r: float = B.PLAYER_R
 	var step := dir.normalized() * sp * dt
-	if not _blocked(Vector2(player.x + step.x, player.y), r):
+	if not _blocked(Vector2(player.x + step.x, player.y), r, true):
 		player.x += step.x
-	if not _blocked(Vector2(player.x, player.y + step.y), r):
+	if not _blocked(Vector2(player.x, player.y + step.y), r, true):
 		player.y += step.y
 	exploration.reveal(player)
 
@@ -1092,6 +1098,15 @@ func _box_clear(p: Vector2, angle: float, skip: int) -> bool:
 			var e = world.at(x, y)
 			if (e != null and SOLID.has(e.kind)) or terrain_at(x, y) != "":
 				return false
+			if not lunar and B.garage_wall(x, y):
+				# En lastbil parkerad före väggändringen ska kunna köras därifrån.
+				if skip <= 0 or not in_car or car == null:
+					return false
+				var before := Vector2(sin(car.dir), cos(car.dir))
+				var offset := Vector2(x + 0.5, y + 0.5) - player
+				var reach := 0.5 * (absf(before.x) + absf(before.y))
+				if absf(offset.dot(before)) >= B.BOX_HALF_LENGTH + reach or absf(offset.cross(before)) >= B.BOX_HALF_WIDTH + reach:
+					return false
 	if skip < 0:
 		return true # på en linje är världens hinder gemensamma, spelarnas parkerade bilar lokala
 	for offset in [-1.8, 0.0, 1.8]:
@@ -1253,7 +1268,7 @@ func _fell_trunk(cell: Vector2i, direction: Vector2, trunk: Vector2) -> void:
 func _drive_clear(p: Vector2, box := false) -> bool:
 	if box:
 		return _box_clear(p, car.dir, car_no)
-	return not _blocked(p, B.CAR_R) and _clear_of_cars(p, car_no, 2.0)
+	return not _blocked(p, B.CAR_R, true) and _clear_of_cars(p, car_no, 2.0)
 
 const CAR_REACH := 2.6
 
@@ -2411,7 +2426,7 @@ func upgrade_space(e: Dictionary, v: Dictionary) -> Dictionary:
 		return {"size": sz, "error": ""}
 	if covers_pack(e.x,e.y,sz.x,sz.y):
 		return {"size":sz, "error":B.t("The supply van is in the way. Call it from a clear spot.")}
-	var terrain := ground_error(e.x, e.y, sz.x, sz.y)
+	var terrain := ground_error(e.x, e.y, sz.x, sz.y, lunar)
 	if terrain != "":
 		return {"size": sz, "error": terrain}
 	for y in range(e.y, e.y + sz.y):
@@ -4346,8 +4361,9 @@ func chore_users(id: String) -> int:
 func buy_robot(x: int, y: int):
 	if not has_unlock("robot"):
 		return B.t("Research Apprentice first (F).")
-	if ground_error(x, y) != "":
-		return ground_error(x, y)
+	var ground := ground_error(x, y, 1, 1, lunar)
+	if ground != "":
+		return ground
 	if not in_reach(x, y):
 		return B.t("Too far away – go closer.")
 	if robots.size() >= B.ROBOT_MAX:
@@ -5435,7 +5451,7 @@ func _site_block(tl: Dictionary, x: int, y: int, rot: int, taken: Dictionary) ->
 	if not tool_unlocked(tl) or (tl.kind == "copy" and get_module(tl.module_id) == null):
 		return tool_lock_reason(tl)
 	var sz := tool_size(tl, rot, self)
-	var ground := ground_error(x, y, sz.x, sz.y)
+	var ground := ground_error(x, y, sz.x, sz.y, lunar)
 	if ground != "":
 		return ground
 	var under = world.at(x, y) if tl.kind == "bridge" else null
@@ -5931,7 +5947,7 @@ func grid_of(view: String) -> Grid:
 
 func in_bounds(view: String, x: int, y: int, w: int, h: int) -> bool:
 	if view != "bench":
-		return ground_error(x, y, w, h) == ""
+		return ground_error(x, y, w, h, lunar) == ""
 	return x >= 0 and y >= 0 and x + w <= bench.frame.x and y + h <= bench.frame.y
 
 static func turns_with_tool(t: Dictionary) -> bool:
@@ -6087,7 +6103,7 @@ func build(view: String, t: Dictionary, x: int, y: int, rot: int, check_reach :=
 	if t.kind in ["drill", "machine"] and t.get("far_outlet", false):
 		e.far_outlet = true
 	if not in_bounds(view, e.x, e.y, e.w, e.h):
-		return B.t("Outside the frame.") if view == "bench" else ground_error(e.x, e.y, e.w, e.h)
+		return B.t("Outside the frame.") if view == "bench" else ground_error(e.x, e.y, e.w, e.h, lunar)
 	# bandbron läggs ovanpå ett befintligt band: bandet ersätts och varan följer med
 	var under = grid.at(x, y) if t.kind == "bridge" else null
 	if under != null and under.kind != "belt":
@@ -6627,7 +6643,7 @@ func place_copy(module_id: String, x: int, y: int, rot: int, check_reach := true
 		log_event("copy_placed", {"module": module_id, "version": n, "view": "bench"})
 		return null
 	if not in_bounds("floor", e.x, e.y, e.w, e.h):
-		return ground_error(e.x, e.y, e.w, e.h)
+		return ground_error(e.x, e.y, e.w, e.h, lunar)
 	if not world.is_free(e.x, e.y, e.w, e.h):
 		return B.t("Occupied.")
 	if check_reach and not in_reach(e.x, e.y, e.w, e.h):

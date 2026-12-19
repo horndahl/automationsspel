@@ -8,7 +8,7 @@ const NEED := [3, 6, 12, 9] # de två sidornas bitar för varje diagonal
 const LOCAL_LIMIT := 96
 
 static func clear_cell(s, c: Vector2i) -> bool:
-	if not B.in_world(c.x, c.y) or s.terrain_at(c.x, c.y) != "":
+	if not B.in_world(c.x, c.y) or s.terrain_at(c.x, c.y) != "" or (not s.lunar and B.garage_wall(c.x, c.y)):
 		return false
 	return not _solid(s, s.world.at(c.x, c.y))
 
@@ -89,6 +89,9 @@ func prepare(s) -> void:
 		while i >= 0:
 			grid.set_point_solid(WORLD.position + Vector2i(i % B.WORLD_W, i / B.WORLD_W))
 			i = terrain.find(kind, i + 1)
+	if not s.lunar:
+		for wall in B.GARAGE_WALLS:
+			grid.fill_solid_region(wall)
 	for e in s.world.entities:
 		if _solid(s, e):
 			grid.fill_solid_region(Rect2i(e.x, e.y, e.w, e.h))

@@ -297,6 +297,22 @@ static func in_world(x: int, y: int, w := 1, h := 1) -> bool:
 	return x >= WORLD_X0 and y >= WORLD_Y0 and x + w <= WORLD_X1 and y + h <= WORLD_Y1
 const WORKBENCH_POS := Vector2i(10, 12)
 const GARAGE := Rect2i(6, 8, 14, 12)
+# Samma väggfält i modellen, gångnätet och transportkartan.
+# Mellan dem finns två öppningar om tre rutor in från kolfältet.
+const GARAGE_WALLS := [
+	Rect2i(GARAGE.position.x, GARAGE.position.y - 1, 2, 1),
+	Rect2i(GARAGE.position.x + 5, GARAGE.position.y - 1, 4, 1),
+	Rect2i(GARAGE.end.x - 2, GARAGE.position.y - 1, 2, 1),
+]
+
+static func garage_wall(x: int, y: int) -> bool:
+	if y != GARAGE.position.y - 1:
+		return false
+	for wall: Rect2i in GARAGE_WALLS:
+		if wall.has_point(Vector2i(x, y)):
+			return true
+	return false
+
 const DELIVERY := Rect2i(52, 16, 2, 4)
 const PLAYER_START := Vector2(12.5, 18.5)
 const PLAYER_SPEED := 6.0
