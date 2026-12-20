@@ -2,6 +2,13 @@ SKALA 3D – NYHETER
 ==================
 20 december 2026
 ----------------
+- I orderboken kan du förhandsvisa nästa nivå medan kajen arbetar.
+  Du ser total mängd, takt och hur länge kajens reserv räcker.
+- De första industriprojekten har mindre partier. Leveranserna
+  ligger kvar vid stopp. Nu räcker exakt 60 sensorer till fem
+  minuter med 12 per minut, även om du levererar i omgångar.
+- Rådgivaren kan visa en saknad bandruta på väg till kajen
+  och hitta linjer som väntar på material eller el.
 - Industriepoken låter dig fortsätta i samma fabrik efter månen.
   Öppna orderboken med F4 eller klicka på kajen. Tre kunder ger
   dig var sitt förslag. Välj ett projekt och leverera i etapper.

@@ -2,6 +2,43 @@
 
 Se [genomgången av spelglädje](SPELGLADJE.md) för de elva etapperna, jämförelsen av servorecept, rådgivaren och prioriteringar inför 1.0.
 
+## Industriepoken till och med nivå 6 · 20 december 2026
+
+Nivå 7 öppnades efter **2 h 26 min 57 s** i normal spelhastighet. Vid konstant fyrdubbel fart motsvarar det ungefär 37 minuter. Den automatiska spelaren började i samma sparning som klarade månen, gick mellan lagren, flyttade uttömda borrar, betalade för byggen och lät fabriken tillverka och leverera varorna. Målgången på månen fanns kvar efter varje omladdning.
+
+| Nivå och projekt | Speltid | Väntan | Längsta uppehåll | Vad spelaren gjorde |
+| --- | ---: | ---: | ---: | --- |
+| 1 · Arktiska forskningsbasen | 9 min 54 s | 5 min 21 s | 46 s | Skördade medan kolfiber och tryckkärl tillverkades. |
+| 2 · Kustjärnvägen | 10 min 03 s | 8 min 44 s | 5 min 13 s | Lagade ett band och flyttade borrar medan tryckkärlen blev klara. |
+| 3 · Satellitnätet | 16 min 12 s | 14 min 57 s | 5 min 04 s | Körde servon och sensorer parallellt. Förberedde nästa omgång kretskort. |
+| 4 · En ny rymdstation | 36 min 02 s | 29 min 29 s | 2 min 41 s | Byggde en fast sensorlinje kopplad till sondmonteringen vid kajen. |
+| 5 · Kustjärnvägen | 20 min 06 s | 16 min 38 s | 2 min 41 s | Gjorde 120 servon och sparade 120 kretskort inför nästa nivå. |
+| 6 · Satellitnätet | 54 min 41 s | 47 min 56 s | 9 min 43 s | Lät samma montering fortsätta över etappbytet. Matade på motorer och is. |
+
+Väntan omfattar varje period då skriptet inväntade ett villkor i simuleringen. Tiderna är avrundade. Den sista väntan på 9 min 43 s omfattar 2 min 43 s före och 7 min efter omladdningen. Sammanlagt väntade skriptet i **2 h 03 min 05 s**. Det fattar beslut direkt och gör inga frivilliga utflykter. En mänsklig spelares upplevelse av tempot återstår att prova.
+
+### Vad som gjorde skillnad
+
+- **Första stoppet.** Bandet mellan aluminiumlagret och kajen saknade en ruta. Även efter lagningen tog det 33 min 52 s att leverera 1 000 aluminium och 80 tryckkärl. Med samma arbetsordning tog 480 aluminium och 60 tryckkärl 9 min 59 s. Rådgivaren kan nu visa en enstaka lucka på en rak lagerförbindelse till kajen.
+- **Exakt mängd.** I en sparning med 60 sensorer stannade klockan vid 4 min 54 s av fem minuter. Samma sparning gick i mål när kajen började spara varje varas återstående drifttid. Alla varor måste finnas för att nästa sekund ska räknas.
+- **Tid att förbereda.** En första körning av nivå 5 hade 21 min 09 s i ett enda uppehåll. Med förhandsvisningen i F4 kan man planera nästa projekt och utnyttja leveranstiden. I omspelningen blev det längsta uppehållet 2 min 41 s.
+- **Bygg ut där det lönar sig.** Med det tidigare dubbelkravet och tillverkning i följd tog sista nivån nästan tre timmar. Efter balansering och förberedelser tog den 1 h 40 min 50 s med separat tillverkning av sondmoduler. Genom att först montera vid kajen och sedan koppla på sensorer direkt kom tiden ned till 55 minuter. Att korta leveranskraven och att ändra fabrikens layout bidrog båda.
+- **Kvar att hålla ögonen på.** Tillverkningen av kretskort, servon och sensorer tar fortfarande längst tid. Samdriftens tio minuter är en naturlig punkt att titta på nästa nivå. Den som vill avsluta där får en längre väntan när allt fungerar.
+
+![Samdrift med tre samtidiga leveranser efter omladdning](screenshots/industridrift.png)
+
+### Upprepa spelprovet
+
+Kör från projektmappen med Godot 4.7.2. Ange en skrivbar provmapp. Skriptet är anpassat efter kampanjprovets byggplatser och ritningar.
+
+```powershell
+New-Item -ItemType Directory -Force -Path C:/tmp/skala-kampanj
+godot --headless -s res://tests/campaign.gd -- --overlap --timings --capture=C:/tmp/skala-kampanj
+godot --headless -s res://tests/industry_campaign.gd -- --victory=C:/tmp/skala-kampanj/stage-11.txt --capture=C:/tmp/skala-industri
+```
+
+[Spelprovet](tests/industry_campaign.gd) sparar en kontrollpunkt efter varje nivå, en under samdriften och en logg över rådgivarens förslag. Med `--resume=5` kan du köra om nivå 6 från provmappen. Ett separat kontrollprov matade kajen med exakta antal för samtliga 18 erbjudanden och klarade 39 etapper. Den kompletta genomspelningen följde projekten i tabellen.
+
 ## Automatisk månlandning · 20 december 2026
 
 En skriptad omgång i Godot 4.7.2 med `tests/campaign.gd -- --overlap --timings` tog 2 h 58 min 7 s från nytt garage till den tionde plåten på månen i normal spelhastighet. Alla åtta huvudbeställningar, Bergslaget, Frostviken och 29 forskningsprojekt blev klara. Testspelaren placerade de fasta linjerna norr om garageväggen och gick genom öppningarna.

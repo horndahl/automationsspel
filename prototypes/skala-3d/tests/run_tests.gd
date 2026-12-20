@@ -4281,7 +4281,7 @@ func _industry_tests() -> void:
 	var frozen: Dictionary = run.duplicate(true)
 	for i in B.TICKS_PER_MIN:
 		I.tick(s)
-	check("paus behåller mätfönster, sekund och intjänad tid", run == frozen and run.held == 2 and run.clock == 3)
+	check("paus behåller buffert, sekund och intjänad tid", run == frozen and run.held == 2 and run.clock == 3)
 	var remote = Game.from_bytes(s.to_bytes())
 	for state in [s, remote]:
 		state.industry_choice(2, state.industry.revision)
@@ -4298,14 +4298,50 @@ func _industry_tests() -> void:
 		for i in B.TPS:
 			I.tick(s)
 	check("samproduktion går i mål efter tio intjänade minuter", s.industry.level == 7 and not s.dock_wants(first))
+	# Ett parti i taget, precis som lagret med 60 sensorer i spelprovet.
+	# Varken ett uppehåll eller den sista minuten får kosta extra varor.
+	s.industry.level = 3
+	s.industry_choice(0, s.industry.revision)
+	run = I.active(s)
+	run.step = 1
+	ok = I.total(I.phase(run), "sensor") == 60
+	for batch in 5:
+		for i in 12:
+			ok = ok and s.world.offer(s,p.x,p.y,"sensor",1)
+		ok = ok and I.coverage(run,"sensor") == 60 and not s.world.offer(s,p.x,p.y,"sensor",1)
+		for i in 65 * B.TPS:
+			I.tick(s)
+		if batch < 4:
+			ok = ok and run.held == (batch + 1) * 60 and I.remaining(run,"sensor") == 48 - batch * 12
+	check("exakt 60 sensorer räcker till fem minuter även i omgångar", ok and s.industry.level == 4)
+	var broken = Demo.industry()
+	broken.industry_choice(2, 0)
+	broken.remove_at("floor",52,12,false)
+	var hint := Advisor.industry_tip(broken, I.active(broken), {}, broken.stock_totals())
+	check("visar luckan när is finns men bandet till kajen är brutet", hint.action == "Show gap" and hint.focus.x == 52.5 and hint.focus.y == 12.5)
 	var order: Dictionary = I.offer(3, 1)
 	order.step = 1
 	I._reset(order)
 	var factory = Game.new()
+	factory.world = Grid.new()
 	factory.library = [{"name":"Motorpar", "versions":[{"card":{"outputs":[{"item":"motor","rate":24.0}]}}]}]
 	var shortfall := Advisor.industry_tip(factory, order, {"motor":Vector3(12,0,0)}, {})
 	var surplus := Advisor.industry_tip(factory, order, {"motor":Vector3(60,0,0)}, {})
 	check("rådgivaren skiljer tillverkning från transport", shortfall.text.contains("48/min") and shortfall.text.contains("Motorpar") and shortfall.text.contains("2 ") and not surplus.text.contains("Motorpar") and surplus.action == "Order book")
+	factory.library[0].id = "existing"
+	for x in [0, 3, 6]:
+		var line := Grid.make_instance("existing", 1, x, 0, 0, Vector2i(4,4))
+		line.flow.status = "starve"
+		line.flow.reason = "trad"
+		factory.world.add(line)
+	var restart := Advisor.industry_tip(factory, order, {}, {})
+	check("rådgivaren hittar stillastående linje före nybygge", restart.action == "Show line" and restart.has("focus") and restart.text.contains(B.item_name("trad").to_lower()))
+	var sat: Dictionary = I.offer(6,0)
+	sat.step = 1
+	I._reset(sat)
+	sat.delivered = {"sondmodul":6, "sensor":5}
+	var plan := Advisor.industry_tip(factory, sat, {"sondmodul":Vector3(6,0,6)}, {"is":300})
+	check("räknar med den löpande sondlinjen i nästa etapp", plan.action == "Recipes" and plan.target == "motor" and plan.text.contains("300"))
 	var demo = Demo.industry()
 	demo.industry_choice(2, 0)
 	for i in 10 * B.TPS:

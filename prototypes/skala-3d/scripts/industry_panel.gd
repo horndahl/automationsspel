@@ -14,8 +14,15 @@ var _stocks := []
 var _time: Label
 var _held: ProgressBar
 var _tip: Label
+var _preview := 0
+var _focus := {}
+var _dock_button: Button
 var _roomy := false
 var _sample := -1
+
+func _set_preview(level: int) -> void:
+	_preview = level
+	refresh.call_deferred()
 
 func _wrap(caption: String, px := 15, col := UI.TEXT) -> Label:
 	var label := UI._text(caption, px, col, true)
@@ -99,21 +106,23 @@ func _phase(col, project: Dictionary, i: int, track: bool) -> void:
 
 static func goal(project: Dictionary, i: int, it: String) -> String:
 	var p: Dictionary = project.phases[i]
-	var suffix := "/min" if p.seconds > 0 else ""
-	var target := str(p.items[it]) + suffix
-	if project.get("step", -1) != i:
-		return target
-	var count := maxi(project.delivered.get(it, 0), project.rate.get(it, 0))
-	return "%d / %s" % [count, target]
+	var target := str(Industry.total(p, it))
+	if project.get("step", -1) == i:
+		target = "%d / %s" % [Industry.received(project, it), target]
+	return target + ("  ·  %d/min" % p.items[it] if p.seconds > 0 else "")
 
 func _offers(body, book: Dictionary) -> void:
 	var level: int = book.get("level", 1)
 	var header := UI._row()
 	body.add_child(header)
 	header.add_child(_wrap(B.t("Industry level %d") % level, 24, UI.AMBER))
-	if book.get("last", "") != "":
+	if _preview:
+		var back = hud._top(B.t("Current project"), "vanster", _set_preview.bind(0), B.t("Back to the current delivery"))
+		back.name = "CurrentProject"
+		header.add_child(back)
+	elif book.get("last", "") != "":
 		header.add_child(UI._text("✓ " + B.t(book.last), 15, UI.MINT))
-	body.add_child(_wrap(B.t("Choose one project. Finishing it replaces all three offers, including paused projects."), 16, UI.MUTED))
+	body.add_child(_wrap(B.t("Preview only. Prepare supplies now and choose one project when the current level is complete.") if _preview else B.t("Choose one project. Finishing it replaces all three offers, including paused projects."), 16, UI.MUTED))
 	var cards := UI._row(16 if _roomy else 10)
 	cards.size_flags_vertical = SIZE_EXPAND_FILL
 	body.add_child(cards)
@@ -130,19 +139,26 @@ func _offers(body, book: Dictionary) -> void:
 			_phase(col, project, i, false)
 		if not _roomy and project.phases.size() == 3:
 			col.add_spacer(false)
+		if _preview:
+			var it: String = project.phases[0].items.keys()[0]
+			col.add_child(hud._top(B.t("Recipe") + " · " + B.item_name(it), "recept", hud.show_book.bind(true, it), B.item_name(it)))
+			continue
 		var button = hud._cta(B.t("Resume project") if parked else B.t("Accept project"), _choose.bind(slot, book.get("revision", 0)), "", true)
 		button.name = "Accept%d" % slot
 		button.custom_minimum_size.y = 42 if _roomy else 38
 		col.add_child(button)
 	var footer := UI._row()
 	body.add_child(footer)
-	footer.add_child(_wrap(B.t("Free building · The dock waits until you accept a project. Reopen with F4."), 15, UI.MUTED))
+	footer.add_child(_wrap(B.t("The dock is still working on your current project.") if _preview else B.t("Free building · The dock waits until you accept a project. Reopen with F4."), 15, UI.MUTED))
 	footer.add_child(hud._button(B.t("Continue building"), hud.close_window))
 
 func _current(body, book: Dictionary, project: Dictionary) -> void:
 	var header := UI._row()
 	body.add_child(header)
 	header.add_child(_wrap(B.t("Industry level %d") % book.level + "    ·    " + B.t("Stage %d of %d") % [project.step + 1, project.phases.size()], 21, UI.AMBER))
+	var next = hud._top(B.t("Preview level %d") % (book.level + 1), "hoger", _set_preview.bind(book.level + 1), B.t("See upcoming projects without pausing this delivery."))
+	next.name = "PreviewLevel"
+	header.add_child(next)
 	var pause = hud._top(B.t("Free building"), "paus", _choose.bind(-1, book.revision), B.t("Pause this project and keep its deliveries and time."))
 	pause.name = "PauseProject"
 	header.add_child(pause)
@@ -158,7 +174,7 @@ func _current(body, book: Dictionary, project: Dictionary) -> void:
 	var right := _tile(split, Color("0d1e2e"), UI.STEEL)
 	var p := Industry.phase(project)
 	right.add_child(_wrap(B.t("Deliver to the loading dock"), 22, UI.TEXT))
-	right.add_child(_wrap(B.t("Reach every target in the same rolling minute. The timer pauses if any rate drops.") if p.seconds else B.t("Only the current stage is accepted. Extra goods stay on the belts."), 16, UI.MUTED))
+	right.add_child(_wrap(B.t("The dock holds up to one minute of each item. If anything runs out, the timer stops and all supplies are kept.") if p.seconds else B.t("Only the current stage is accepted. Extra goods stay on the belts."), 16, UI.MUTED))
 	for it in p.items:
 		var box := _tile(right, Color("172e42"), Color.TRANSPARENT, 12 if _roomy else 8)
 		var line := UI._row(6)
@@ -176,21 +192,28 @@ func _current(body, book: Dictionary, project: Dictionary) -> void:
 	_tip = _wrap("", 16, UI.AMBER)
 	right.add_child(_tip)
 	right.add_spacer(false)
-	right.add_child(hud._cta(B.t("Show dock"), _dock, "", true))
+	_dock_button = hud._cta(B.t("Show dock"), _dock, "", true)
+	right.add_child(_dock_button)
 	body.add_child(_wrap(B.t("Choose Free building to pause the project. Open the order book with F4 to resume it."), 14, UI.MUTED))
 
 func _dock() -> void:
+	if not _focus.is_empty():
+		hud.close_window()
+		hud.main.focus_issue(_focus)
+		return
 	var dock = hud.main.s.world.at(B.DELIVERY.position.x, B.DELIVERY.position.y)
 	hud.close_window()
 	if dock != null:
 		hud.main.focus_issue({"kind":"sink", "id":dock.id, "x":dock.x + dock.w * 0.5, "y":dock.y + dock.h * 0.5})
 
-func refresh() -> void:
+func refresh(reopen := false) -> void:
 	var s = hud.main.s
 	var book: Dictionary = s.industry
 	var project := Industry.active(s)
 	_roomy = size.y >= 790 and size.x >= 1350
-	var key := [s.get_instance_id(), book.get("revision", 0), _roomy]
+	if reopen or project.is_empty() or _preview != book.level + 1:
+		_preview = 0
+	var key := [s.get_instance_id(), book.get("revision", 0), _roomy, _preview]
 	if key != _stamp:
 		_stamp = key
 		_rows.clear()
@@ -206,11 +229,11 @@ func refresh() -> void:
 		var body = hud._column(16 if _roomy else 8)
 		body.size_flags_vertical = SIZE_EXPAND_FILL
 		sc.add_child(body)
-		if project.is_empty():
-			_offers(body, book)
+		if project.is_empty() or _preview:
+			_offers(body, {"level":_preview} if _preview else book)
 		else:
 			_current(body, book, project)
-	if project.is_empty():
+	if project.is_empty() or _preview:
 		if _sample != s.tick_n / B.TPS:
 			_sample = s.tick_n / B.TPS
 			var totals: Dictionary = s.stock_totals()
@@ -235,5 +258,20 @@ func refresh() -> void:
 		var rates: Dictionary = s.production.rates(60)
 		for it in _rows:
 			var produced: Vector3 = rates.get(it, Vector3.ZERO)
-			_rows[it].supply.text = B.t("Made %s/min  ·  In storage %d") % [Report.number(produced.x), stock.get(it, 0)]
-		_tip.text = hud.advisor.industry_tip(s, project, rates, stock).text
+			# Minuthistoriken börjar om efter omladdning. Noll betyder då
+			# bara att vi ännu inte hunnit observera ett produktionsvarv.
+			if s.production.seconds < 10 and produced.x == 0:
+				_rows[it].supply.text = B.t("Measuring rate  ·  In storage %d") % stock.get(it, 0)
+			else:
+				_rows[it].supply.text = B.t("Made %s/min  ·  In storage %d") % [Report.number(produced.x), stock.get(it, 0)]
+			if p.seconds:
+				var reserve := Industry.coverage(project, it)
+				_rows[it].supply.text += "  ·  " + (B.t("Reserve %d s") % reserve if reserve else B.t("Waiting for delivery"))
+				_rows[it].supply.add_theme_color_override("font_color", UI.MUTED if reserve else UI.AMBER)
+			elif produced.z > 0 and Industry.remaining(project, it) > 0:
+				var seconds := ceili(60.0 * Industry.remaining(project, it) / produced.z)
+				_rows[it].supply.text += "\n" + B.t("At %s/min, about %s left.") % [Report.number(produced.z), Report.duration(seconds)]
+		var advice: Dictionary = hud.advisor.industry_tip(s, project, rates, stock)
+		_tip.text = advice.text
+		_focus = advice.get("focus", {})
+		_dock_button.text = B.t("Show dock") if _focus.is_empty() else B.t(advice.action)

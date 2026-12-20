@@ -30,7 +30,7 @@ var paired := not OS.get_cmdline_user_args().has("--single-servos")
 var overlap := OS.get_cmdline_user_args().has("--overlap")
 var steady := overlap or OS.get_cmdline_user_args().has("--steady")
 
-func _init() -> void:
+func _initialize() -> void:
 	started = Time.get_ticks_msec()
 	B.set_lang("sv")
 	for a in OS.get_cmdline_user_args():

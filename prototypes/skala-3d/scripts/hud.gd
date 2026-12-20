@@ -2805,7 +2805,7 @@ func show_industry(v: bool) -> void:
 		return
 	_set_window(industry_panel, v)
 	if v:
-		industry_panel.refresh()
+		industry_panel.refresh(true)
 
 func show_expedition(v: bool) -> void:
 	if v and not main.s.expedition_open():

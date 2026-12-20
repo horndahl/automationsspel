@@ -417,7 +417,9 @@ När du har klarat månen kan du välja **Industriepoken** på slutbilden, klick
 
 - **Tre erbjudanden.** Välj ett projekt från Norrsken Rymdteknik, Bergslaget eller Frostviken Drivmedel. En grön bock vid lagersaldot betyder att du har tillräckligt för den leveransen. Varorna måste fortfarande ta sig till kajen.
 - **Fritt bygge** pausar valt projekt. Leveranser och intjänad tid sparas. Du kan testa en annan kund och återuppta det första projektet så länge du är kvar på samma nivå. När du slutför ett projekt får du tre nya erbjudanden och de gamla försvinner.
-- **Löpande leverans** börjar på nivå 3. Kajen räknar de senaste 60 spelsekunderna. Från nivå 5 behövs två varor samtidigt. Från nivå 6 avslutas varje projekt med tio minuters samdrift för alla tre kunderna. Om en takt sjunker stannar klockan tills du når alla mål igen.
+- **Förhandsvisa nästa nivå** i orderboken medan leveransen går. Du kan fylla lager och börja bygga i förväg. Klicka på **Pågående projekt** för att följa leveransen igen.
+- **Löpande leverans** börjar på nivå 3. Kajen tar emot upp till en minuts förbrukning per vara. Vid 12 sensorer/min i fem minuter går det åt exakt 60 sensorer. Kajen tar emot de första 12 och fyller på från bandet efter hand. Om en vara tar slut stannar klockan. Både tiden och övriga leveranser finns kvar.
+- **Samdrift** avslutar varje projekt från nivå 6. Två samtidiga flöden på nivå 5 blir tre under tio minuter på nivå 6. [I spelprovet](GENOMSPELNING.md) matade en enda montering kajen med sex sondmoduler per minut genom två etapper. Samtidigt levererade andra band is och motorer.
 - **Tips för kajen.** Alla tre kunder delar lastkajen vid Norrsken Rymdteknik. Använd separata band, så att överskott från förra etappen kan stå kvar utan att hindra nästa. Knapparna vid varan öppnar produktionsöversikten och receptet. Rådgivaren jämför tillverkning, lagersaldo och leveransmål.
 - **Ingen sista nivå.** Nio projekt återkommer med varierande partier och kombinationer. Kraven har tak så att de går att klara även sent i spelet. När en råvara är helt slut på hela kartan och ett projekt är aktivt öppnas en ny brytnivå på de gamla fyndigheterna.
 

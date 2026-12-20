@@ -356,6 +356,54 @@ static func _meanwhile(text: String, link := "", target := "") -> Dictionary:
 	tip.parallel = true
 	return tip
 
+## En enda lucka på ett rakt kajband kan identifieras säkert från lagret.
+## Hoppa över korsningar, sidomatning och lediga byggytor utan band.
+static func _dock_gap(s, it: String) -> Dictionary:
+	for depot in s.depots_with(it):
+		if depot.has("hub"):
+			continue
+		var step := Vector2i(Grid.DX[depot.rot], Grid.DY[depot.rot])
+		var pos := Vector2i(depot.x, depot.y)
+		var gap := Vector2i.ZERO
+		for i in 16:
+			pos += step
+			if B.DELIVERY.has_point(pos):
+				if gap != Vector2i.ZERO and i > 1:
+					var tip := _tip(B.t("%s is waiting in storage. One belt tile is missing on the way to the dock.") % B.item_name(it), "Show gap", it)
+					tip.focus = {"kind":"sink", "id":depot.id, "x":gap.x+0.5, "y":gap.y+0.5}
+					return tip
+				break
+			var e = s.world.at(pos.x, pos.y)
+			if e == null and gap == Vector2i.ZERO and s.terrain_at(pos.x,pos.y) == "":
+				gap = pos
+			elif e == null or e.kind != "belt" or e.rot != depot.rot or (e.item != null and e.item != it):
+				break
+	return {}
+
+## En färdig linje som saknar material ska få hjälp före ett nybygge.
+static func _industry_line(s, it: String, needed: int) -> Dictionary:
+	var capacity := 0.0
+	var line := {}
+	for e in s.containers():
+		var version = s.get_version(e.module_id, e.version)
+		if version == null:
+			continue
+		for output in version.card.outputs:
+			if output.item == it and output.rate > 0:
+				capacity += output.rate
+				if line.is_empty() or e.flow.status in ["noel", "starve"]:
+					line = e
+	if capacity < needed:
+		return {}
+	var text := B.t("%s · Existing lines can make %s/min.") % [B.item_name(it), ProductionReport.number(capacity)]
+	if line.flow.status == "starve" and line.flow.reason in B.ITEMS:
+		text += " " + B.t("Supply this line with %s.") % B.item_name(line.flow.reason).to_lower()
+	elif line.flow.status == "noel":
+		text += " " + B.t("This line needs power.")
+	else:
+		text += " " + B.t("Check the inputs and the belt to the dock.")
+	return _locate(text, "Show line", line)
+
 ## Samma råd i spelvyn och orderboken. Kontrollera leveransen först,
 ## så att vi inte ber om nya linjer när problemet är vägen till kajen.
 static func industry_tip(s, project: Dictionary, rates: Dictionary, stock: Dictionary) -> Dictionary:
@@ -363,18 +411,26 @@ static func industry_tip(s, project: Dictionary, rates: Dictionary, stock: Dicti
 	var it := ""
 	var lowest := 1.0
 	for key in p.items:
-		var delivered := maxi(project.delivered.get(key, 0), project.rate.get(key, 0))
-		var share: float = float(delivered) / p.items[key]
+		if Industry.remaining(project, key) <= 0:
+			continue
+		var share: float = float(Industry.coverage(project, key)) / 60.0 if p.seconds else float(project.delivered.get(key, 0)) / p.items[key]
 		if share < lowest:
 			lowest = share
 			it = key
 	if it.is_empty():
-		return _tip(B.t("On target. Keep the dock supplied while the timer runs."), "Order book")
+		return _tip(B.t("The dock has everything for this stage. Plan the next delivery in the order book."), "Order book")
 	var name := B.item_name(it)
 	var available: int = stock.get(it, 0)
 	var made: Vector3 = rates.get(it, Vector3.ZERO)
+	var left := Industry.remaining(project, it)
+	var in_bag: int = s.store.get(it, 0)
+	if available > 0 and made.z == 0:
+		var gap_tip := _dock_gap(s, it)
+		if not gap_tip.is_empty():
+			return gap_tip
+	if in_bag >= left and available < left and made.z == 0:
+		return _tip(B.t("%s · You have all %d remaining units in your backpack. Put them in a storage connected to the dock.") % [name, left], "Order book", it)
 	if p.seconds == 0:
-		var left: int = p.items[it] - project.delivered.get(it, 0)
 		if made.z > 0 and project.delivered.get(it, 0) > 0:
 			var progress := B.t("%s · %d left. Deliveries %s/min.") % [name, left, ProductionReport.number(made.z)]
 			if project.step + 1 < project.phases.size():
@@ -388,8 +444,29 @@ static func industry_tip(s, project: Dictionary, rates: Dictionary, stock: Dicti
 			return _tip(B.t("%s · %d in storage covers the remaining %d. Connect the storage to the dock.") % [name, available, left], "Order book", it)
 		return _tip(B.t("%s · The dock still needs %d. In storage %d. Made %s/min.") % [name, left, available, ProductionReport.number(made.x)], "Order book", it)
 	var gap: float = p.items[it] - made.x
-	if gap <= 0 or available >= ceili(gap * (p.seconds - project.held) / 60.0):
+	if lowest >= 0.25 or (project.held > 0 and made.z >= p.items[it]):
+		var job := B.t("On target. Keep the dock supplied while the timer runs.")
+		if project.step + 1 < project.phases.size():
+			var next: Dictionary = project.phases[project.step + 1]
+			for key in next.items:
+				# Samma linje kan fortsätta in i samdriften. Räkna bara den
+				# buffert som saknas utöver tillverkningen och redan lovat gods.
+				var pace: Vector3 = rates.get(key, Vector3.ZERO)
+				var spare: int = stock.get(key, 0) + s.store.get(key, 0)
+				if p.items.has(key):
+					spare -= maxi(0, Industry.remaining(project, key) - floori(pace.x * (p.seconds - project.held) / 60.0))
+				var count := Industry.total(next, key) - floori(pace.x * next.seconds / 60.0) - maxi(0, spare)
+				if count > 0:
+					return _tip(B.t("Next stage · Prepare %d × %s while the dock runs.") % [count, B.item_name(key)], "Recipes", key)
+			job += " " + B.t("Check the belts for the next stage.")
+		else:
+			job += " " + B.t("Preview the next level in the order book.")
+		return _tip(job, "Order book")
+	if gap <= 0 or available >= left or available >= ceili(gap * (p.seconds - project.held) / 60.0):
 		return _tip(B.t("%s · Check the belt to the dock and the storage output. Aim for %d/min.") % [name, p.items[it]], "Order book", it)
+	var installed := _industry_line(s, it, p.items[it])
+	if not installed.is_empty():
+		return installed
 	var message := B.t("%s · Made %s/min. Another %s/min needed.") % [name, ProductionReport.number(made.x), ProductionReport.number(gap)]
 	var best := 0.0
 	var line := ""
@@ -401,7 +478,8 @@ static func industry_tip(s, project: Dictionary, rates: Dictionary, stock: Dicti
 				best = output.rate
 				line = m.name
 	if best > 0:
-		message += " " + B.t("At full speed, %d extra copies of %s cover the gap.") % [ceili(gap / best), line]
+		var copies := ceili(gap / best)
+		message += " " + (B.t("One more copy of %s at full speed is enough.") % line if copies == 1 else B.t("At full speed, %d extra copies of %s cover the gap.") % [copies, line])
 	return _tip(message, "Order book", it)
 
 static func suggest(s, view: String, motors: MotorPlan = null, assembly: AssemblyPlan = null) -> Dictionary:
