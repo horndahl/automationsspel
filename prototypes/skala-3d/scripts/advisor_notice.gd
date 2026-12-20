@@ -217,12 +217,15 @@ func _update_dock() -> void:
 
 func _offer() -> void:
 	var s = hud.main.s
-	for it in _waiting():
-		var key := [s.order_idx, s.side_idx, s.ice_idx, s.loaded(), it]
-		if not _seen.has(key):
-			_seen[key] = true
-			_dock(it)
-			return
+	# Efter månen är vilande linjer normala mellan etapper och i fritt bygge.
+	# Kajens knapp visar fortfarande både efterfrågan och väntande varor.
+	if s.first_landing.is_empty():
+		for it in _waiting():
+			var key := [s.order_idx, s.side_idx, s.ice_idx, s.loaded(), it]
+			if not _seen.has(key):
+				_seen[key] = true
+				_dock(it)
+				return
 	if _drill < 0:
 		if _offer_harvester(s):
 			return
@@ -306,7 +309,7 @@ func refresh(dt: float) -> void:
 	if _poll > 0.0:
 		return
 	_poll = 0.4
-	if kind == "extra" and item not in _waiting():
+	if kind == "extra" and (not s.first_landing.is_empty() or item not in _waiting()):
 		dismiss()
 	elif kind in ["drill", "steel"] and not _focus.is_empty() and s.world.find_id(_focus.id) == null:
 		dismiss()

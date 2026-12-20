@@ -714,6 +714,21 @@ static func freight_yard():
 
 ## Fullastad landare, en egen plåtlinje och två lärlingar. Ingen provkörning
 ## eller avfärd har gjorts. Spelaren fattar båda besluten.
+## Efter filmen, med två matande band som kan klara Frostvikens första projekt.
+static func industry():
+	var s = finale()
+	for i in 1200:
+		s._tick_flight()
+		if not s.first_landing.is_empty():
+			break
+	s.world.at(52, 11).inv = {"is":220}
+	s.world.at(52, 24).inv = {"drivcell":45}
+	s.lager_rate(52, 11, 0)
+	s.lager_rate(52, 24, 0)
+	s.events.clear()
+	s.messages.clear()
+	return s
+
 static func finale(loading := false):
 	var s = expedition()
 	s.build("floor", {"kind": "belt"}, 38, 30, 1, false)
@@ -849,6 +864,8 @@ static func build(name: String):
 			return fleet(true)
 		"expedition":
 			return expedition()
+		"industri":
+			return industry()
 		"tio":
 			return finale()
 		"manbygge":

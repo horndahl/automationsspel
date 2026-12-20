@@ -114,6 +114,7 @@ func _init() -> void:
 	_expedition_tests()
 	_preflight_tests()
 	_finale_tests()
+	_industry_tests()
 	_ice_tests()
 	_trouble_tests()
 	_site_copy_tests()
@@ -4212,6 +4213,121 @@ func _finale_tests() -> void:
 	var old = Game.from_dict(d)
 	old.tick()
 	check("redan vunnet spel utan historik påbörjar inte ny landning", old.flight == null and old.first_landing == s.first_landing and old.journey.is_empty() and old.journey_stats().seconds == 7425)
+
+func _industry_tests() -> void:
+	print("Industriepoken")
+	var I = Game.Industry
+	var s = Demo.finale()
+	var pick := cmd("industry_choice", [1, 0], s.player)
+	check("bara giltiga val efter månens tionde plåt", Game.valid_cmd(pick) and s.exec_cmd(pick) != null and not Game.valid_cmd(cmd("industry_choice", [3,0], s.player)))
+	for i in 950:
+		s._tick_flight()
+	var stats: Dictionary = s.journey.duplicate(true)
+	var old: Dictionary = s.to_dict()
+	old.erase("industry")
+	s = Game.from_dict(old)
+	check("äldre vunnet spel är i fritt bygge", s.industry.is_empty() and not s.dock_wants("stal"))
+	check("ett val per version även i nätspel", s.exec_cmd(pick) == null and s.exec_cmd(pick) != null and I.phase(I.active(s)).items == {"stal":500})
+	var p := B.DELIVERY.position
+	var ok := true
+	for i in 499:
+		ok = ok and s.world.offer(s,p.x,p.y,"stal",1)
+	check("bara beställda varor på riktiga kajen", ok and not s.world.offer(s,p.x,p.y,"motor",1) and I.active(s).delivered.stal == 499)
+	s.industry_choice(-1, 1)
+	check("fritt bygge fryser kvoten och blockerar kajen", not s.world.offer(s,p.x,p.y,"stal",1) and not s.dock_wants("stal"))
+	s.industry_choice(0, 2)
+	s.industry_choice(-1, 3)
+	s = Game.from_text(s.to_text())
+	s.industry_choice(1, 4)
+	check("två parkerade projekt och exakt antal efter omladdning", s.industry.runs.size() == 2 and s.world.offer(s,p.x,p.y,"stal",1) and not s.world.offer(s,p.x,p.y,"stal",1))
+	s.tick()
+	check("automatiskt etappbyte stoppar tidigare material", I.active(s).step == 1 and not s.dock_wants("stal") and s.dock_wants("motor"))
+	for i in 100:
+		s.world.offer(s,p.x,p.y,"motor",1)
+	s.tick()
+	check("ny nivå med tre val och bevarad månstatistik", s.industry.level == 2 and I.active(s).is_empty() and s.industry.runs.is_empty() and s.journey == stats and s.first_landing.pilot == 1)
+	var valid := true
+	for level in [1, 2, 3, 4, 5, 6, 7, 25, 100, 1000, 1000000]:
+		for client in 3:
+			var project: Dictionary = I.offer(level, client)
+			valid = valid and project == I.offer(level, client) and project.phases.size() >= 2 and B.LANGS.sv.T.has(project.title)
+			for stage in project.phases:
+				var total := 0
+				for it in stage.items:
+					total += stage.items[it]
+					valid = valid and (stage.seconds == 0 or stage.items[it] in B.DEPOT_RATES)
+					valid = valid and it in B.ITEMS and stage.items[it] > 0
+				valid = valid and (stage.seconds == 0 or (stage.seconds <= 600 and total <= B.TICKS_PER_MIN / B.BELT_STEP))
+	check("alla kunder får giltiga projekt även långt senare, takterna ryms på ett band", valid)
+	s.industry.level = 6
+	s.industry_choice(2, s.industry.revision)
+	var run: Dictionary = I.active(s)
+	run.step = 2
+	var goals: Dictionary = I.phase(run).items
+	var first: String = goals.keys()[0]
+	var last: String = goals.keys()[2]
+	for it in goals:
+		for j in goals[it]:
+			if it != last:
+				s.world.offer(s,p.x,p.y,it,1)
+	for i in B.TPS:
+		I.tick(s)
+	check("kräver samtidig drift hos alla tre, ingen överleverans", run.held == 0 and not s.world.offer(s,p.x,p.y,first,1) and I.phase(run).customers.size() == 3)
+	for j in goals[last]:
+		s.world.offer(s,p.x,p.y,last,1)
+	for i in 2 * B.TPS + 3:
+		I.tick(s)
+	s.industry_choice(-1, s.industry.revision)
+	var frozen: Dictionary = run.duplicate(true)
+	for i in B.TICKS_PER_MIN:
+		I.tick(s)
+	check("paus behåller mätfönster, sekund och intjänad tid", run == frozen and run.held == 2 and run.clock == 3)
+	var remote = Game.from_bytes(s.to_bytes())
+	for state in [s, remote]:
+		state.industry_choice(2, state.industry.revision)
+		for i in 61 * B.TPS:
+			I.tick(state)
+	check("för låg takt pausar klockan, kontrollsumman håller vid återanslutning", run.held > 2 and run.held < 61 and s.checksum() == remote.checksum() and run.delivered[first] == 0)
+	for second in 601:
+		if s.industry.level == 7:
+			break
+		for it in goals:
+			while I.accepts(s,it):
+				if not s.world.offer(s,p.x,p.y,it,1):
+					break
+		for i in B.TPS:
+			I.tick(s)
+	check("samproduktion går i mål efter tio intjänade minuter", s.industry.level == 7 and not s.dock_wants(first))
+	var order: Dictionary = I.offer(3, 1)
+	order.step = 1
+	I._reset(order)
+	var factory = Game.new()
+	factory.library = [{"name":"Motorpar", "versions":[{"card":{"outputs":[{"item":"motor","rate":24.0}]}}]}]
+	var shortfall := Advisor.industry_tip(factory, order, {"motor":Vector3(12,0,0)}, {})
+	var surplus := Advisor.industry_tip(factory, order, {"motor":Vector3(60,0,0)}, {})
+	check("rådgivaren skiljer tillverkning från transport", shortfall.text.contains("48/min") and shortfall.text.contains("Motorpar") and shortfall.text.contains("2 ") and not surplus.text.contains("Motorpar") and surplus.action == "Order book")
+	var demo = Demo.industry()
+	demo.industry_choice(2, 0)
+	for i in 10 * B.TPS:
+		demo.tick()
+	var underway := Advisor.industry_tip(demo, I.active(demo), demo.production.rates(60), demo.stock_totals())
+	check("rådgivaren tipsar om nästa etapp när isen redan levereras", underway.text.contains(B.item_name("drivcell").to_lower()))
+	for i in 2500:
+		demo.tick()
+		if demo.industry.level == 2:
+			break
+	check("Frostvikens båda etapper med riktiga lager och band", demo.industry.level == 2 and demo.industry.last == "The Arctic research base" and demo.dock_blocks(demo.world.at(p.x,p.y), "drivcell"))
+	var ore = Game.new()
+	ore.world = Grid.new()
+	var a := Vector2i(1, 1)
+	var b := Vector2i(9, 9)
+	ore.ore = {a:"metall", b:"metall"}
+	ore.ore_cap = {a:1, b:1}
+	ore._take_ore(a)
+	ore.industry = {"active":0}
+	check("enstaka tömda rutor förblir tomma", ore.ore_at(a.x,a.y) == null)
+	ore._take_ore(b)
+	check("bara en helt slut råvara får nya fyndigheter under kontrakt", ore.ore_at(a.x,a.y) == "metall" and ore.ore_at(b.x,b.y) == "metall")
 
 func _recovery_tests() -> void:
 	print("Varor vid ombyggnad")

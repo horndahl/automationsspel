@@ -2,6 +2,13 @@ SKALA 3D – NYHETER
 ==================
 20 december 2026
 ----------------
+- Industriepoken låter dig fortsätta i samma fabrik efter månen.
+  Öppna orderboken med F4 eller klicka på kajen. Tre kunder ger
+  dig var sitt förslag. Välj ett projekt och leverera i etapper.
+- Från nivå 6 behöver alla tre kunderna varor samtidigt i tio
+  minuter. Rådgivaren hjälper dig med produktion och transport.
+- Fritt bygge pausar projektet. Leveranser och tid finns kvar
+  tills du slutför ett projekt och går vidare till nästa nivå.
 - Tio plåtar till startar automatiskt när landaren är full.
   Följ lärlingen som bygger en ny plåtlinje på månen.
 - När kopian har gjort tio plåtar ser du speltid, produktion,

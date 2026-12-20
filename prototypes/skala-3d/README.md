@@ -97,6 +97,7 @@ Vanliga spel sparas automatiskt var tionde sekund och när fönstret stängs. Fi
 | [`Prova-lagerbehov.cmd`](Prova/Prova-lagerbehov.cmd) | visar lärlingarnas räckvidd med två lager på var sin sida om gränsen |
 | [`Prova-centrallager.cmd`](Prova/Prova-centrallager.cmd) | visar en blå ingång för tråd, två utgångar för motorer och plåt samt en bärare som levererar stål |
 | [`Prova-bilar.cmd`](Prova/Prova-bilar.cmd) | visar fyra bilar på kartan och 24 lärlingar |
+| [`Prova-industriepoken.cmd`](Prova/Prova-industriepoken.cmd) | välj bland tre nya projekt i [orderboken](#industriepoken) efter månlandningen |
 | [`Prova-tio-platar.cmd`](Prova/Prova-tio-platar.cmd) | öppnar [Tio plåtar till](#tio-plåtar-till) med en fullastad landare och två lärlingar |
 | [`Prova-expedition.cmd`](Prova/Prova-expedition.cmd) | öppnar Jordens sista order med ett avbrott i batterileveransen |
 | [`Prova-manbygge.cmd`](Prova/Prova-manbygge.cmd) | visar de sista två minuterna av lastningen före [månresan](#tio-plåtar-till) |
@@ -394,7 +395,7 @@ Låt banden gå direkt till kajen eller bygg ett mellanlager och ställ in **Ban
 
 [Starta månresan](Prova/Prova-tio-platar.cmd) utan autosparning eller [följ lastningen](Prova/Prova-manbygge.cmd) från tre av fem minuter. I din egen fabrik visar **Expedition (O)** hur mycket som återstår av Jordens sista order.
 
-Du gjorde de första tio plåtarna i garaget. Nu gör en linje på månen byggmaterial av lokal metall. En lärling bygger en kopia av linjen, och de tio plåtarna från kopian avslutar spelet.
+Du gjorde de första tio plåtarna i garaget. Nu gör en linje på månen byggmaterial av lokal metall. En lärling bygger en kopia av linjen, och de tio plåtarna från kopian avslutar kampanjen.
 
 ![Lärlingen bygger den andra plåtlinjen på månen.](screenshots/manbygge.png)
 
@@ -405,6 +406,20 @@ Spelet väljer den första lärlingen i listan och en lämplig plåtlinje ur dit
 ![Målgång med speltid, produktion, leveranser och forskning.](screenshots/manfinal.png)
 
 Siffrorna vid målgången sparas även om du bygger vidare. Speltiden följer din aktiva tid oavsett spelhastighet. Varor räknas i styck och vätskor i liter. Äldre sparningar som redan är i mål visar aktuell statistik om de saknar siffror från målgången.
+
+## Industriepoken
+
+När du har klarat månen kan du välja **Industriepoken** på slutbilden, klicka på lastkajen eller trycka **F4**. Din fabrik och dina ritningar följer med. **O** visar fortfarande målgången. Även äldre sparningar där du redan har klarat spelet kan öppna orderboken.
+
+![Orderboken med kundernas projekt, etapper och lagersaldon](screenshots/industriepoken.png)
+
+[Prova Industriepoken](Prova/Prova-industriepoken.cmd) utan autosparning. Välj **Den arktiska forskningsbasen** för att följa en färdig linje. När kajen har tagit emot 200 is stannar isbandet. Nu släpper kajen in 30 drivceller på det andra bandet. Klicka på **Visa kajen** för att se bytet.
+
+- **Tre erbjudanden.** Välj ett projekt från Norrsken Rymdteknik, Bergslaget eller Frostviken Drivmedel. En grön bock vid lagersaldot betyder att du har tillräckligt för den leveransen. Varorna måste fortfarande ta sig till kajen.
+- **Fritt bygge** pausar valt projekt. Leveranser och intjänad tid sparas. Du kan testa en annan kund och återuppta det första projektet så länge du är kvar på samma nivå. När du slutför ett projekt får du tre nya erbjudanden och de gamla försvinner.
+- **Löpande leverans** börjar på nivå 3. Kajen räknar de senaste 60 spelsekunderna. Från nivå 5 behövs två varor samtidigt. Från nivå 6 avslutas varje projekt med tio minuters samdrift för alla tre kunderna. Om en takt sjunker stannar klockan tills du når alla mål igen.
+- **Tips för kajen.** Alla tre kunder delar lastkajen vid Norrsken Rymdteknik. Använd separata band, så att överskott från förra etappen kan stå kvar utan att hindra nästa. Knapparna vid varan öppnar produktionsöversikten och receptet. Rådgivaren jämför tillverkning, lagersaldo och leveransmål.
+- **Ingen sista nivå.** Nio projekt återkommer med varierande partier och kombinationer. Kraven har tak så att de går att klara även sent i spelet. När en råvara är helt slut på hela kartan och ett projekt är aktivt öppnas en ny brytnivå på de gamla fyndigheterna.
 
 ## Följ frakten från gruvan till kajen
 

@@ -25,6 +25,7 @@ var stats_title: Label
 var partial: Label
 var values := {}
 var primary: Button
+var orders: Button
 var back: Button
 var _session := -1
 var _last := -1
@@ -123,7 +124,11 @@ func setup(page) -> void:
 	primary.size_flags_horizontal = SIZE_EXPAND_FILL
 	primary.custom_minimum_size.y = 44
 	buttons.add_child(primary)
-	var details = hud._button(B.t("Production"), hud.show_production.bind(true))
+	orders = hud._cta(B.t("Industry era"), hud.show_industry.bind(true), B.t("Continue with new orders on Earth."))
+	orders.size_flags_horizontal = SIZE_EXPAND_FILL
+	orders.custom_minimum_size.y = 44
+	buttons.add_child(orders)
+	var details = hud._button("", hud.show_production.bind(true), B.t("Production"))
 	details.icon = hud.ui_icon("produktion")
 	details.add_theme_constant_override("icon_max_width", 20)
 	buttons.add_child(details)

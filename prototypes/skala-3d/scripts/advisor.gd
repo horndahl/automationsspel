@@ -2,6 +2,8 @@ extends VBoxContainer
 ## Råd i fabrikens övre ruta. Läser samma uppgifter som forskningen och
 ## lastkajen. Knapparna öppnar en vy, de betalar eller bygger aldrig något.
 const B = preload("res://scripts/sim/balance.gd")
+const Industry = preload("res://scripts/sim/industry.gd")
+const ProductionReport = preload("res://scripts/production_report.gd")
 const Trial = preload("res://scripts/sim/prototype.gd")
 const Grid = preload("res://scripts/sim/grid.gd")
 const MotorPlan = preload("res://scripts/motor_plan.gd")
@@ -217,6 +219,7 @@ func open_tip(advice: Dictionary) -> void:
 		"Research": hud._focus_research(advice.target)
 		"Recipes": hud.show_book(true, advice.target)
 		"Expedition": hud.show_expedition(true)
+		"Order book": hud.show_industry(true)
 		"Steady production": hud.production_panel.open_base(advice.target)
 		"Production": hud.show_production(true)
 
@@ -251,7 +254,7 @@ func refresh() -> void:
 	# Högst två avläsningar i sekunden vid normal fart, även med många lager.
 	var key := [s.get_instance_id(), s.tick_n / (B.TPS / 2), main.view, s.phase, s.order_idx,
 		s.research_active, s.free_copies, s.world.power_rev, s.bench.editing, s.bench.level, s.order_count, s.bench.grid.rev,
-		s.store.hash(), s.workshop.hash(), s.research_done.size(), s.pack_vans.size(), s.in_car]
+		s.store.hash(), s.workshop.hash(), s.research_done.size(), s.pack_vans.size(), s.in_car, s.industry.get("revision", 0)]
 	if key != _stamp:
 		_stamp = key
 		var next := suggest(s, main.view, hud.motor_plan, hud.assembly_plan)
@@ -353,6 +356,54 @@ static func _meanwhile(text: String, link := "", target := "") -> Dictionary:
 	tip.parallel = true
 	return tip
 
+## Samma råd i spelvyn och orderboken. Kontrollera leveransen först,
+## så att vi inte ber om nya linjer när problemet är vägen till kajen.
+static func industry_tip(s, project: Dictionary, rates: Dictionary, stock: Dictionary) -> Dictionary:
+	var p := Industry.phase(project)
+	var it := ""
+	var lowest := 1.0
+	for key in p.items:
+		var delivered := maxi(project.delivered.get(key, 0), project.rate.get(key, 0))
+		var share: float = float(delivered) / p.items[key]
+		if share < lowest:
+			lowest = share
+			it = key
+	if it.is_empty():
+		return _tip(B.t("On target. Keep the dock supplied while the timer runs."), "Order book")
+	var name := B.item_name(it)
+	var available: int = stock.get(it, 0)
+	var made: Vector3 = rates.get(it, Vector3.ZERO)
+	if p.seconds == 0:
+		var left: int = p.items[it] - project.delivered.get(it, 0)
+		if made.z > 0 and project.delivered.get(it, 0) > 0:
+			var progress := B.t("%s · %d left. Deliveries %s/min.") % [name, left, ProductionReport.number(made.z)]
+			if project.step + 1 < project.phases.size():
+				var next: Dictionary = project.phases[project.step + 1].items
+				var goods := PackedStringArray()
+				for product in next:
+					goods.append(B.item_name(product).to_lower())
+				progress += " " + B.t("Prepare %s for the next stage.") % ", ".join(goods)
+			return _tip(progress, "Order book", it)
+		if available >= left:
+			return _tip(B.t("%s · %d in storage covers the remaining %d. Connect the storage to the dock.") % [name, available, left], "Order book", it)
+		return _tip(B.t("%s · The dock still needs %d. In storage %d. Made %s/min.") % [name, left, available, ProductionReport.number(made.x)], "Order book", it)
+	var gap: float = p.items[it] - made.x
+	if gap <= 0 or available >= ceili(gap * (p.seconds - project.held) / 60.0):
+		return _tip(B.t("%s · Check the belt to the dock and the storage output. Aim for %d/min.") % [name, p.items[it]], "Order book", it)
+	var message := B.t("%s · Made %s/min. Another %s/min needed.") % [name, ProductionReport.number(made.x), ProductionReport.number(gap)]
+	var best := 0.0
+	var line := ""
+	for m in s.library:
+		if m.versions.is_empty():
+			continue
+		for output in m.versions.back().card.outputs:
+			if output.item == it and output.rate > best:
+				best = output.rate
+				line = m.name
+	if best > 0:
+		message += " " + B.t("At full speed, %d extra copies of %s cover the gap.") % [ceili(gap / best), line]
+	return _tip(message, "Order book", it)
+
 static func suggest(s, view: String, motors: MotorPlan = null, assembly: AssemblyPlan = null) -> Dictionary:
 	if s.phase == "bench":
 		return _garage(s, view)
@@ -374,6 +425,9 @@ static func suggest(s, view: String, motors: MotorPlan = null, assembly: Assembl
 		return _tip(B.t(B.research_def(project).name) + " · " + Trial.progress(project, s.trials[project]) + "\n" + message, "Research", project)
 	var order = s.current_order()
 	if order == null:
+		var project := Industry.active(s)
+		if not project.is_empty():
+			return industry_tip(s, project, s.production.rates(60), s.stock_totals())
 		return {}
 	if order.kind == "expedition":
 		var power := factory_tip(s)

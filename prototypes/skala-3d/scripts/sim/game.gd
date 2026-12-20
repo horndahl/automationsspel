@@ -15,12 +15,14 @@ const Road = preload("res://scripts/sim/road.gd")
 const PackVan = preload("res://scripts/sim/pack_van.gd")
 const Distribution = preload("res://scripts/sim/distribution.gd")
 const Moon = preload("res://scripts/sim/moon.gd")
+const Industry = preload("res://scripts/sim/industry.gd")
 const SealPlan = preload("res://scripts/sim/seal_plan.gd")
 const Engineering = preload("res://scripts/sim/engineering.gd")
 var flight: Moon
 var first_landing := {}
 # Speltid är lokal även i nätspel. Resultattavlan ligger utanför kontrollsumman.
 var journey := {}
+var industry := {}
 var first_motor_docked := false
 
 const SAVE_VERSION := 3
@@ -327,7 +329,7 @@ func _dock_limit(item: String) -> int:
 
 ## Visa även en taktorder som fått nog för den här minuten.
 func dock_wants(item: String) -> bool:
-	return _dock_limit(item) != 0
+	return _dock_limit(item) != 0 or (not industry.is_empty() and Industry.wants(self, item))
 
 func is_dock(sink: Dictionary) -> bool:
 	return not lunar and is_same(sink, world.at(B.DELIVERY.position.x, B.DELIVERY.position.y))
@@ -338,8 +340,10 @@ func dock_blocks(sink: Dictionary, item: String) -> bool:
 	if not is_dock(sink):
 		return false
 	var limit := _dock_limit(item)
-	if limit <= 0:
-		return limit == 0
+	if limit == 0:
+		return industry.is_empty() or not Industry.accepts(self, item)
+	if limit < 0:
+		return false
 	var history: Array = flow_buckets.get(item, [])
 	var leaves := int(history[0]) if history.size() >= 60 else 0
 	return int(flow_rate(item)) - leaves + int(flow_cur.get(item, 0)) >= limit
@@ -356,6 +360,11 @@ func on_deliver(sink: Dictionary, item: String) -> void:
 			say(bag_full_text(item))
 	else:
 		production.shipped(item)
+		# På en äldre karta kan sidokunder ha order kvar. Ge dem förtur
+		# och för aldrig över samma vara eller takt till nästa kontrakt.
+		if not industry.is_empty() and is_dock(sink) and _dock_limit(item) == 0 and Industry.accepts(self, item):
+			Industry.deliver(self, item)
+			return
 		if item == "motor" and not first_motor_docked and phase == "floor" and order_idx == 3:
 			first_motor_docked = true
 			say(B.t("First motor at the dock! Keep them coming."))
@@ -586,6 +595,10 @@ func _take_ore(c: Vector2i) -> void:
 	discoveries[ore[c]] = true
 	ore_used[c] = int(ore_used.get(c, 0)) + 1
 	if ore_left(c.x, c.y) <= 0:
+		if industry.get("active", -1) >= 0:
+			Industry.renew_if_empty(self, ore[c])
+			if ore_left(c.x, c.y) > 0:
+				return
 		events.append({"kind": "ore_out", "cell": c})
 		var e = world.at(c.x, c.y)
 		if e != null and e.kind == "drill" and drill_ore_left(e) == 0:
@@ -1874,6 +1887,9 @@ func expedition_open() -> bool:
 func loaded() -> bool:
 	return order_idx >= B.ORDERS.size()
 
+func industry_choice(slot: int, revision: int):
+	return Industry.choose(self, slot, revision)
+
 ## Både värd och gäst väljer samma besättning. Ingen behöver klicka sig
 ## igenom provytan och ingen kan skicka ett färdigt resultat över nätet.
 func _tick_flight() -> void:
@@ -2485,6 +2501,7 @@ func _upgrade(inst: Dictionary, target: int, sz: Vector2i) -> void:
 
 ## Allt en spelare kan göra med den delade världen. Värdet är argumentens typer; TYPE_NIL = text eller null.
 const CMD_ARGS := {
+	"industry_choice": [TYPE_INT, TYPE_INT],
 	"build": [TYPE_STRING, TYPE_DICTIONARY, TYPE_INT, TYPE_INT, TYPE_INT],
 	"remove_at": [TYPE_STRING, TYPE_INT, TYPE_INT],
 	"set_rot": [TYPE_STRING, TYPE_INT, TYPE_INT, TYPE_INT],
@@ -2635,6 +2652,7 @@ static func valid_cmd(c) -> bool:
 	match c.op:
 		"buy_pack_van": return c.pos.is_finite() and B.in_world(floori(c.pos.x), floori(c.pos.y))
 		"pack_need": return a[0] in B.ITEMS and a[1] >= 0 and a[1] <= PackVan.SLOTS * B.STACK
+		"industry_choice": return a[0] >= -1 and a[0] < Industry.CLIENTS.size() and a[1] >= 0
 		"pack_command": return a[0] in ["pause", "auto", "call", "reroute"]
 		"pack_take": return c.pos.is_finite() and (a[0] == "" or a[0] in B.ITEMS) and a[1] in [0, B.STACK]
 		"run_over": return c.car and a[1].is_finite() and a[1].length_squared() <= 1.01 and B.in_world(a[0].x, a[0].y)
@@ -2734,6 +2752,8 @@ static func _valid_tool(t: Dictionary) -> bool:
 ## Det av spelet som ska vara lika på alla datorer. Gubbarna, bilarna, loggen och meddelandena hör inte dit.
 func net_state() -> Dictionary:
 	var d := _net_state()
+	if not industry.is_empty():
+		d["industry"] = industry
 	if not engineering.is_empty():
 		d["engineering"] = engineering
 	if not pack_vans.is_empty():
@@ -5871,6 +5891,8 @@ func tick() -> void:
 		_record_bench_hist()
 		_tick_records()
 	_tick_orders()
+	if not industry.is_empty():
+		Industry.tick(self)
 	production.tick()
 	if loaded() and first_landing.is_empty():
 		_tick_flight()
@@ -6739,7 +6761,7 @@ func bench_has_content() -> bool:
 
 # ---------- sparning ----------
 
-const FIELDS := ["first_landing", "first_motor_docked", "power_kit", "tick_n", "play_ms", "phase", "store", "unlocks", "order_idx", "order_count", "flow_hold", "payload", "flow_buckets",
+const FIELDS := ["first_landing", "industry", "first_motor_docked", "power_kit", "tick_n", "play_ms", "phase", "store", "unlocks", "order_idx", "order_count", "flow_hold", "payload", "flow_buckets",
 	"flow_cur", "side_idx", "side_count", "side_hold", "ice_idx", "ice_count", "ice_hold", "ore_used", "discoveries", "research_done", "trials", "ideas", "fieldwork", "engineering", "research_active", "research_paid", "research_queue", "workshop", "workshop_haul", "library", "next_module_id", "player", "cars", "car_no", "in_car", "mined_total", "free_copies", "records", "log", "last_action_ms", "messages", "craft", "craft_prog", "crew", "tree", "robots", "chores", "next_robot_id", "next_chore_id",
 	"templates", "next_template_id", "sites", "next_site_id", "beds", "carriers", "next_carrier_id", "lines", "couriers", "next_courier", "pack_vans", "felled", "chop_hits"]
 

@@ -1,0 +1,239 @@
+extends PanelContainer
+## Tre förslag på samma nivå. Endast aktiva etappens mätvärden uppdateras
+## löpande, så att knappar, fokus och rullning ligger kvar under leveransen.
+const B = preload("res://scripts/sim/balance.gd")
+const Industry = preload("res://scripts/sim/industry.gd")
+const Scenery = preload("res://scripts/industry_scenery.gd")
+const UI = preload("res://scripts/expedition_panel.gd")
+const Report = preload("res://scripts/production_report.gd")
+const ACCENTS := [Color("8dc9ff"), Color("ffbd69"), Color("91dca7")]
+var hud
+var _stamp := []
+var _rows := {}
+var _stocks := []
+var _time: Label
+var _held: ProgressBar
+var _tip: Label
+var _roomy := false
+var _sample := -1
+
+func _wrap(caption: String, px := 15, col := UI.TEXT) -> Label:
+	var label := UI._text(caption, px, col, true)
+	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	return label
+
+func _icon(it: String, px: int) -> TextureRect:
+	var img := TextureRect.new()
+	img.texture = hud.item_icon(it)
+	img.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	img.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	img.custom_minimum_size = Vector2(px, px)
+	return img
+
+func _tile(parent, bg: Color, edge := Color.TRANSPARENT, pad := 14) -> VBoxContainer:
+	var surface = hud._surface(bg, pad, pad, edge)
+	surface.size_flags_horizontal = SIZE_EXPAND_FILL
+	parent.add_child(surface)
+	var col = hud._column(12 if _roomy else 5)
+	surface.add_child(col)
+	return col
+
+func _choose(slot: int, revision: int) -> void:
+	hud.main.act("industry_choice", [slot, revision])
+
+func _title(col, project: Dictionary) -> void:
+	var line := UI._row()
+	col.add_child(line)
+	line.add_child(_icon(["sondmodul", "stal", "drivcell"][project.client], 60 if _roomy else 42))
+	var heading = hud._column(2)
+	line.add_child(heading)
+	heading.add_child(_wrap(Industry.CLIENTS[project.client].to_upper(), 13, ACCENTS[project.client]))
+	heading.add_child(_wrap(B.t(project.title), 23 if _roomy else 18))
+
+static func stage_name(p: Dictionary, i: int) -> String:
+	var name_key := B.t("Materials") if i == 0 else B.t("Delivery")
+	if p.seconds > 0:
+		name_key = B.t("Joint operation") if not p.customers.is_empty() else B.t("Production run")
+		name_key += "  ·  %d min" % (p.seconds / 60)
+	return "%d   %s" % [i + 1, name_key]
+
+func _phase(col, project: Dictionary, i: int, track: bool) -> void:
+	var p: Dictionary = project.phases[i]
+	var step: int = project.get("step", -1)
+	var current := step == i
+	var done := step > i
+	var accent: Color = ACCENTS[project.client]
+	var block := _tile(col, Color("1b3347") if current else Color("15293b"), accent if current else Color.TRANSPARENT, 12 if _roomy else 7)
+	var head := UI._row(5)
+	block.add_child(head)
+	head.add_child(_wrap(stage_name(p, i), 16 if _roomy else 14, accent if current else UI.MUTED))
+	if done:
+		head.add_child(UI._text("✓ " + B.t("Done"), 14, UI.MINT))
+	if p.seconds > 0 and current:
+		_time = UI._text("%s / %s" % [Report.duration(project.held), Report.duration(p.seconds)], 14, UI.MINT)
+		head.add_child(_time)
+	for it in p.items:
+		var line := UI._row(7)
+		block.add_child(line)
+		line.add_child(_icon(it, 38 if _roomy else 25))
+		var product = hud._column(0)
+		line.add_child(product)
+		product.add_child(_wrap(B.item_name(it), 17 if _roomy else 15))
+		if not track and p.seconds == 0 and not done:
+			var stock := _wrap("", 13, UI.MUTED)
+			product.add_child(stock)
+			_stocks.append({"item":it, "label":stock, "need":p.items[it] - (project.delivered.get(it, 0) if current else 0)})
+		if p.customers.has(it):
+			product.add_child(_wrap(Industry.CLIENTS[p.customers[it]], 13, UI.MUTED))
+		var amount := UI._text(goal(project, i, it), 18 if _roomy else 15, UI.MINT if done else UI.TEXT)
+		line.add_child(amount)
+		if current and track:
+			_rows[it] = {"amount": amount}
+			if p.seconds == 0:
+				var bar := UI._bar(p.items[it], accent)
+				block.add_child(bar)
+				_rows[it].bar = bar
+	if current and track and p.seconds > 0:
+		_held = UI._bar(p.seconds, UI.MINT)
+		block.add_child(_held)
+
+static func goal(project: Dictionary, i: int, it: String) -> String:
+	var p: Dictionary = project.phases[i]
+	var suffix := "/min" if p.seconds > 0 else ""
+	var target := str(p.items[it]) + suffix
+	if project.get("step", -1) != i:
+		return target
+	var count := maxi(project.delivered.get(it, 0), project.rate.get(it, 0))
+	return "%d / %s" % [count, target]
+
+func _offers(body, book: Dictionary) -> void:
+	var level: int = book.get("level", 1)
+	var header := UI._row()
+	body.add_child(header)
+	header.add_child(_wrap(B.t("Industry level %d") % level, 24, UI.AMBER))
+	if book.get("last", "") != "":
+		header.add_child(UI._text("✓ " + B.t(book.last), 15, UI.MINT))
+	body.add_child(_wrap(B.t("Choose one project. Finishing it replaces all three offers, including paused projects."), 16, UI.MUTED))
+	var cards := UI._row(16 if _roomy else 10)
+	cards.size_flags_vertical = SIZE_EXPAND_FILL
+	body.add_child(cards)
+	for slot in Industry.CLIENTS.size():
+		var project: Dictionary = book.get("runs", {}).get(slot, {})
+		var parked := not project.is_empty()
+		if not parked:
+			project = Industry.offer(level, slot)
+		var col := _tile(cards, Color("0d1e2e"), UI.STEEL, 20 if _roomy else 11)
+		if _roomy or project.phases.size() < 3:
+			col.add_child(Scenery.new(slot))
+		_title(col, project)
+		for i in project.phases.size():
+			_phase(col, project, i, false)
+		if not _roomy and project.phases.size() == 3:
+			col.add_spacer(false)
+		var button = hud._cta(B.t("Resume project") if parked else B.t("Accept project"), _choose.bind(slot, book.get("revision", 0)), "", true)
+		button.name = "Accept%d" % slot
+		button.custom_minimum_size.y = 42 if _roomy else 38
+		col.add_child(button)
+	var footer := UI._row()
+	body.add_child(footer)
+	footer.add_child(_wrap(B.t("Free building · The dock waits until you accept a project. Reopen with F4."), 15, UI.MUTED))
+	footer.add_child(hud._button(B.t("Continue building"), hud.close_window))
+
+func _current(body, book: Dictionary, project: Dictionary) -> void:
+	var header := UI._row()
+	body.add_child(header)
+	header.add_child(_wrap(B.t("Industry level %d") % book.level + "    ·    " + B.t("Stage %d of %d") % [project.step + 1, project.phases.size()], 21, UI.AMBER))
+	var pause = hud._top(B.t("Free building"), "paus", _choose.bind(-1, book.revision), B.t("Pause this project and keep its deliveries and time."))
+	pause.name = "PauseProject"
+	header.add_child(pause)
+	var split := UI._row(14)
+	split.size_flags_vertical = SIZE_EXPAND_FILL
+	body.add_child(split)
+	var left := _tile(split, Color("0d1e2e"), UI.STEEL)
+	if project.phases.size() < 3 or _roomy:
+		left.add_child(Scenery.new(project.client))
+	_title(left, project)
+	for i in project.phases.size():
+		_phase(left, project, i, true)
+	var right := _tile(split, Color("0d1e2e"), UI.STEEL)
+	var p := Industry.phase(project)
+	right.add_child(_wrap(B.t("Deliver to the loading dock"), 22, UI.TEXT))
+	right.add_child(_wrap(B.t("Reach every target in the same rolling minute. The timer pauses if any rate drops.") if p.seconds else B.t("Only the current stage is accepted. Extra goods stay on the belts."), 16, UI.MUTED))
+	for it in p.items:
+		var box := _tile(right, Color("172e42"), Color.TRANSPARENT, 12 if _roomy else 8)
+		var line := UI._row(6)
+		box.add_child(line)
+		line.add_child(_icon(it, 36))
+		var info = hud._column(2)
+		line.add_child(info)
+		info.add_child(_wrap(B.item_name(it), 17))
+		_rows[it].supply = _wrap("", 14, UI.MUTED)
+		info.add_child(_rows[it].supply)
+		for action in [["produktion", B.t("Production"), hud.expedition_panel.production.bind(it)], ["recept", B.t("Recipe"), hud.show_book.bind(true, it)]]:
+			var btn = hud._top("", action[0], action[2], action[1] + " · " + B.item_name(it))
+			btn.custom_minimum_size = Vector2(38, 38)
+			line.add_child(btn)
+	_tip = _wrap("", 16, UI.AMBER)
+	right.add_child(_tip)
+	right.add_spacer(false)
+	right.add_child(hud._cta(B.t("Show dock"), _dock, "", true))
+	body.add_child(_wrap(B.t("Choose Free building to pause the project. Open the order book with F4 to resume it."), 14, UI.MUTED))
+
+func _dock() -> void:
+	var dock = hud.main.s.world.at(B.DELIVERY.position.x, B.DELIVERY.position.y)
+	hud.close_window()
+	if dock != null:
+		hud.main.focus_issue({"kind":"sink", "id":dock.id, "x":dock.x + dock.w * 0.5, "y":dock.y + dock.h * 0.5})
+
+func refresh() -> void:
+	var s = hud.main.s
+	var book: Dictionary = s.industry
+	var project := Industry.active(s)
+	_roomy = size.y >= 790 and size.x >= 1350
+	var key := [s.get_instance_id(), book.get("revision", 0), _roomy]
+	if key != _stamp:
+		_stamp = key
+		_rows.clear()
+		_stocks.clear()
+		_time = null
+		_held = null
+		_sample = -1
+		for child in get_children():
+			remove_child(child)
+			child.queue_free()
+		var sc = hud._scroll()
+		add_child(sc)
+		var body = hud._column(16 if _roomy else 8)
+		body.size_flags_vertical = SIZE_EXPAND_FILL
+		sc.add_child(body)
+		if project.is_empty():
+			_offers(body, book)
+		else:
+			_current(body, book, project)
+	if project.is_empty():
+		if _sample != s.tick_n / B.TPS:
+			_sample = s.tick_n / B.TPS
+			var totals: Dictionary = s.stock_totals()
+			for field in _stocks:
+				var count: int = totals.get(field.item, 0)
+				var enough: bool = count >= field.need
+				field.label.text = B.t("In storage %d") % count + ("  ✓" if enough else "")
+				field.label.add_theme_color_override("font_color", UI.MINT if enough else UI.MUTED)
+		return
+	var p := Industry.phase(project)
+	for it in _rows:
+		var row: Dictionary = _rows[it]
+		row.amount.text = goal(project, project.step, it)
+		if row.has("bar"):
+			row.bar.value = project.delivered.get(it, 0)
+	if _held != null:
+		_held.value = project.held
+		_time.text = "%s / %s" % [Report.duration(project.held), Report.duration(p.seconds)]
+	if _sample != s.tick_n / B.TPS:
+		_sample = s.tick_n / B.TPS
+		var stock: Dictionary = s.stock_totals()
+		var rates: Dictionary = s.production.rates(60)
+		for it in _rows:
+			var produced: Vector3 = rates.get(it, Vector3.ZERO)
+			_rows[it].supply.text = B.t("Made %s/min  ·  In storage %d") % [Report.number(produced.x), stock.get(it, 0)]
+		_tip.text = hud.advisor.industry_tip(s, project, rates, stock).text

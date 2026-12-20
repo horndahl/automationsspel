@@ -360,6 +360,8 @@ func _ready() -> void:
 		hud.show_bag(true)
 	if args.has("research"):
 		hud.show_research(true)
+	if args.get("demo") == "industri":
+		hud.show_industry(true)
 	if args.has("map"):
 		hud.show_map(true)
 		hud.map_item = args.get("vara", "") # för skärmbilder: varan som märks ut bland lagren
@@ -1594,6 +1596,11 @@ func _done(c: Dictionary, r) -> void:
 					hud.push_message(B.t("Demolished. Ctrl+Z puts back what you last demolished."))
 			undo_pending.erase(uk)
 	match c.op:
+		"industry_choice":
+			if own:
+				err(msg)
+			if hud.industry_panel.visible:
+				hud.industry_panel.refresh.call_deferred()
 		"buy_pack_van", "pack_need", "pack_command", "pack_take":
 			if own:
 				err(msg)
@@ -3761,6 +3768,13 @@ func _handle_events() -> void:
 				scenery.tree_changed(ev.cell)
 			"crafted":
 				play("load", -12.0)
+			"new_seam":
+				for cell in ev.cells:
+					if ore_rocks.has(cell) and not _covered_ore.has(cell):
+						var rock = ore_rocks[cell]
+						rock[0].set_instance_transform(rock[1], _ore_tr(cell))
+				hud._map_game_id = -1
+				hud._map_fields_key = ""
 			"ore_out":
 				hud.ore_depleted(ev.cell)
 				# rutan är tom: stenen försvinner
@@ -3795,7 +3809,7 @@ func _handle_events() -> void:
 					audio.play_at("remove", Vector3(ev.at.x, 0.5, ev.at.y), -8.0)
 			"seal":
 				play("seal", -3.0)
-			"ten_more_plates":
+			"ten_more_plates", "industry_done":
 				play("order", -2.0)
 				audio.play_jingle()
 			"launch":
@@ -5452,7 +5466,9 @@ func left_press(c: Vector2i) -> void:
 					hud.refresh_context()
 					return
 				if e != null and e.kind == "sink" and e.role == "store" and s.is_dock(e):
-					if s.expedition_open():
+					if not s.first_landing.is_empty():
+						hud.show_industry(true)
+					elif s.expedition_open():
 						hud.show_expedition(true)
 					else:
 						hud.notice.open_dock()
@@ -8324,6 +8340,7 @@ func _selftest(f: int) -> void:
 				hud.close_window()
 		399:
 			if not saving:
+				_st("orderboken är låst före månlandningen", not hud.page_shortcut(KEY_F4))
 				_st("expeditionen är dold före månlandarordern", not hud.page_shortcut(KEY_O) and not hud.expedition_btn.visible)
 				var factory = Demo.build("expedition")
 				factory.events.clear()
@@ -8751,6 +8768,19 @@ func _selftest(f: int) -> void:
 				_st("fortsätt bygga stänger fönstret", not hud.window_visible() and hud.frame.visible)
 				hud._update_texts()
 				_st("målgång visas med en väg tillbaka", hud.order_label.text.contains(B.t("You completed Skala 3D!")) and hud.step_text.text.contains(B.t("Your journey")))
+				hud.show_expedition(true)
+				mission.orders.pressed.emit()
+				var page = hud.industry_panel
+				_st("orderboken syns från målgången", page.visible and hud.frame.visible)
+				page.find_child("Accept2", true, false).pressed.emit()
+				page.refresh()
+				hud._update_texts()
+				_st("aktuell industrileverans vid kajen", s.dock_wants("is") and hud.order_label.text.contains("200"))
+				page.find_child("PauseProject", true, false).pressed.emit()
+				page.refresh()
+				_st("fritt bygge pausar kajen", not s.dock_wants("is") and s.industry.runs.has(2))
+				_st("F4 stänger och öppnar orderboken", hud.page_shortcut(KEY_F4) and not hud.window_visible() and hud.page_shortcut(KEY_F4) and page.visible)
+				hud.close_window()
 		414:
 			if not saving:
 				_test_motor_sandbox()

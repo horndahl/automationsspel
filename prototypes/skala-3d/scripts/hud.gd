@@ -433,6 +433,9 @@ var storage_peek := preload("res://scripts/storage_peek.gd").new()
 var storage_panel := preload("res://scripts/storage_panel.gd").new()
 var stock_watch := preload("res://scripts/stock_watch.gd").new()
 var distribution_btn: Button
+const Industry = preload("res://scripts/sim/industry.gd")
+const IndustryPanel = preload("res://scripts/industry_panel.gd")
+var industry_panel: IndustryPanel
 const ExpeditionPanel = preload("res://scripts/expedition_panel.gd")
 var expedition_panel: ExpeditionPanel
 var expedition_btn: Button
@@ -490,6 +493,8 @@ func _ready() -> void:
 	distribution_panel = PanelContainer.new()
 	expedition_panel = ExpeditionPanel.new()
 	expedition_panel.hud = self
+	industry_panel = IndustryPanel.new()
+	industry_panel.hud = self
 	_build_map()
 	_build_minimap()
 	_build_book()
@@ -1208,6 +1213,7 @@ var _monitor_chosen := false
 var order_scroll: ScrollContainer
 var order_open := false # uppdragstexterna utfällda
 var order_btn: Button
+var industry_btn: Button
 var _order_init := false
 var drill_button: Button
 var step_button: Button
@@ -1265,6 +1271,9 @@ func _open_order_step() -> void:
 	var s = main.s
 	var o = s.current_order()
 	if o == null:
+		if s.industry.get("active", -1) >= 0:
+			show_industry(true)
+			return
 		show_expedition(true)
 		return
 	if o.item == "motor":
@@ -1299,8 +1308,22 @@ func _focus_research(project: String) -> void:
 ## När lasten är klar följer genvägen månfärden och sedan resan som helhet.
 func _moon_step(s, tight: bool, _full: bool) -> void:
 	var done: bool = not s.first_landing.is_empty()
+	var run := Industry.active(s)
+	if not run.is_empty():
+		var p := Industry.phase(run)
+		var stage := B.t("Stage %d of %d") % [run.step + 1, run.phases.size()]
+		order_label.text = "[color=#95b8ce]%s   ·   %s[/color]\n[b]%s[/b]" % [B.t("Industry level %d") % s.industry.level, stage, B.t(run.title)]
+		for it in p.items:
+			order_label.text += "\n" + dot(it) + "  " + B.item_name(it) + "    " + IndustryPanel.goal(run, run.step, it)
+		if p.seconds > 0:
+			order_label.text += "\n" + _bar(float(run.held) / p.seconds, 145) + "   " + ExpeditionPanel.duration(run.held * B.TPS) + " / " + ExpeditionPanel.duration(p.seconds * B.TPS)
+		step_button.hide()
+		return
 	var headline := B.t("You completed Skala 3D!") if done else B.t("Ten more plates")
 	var status := B.t("Your factory on Earth keeps running.") if done else B.t("The lander is on its way.")
+	if done and not s.industry.is_empty():
+		headline = B.t("Industry level %d") % s.industry.level + "   ·   " + B.t("Free building")
+		status = B.t("Pick a project when you are ready.")
 	if not done and s.flight != null and s.flight.approach == 0:
 		status = B.t("Your apprentice is building a copy.") if not s.flight.built else dot("plat") + " %d / 10" % s.flight.plates(1)
 	order_label.text = "[b]%s[/b]\n%s" % [headline, status]
@@ -1513,6 +1536,8 @@ func _build_order() -> void:
 	options.add_theme_constant_override("separation", 6)
 	ovb.add_child(options)
 	options.add_child(order_btn)
+	industry_btn = _top(B.t("Order book") + "  ·  F4", "flode", show_industry.bind(true), B.t("Industry era"))
+	options.add_child(industry_btn)
 	dock_button = _top("", "bil", func(): notice.open_dock(), B.t("See what the dock needs now."))
 	dock_button.add_theme_font_size_override("font_size", 13)
 	options.add_child(dock_button)
@@ -1988,6 +2013,7 @@ func _build_windows() -> void:
 		[power_panel, "bolt", B.t("Power overview"), "F3", show_power],
 		[distribution_panel, "distribution", B.t("Distribution"), "U", show_distribution],
 		[expedition_panel, "expedition", B.t("Expedition"), "O", show_expedition],
+		[industry_panel, "flode", B.t("Order book"), "F4", show_industry],
 		[map_panel, "karta", B.t("Map"), "M", show_map],
 		[log_panel, "logg", B.t("Messages"), "J", show_log],
 		[net_panel, "nat", B.t("Multiplayer"), "P", show_net],
@@ -2066,6 +2092,8 @@ func page_shortcut(k: Key) -> bool:
 		return false
 	if entry.panel == distribution_panel and not main.s.has_unlock("barare"):
 		return false
+	if entry.panel == industry_panel and main.s.first_landing.is_empty():
+		return false
 	if entry.panel == expedition_panel and not main.s.expedition_open():
 		return false
 	if entry.panel != rob_panel or main.s.has_unlock("robot"):
@@ -2116,10 +2144,13 @@ func _set_window(panel: Control, v: bool) -> void:
 	page_tabs[power_panel].visible = main.s.power_required() and not main.s.lunar
 	page_tabs[rob_panel].visible = main.s.has_unlock("robot") or panel == rob_panel
 	page_tabs[expedition_panel].visible = main.s.expedition_open()
+	page_tabs[industry_panel].visible = not main.s.first_landing.is_empty()
 	page_tabs[storage_panel].visible = _selected_depot() != null
 	page_title.text = B.t("Production overview") if panel == production_panel else page_tabs[panel].get_meta("caption")
 	if panel == expedition_panel:
 		page_title.text = B.t("Earth's final order")
+	elif panel == industry_panel:
+		page_title.text = B.t("Industry era") + "   /   " + B.t("Order book")
 	page_icon.texture = page_tabs[panel].icon
 	_update_window_speed()
 
@@ -2768,6 +2799,13 @@ func open_window() -> String:
 		if names[k] != null and names[k].visible:
 			out.append(k)
 	return ",".join(out)
+
+func show_industry(v: bool) -> void:
+	if v and main.s.first_landing.is_empty():
+		return
+	_set_window(industry_panel, v)
+	if v:
+		industry_panel.refresh()
 
 func show_expedition(v: bool) -> void:
 	if v and not main.s.expedition_open():
@@ -7377,7 +7415,13 @@ func _delivery_rates(current: int, cb: Callable) -> OptionButton:
 		rates.append([limit, B.t("Full speed") if limit == 0 else "%d/min" % limit])
 	var menu := _options(rates, current, cb)
 	menu.add_theme_constant_override("icon_max_width", 20)
-	for order in [s.current_order(), s.current_side_order(), s.current_ice_order()]:
+	var orders := [s.current_order(), s.current_side_order(), s.current_ice_order()]
+	var run := Industry.active(s)
+	if not run.is_empty() and Industry.phase(run).seconds > 0:
+		var items: Dictionary = Industry.phase(run).items
+		for it in items:
+			orders.append({"kind":"flow", "item":it, "amount":items[it]})
+	for order in orders:
 		if order == null or order.kind != "flow":
 			continue
 		var idx := B.DEPOT_RATES.find(order.amount)
@@ -8444,8 +8488,11 @@ func update(dt: float) -> void:
 	if window_visible():
 		_update_window_speed()
 		page_tabs[expedition_panel].visible = main.s.expedition_open()
+		page_tabs[industry_panel].visible = not main.s.first_landing.is_empty()
 		if expedition_panel.visible:
 			expedition_panel.refresh()
+		if industry_panel.visible:
+			industry_panel.refresh()
 		if production_panel.visible:
 			production_panel.refresh()
 		if power_panel.visible:
@@ -8617,7 +8664,8 @@ func _update_texts() -> void:
 		order_open = not main.advisor_on and o != null and int(o.id) == 1
 	var full: bool = order_open and not tight
 	if order_btn != null:
-		order_btn.visible = not tight
+		order_btn.visible = not tight and s.first_landing.is_empty()
+		industry_btn.visible = not s.first_landing.is_empty()
 		dock_button.visible = not tight and main.view == "floor" and s.phase == "floor" and not s.lunar
 		dock_button.text = B.t("Dock · Demand")
 		var ob := B.t("Hide the mission text ▴") if order_open else B.t("Show the mission text ▾")
@@ -8674,7 +8722,7 @@ func _update_texts() -> void:
 			details += "\n[color=#bbbbbb]%s[/color]" % B.t(so.flavor)
 		if not sun.is_empty() and full:
 			details += B.t("\n[color=#aaaaaa]Gives: %s[/color]") % ", ".join(sun)
-	elif s.has_unlock("kol"):
+	elif s.has_unlock("kol") and s.first_landing.is_empty():
 		details += B.t("\n\n[color=#aaaaaa]BERGSLAGET · all orders done[/color]")
 	# Frostvikens beställning (isen långt norrut)
 	if io != null:
@@ -8688,7 +8736,7 @@ func _update_texts() -> void:
 		details += B.t("\n\n[color=#aaaaaa]FROSTVIKEN DRIVMEDEL %d OF %d[/color]\n%s [b]%s[/b]\n%s") % [io.id, B.ICE_ORDERS.size(), dot(io.item), B.t(io.text), ip]
 		if full:
 			details += "\n[color=#bbbbbb]%s[/color]" % B.t(io.short if both else io.flavor)
-	elif s.has_unlock("frostviken"):
+	elif s.has_unlock("frostviken") and s.first_landing.is_empty():
 		details += B.t("\n\n[color=#aaaaaa]FROSTVIKEN DRIVMEDEL · all orders done[/color]")
 	if o != null:
 		_order_step(s, o, tight)
@@ -8784,6 +8832,12 @@ func _inspect_belt(e: Dictionary) -> String:
 			var dest = main.s.world.at(e.x + Grid.DX[dir], e.y + Grid.DY[dir])
 			if dest != null and main.s.dock_blocks(dest, item):
 				var why := B.t("The dock has enough this minute. This item will move when needed.") if main.s.dock_wants(item) else B.t("No order. Pick up the item or wait for a new order.")
+				var project := Industry.active(main.s)
+				if not project.is_empty() and not main.s.dock_wants(item):
+					for i in range(project.step + 1, project.phases.size()):
+						if project.phases[i].items.has(item):
+							why = B.t("Ready for stage %d. This item will move automatically.") % (i + 1)
+							break
 				info += "\n[color=#ffc374]" + why + "[/color]"
 	if main.teach != null:
 		return info
@@ -8887,6 +8941,8 @@ func _inspect() -> String:
 				if s.expedition_open():
 					if not s.loaded():
 						return _dock_receipts(s, true)
+					if not s.first_landing.is_empty():
+						return "[b]" + B.t("Order book") + "  ·  F4[/b]\n" + B.t("Orders only. Other goods stay on the belt.")
 					return B.t("[b]Expedition dock[/b]  ·  O") + "\n" + B.t("Orders only. Other goods stay on the belt.")
 				return "[b]" + B.t("Loading dock · Norrsken Rymdteknik") + "[/b]\n" + B.t("Orders only. Other goods stay on the belt.") + "\n" + B.t("Click to see current demand.") + (B.t("\n%s: %.0f/min") % [B.item_name(o.item), s.flow_rate(o.item)] if o != null else "")
 			return B.t("[b]Stores[/b] → the backpack") if e.role == "store" else B.t("[b]Out port[/b] (test run)")

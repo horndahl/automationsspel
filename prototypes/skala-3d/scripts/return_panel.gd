@@ -193,6 +193,11 @@ func _row(key: String, title: String, detail: String, icon: Texture2D, color: Co
 	return body
 
 func _order(s) -> void:
+	var project := s.Industry.active(s) as Dictionary
+	if not project.is_empty():
+		var stage := B.t("Stage %d of %d") % [project.step + 1, project.phases.size()]
+		_row("Goal", B.t(project.title), stage, hud.item_icon(project.phases[project.step].items.keys()[0]), GOLD, B.t("Order book"), hud.show_industry.bind(true))
+		return
 	var o = s.current_order()
 	if o == null:
 		var done: bool = not s.first_landing.is_empty()

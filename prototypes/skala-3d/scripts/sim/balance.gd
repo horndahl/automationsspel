@@ -220,7 +220,7 @@ const LOGISTICS_COST := {
 	"rela": {"plat": 20, "stal": 10, "kretskort": 10, "trad": 20},
 }
 const FEEDER_CAP := 40
-const DEPOT_RATES := [0, 1, 4, 6, 10, 12, 15, 30, 45, 60] # varor/min, 0 följer bandets fulla fart
+const DEPOT_RATES := [0, 1, 4, 6, 10, 12, 15, 20, 24, 30, 45, 60] # varor/min, 0 följer bandets fulla fart
 const LAGER_SLOTS := 20 # platser i ett lager
 const HUB_SLOTS := 100 # centrallager, två oberoende utgångar
 ## Så mycket av varje vara ryggsäcken rymmer. Det som redan ligger över taket får ligga kvar,
