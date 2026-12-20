@@ -1,6 +1,7 @@
 extends SceneTree
 ## Mäter verklig tid mellan bilder, inklusive rendrering. Körs enbart i en separat demovärld.
 ## Med --demo=skapbil --travel går och kör man samma sträcka i ×1 och ×4.
+## Med --demo=skapbil --speed kontrolleras förflyttning i ×1, ×2 och ×4 samt paus.
 ## Lägg till --active för 160 motorlinjer med el, in- och utmatning i ×4.
 ## godot --disable-vsync --resolution 1600x900 -s res://tests/frame_times.gd -- --demo=fel --lang=sv --mute --tid=0.3 --prof
 
@@ -22,28 +23,73 @@ class TravelGame extends "res://scripts/main.gd":
 const START := Vector2(-193, 72)
 var motor_lines: Array[Dictionary] = []
 
+func _start_travel(no: int) -> void:
+	var s = game.s
+	s.in_car = false
+	# Parkera utanför provsträckan, så att bilen inte blockerar skåplastbilen.
+	s.cars[0].x = 46.5
+	s.cars[0].y = 36.0
+	s.cars[1].x = 42.4
+	s.cars[1].y = 31.5
+	s.player = START
+	if no > 0:
+		s.car_no = no
+		s.car.x = START.x
+		s.car.y = START.y
+		s.car.dir = PI
+		s.car.v = 0.0
+		s.car.steer = 0.0
+		var err = s.toggle_car(no)
+		assert(err == null)
+
+## En verklig sekund i 60 lika bilder. Kör hela spelets bildsteg, även kameran.
+func _speed_trial() -> void:
+	var s = game.s
+	var ok := true
+	game.hud.close_window()
+	game.stop_watch()
+	game.set_process(false)
+	for no in [0, 1, 2]:
+		for rate in [1, 2, 4]:
+			game.set_speed(rate)
+			_start_travel(no)
+			game.focus = game._player_pos()
+			var top := float(s.fx("speed", B.PLAYER_SPEED))
+			if no > 0:
+				top = B.BOX_SPEED if no == 2 else float(s.fx("car_speed", B.CAR_SPEED))
+				s.car.v = top
+			game.travel = true
+			var start_ms: float = s.play_ms
+			var start_phase: float = game.walk_phase
+			for i in 60:
+				game._process(1.0 / 60.0)
+				if i % 10 == 0:
+					await process_frame
+			var moved: float = s.player.y - START.y
+			var expected: float = top * rate
+			var lag: float = game.focus.distance_to(game._player_pos())
+			print("%s ×%d  %.2f av %.2f rutor, kamera %.2f bakom" % [
+				["Till fots", "Bil", "Skåplastbil"][no], rate, moved, expected, lag])
+			ok = ok and absf(moved - expected) < 0.01 and lag < 1.6
+			ok = ok and absf(s.play_ms - start_ms - 1000) < 0.1
+			if no == 0:
+				ok = ok and absf(game.walk_phase - start_phase - 10.5 * rate) < 0.01
+			var at: Vector2 = s.player
+			var phase: float = game.walk_phase
+			game.toggle_pause()
+			game._process(0.1)
+			ok = ok and s.player == at and game.walk_phase == phase
+			game.travel = false
+	print("FARTPROV ", "OK" if ok else "FEL")
+	quit(0 if ok else 1)
+
 func _travel() -> void:
 	var active: bool = game.args.has("active")
 	_add_load(0, 20 if active else 24, false, true)
 	for rate in ([4] if active else [1, 4]):
 		game.set_speed(rate)
 		for no in [0, 1, 2]:
-			var s = game.s
-			s.in_car = false
-			# Parkera utanför provsträckan, så att bilen inte blockerar skåplastbilen.
-			s.cars[0].x = 46.5
-			s.cars[0].y = 36.0
-			s.cars[1].x = 42.4
-			s.cars[1].y = 31.5
-			s.player = START
-			if no > 0:
-				s.car_no = no
-				s.car.x = START.x
-				s.car.y = START.y
-				s.car.dir = PI
-				s.car.v = 0.0
-				var err = s.toggle_car(no)
-				assert(err == null)
+			_start_travel(no)
 			var mode: String = ["walk", "pickup", "truck"][no]
 			await _measure("%s%s_x%d" % [mode, "active" if active else "5k", rate], 1.15 if no != 2 else 1.9)
 			if active:
@@ -61,17 +107,20 @@ func _run() -> void:
 		quit(2)
 		return
 	for a in args:
-		if a.get_slice("=", 0) not in ["--demo", "--lang", "--mute", "--tid", "--prof", "--samples", "--capture", "--large", "--tools", "--travel", "--active"]:
+		if a.get_slice("=", 0) not in ["--demo", "--lang", "--mute", "--tid", "--prof", "--samples", "--capture", "--large", "--tools", "--travel", "--active", "--speed"]:
 			quit(2)
 			return
-	var travel := args.has("--demo=skapbil") and args.has("--travel")
-	if (args.has("--active") or args.has("--travel")) and not travel:
+	var travel := args.has("--demo=skapbil") and (args.has("--travel") or args.has("--speed"))
+	if (args.has("--active") or args.has("--travel") or args.has("--speed")) and not travel:
 		push_error("Använd --demo=skapbil --travel för körprovet.")
 		quit(2)
 		return
 	game = TravelGame.new() if travel else load("res://scripts/main.gd").new()
 	root.add_child(game)
 	assert(not game.saving)
+	if args.has("--speed"):
+		await _speed_trial()
+		return
 	if travel:
 		await _travel()
 	elif args.has("--demo=insyn"):

@@ -7247,6 +7247,13 @@ func _garage_path_tests() -> void:
 	for step in 6:
 		s.move_player(Vector2.UP, 0.05)
 	check("spelaren kan lämna väggen från en äldre sparning men inte gå tillbaka in", s.player.y >= 8.29)
+	# Ett långt bildsteg vid fyrdubbel fart når förbi en hel vägg.
+	s.player = Vector2(12.5, 9.5)
+	s.move_player(Vector2.UP, 4.0 * 0.15)
+	check("snabbspolning stannar vid garageväggen", s.player.y >= 8.29 and s.player.y < 8.75)
+	s.player = Vector2(10.5, 9.5)
+	s.move_player(Vector2.UP, 4.0 * 0.15)
+	check("samma långa steg genom porten behåller hela sträckan", is_equal_approx(s.player.y, 5.9))
 	s.player = Vector2(13.5, 9.5)
 	check("garageväggen spärrar även en lärlings startplats men porten är fri", s.buy_robot(wall.x, wall.y) != null and s.robots.is_empty() and not RobotPath.clear_cell(s, wall) and RobotPath.clear_cell(s, gate))
 	for y in [4, -20]:

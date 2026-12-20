@@ -3401,18 +3401,19 @@ func _update_car(dt: float) -> void:
 
 ## Gubbens rörelser: gång med knän och armbågar, viktförskjutning, andning, blickar, hackslag i takt
 ## med brytningen och en byggrörelse. Allt blandas mjukt mellan lägena.
-func _update_player(dt: float, dir: Vector2) -> void:
+func _update_player(dt: float, dir: Vector2, walked: float) -> void:
 	player_node.position = _player_pos()
-	var walking := dir != Vector2.ZERO and view == "floor"
+	var walking := walked > 0.0 and dir != Vector2.ZERO and view == "floor"
 	var mining_now: bool = s.mining != null and not walking
 	anim_t += dt
-	move_blend = move_toward(move_blend, 1.0 if walking else 0.0, dt * 6.0)
+	move_blend = move_toward(move_blend, 1.0 if walking else 0.0, dt * speed * 6.0)
 	mine_blend = move_toward(mine_blend, 1.0 if mining_now else 0.0, dt * 7.0)
 	gesture = maxf(0.0, gesture - dt * 2.8)
 	var old_facing := facing
 	if walking:
-		facing = lerp_angle(facing, atan2(-dir.x, -dir.y), min(1.0, dt * 12.0))
-		walk_phase += dt * 10.5
+		facing = lerp_angle(facing, atan2(-dir.x, -dir.y), minf(1.0, dt * speed * 12.0))
+		# Samma steglängd vid snabbspolning och när vi glider längs en vägg.
+		walk_phase += walked * 10.5 / B.PLAYER_SPEED
 		var si := floori(walk_phase / PI)
 		if si != last_step_i:
 			last_step_i = si
@@ -4740,6 +4741,7 @@ func _render_insyn(frac: float) -> void:
 
 func _update_camera(dt: float) -> void:
 	var response := 1.0 - exp(-13.0 * dt)
+	var follow_dt := dt
 	yaw = lerp_angle(yaw, yaw_target, response)
 	zoom = lerpf(zoom, zoom_target, response)
 	var target: Vector3
@@ -4790,7 +4792,9 @@ func _update_camera(dt: float) -> void:
 				target = Vector3(wr.x, 0, wr.y)
 			else:
 				watch_robot = -1
-	focus = target if view == "bench" else focus.lerp(target, 1.0 - exp(-10.0 * dt))
+				# Håll samma avstånd till spelaren utan att snabba upp zoom eller panorering.
+				follow_dt *= speed
+	focus = target if view == "bench" else focus.lerp(target, 1.0 - exp(-10.0 * follow_dt))
 	car_zoom = lerp(car_zoom, 1.3 if (s.in_car and view == "floor") else 1.0, min(1.0, dt * 2.5)) # längre sikt i bilen
 	var off := Vector3(0, 15.0, 11.5).rotated(Vector3.UP, yaw) * z * (1.0 if view == "bench" else car_zoom)
 	camera.position = focus + off
@@ -5843,14 +5847,22 @@ func _process(dt: float) -> void:
 		# för mätning: gubben glider så här många rutor i sekunden, t.ex. --glid=-16,0 (bilens fart västerut)
 		var gv: PackedStringArray = str(args.glid).split(",")
 		s.player += Vector2(float(gv[0]), float(gv[1])) * dt
+	var walked := 0.0
+	var world_dt := 0.0
 	if not halted():
+		# Speltidsstatistiken mäter verklig tid. Rörelse och fabrik följer samma klocka.
+		# Månfilmen behåller normalt tempo även efter snabbspolning.
+		var film: bool = s.flight != null and s.first_landing.is_empty() and hud.expedition_panel.visible
+		world_dt = dt * (1 if film else speed)
 		s.play_ms += dt * 1000.0
 		if s.in_car:
 			var ci := _car_input() if view == "floor" and world_input and not is_remote() else Vector2.ZERO
 			if dispatch_exit == Vector2.INF:
-				s.drive_car(ci.y, ci.x, dt)
+				s.drive_car(ci.y, ci.x, world_dt)
 		else:
-			s.move_player(dir, dt)
+			var start: Vector2 = s.player
+			s.move_player(dir, world_dt)
+			walked = start.distance_to(s.player)
 			s.select_nearest_car()
 		if net.active and not net.is_host:
 			# gästen kör stegen när de kommer från värden
@@ -5863,9 +5875,7 @@ func _process(dt: float) -> void:
 				_send_outbox()
 				acc = 0.0
 		else:
-			# Ge månfilmen samma tempo även om fabriken nyss gick i fyrdubbel fart.
-			var film: bool = s.flight != null and s.first_landing.is_empty() and hud.expedition_panel.visible
-			acc += dt * (1 if film else speed)
+			acc += world_dt
 			var steps := 0
 			var sim_t0 := Time.get_ticks_usec()
 			# Simuleringen får en tidsbudget per bild. Räcker den inte (stor fabrik på ×2 eller ×4) går spelet
@@ -5938,8 +5948,8 @@ func _process(dt: float) -> void:
 	audio.update(dt)
 	_pf("light+audio")
 	anim_frac = frac
-	_update_player(dt, Vector2.ZERO if s.in_car else dir)
-	_update_car(dt)
+	_update_player(dt, dir, walked)
+	_update_car(world_dt)
 	_pf("player+car")
 	_update_wires()
 	_pf("wires")

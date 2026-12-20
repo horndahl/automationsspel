@@ -1028,11 +1028,17 @@ func move_player(dir: Vector2, dt: float) -> void:
 		return
 	var sp := float(fx("speed", B.PLAYER_SPEED))
 	var r: float = B.PLAYER_R
-	var step := dir.normalized() * sp * dt
-	if not _blocked(Vector2(player.x + step.x, player.y), r, true):
-		player.x += step.x
-	if not _blocked(Vector2(player.x, player.y + step.y), r, true):
-		player.y += step.y
+	# Även vid ×4 och en lång bildruta måste vi testa hindren längs vägen.
+	var steps := maxi(1, ceili(sp * dt / 0.45))
+	var step := dir.normalized() * sp * dt / steps
+	for i in steps:
+		var start := player
+		if step.x != 0.0 and not _blocked(Vector2(player.x + step.x, player.y), r, true):
+			player.x += step.x
+		if step.y != 0.0 and not _blocked(Vector2(player.x, player.y + step.y), r, true):
+			player.y += step.y
+		if player == start:
+			break
 	exploration.reveal(player)
 
 # ---------- bilen ----------

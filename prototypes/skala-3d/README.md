@@ -1010,10 +1010,11 @@ Vid [lastkajen](screenshots/modeller-lastkaj.png) hämtar Norrskens blå leveran
   - **Nära malmen** slår han med en hacka: bredbent ställning, kroppen vrids bakåt i uppsvinget och följer med i slaget. Stenen trycks ihop och skakar, det flyger flisor, gnistor och damm, och malmbiten flyger i en båge upp i ryggsäcken, som rycker till.
   - **På avstånd** (mer än två rutor) använder han en malmskärare. Strålen går från mynningen till malmen med glöd och gnistor vid träffen.
   - Stenarna krymper i takt med att rutan töms.
+- **Spelhastighet** gäller även när du springer och kör själv. Utan uppgraderingar springer du 6, 12 eller 24 rutor per verklig sekund vid ×1, ×2 respektive ×4. I nätspel styr värden hastigheten för alla. Klockan för total speltid mäter fortfarande verklig tid.
 - **Bilen:**
   - Öppna **Bil** högst upp för att hitta och bygga fordon på kartan. **Bygg bil** ställer en ny terrängbil bredvid dig för 30 plåt, 6 motorer och 20 tråd. Varje bil kan få ett eget flak.
   - **G** kliver i närmaste bil eller ur den du kör. Avsluta eller avbryt en eventuell ruttinspelning innan du kliver ur.
-  - I bilen är **W** gas, **A** och **D** ratt och **S** broms och back. Bilen svänger bara när den rullar. Toppfarten är 16 rutor per sekund framåt och 7 bakåt (till fots går du 6). Kameran backar lite så att du ser längre.
+  - I bilen är **W** gas, **A** och **D** ratt och **S** broms och back. Bilen svänger bara när den rullar. Vid ×1 är toppfarten 16 rutor per sekund framåt och 7 bakåt. Kameran backar lite så att du ser längre.
   - Du kan inte bryta eller bygga från bilen. Kliv ur först.
   - Bilen kör över band men stannar mot borrar, containrar, arbetsbänken och lastkajen.
   - På kartan har bilarna nummer. Håll pekaren över ett fordon i listan för att se position och last. En bil från en äldre sparning blir bil 1.
@@ -1145,6 +1146,7 @@ Varje mätning börjar med 120 uppvärmningsbilder. Därefter mäts 600 bildinte
 
 För en stor fabrik kan du byta ut `--demo=fel` i kommandot ovan.
 
+- `--demo=skapbil --speed` kontrollerar en sekund i 60 lika bildsteg vid ×1, ×2 och ×4 till fots och i båda fordonen. Provet mäter sträcka, steg, kamerans avstånd, paus och speltid.
 - `--demo=skapbil --travel` går 48 rutor och kör 76 rutor med vardera bilen i ×1 och ×4. Kameran svänger med körsträckan. Minikarta och lastpanel är kvar. Här styr sträckan antalet bilder.
 - `--demo=skapbil --travel --active` kör samma sträckor i ×4 mellan 160 motorlinjer med el, råvarulager och utgående band till lager. Varje mätning kontrollerar att linjerna arbetar.
 - `--demo=skapbil --large` fortsätter från fordonslistan till elkartan och elöversikten med 5 280 delar i ×1 och ×4.

@@ -21,6 +21,7 @@ var main
 var active := false
 var is_host := false
 var joined := false # jag har världen och kan spela
+var _local_speed := 1
 var my_name := B.t("Player")
 var last_addr := ""
 var host_name := ""
@@ -140,6 +141,7 @@ func start_join(addr: String) -> String:
 		return B.t("The address %s can't be used.") % addr
 	multiplayer.multiplayer_peer = peer
 	last_addr = addr
+	_local_speed = main.speed
 	active = true
 	is_host = false
 	joined = false
@@ -151,6 +153,9 @@ func start_join(addr: String) -> String:
 func stop() -> void:
 	if not active:
 		return
+	if not is_host:
+		main.speed = _local_speed
+		main.paused = false
 	active = false
 	multiplayer.multiplayer_peer.close()
 	multiplayer.multiplayer_peer = OfflineMultiplayerPeer.new()
@@ -389,9 +394,15 @@ func _step(tick: int, cmds: Array, sum: int) -> void:
 	steps.append({"tick": tick, "cmds": cmds, "sum": sum})
 	last_step_ms = Time.get_ticks_msec()
 
-## De andra spelarnas lägen från värden: [[id, namn, läge], ...].
+## Hastigheten följer med positionerna även när värden pausar och inga steg skickas.
 @rpc("authority", "call_remote", "unreliable_ordered")
-func _crowd(list: Array) -> void:
+func _crowd(list: Array, rate: int, paused: bool) -> void:
+	if not joined:
+		return
+	if rate in [1, 2, 4] and (main.speed != rate or main.paused != paused):
+		main.speed = rate
+		main.paused = paused
+		main.hud.refresh_top()
 	var seen := {}
 	for it in list:
 		seen[it[0]] = true
@@ -531,7 +542,7 @@ func update(dt: float) -> void:
 					if o != id:
 						var r: Dictionary = remote[o]
 						list.append([o, r.name, [r.pos.x, r.pos.y, r.facing, r.moving, r.bench, r.in_car, r.car]])
-				_crowd.rpc_id(id, list)
+				_crowd.rpc_id(id, list, main.speed, main.paused)
 		else:
 			_pos.rpc_id(1, _my_pos())
 	# de andras gubbar och bilar
@@ -541,12 +552,12 @@ func update(dt: float) -> void:
 		n.position = n.position.lerp(Vector3(r.pos.x, 0, r.pos.y), minf(1.0, dt * 14.0))
 		n.rotation.y = lerp_angle(n.rotation.y, r.facing, minf(1.0, dt * 12.0))
 		n.visible = not r.in_car
-		r.phase += dt * 10.5 if r.moving else 0.0
+		r.phase += dt * 10.5 * main.speed if r.moving and not main.paused else 0.0
 		var sw: float = sin(r.phase) * 0.6 if r.moving else 0.0
 		for pr in [["LegL", sw], ["LegR", -sw], ["ArmL", -sw * 0.7], ["ArmR", sw * 0.7]]:
 			var part: Node3D = n.find_child(pr[0], true, false)
 			if part:
-				part.rotation.x = lerp(part.rotation.x, float(pr[1]), minf(1.0, dt * 14.0))
+				part.rotation.x = lerp(part.rotation.x, float(pr[1]), minf(1.0, dt * 14.0 * main.speed))
 		var l: Label3D = r.label
 		l.text = r.name + (B.t(" · drawing") if r.bench else "")
 		var cargo = main.s.beds.get(r.get("bed_key"))
