@@ -8,7 +8,7 @@ Skala 3D · genomgång inför 1.0 · 18 december 2026
 
 ## När fabriken sköter sig själv · 19 december
 
-Att gå från ett pågående bygge blir lättare om man vet vad man kan göra och när man behöver komma tillbaka. [Under tiden](screenshots/under-tiden.png) visar ett frivilligt nästa steg i rådgivarens vanliga ruta. [Bevaka](screenshots/bevaka-lager.png) gör att man kan lämna lagret och få ett besked när det är dags att hämta material. Vid [jordprovet](screenshots/jordprov-lastning.png) fortsätter lastningen medan man ser lärlingen bygga en egen kopia.
+Att gå från ett pågående bygge blir lättare om man vet vad man kan göra och när man behöver komma tillbaka. [Under tiden](screenshots/under-tiden.png) visar ett frivilligt nästa steg i rådgivarens vanliga ruta. [Bevaka](screenshots/bevaka-lager.png) gör att man kan lämna lagret och få ett besked när det är dags att hämta material. När landaren är full får spelaren följa [lärlingens bygge på månen](screenshots/manbygge.png).
 
 I [två kompletta kampanjprov](GENOMSPELNING.md) föll antalet enskilda väntesteg på minst fem spelminuter från tio till två med en annan byggordning. Både orderkraven och maskinernas takt är desamma. Det kostade elva extra byggdelar och 1 207 rutor till fots.
 

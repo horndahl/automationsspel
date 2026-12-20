@@ -11,6 +11,12 @@ static var ship_mesh: Mesh
 var bins := {}
 var last_step := -1
 
+# En sparad landning kan öppnas innan någon lastvy eller platta har visats.
+static func flight_mesh() -> Mesh:
+	if ship_mesh == null:
+		hull = _build()
+	return ship_mesh
+
 func _init() -> void:
 	if hull == null:
 		hull = _build()

@@ -110,6 +110,25 @@ func cumulative(item: String) -> PackedVector2Array:
 		points.append(Vector2(v.x, v.y + v.z))
 	return points
 
+## En ögonblicksbild vid målgången. Räkna även den del av sekunden
+## som ännu inte ritats i produktionsgrafen. Håll liter och styck isär.
+func journey_totals() -> Dictionary:
+	_flush_work()
+	var all := totals()
+	for it in _now:
+		all[it] = all.get(it, Vector3.ZERO) + _now[it]
+	var units := 0.0
+	var litres := 0.0
+	var shipped_units := 0.0
+	for it in all:
+		if B.FLUIDS.has(it):
+			litres += all[it].x
+		else:
+			units += all[it].x
+			shipped_units += all[it].z
+	return {"units":roundi(units), "litres":roundi(litres), "shipped":roundi(shipped_units),
+		"plates":roundi(all.get("plat", Vector3.ZERO).x), "partial":partial}
+
 ## Även den påbörjade sekunden följer med, utan att spara referenser till kort.
 func data() -> Dictionary:
 	_flush_work()

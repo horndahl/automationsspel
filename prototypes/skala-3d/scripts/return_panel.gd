@@ -196,15 +196,7 @@ func _order(s) -> void:
 	var o = s.current_order()
 	if o == null:
 		var done: bool = not s.first_landing.is_empty()
-		var msg := B.t("Your factory is still running. Try to beat your records.") if done else B.t("The lander is loaded. Prepare the trial on Earth.")
-		if s.flight != null and not done:
-			msg = B.t("Moon") if s.flight.lunar else B.t("Earth  /  Trial")
-			if s.flight.finished():
-				msg += "  ·  " + B.t("Trial passed")
-			elif s.flight.stalled():
-				msg += "  ·  " + s.flight.supply_hint()
-			else:
-				msg += "  ·  " + B.t("Follow the build")
+		var msg := B.t("You completed Skala 3D!") if done else B.t("The lander is on its way.")
 		_row("Goal", B.t("Free play") if done else B.t("Ten more plates"), msg, hud.item_icon("manlandare"), GOLD, B.t("Expedition"), hud._open_order_step)
 		return
 	var title := B.t("Order %d of %d") % [o.id, B.ORDERS.size()]

@@ -19,6 +19,8 @@ const SealPlan = preload("res://scripts/sim/seal_plan.gd")
 const Engineering = preload("res://scripts/sim/engineering.gd")
 var flight: Moon
 var first_landing := {}
+# Speltid är lokal även i nätspel. Resultattavlan ligger utanför kontrollsumman.
+var journey := {}
 var first_motor_docked := false
 
 const SAVE_VERSION := 3
@@ -1872,56 +1874,32 @@ func expedition_open() -> bool:
 func loaded() -> bool:
 	return order_idx >= B.ORDERS.size()
 
-## Samma kommandon i ensamspel och på nätet. Ingen kan skicka en färdig
-## maskin eller ett resultat. Värden hämtar ritningen ur biblioteket.
-func rehearse(mid: String, version: int, pilot: int, stamp: String):
-	if flight != null:
-		return B.t("Return to the manifest before changing the loadout.")
-	var p := Moon.prepare(self, mid, version, pilot, stamp)
-	if p.has("error"):
-		return p.error
-	p.serial = tick_n
-	flight = Moon.new()
-	flight.setup(Game.new(), self, p)
-	log_event("rehearsal", {"module": mid, "pilot": pilot})
-	return null
-
-func flight_control(action: String, serial: int):
-	if flight == null or flight.plan.serial != serial:
-		return B.t("The loadout has changed.")
-	match action:
-		"launch":
-			if not loaded():
-				return B.t("Finish loading the lander first.")
-			if flight.lunar or not flight.finished():
-				return B.t("Pass the Earth trial before launch.")
-			var p := flight.plan
-			if robot_by_id(p.pilot) == null:
-				return B.t("Choose an apprentice on Earth and try again.")
-			flight = Moon.new()
-			flight.setup(Game.new(), self, p, true)
-			log_event("launch", {"module": p.mid, "pilot": p.pilot})
-		"return":
-			flight = null
-		"pause": flight.paused = not flight.paused
-		"speed": flight.speed = 4 if flight.speed == 1 else 1
-	return null
-
+## Både värd och gäst väljer samma besättning. Ingen behöver klicka sig
+## igenom provytan och ingen kan skicka ett färdigt resultat över nätet.
 func _tick_flight() -> void:
-	if not flight.running():
+	if not loaded() or not first_landing.is_empty():
+		return
+	if flight == null or flight.stalled():
+		var manifest := Moon.manifest(self, flight != null)
+		flight = Moon.new()
+		flight.setup(Game.new(), self, manifest)
+		log_event("launch", {"module":manifest.mid, "pilot":manifest.pilot})
 		return
 	flight.advance()
-	if flight.stalled():
-		say(B.t("Construction stopped · %s (O)") % flight.supply_hint())
-	elif flight.finished():
-		if not flight.lunar:
-			say(B.t("Trial passed. Open Expedition (O) to launch when ready.") if loaded() else B.t("Trial passed. You can launch once the lander is loaded."))
-			return
+	if flight.finished():
 		var p := flight.plan
-		if first_landing.is_empty():
-			first_landing = {"name": p.name, "version": p.version, "pilot": p.pilot, "ticks": flight.sim.tick_n}
-			log_event("ten_more_plates", first_landing)
-		say(B.t("Ten plates on the Moon! %s · Apprentice %d") % [p.name, p.pilot])
+		first_landing = {"name":p.name, "version":p.version, "pilot":p.pilot, "ticks":flight.sim.tick_n}
+		journey = journey_stats()
+		log_event("ten_more_plates", first_landing)
+		say(B.t("You completed Skala 3D! Open Expedition (O) to see your journey."))
+
+func journey_stats() -> Dictionary:
+	if not journey.is_empty():
+		return journey
+	var result := production.journey_totals()
+	result.seconds = int(play_ms / 1000.0)
+	result.research = research_done.size()
+	return result
 
 func loading_ticks() -> int:
 	return B.LOAD_TICKS if loaded() else (flow_hold if expedition_open() else 0)
@@ -1974,10 +1952,6 @@ func _complete_order() -> void:
 		say(B.t("Done: %s. %s") % [B.t(o.text), B.t(nxt.flavor)])
 	if nxt == null:
 		log_event("goal_reached")
-		if flight != null and flight.finished():
-			say(B.t("Lander loaded and trial passed. Open Expedition (O) to launch."))
-		else:
-			say(B.t("Lander ready. Open Expedition (O) to try your plate line."))
 
 ## Bergslagets beställning just nu, eller null om kolet inte är hittat eller stegen är klar.
 func current_side_order():
@@ -2511,8 +2485,6 @@ func _upgrade(inst: Dictionary, target: int, sz: Vector2i) -> void:
 
 ## Allt en spelare kan göra med den delade världen. Värdet är argumentens typer; TYPE_NIL = text eller null.
 const CMD_ARGS := {
-	"rehearse": [TYPE_STRING, TYPE_INT, TYPE_INT, TYPE_STRING],
-	"flight_control": [TYPE_STRING, TYPE_INT],
 	"build": [TYPE_STRING, TYPE_DICTIONARY, TYPE_INT, TYPE_INT, TYPE_INT],
 	"remove_at": [TYPE_STRING, TYPE_INT, TYPE_INT],
 	"set_rot": [TYPE_STRING, TYPE_INT, TYPE_INT, TYPE_INT],
@@ -2666,7 +2638,6 @@ static func valid_cmd(c) -> bool:
 		"pack_command": return a[0] in ["pause", "auto", "call", "reroute"]
 		"pack_take": return c.pos.is_finite() and (a[0] == "" or a[0] in B.ITEMS) and a[1] in [0, B.STACK]
 		"run_over": return c.car and a[1].is_finite() and a[1].length_squared() <= 1.01 and B.in_world(a[0].x, a[0].y)
-		"flight_control": return a[0] in ["launch", "return", "pause", "speed"]
 		"build": return a[0] in VIEWS and a[4] >= 0 and a[4] <= 3 and _valid_tool(a[1]) and (a[0] == "floor" or not a[1].has("prototype"))
 		"remove_at": return a[0] in VIEWS
 		"take_belt": return a[0] in VIEWS and a[2] >= -1 and a[2] <= 1 and a[3] in B.ITEMS
@@ -5900,9 +5871,9 @@ func tick() -> void:
 		_record_bench_hist()
 		_tick_records()
 	_tick_orders()
-	if flight != null:
-		_tick_flight()
 	production.tick()
+	if loaded() and first_landing.is_empty():
+		_tick_flight()
 
 func _record_bench_hist() -> void:
 	var counts := {}
@@ -6813,6 +6784,8 @@ func to_dict() -> Dictionary:
 	d.bench = bench_data()
 	d.world = world.to_data()
 	d.production = production.data()
+	if not journey.is_empty():
+		d.journey = journey
 	d.power_meter = power_meter.data()
 	exploration.update(self)
 	d.exploration = exploration.data()
@@ -6870,12 +6843,14 @@ static func from_dict(d):
 			for q in layout.parts:
 				if q.t.kind in ["power", "rela", "odling"] or (q.t.kind == "vatska" and q.t.vt != "ventil"):
 					q.rot = 0
-	# Ett jordprov får pågå under sista ordern. En landning kräver alltid full last.
-	if d.has("flight") and s.expedition_open() and (s.loaded() or not d.flight.lunar):
+	# Äldre jordprov ersätts av automatisk avfärd när lasten är klar.
+	# En redan påbörjad månlandning fortsätter där den sparades.
+	s.journey = d.get("journey", {})
+	if d.has("flight") and s.loaded() and d.flight.lunar:
 		var p: Dictionary = d.flight.plan
-		if s.get_version(p.mid, p.version) != null:
+		if p.has("standard") or s.get_version(p.mid, p.version) != null:
 			s.flight = Moon.new()
-			s.flight.setup(Game.new(), s, p, d.flight.lunar, d.flight)
+			s.flight.setup(Game.new(), s, p, d.flight)
 	if not d.has("cars"):
 		s.car = d.get("car")
 	s.car_no = clampi(s.car_no, 1, maxi(1, s.cars.size()))

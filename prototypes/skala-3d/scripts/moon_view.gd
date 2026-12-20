@@ -9,7 +9,7 @@ const Robot = preload("res://scripts/robot.gd")
 const Lander = preload("res://scripts/lander.gd")
 const Moon = preload("res://scripts/sim/moon.gd")
 # Stjärnhimlen ligger bakom terrängen. Jorden följer samma belysning
-# hela vägen ner, oavsett hur provytans bildförhållande ändras.
+# hela vägen ner, oavsett hur filmens bildförhållande ändras.
 const SKY := """
 shader_type canvas_item;
 uniform float aspect_ratio = 1.5;
@@ -27,7 +27,7 @@ void fragment() {
 	vec2 point=fract(s)-vec2(hash(floor(s)+3.),hash(floor(s)+5.));
 	vec3 c=mix(vec3(.015,.033,.077),vec3(.09,.17,.27),smoothstep(.0,.56,uv.y));
 	c+=vec3(.82,.93,1.)*step(.89,star)*(1.-smoothstep(.02,.13,length(point)))*star;
-	vec2 p=(uv-vec2(.855,.114))*aspect/.077;
+	vec2 p=(uv-vec2(.784,.114))*aspect/.077;
 	float d=length(p);
 	c+=vec3(.05,.35,.74)*exp(-max(0.,d-1.)*5.);
 	if(d<1.){
@@ -53,13 +53,12 @@ var ship: MeshInstance3D
 var pad: MeshInstance3D
 var outlines := {}
 var marks: Node3D
-var follow := false
+var ending := 0.0
 var focus: Vector3
 var center: Vector3
 var extent := 0.0
 var last_tick := -1
 var main
-var frozen := false
 
 func setup(owner_main) -> void:
 	main = owner_main
@@ -102,21 +101,20 @@ func setup(owner_main) -> void:
 		light.light_color = Color("fff3db") if front else Color("94d9ff")
 		light.shadow_enabled = front
 		light.directional_shadow_max_distance = 56
-	grid = GridView.new()
-	grid.small_stage = true
-	grid.hide_port_names = true
 	pad = MeshInstance3D.new()
 	view.add_child(pad)
 	ship = MeshInstance3D.new()
-	ship.mesh = Lander.ship_mesh
+	ship.mesh = Lander.flight_mesh()
 	view.add_child(ship)
 	visibility_changed.connect(func(): last_tick = -1)
 
-func show_flight(f: Moon, planning: bool) -> void:
+func show_flight(f: Moon) -> void:
 	flight = f
-	frozen = planning
 	last_tick = -1
-	follow = false
+	if grid == null:
+		grid = GridView.new()
+		grid.small_stage = true
+		grid.hide_port_names = true
 	grid.setup(f.sim.world, f.sim, true)
 	if not grid.is_inside_tree():
 		view.add_child(grid)
@@ -125,12 +123,10 @@ func show_flight(f: Moon, planning: bool) -> void:
 	var line: Dictionary = p.parts.front()
 	var z0 := mini(line.y, -2)
 	var z1 := maxi(line.y + line.h, 2) + int(p.pitch)
-	center = Vector3(0.5 * (p.end.x + 1) - (2.5 if f.lunar else 0.0), 0.45, 0.5 * (z0 + z1) + 0.45)
-	extent = maxf((p.end.x + (8 if f.lunar else 4)) / 1.53, 0.79 * (z1 - z0) + 4.2)
+	center = Vector3(0.5 * (p.end.x + 1) - 2.5, 0.45, 0.5 * (z0 + z1) + 0.45)
+	extent = maxf((p.end.x + 8) / 1.53, 0.79 * (z1 - z0) + 4.2)
 	focus = center
 	cam.size = extent
-	ship.visible = f.lunar
-	sky.visible = f.lunar
 	ship.position = Vector3(-3.2, 0.0, p.pitch * 0.48)
 	ship.rotation.y = -0.18
 	ship.scale = Vector3.ONE * 0.78
@@ -144,17 +140,6 @@ func show_flight(f: Moon, planning: bool) -> void:
 	outlines.clear()
 	marks = Node3D.new()
 	view.add_child(marks)
-	for i in 2:
-		var letter := Label3D.new()
-		letter.text = "A" if i == 0 else "B"
-		letter.font_size = 56
-		letter.outline_size = 24
-		letter.outline_modulate = Color("101e30")
-		letter.modulate = Color("ffbc57" if i == 0 else "68ffe0")
-		letter.pixel_size = 0.011
-		letter.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-		letter.position = Vector3(p.end.x + 0.5, 1.68, p.end.y + i * p.pitch + 0.5)
-		marks.add_child(letter)
 	for site in f.sim.sites:
 		var frame := Node3D.new()
 		marks.add_child(frame)
@@ -178,33 +163,26 @@ func _ground(z0: int, z1: int) -> void:
 	var edge := S._mat(Color("7f98ae"), 0.05)
 	var width := float(p.end.x) + 1.8
 	var mid: float = 0.5 * (p.end.x + 1)
-	if flight.lunar:
-		var dust := S._mat(Color("757d92"))
-		var cliff := S._mat(Color("565e74"))
-		# Klipporna har oindexerade trianglar. Slå ihop dem separat från
-		# markens indexerade boxar och cylindrar.
-		var basalt := S._mat(Color("49556e"))
-		var ridge := S._mat(Color("8793a7"))
-		S._part(n, S._box(64, 0.8, 41), dust, Vector3(4, -0.71, z0 + 20.25))
-		var rng := RandomNumberGenerator.new()
-		rng.seed = 88
-		for i in 156:
-			var x := rng.randf_range(-15, mid + 19)
-			var z := z0 - 0.15 if i < 50 else rng.randf_range(z0, z1 + 6)
-			if i >= 50 and x > -0.8 and x < width + 0.3 and z < z1 + 0.75:
-				continue
-			var r := rng.randf_range(0.38, 1.18) if i < 50 else rng.randf_range(0.09, 0.44)
-			S._rock(n, ridge if i % 2 else basalt, Vector3(x, -0.33, z), Vector3(r * 1.7, r, r), i + 56, Vector3.ZERO, 0, 0.37)
-		for c in [Vector3(-3.2, -0.32, z1 - 1), Vector3(width + 2.2, -0.32, 1.9), Vector3(mid, -0.32, z1 + 2.6)]:
-			S._part(n, S._cyl(1.48, 1.85, 0.29, 13), dust, c)
-			S._part(n, S._cyl(1.22, 1.26, 0.08, 13), cliff, c + Vector3.UP * 0.13)
-		S._part(n, S._cyl(2.35, 2.63, 0.34, 12), deck, Vector3(ship.position.x, -0.17, ship.position.z))
-	else:
-		S._part(n, S._box(64, 0.4, 56), dark, Vector3(mid, -0.51, 0))
-		var rule := S._mat(Color("2c435a"))
-		for i in range(-23, 30):
-			S._part(n, S._box(0.031, 0.02, 52), rule, Vector3(i, -0.31, 0))
-			S._part(n, S._box(55, 0.02, 0.031), rule, Vector3(mid, -0.31, i))
+	var dust := S._mat(Color("757d92"))
+	var cliff := S._mat(Color("565e74"))
+	# Klipporna har oindexerade trianglar. Slå ihop dem separat från
+	# markens indexerade boxar och cylindrar.
+	var basalt := S._mat(Color("49556e"))
+	var ridge := S._mat(Color("8793a7"))
+	S._part(n, S._box(64, 0.8, 41), dust, Vector3(4, -0.71, z0 + 20.25))
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 88
+	for i in 156:
+		var x := rng.randf_range(-15, mid + 19)
+		var z := z0 - 0.15 if i < 50 else rng.randf_range(z0, z1 + 6)
+		if i >= 50 and x > -0.8 and x < width + 0.3 and z < z1 + 0.75:
+			continue
+		var r := rng.randf_range(0.38, 1.18) if i < 50 else rng.randf_range(0.09, 0.44)
+		S._rock(n, ridge if i % 2 else basalt, Vector3(x, -0.33, z), Vector3(r * 1.7, r, r), i + 56, Vector3.ZERO, 0, 0.37)
+	for c in [Vector3(-3.2, -0.32, z1 - 1), Vector3(width + 2.2, -0.32, 1.9), Vector3(mid, -0.32, z1 + 2.6)]:
+		S._part(n, S._cyl(1.48, 1.85, 0.29, 13), dust, c)
+		S._part(n, S._cyl(1.22, 1.26, 0.08, 13), cliff, c + Vector3.UP * 0.13)
+	S._part(n, S._cyl(2.35, 2.63, 0.34, 12), deck, Vector3(ship.position.x, -0.17, ship.position.z))
 	# Framkanten bär även lärlingen som måste kunna stå söder om bygget.
 	var height := float(z1 - z0) + 1.55
 	S._part(n, S._box(width, 0.32, height), deck, Vector3(mid, -0.19, (z1 + z0) * 0.5 + 0.41))
@@ -236,26 +214,45 @@ func _process(dt: float) -> void:
 	if size.x < 4 or size.y < 4:
 		return
 	var ratio := size.x / size.y
-	var target := Vector2i(992, roundi(992 / ratio))
+	var pixels := mini(1920, roundi(size.x))
+	var target := Vector2i(pixels, roundi(pixels / ratio))
 	if view.size != target:
 		view.size = target
 		sky.material.set_shader_parameter("aspect_ratio", ratio)
 		last_tick = -1
 	var f := flight
-	var active: bool = not frozen and f.running() and not main.halted()
+	var active: bool = f.running() and not main.halted()
 	var dest := _position()
-	var aim := dest + Vector3(0, 0.91, -0.4) if follow else center
-	var size_goal := 6.7 if follow else maxf(extent, (f.plan.end.x + (10.4 if f.lunar else 4)) / ratio)
+	# Låt landningen, bygget och plåtleveranserna styra kameran.
+	var line: Vector3 = Vector3((f.plan.end.x + 1) * 0.5, 0.1, 0.7)
+	var copy := line + Vector3(0, 0, f.plan.pitch)
+	var wide := maxf(extent, (f.plan.end.x + 10.4) / ratio)
+	var aim := line.lerp(copy, 0.22)
+	var size_goal := maxf(10.5, (f.plan.end.x + 3.0) / ratio)
 	var approach := float(f.approach) / Moon.DESCENT
+	ship.position.y = approach * approach * 6.0
 	if approach > 0.0:
-		ship.position.y = approach * approach * 6.0
 		aim = center.lerp(ship.position + Vector3.UP * 1.7, smoothstep(0.0, 0.65, approach))
-		size_goal = lerpf(extent, 8.5, smoothstep(0.0, 0.6, approach))
-	elif f.lunar:
-		ship.position.y = 0
+		size_goal = lerpf(wide, 8.5, smoothstep(0.0, 0.6, approach))
+	elif f.built > 0:
+		# Lärlingen stannar på plattformen intill sitt färdiga bygge.
+		var part: Dictionary = f.plan.parts[0]
+		dest = Vector3(part.x + part.w - 0.5, 0, f.plan.pitch + part.y + part.h + 0.64)
+		aim = copy.lerp(Vector3(f.plan.end.x - 0.3, 0.3, f.plan.pitch + f.plan.end.y + 0.5), 0.36)
+		# Lämna nederkanten fri för undertext och de tio plåtarna.
+		aim.z = maxf(aim.z, dest.z - 2.2)
+		size_goal = maxf(9.4, (f.plan.end.x + 2.0) / ratio)
+	elif f.plates(0) >= f.plan.cost:
+		aim = copy.lerp(dest, 0.47)
+		size_goal = maxf(9.2, (f.plan.end.x + 2.0) / ratio)
+	if ending > 0:
+		var frame := maxf(wide, (f.plan.end.x + 10.0) / (ratio * 0.524))
+		var right := Vector3(21, 0, -4.4).normalized()
+		aim = aim.lerp(center - right * frame * ratio * 0.211, ending)
+		size_goal = lerpf(size_goal, frame, ending)
 	if not active and last_tick == f.sim.tick_n and focus.distance_to(aim) < 0.012 and absf(cam.size - size_goal) < 0.012:
 		return
-	var weight := 1.0 if last_tick < 0 else 1.0 - exp(-dt * 8)
+	var weight := 1.0 if last_tick < 0 else 1.0 - exp(-dt * 3.25)
 	focus = focus.lerp(aim, weight)
 	cam.size = lerpf(cam.size, size_goal, weight)
 	cam.position = focus + Vector3(4.4, 25, 21)
@@ -269,9 +266,11 @@ func _process(dt: float) -> void:
 	grid.animate(dt if active else 0.0, frac)
 	var r: Dictionary = f.sim.robots[0]
 	var move := dest - bot.position
-	if move.length() > 0.02:
+	if f.built > 0 and move.length() <= 0.02:
+		bot.rotation.y = lerp_angle(bot.rotation.y, -2.95, minf(dt * 6.0, 1.0))
+	elif move.length() > 0.02:
 		bot.rotation.y = lerp_angle(bot.rotation.y, atan2(-move.x, -move.z), minf(dt * 16.0, 1.0))
-	bot.position = bot.position.lerp(dest, 1.0 - exp(-dt * 20)) if active else dest
+	bot.position = bot.position.lerp(dest, 1.0 - exp(-dt * (4 if f.built else 20))) if active else dest
 	Robot.animate(bot, (f.sim.tick_n + frac) / B.TPS, dt, {"walk": move.length() > 0.04, "work": r.state == "build",
 		"carry": int(r.carry.get("plat", 0)) > 0, "item": B.item_color("plat")})
 	view.render_target_update_mode = SubViewport.UPDATE_ONCE

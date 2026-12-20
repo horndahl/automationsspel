@@ -2,6 +2,11 @@ SKALA 3D – NYHETER
 ==================
 20 december 2026
 ----------------
+- Tio plåtar till startar automatiskt när landaren är full.
+  Följ lärlingen som bygger en ny plåtlinje på månen.
+- När kopian har gjort tio plåtar ser du speltid, produktion,
+  leveranser och forskning för hela resan. Fortsätt bygga i
+  samma fabrik och öppna slutbilden igen med O.
 - Lager kan skicka vidare varor som de själva beställer. Välj
   Fyll till 150 och Behåll 100 för att kunna skicka vidare 50.
 - Alla fem vätskor har egna symboler i recept och produktion.

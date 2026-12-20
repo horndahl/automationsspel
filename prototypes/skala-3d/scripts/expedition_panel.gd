@@ -19,7 +19,6 @@ var timeline: ProgressBar
 var clock: Label
 var title: Label
 var hint: Label
-var plan: Button
 var action: Button
 var stop: Button
 var stock_id := -1
@@ -84,10 +83,6 @@ func setup(view) -> void:
 	var caption := _text("NORRSKEN   /   01", 13, MUTED)
 	caption.position = Vector2(16, 11)
 	stage.add_child(caption)
-	plan = hud._cta(B.t("Run Earth trial"), show_finale.bind(true), B.t("Test your plate line and apprentice while the lander loads."))
-	plan.icon = hud.ui_icon("bibliotek")
-	stage.add_child(plan)
-	plan.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT, Control.PRESET_MODE_MINSIZE, 10)
 	var foot: PanelContainer = hud._surface(Color("1d3448"), 16, 14, STEEL)
 	left.add_child(foot)
 	var status: VBoxContainer = hud._column(10)
@@ -215,34 +210,30 @@ func _bay(parent: Control, it: String, color: Color) -> void:
 	rows[it] = {"box": shell, "count": count, "bar": bar, "buffer": buffer, "rate": rate, "follow": carrier, "detail": detail,
 		"normal": hud._flat(Color("192f43"), STEEL, 14, 10), "alert": hud._flat(Color("322d2b"), Color("d69445"), 14, 10)}
 
-func show_finale(open: bool) -> void:
-	if preview == null:
-		setup(hud)
-	if open and finale == null:
-		finale = FinalePanel.new()
-		add_child(finale)
-		finale.setup(self)
-	body.visible = not open
+## Filmen är ett eget lager i samma fönster, framför navigeringen.
+func hide_finale() -> void:
 	if finale != null:
-		finale.visible = open
-	if open:
-		finale.refresh()
-	else:
-		hud.page_title.text = B.t("Earth's final order")
-		_stamp.clear()
-		refresh()
+		finale.hide()
+		hud.frame.show()
 
 func refresh() -> void:
 	var s = hud.main.s
 	if not s.expedition_open():
 		hud.close_window()
 		return
-	if preview == null:
-		setup(hud)
-	if finale != null and finale.visible:
+	if s.loaded() and (s.flight != null or not s.first_landing.is_empty()):
+		if finale == null:
+			finale = FinalePanel.new()
+			hud.shade.add_child(finale)
+			finale.setup(self)
+		hud.frame.hide()
+		finale.show()
 		finale.refresh()
 		return
-	var key := [s.get_instance_id(), s.tick_n / 4, s.world.rev, s.order_idx, s.ice_idx, s.flight != null, s.flight != null and s.flight.lunar, s.flight != null and s.flight.finished()]
+	hide_finale()
+	if preview == null:
+		setup(hud)
+	var key := [s.get_instance_id(), s.tick_n / 4, s.world.rev, s.order_idx, s.ice_idx]
 	if _stamp == key:
 		return
 	_stamp = key
@@ -285,27 +276,11 @@ func refresh() -> void:
 	clock.text = "%s  /  %s" % [elapsed(s.loading_ticks()), duration(B.LOAD_TICKS)]
 	timeline.value = s.loading_ticks()
 	location.show()
-	plan.visible = not s.loaded()
-	if plan.visible:
-		plan.text = B.t("Run Earth trial") if s.flight == null else (B.t("Trial passed") if s.flight.finished() else B.t("Follow the build"))
 	title.add_theme_color_override("font_color", AMBER if waiting != "" else MINT)
 	stock_id = -1
 	stock_item = ""
-	action.visible = waiting != "" or s.loaded()
-	if s.loaded():
-		title.text = B.t("Fully loaded")
-		action.text = B.t("Ten more plates")
-		location.visible = s.flight == null or not s.flight.lunar
-		hint.text = B.t("Choose a plate line and an apprentice. Try them here before launch.")
-		if s.flight != null:
-			title.text = B.t("Moon") if s.flight.lunar else B.t("Earth  /  Trial")
-			hint.text = B.t("Follow your apprentice and the copy in Ten more plates.")
-			if not s.flight.lunar and s.flight.finished():
-				action.text = B.t("Review launch")
-				hint.text = B.t("Lander loaded and trial passed. Open Expedition (O) to launch.")
-		elif not s.first_landing.is_empty():
-			hint.text = B.t("Ten plates on the Moon! %s · Apprentice %d") % [s.first_landing.name, s.first_landing.pilot]
-	elif waiting != "":
+	action.visible = waiting != ""
+	if waiting != "":
 		title.text = B.t("Loading paused")
 		var source := Report.stalled_source(s, waiting)
 		var shortage: int = s.payload_goal(waiting) - s.received(waiting)
@@ -331,7 +306,7 @@ func refresh() -> void:
 			action.text = B.t("Follow cargo")
 	else:
 		title.text = B.t("Loading lander")
-		hint.text = B.t("All three supplies are available. If one runs out, loading pauses and the cargo stays on board.")
+		hint.text = B.t("The lander launches automatically when full. Your apprentice will build the first copy on the Moon.")
 	stop.hide()
 
 # Sök bara när fönstret är öppet och lastningen står still. Välj närmaste
@@ -380,7 +355,7 @@ func _supply_text(s, it: String, carrier) -> String:
 func _investigate() -> void:
 	var s = hud.main.s
 	if s.loaded():
-		show_finale(true)
+		refresh()
 		return
 	var it: String = s.waiting_for()
 	if it.is_empty():

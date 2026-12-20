@@ -40,6 +40,7 @@ var mini_zoom := Hud.MINI_DEFAULT
 var saving := true
 var acc := 0.0
 var speed := 1
+var _seen_landing := -1
 var paused := false
 var frame_n := 0
 var save_timer := 0.0
@@ -366,9 +367,7 @@ func _ready() -> void:
 		hud.show_library(true)
 	if args.has("last") and (args.has("demo") or args.has("load")):
 		hud.show_expedition(true)
-		if (args.last == "tio" and s.loaded()) or (args.last == "plan" and s.expedition_open()):
-			hud.expedition_panel.show_finale(true)
-		elif args.last == "kaj" and s.expedition_open():
+		if args.last == "kaj" and s.expedition_open():
 			hud.expedition_panel.show_pad()
 		elif args.last == "stopp" and s.expedition_open():
 			hud.expedition_panel._investigate()
@@ -1747,9 +1746,6 @@ func _done(c: Dictionary, r) -> void:
 				toggle_bench(true)
 			if own:
 				set_tool({"kind": "select"})
-				var flight_plan = hud.expedition_panel.finale
-				if flight_plan != null and flight_plan._edit_mid == c.a[0]:
-					flight_plan.focus_port(c.a[0])
 			hud.refresh_all()
 		"buy_truck":
 			if own:
@@ -2645,7 +2641,7 @@ func _dock_arrival(t: float) -> void:
 		_dock_pose(Vector3(lerpf(TURN_X, truck_home.x, k), truck_home.y, ROAD_Z), -PI / 2, true)
 
 func _animate_landmarks(dt: float) -> void:
-	if s.expedition_open() and (s.flight == null or not s.flight.lunar):
+	if s.expedition_open() and not s.loaded():
 		if lander == null:
 			lander = Lander.new()
 			lander.position = Lander.SITE
@@ -3696,6 +3692,14 @@ func _setup_sounds() -> void:
 func play(nm: String, db := -6.0) -> void:
 	audio.play(nm, db)
 
+func _show_landing() -> void:
+	if s.flight == null or not s.first_landing.is_empty() or s.flight.get_instance_id() == _seen_landing:
+		return
+	if hud.menu_visible() or _typing() or hud.motor_test != null:
+		return
+	_seen_landing = s.flight.get_instance_id()
+	hud.show_expedition(true)
+
 func _handle_events() -> void:
 	for ev in s.events:
 		match ev.kind:
@@ -3795,12 +3799,11 @@ func _handle_events() -> void:
 				play("order", -2.0)
 				audio.play_jingle()
 			"launch":
-				play("seal", -4.0)
+				play("launch", -9.0)
 			"order_done":
 				play("order", -2.0)
 				audio.play_jingle()
 				# Forskningsraketerna hör till de tidiga beställningarna.
-				# Landaren inväntar spelarens egen avfärd.
 				if not s.expedition_open():
 					launch_rocket()
 			"upgrade":
@@ -5844,7 +5847,9 @@ func _process(dt: float) -> void:
 				_send_outbox()
 				acc = 0.0
 		else:
-			acc += dt * speed
+			# Ge månfilmen samma tempo även om fabriken nyss gick i fyrdubbel fart.
+			var film: bool = s.flight != null and s.first_landing.is_empty() and hud.expedition_panel.visible
+			acc += dt * (1 if film else speed)
 			var steps := 0
 			var sim_t0 := Time.get_ticks_usec()
 			# Simuleringen får en tidsbudget per bild. Räcker den inte (stor fabrik på ×2 eller ×4) går spelet
@@ -5877,6 +5882,7 @@ func _process(dt: float) -> void:
 	if mouse_down and drag == null and tool.kind == "select" and view == "floor" and hover != null and s.world.at(hover.x, hover.y) == null and (s.ore_at(hover.x, hover.y) != null or s.tree_at(hover.x, hover.y) != ""):
 		s.set_mining(hover)
 	_handle_events()
+	_show_landing()
 	_pf("events")
 	_rebuild_bench_table()
 	_update_port_clash()
@@ -6176,70 +6182,7 @@ func _test_preflight() -> void:
 	adopt(Demo.finale(true))
 	var page = hud.expedition_panel
 	hud.show_expedition(true)
-	_st("månbygget kan förberedas med två minuter kvar", page.plan.visible and not page.action.visible and page.clock.text == "3:00  /  5:00")
-	page.plan.pressed.emit()
-	var f = page.finale
-	var mid: String = s.library.back().id
-	_st("förkontrollen väljer en plåtlinje och visar fel port", f.line.get_selected_metadata() == mid and f.drawing.visible and f._config.get("port") == "0:9" and f.primary.disabled)
-	f.pilot.select(1)
-	f.pilot.item_selected.emit(1)
-	f.back.pressed.emit()
-	_st("det går att växla tillbaka till lasten", page.body.visible and not f.visible and page.plan.visible)
-	page.plan.pressed.emit()
-	s.build("bench", {"kind":"belt"}, 3, 5, 1)
-	f.editing.pressed.emit()
-	_st("skydda utkastet på ritbordet", hud.confirm.visible and s.bench.editing == null)
-	hud.confirm.hide()
-	hud.confirm.canceled.emit()
-	_st("avbrutet byte lämnar utkast och val kvar", s.bench.grid.at(3, 5) != null and f.visible and f.pilot.get_selected_metadata() == 2)
-	f.editing.pressed.emit()
-	hud.confirm.hide()
-	hud.confirm.confirmed.emit()
-	_st("öppna rätt ritning och markera utport och motsatt vägg", view == "bench" and s.bench.editing == mid and selected_id == s.bench.grid.at(9, -1).id and hud.flow_overlay._bench_gap.get("wall") == 1)
-	s.remove_port("0:9")
-	s.remove_at("bench", 9, 0)
-	s.remove_at("bench", 9, 1)
-	s.build("bench", {"kind":"belt"}, 9, 1, 1)
-	s.place_port(10, 1, "out", null)
-	hud.show_expedition(true)
-	f.editing.pressed.emit()
-	_st("samma ritning öppnas utan att osparade ändringar tappas", s.bench.grid.at(10, 1) != null and s.bench.grid.at(9, -1) == null)
-	s.reseal("update")
-	hud.show_expedition(true)
-	_st("ny version efter rättning med samma lärling även på paus", f.visible and f.stage.visible and f._config.get("version") == 2 and f._config.get("pilot") == 2 and not f.primary.disabled)
-	var crew: Array = s.robots
-	s.robots = []
-	f.refresh()
-	_st("en saknad lärling syns med en väg till bygge", f.crew_action.visible and f.pilot.disabled and f._config.get("field") == "pilot")
-	f.crew_action.pressed.emit()
-	_st("byggknappen tar spelaren till rätt verktyg", view == "floor" and tool.kind == "robot" and not hud.window_visible())
-	s.robots = crew
-	hud.show_expedition(true)
-	f.primary.pressed.emit()
-	_st("starta prov utan att röra lasten", s.flight != null and not s.flight.lunar and s.loading_ticks() == 3 * B.TICKS_PER_MIN)
-	hud._milestone({"kind":"cargo", "target":"cargo", "missing":{"is":1}, "minute":4})
-	hud.step_button.pressed.emit()
-	_st("saknad last går till kajen även under provet", page.body.visible and not f.visible)
-	hud._milestone({"kind":"cargo", "target":"cargo", "missing":{}})
-	hud.step_button.pressed.emit()
-	_st("följ bygget öppnar samma försök", f.visible and hud.step_text.text.contains(B.t("Follow the build")))
-	for i in 90 * B.TPS:
-		s.tick()
-		if s.flight.finished():
-			break
-	f.refresh()
-	_st("skilj lasten från ett nytt prov", not s.loaded() and s.flight.finished() and f.primary.text == B.t("View cargo") and f.secondary.text == B.t("New trial"))
-	hud._milestone({"kind":"cargo", "target":"cargo", "missing":{}})
-	_st("fullt inflöde kräver inget omprov", hud.step_text.text.contains(B.t("Trial passed")) and hud.step_kind == "cargo")
-	f.primary.pressed.emit()
-	_st("tillbaka till lasten utan att förlora godkänt prov", page.body.visible and page.plan.text == B.t("Trial passed") and not s.flight.lunar)
-	page.plan.pressed.emit()
-	for i in 150 * B.TPS:
-		s.tick()
-		if s.loaded():
-			break
-	f.refresh()
-	_st("full last efter provet kräver ett eget klick för avfärd", s.loaded() and not f.primary.disabled and f.primary.text == B.t("Launch for the Moon") and not s.flight.lunar)
+	_st("lastning visar tiden före automatisk avfärd", page.clock.text == "3:00  /  5:00" and page.body.visible and hud.frame.visible and s.flight == null)
 	hud.close_window()
 
 func _test_steady_production() -> void:
@@ -8789,49 +8732,25 @@ func _selftest(f: int) -> void:
 				hud.close_window()
 				_test_full_route()
 				adopt(Demo.finale())
-				hud.show_expedition(true)
-				var cargo = hud.expedition_panel
-				_st("full last låser upp provytan", cargo.action.visible and cargo.action.text == B.t("Ten more plates"))
-				hud.close_window()
-				hud._update_texts()
-				_st("lastad landare har en genväg till provet", hud.step_target == "moon" and hud.step_button.visible and hud.step_text.text.contains(B.t("Prepare the lander")))
-				hud.step_button.pressed.emit()
-				var mission = cargo.finale
-				_st("Gryning förhandsvisas utan avfärd", s.flight == null and mission.stage.visible and mission._config.cost == 16)
-				mission.line.select(0)
-				mission.line.item_selected.emit(0)
-				_st("fel ritning ger besked och väg till ritbordet", mission.primary.disabled and mission.editing.visible and not mission.detail.text.is_empty())
-				mission.line.select(2)
-				mission.line.item_selected.emit(2)
-				mission.pilot.select(1)
-				mission.pilot.item_selected.emit(1)
-				mission.primary.pressed.emit()
-				mission.pause.pressed.emit()
-				mission.follow.pressed.emit()
-				_st("andra lärlingen kan följas och pausas", s.flight.paused and s.flight.plan.pilot == 2 and mission.stage.follow)
-				mission.pause.pressed.emit()
-				for i in 480:
+				s.tick()
+				_show_landing()
+				var mission = hud.expedition_panel.finale
+				_st("automatisk månfilm utan meny", mission != null and mission.visible and not hud.frame.visible and mission.stage.flight == s.flight and mission.stage.ship.mesh != null)
+				for i in 200:
 					s._tick_flight()
 				mission.refresh()
-				hud._update_texts()
-				_st("efter godkänt prov visar orderkortet vägen till uppskjutningen", hud.step_text.text.contains(B.t("Review launch")) and hud.order_label.text.contains(B.t("Trial passed")))
-				_st("provet väntar på ett eget klick", mission.primary.visible and mission.primary.text == B.t("Launch for the Moon") and s.first_landing.is_empty())
-				mission.primary.pressed.emit()
-				_st("landaren åker med två tomma lager", s.flight.lunar and s.flight.approach > 0 and mission.progress.value == 0)
+				_st("månbygget är igång", not mission.result.visible and mission.captions.visible and s.flight.approach == 0)
 				hud.close_window()
-				for i in 260:
+				_show_landing()
+				_st("filmen kan stängas utan att öppnas på nytt", not hud.window_visible() and hud.frame.visible)
+				for i in 1000:
 					s._tick_flight()
 				hud.show_expedition(true)
-				mission.speed.pressed.emit()
-				_st("expeditionen fortsätter när fönstret är stängt", mission.visible and s.flight.sim.tick_n == 180 and s.flight.speed == 4)
-				for i in 400:
-					s._tick_flight()
-				mission.refresh()
-				_st("bara kopian gör klart sista ordern", mission.progress.value == 10 and mission.latest.text.contains("Gryning") and mission.latest.text.contains(B.t("Apprentice %d") % 2) and s.first_landing.pilot == 2)
+				_st("målgång med hela resans statistik", mission.result.visible and not mission.captions.visible and not s.journey.is_empty() and s.flight.plates(1) == 10)
 				mission.primary.pressed.emit()
-				_st("fortsätt bygga stänger fönstret", not hud.window_visible())
+				_st("fortsätt bygga stänger fönstret", not hud.window_visible() and hud.frame.visible)
 				hud._update_texts()
-				_st("målgång visas med rätt lärling och en väg tillbaka", hud.order_label.text.contains(B.t("Apprentice %d") % 2) and hud.order_label.text.contains(B.t("Order complete")) and hud.step_text.text.contains(B.t("View Moon outpost")))
+				_st("målgång visas med en väg tillbaka", hud.order_label.text.contains(B.t("You completed Skala 3D!")) and hud.step_text.text.contains(B.t("Your journey")))
 		414:
 			if not saving:
 				_test_motor_sandbox()

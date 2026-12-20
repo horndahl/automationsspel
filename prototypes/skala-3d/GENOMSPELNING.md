@@ -2,6 +2,14 @@
 
 Se [genomgången av spelglädje](SPELGLADJE.md) för de elva etapperna, jämförelsen av servorecept, rådgivaren och prioriteringar inför 1.0.
 
+## Automatisk månlandning · 20 december 2026
+
+En skriptad omgång i Godot 4.7.2 med `tests/campaign.gd -- --overlap --timings` tog 2 h 58 min 7 s från nytt garage till den tionde plåten på månen i normal spelhastighet. Alla åtta huvudbeställningar, Bergslaget, Frostviken och 29 forskningsprojekt blev klara. Testspelaren placerade de fasta linjerna norr om garageväggen och gick genom öppningarna.
+
+Landaren lyfte när den sista lasten var ombord. [Kopian på månen](screenshots/manbygge.png) fortsatte leverera efter en omladdning vid tre plåtar. Efter tio plåtar sparades [statistiken vid målgången](screenshots/manfinal.png). Efter ännu en omladdning satte testspelaren ett nytt band på jorden och fortsatte bygga.
+
+Nedan beskrivs äldre omgångar. Det separata jordprovet och det manuella valet av besättning har utgått.
+
 ## Under tiden · 19 december 2026
 
 Från ett nytt garage till lärlingens tionde plåt på månen med Godot 4.7.2. Båda strategierna klarade åtta huvudorder, Bergslaget, Frostviken och 29 forskningsprojekt. Båda använde Servopar och fasta linjer för stål, wafer och kretskort. I kontrollen gjorde spelaren en sak i taget. I den andra omgången fick nästa bygge börja så snart det fanns material.

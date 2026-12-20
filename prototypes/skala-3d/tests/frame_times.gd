@@ -158,26 +158,17 @@ func _run() -> void:
 		game.hud.show_map(true)
 		await _measure("map5k", 2.45)
 	elif args.has("--demo=tio"):
-		game.hud.toggle_compact()
+		if game.s.flight == null:
+			game.s.tick()
 		game.hud.show_expedition(true)
-		var cargo = game.hud.expedition_panel
-		cargo.action.pressed.emit()
-		var final = cargo.finale
-		final.primary.pressed.emit()
-		await _measure("trial", 0.94)
-		for i in 600:
-			game.s._tick_flight()
-		game.hud.show_expedition(true)
-		assert(game.s.flight.finished() and not game.s.flight.lunar)
-		final.primary.pressed.emit()
+		await _measure("descent", 0.94)
 		for i in 90:
 			game.s._tick_flight()
-		assert(game.s.flight.lunar and not game.s.flight.finished())
+		assert(game.s.flight != null and not game.s.flight.finished())
 		await _measure("moon", 0.94)
 		_add_load(0, 24)
-		game.hud.show_expedition(true)
-		final.follow.pressed.emit()
-		await _measure("follow5k", 2.45)
+		await _measure("build5k", 2.45)
+		game.hud.close_window()
 		await _measure("hidden5k", 2.45)
 	elif args.has("--demo=expedition"):
 		game.hud.toggle_compact()

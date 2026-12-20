@@ -141,6 +141,9 @@ func tick(n := 1) -> void:
 	if failed:
 		return
 	for i in n:
+		# Hela den skriptade kampanjen körs i ×1 utan pauser. I spelet
+		# räknas den här tiden av main, även innan slutbilden visas.
+		s.play_ms += 1000.0 / B.TPS
 		s.tick()
 		s.events.clear()
 		if advice != null and s.tick_n % (10 * B.TPS) == 0:
@@ -186,7 +189,7 @@ func walk(goal: Vector2i) -> void:
 		for y in range(nav.region.position.y, nav.region.end.y):
 			for x in range(nav.region.position.x, nav.region.end.x):
 				var e = s.world.at(x, y)
-				if not B.in_world(x, y) or Game.terrain_at(x, y) != "" or (e != null and Game.SOLID.has(e.kind)):
+				if not B.in_world(x, y) or B.garage_wall(x, y) or Game.terrain_at(x, y) != "" or (e != null and Game.SOLID.has(e.kind)):
 					nav.set_point_solid(Vector2i(x, y))
 		path = nav.get_id_path(start, goal)
 		if not path.is_empty():
@@ -551,7 +554,8 @@ func workshop(offset := Vector2i.ZERO) -> void:
 
 # Andra omgången. Betala för tre fasta linjer och egna in- och utlager.
 # Spelaren bär fortfarande dit råvarorna och hämtar samma antal som förut.
-const BASE_LINES := {"stal": Vector2i(5, 6), "wafer": Vector2i(13, 6), "kretskort": Vector2i(21, 6)}
+# Hela containern behöver få plats norr om garageväggen på rad 7.
+const BASE_LINES := {"stal": Vector2i(5, 5), "wafer": Vector2i(13, 5), "kretskort": Vector2i(21, 5)}
 const OUTPUT := Vector2i(3, 0)
 const INLETS := [Vector2i(-2, 0), Vector2i(1, -2)]
 
@@ -1187,9 +1191,6 @@ func frost() -> void:
 		ship(DOCK, "kraftmodul", 20, 4)
 	wait_for(func(): return s.loading_ticks() >= 90 * B.TPS, 180, "påbörjad lastning")
 	save_view("loading")
-	if overlap:
-		earth_trial()
-		save_view("trial-passed")
 	reload_game()
 	if overlap:
 		wait_for(func(): return s.ice_idx == B.ICE_ORDERS.size(), 920, "Frostviken")
@@ -1207,44 +1208,24 @@ func reload_game() -> void:
 		s = restored
 		note("Laddade textsparning")
 
-func earth_trial() -> void:
-	var pilot: int = s.robots[0].id
-	expect(s.rehearse(recipes.plat, 1, pilot, "short"), "Provkör plåtlinjen")
-	if failed:
-		return
-	wait_for(func(): return s.flight.finished(), 200, "jordprovet")
-	check(s.first_landing.is_empty() and not s.flight.lunar, "Provet räknas inte som landning")
-	if overlap:
-		check(not s.loaded() and s.flight_control("launch", s.flight.plan.serial) != null, "Ingen avfärd för tidigt")
-	note("Jordprovet klart")
 
 func landing() -> void:
 	check(s.side_idx == B.SIDE_ORDERS.size() and s.ice_idx == B.ICE_ORDERS.size() and s.loaded(), "Alla kundorder")
 	for it in B.EXPEDITION:
 		check(s.aboard(it) == Game.payload_goal(it), "Saknar " + it)
-	if not overlap:
-		earth_trial()
+	wait_for(func(): return s.flight != null, 2, "automatisk avfärd")
 	if failed:
 		return
 	var pilot: int = s.robots[0].id
-	check(s.flight != null and s.flight.finished(), "Tidigare jordprov bevarat")
-	if failed:
-		return
-	var serial: int = s.flight.plan.serial
-	expect(s.flight_control("launch", serial), "Uppskjutning")
 	wait_for(func(): return s.flight.plates(1) >= 3, 150, "första månplåtarna")
-	expect(s.flight_control("pause", serial), "Pausa månen")
 	reload_game()
-	tick(2 * B.TPS)
-	check(s.flight.lunar and s.flight.paused and s.flight.plates(1) == 3, "Pågående landning")
-	expect(s.flight_control("pause", serial), "Återuppta")
+	check(s.flight != null and s.flight.plates(1) >= 3, "Pågående landning")
 	wait_for(func(): return s.flight.finished(), 120, "tio plåtar till")
 	check(s.flight.plates(1) == 10 and s.first_landing.get("pilot") == pilot, "Landningsbevis")
 	note("Tio plåtar på månen med lärling %d" % pilot)
 	save_view("moon")
-	expect(s.flight_control("return", serial), "Tillbaka till jorden")
 	reload_game()
-	check(s.flight == null and not s.first_landing.is_empty(), "Minnet av första landningen")
+	check(not s.journey.is_empty() and not s.first_landing.is_empty(), "Minnet av första landningen")
 	var count: int = s.world.entities.size()
 	belt(Vector2i(48, 21))
 	tick(5 * B.TPS)

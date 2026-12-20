@@ -216,11 +216,7 @@ func open_tip(advice: Dictionary) -> void:
 			hud.show_library(true)
 		"Research": hud._focus_research(advice.target)
 		"Recipes": hud.show_book(true, advice.target)
-		"Expedition": hud.show_expedition(true, true)
-		"Earth trial":
-			if main.s.expedition_open():
-				hud.show_expedition(true)
-				hud.expedition_panel.show_finale(true)
+		"Expedition": hud.show_expedition(true)
 		"Steady production": hud.production_panel.open_base(advice.target)
 		"Production": hud.show_production(true)
 
@@ -378,9 +374,7 @@ static func suggest(s, view: String, motors: MotorPlan = null, assembly: Assembl
 		return _tip(B.t(B.research_def(project).name) + " · " + Trial.progress(project, s.trials[project]) + "\n" + message, "Research", project)
 	var order = s.current_order()
 	if order == null:
-		if not s.first_landing.is_empty() or s.flight != null:
-			return {}
-		return _tip(B.t("Your lander is ready. Choose a plate line and an apprentice for a trial run."), "Expedition", "moon")
+		return {}
 	if order.kind == "expedition":
 		var power := factory_tip(s)
 		if not power.is_empty():
@@ -885,11 +879,7 @@ static func _project(s, id: String) -> Dictionary:
 static func _expedition(s) -> Dictionary:
 	var it: String = s.waiting_for()
 	if it == "":
-		if s.flight == null:
-			return _meanwhile(B.t("Test a plate line with an apprentice while the lander loads. You choose when to launch."), "Earth trial", "moon")
-		if s.flight.finished():
-			return _tip(B.t("Trial passed. You can launch once the lander is loaded."), "Expedition")
-		return _tip(B.t("Follow your apprentice and the copy in Ten more plates."), "Earth trial", "moon")
+		return _meanwhile(B.t("The lander launches automatically when full. Your apprentice will build the first copy on the Moon."), "Expedition", "moon")
 	# Lasten får komma i valfri ordning. Vid bäddarna hjälper vi med drivceller
 	# även om nästa vara i landarens lastschema är is.
 	if not s.in_car and it == "is" and s.received("drivcell") < s.payload_goal("drivcell"):

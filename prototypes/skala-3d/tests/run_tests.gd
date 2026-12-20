@@ -4140,158 +4140,78 @@ func _lander_tests() -> void:
 
 func _preflight_tests() -> void:
 	var s = Demo.finale(true)
-	var tip := Advisor._expedition(s)
-	check("rådet öppnar jordprovet medan lasten fylls", tip.get("parallel", false) and tip.action == "Earth trial", tip)
-	var mid: String = s.library.back().id
-	var pilot: int = s.robots.back().id
 	var progress: int = s.loading_ticks()
 	var cargo: Dictionary = s.payload.duplicate(true)
-	var state: int = s.checksum()
-	var issue := Game.Moon.preflight(s, mid, 1, pilot, "short")
-	check("förkontrollen vid tre minuter pekar från norr till öster", progress == 3 * B.TICKS_PER_MIN and issue.get("wall") == 1 and issue.get("port") == "0:9", issue)
-	check("bara förhandsvisning, ingen ändring av spel eller last", state == s.checksum() and s.flight == null and s.payload == cargo)
-	s.open_module(mid)
-	check("ritningen med fel utgång ger ändå plåt", s.get_version(mid, 1).card.outputs.front().rate > 0 and s.bench.grid.at(9, -1).port_id == issue.port)
-	check("ta bort hörnet och lägg ett rakt band", s.remove_port(issue.port) == null and s.remove_at("bench", 9, 0) == null and s.remove_at("bench", 9, 1) == null and s.build("bench", {"kind":"belt"}, 9, 1, 1) == null)
-	check("försegla utporten mitt emot metall", s.place_port(10, 1, "out", null) == null and s.reseal("update") == null)
-	check("ny version tappar varken tid eller last", s.loading_ticks() == progress and s.payload == cargo and s.flight == null)
-	var plan := Game.Moon.preflight(s, mid, 2, pilot, "short")
-	check("bara den senaste förseglingen får följa med", plan.get("cost") == 16 and Game.Moon.preflight(s, mid, 1, pilot, "short").has("error"))
-	check("skilj saknad lärling från fel mall", Game.Moon.preflight(s, mid, 2, -1, "short").get("field") == "pilot" and Game.Moon.preflight(s, mid, 2, pilot, "unknown").get("field") == "stamp")
-	var saved = Game.from_dict(s.snapshot())
-	var early = Game.from_text(s.to_text())
-	early.order_idx -= 1
-	check("inget jordprov före sista ordern", early.rehearse(mid, 2, pilot, "short") != null and early.flight == null)
-	check("provet kan köras medan landaren lastas", s.rehearse(mid, 2, pilot, "short") == null and not s.loaded())
-	var serial: int = s.flight.plan.serial
-	for i in 2 * B.TPS:
-		s.tick()
-	var twin = Game.from_bytes(s.to_bytes())
-	check("provet följer med vid omladdning under lastning", twin.flight != null and twin.flight.sim.tick_n == s.flight.sim.tick_n and not twin.loaded())
-	for i in 90 * B.TPS:
-		s.tick()
-		twin.tick()
-		if s.flight.finished():
-			break
-	check("godkänt prov på värd och gäst", s.flight.finished() and twin.flight.finished() and s.checksum() == twin.checksum())
-	check("ingen avfärd utan last trots godkänt prov", s.flight_control("launch", serial) != null and not s.flight.lunar)
-	var passed = Game.from_text(s.to_text())
-	for i in 150 * B.TPS:
-		passed.tick()
-		if passed.loaded():
-			break
-	check("ett sparat prov räcker efter full last", passed.loaded() and not passed.flight.lunar and passed.flight_control("launch", serial) == null and passed.flight.lunar)
-	check("omladdning mitt i lastning bevarar både kö och ritning", saved.payload == cargo and saved.loading_ticks() == progress and Game.Moon.preflight(saved, mid, 2, pilot, "short") == plan)
-	for i in 150 * B.TPS:
-		saved.tick()
-		if saved.loaded():
-			break
-	check("efter lastning gäller samma plan, och spelaren startar själv", saved.loaded() and saved.flight == null and Game.Moon.prepare(saved, mid, 2, pilot, "short") == plan)
-	check("efter eget klick körs jordprovet med vald lärling", saved.rehearse(mid, 2, pilot, "short") == null and saved.flight.plan.pilot == pilot and not saved.flight.lunar and saved.flight_control("launch", saved.flight.plan.serial) != null)
-	var v = s.get_version(mid, 2).duplicate(true)
-	for edge in 4:
-		v.ports[0].edge = edge
-		v.ports[1].edge = (edge + 1) % 4
-		var problem := Game.Moon.layout(v)
-		check("föreslå motsatt utgång i ritningens riktning %d" % edge, problem.get("wall") == Grid.opposite(edge) and problem.get("port") == Grid.port_id(v.ports[1]))
-		v.ports[1].edge = Grid.opposite(edge)
-		check("två motstående portar godtas i riktning %d" % edge, not Game.Moon.layout(v).has("error"))
-	v.card.inputs.append({"item":"koppar","port":"2:3"})
-	check("extra ingång pekas ut på ritningen", Game.Moon.layout(v).get("port") == "2:3")
+	s._tick_flight()
+	check("lastning utan krav på jordprov", progress == 3 * B.TICKS_PER_MIN and s.flight == null and s.payload == cargo)
+	var d: Dictionary = Demo.finale().to_dict()
+	d.flight = {"lunar":false}
+	var old = Game.from_dict(d)
+	old.tick()
+	check("äldre jordprov ersätts av riktig avfärd när lasten är klar", old.flight != null and old.flight.approach > 0 and old.first_landing.is_empty())
+	var empty = Demo.finale()
+	empty.library.pop_back()
+	empty.robots.clear()
+	empty.tick()
+	check("egen press och lärling ombord om båda saknas", empty.flight.plan.has("standard") and empty.flight.plan.onboard)
+	var resume = Game.from_text(empty.to_text())
+	for i in 1200:
+		resume._tick_flight()
+	check("även reservlinjen bygger och levererar efter omladdning", resume.flight.finished() and resume.flight.plates(1) == 10 and resume.robots.is_empty())
 
 func _finale_tests() -> void:
+	var stats = Game.new().production
+	stats.made("plat", 14)
+	stats.made("vatten", 2.5)
+	for i in B.TPS:
+		stats.tick()
+	stats.made("trad", 7)
+	stats.made("vatten", 1.5)
+	stats.shipped("plat")
+	check("hela produktionen med sista sekunden, liter skilda från styck", stats.journey_totals() == {"units":21, "litres":4, "shipped":1, "plates":14, "partial":false})
 	var s = Demo.finale()
-	var mid: String = s.library.back().id
-	var pilot: int = s.robots.back().id
-	var start := cmd("rehearse", [mid, 1, pilot, "short"], s.player)
-	var serial: int = s.tick_n
-	var launch := cmd("flight_control", ["launch", serial], s.player)
+	var pilot: int = s.robots.front().id
 	var payload: Dictionary = s.payload.duplicate(true)
-	var old := s.to_dict() as Dictionary
-	old.erase("first_landing")
-	var migrated = Game.from_dict(old)
-	check("full last före finalen blir kvar i äldre sparningar", migrated.loaded() and migrated.flight == null and migrated.first_landing.is_empty())
-	s.order_idx -= 2
-	check("ingen provkörning innan månlandarordern är klar", s.exec_cmd(start) != null and s.flight == null)
-	s.order_idx += 2
-	check("avvisa fel version, saknad lärling och fel vara", s.rehearse(mid, 9, pilot, "short") != null and s.rehearse(mid, 1, 0, "short") != null and s.rehearse(s.library[0].id, 1, pilot, "short") != null and s.flight == null)
-	check("nätet godtar val men inget klientresultat", Game.valid_cmd(start) and Game.valid_cmd(launch) and not Game.valid_cmd(cmd("flight_control", ["won", serial], s.player)) and not Game.valid_cmd(cmd("rehearse", [mid, 1, {}, "short"], s.player)))
-	s.free_copies = 4
-	var inventory: Dictionary = s.store.duplicate(true)
-	var robots: Array = s.robots.duplicate(true)
-	check("den egna ritningen packas med vald lärling och två band", s.exec_cmd(start) == null and s.flight.plan.pilot == pilot and s.flight.plan.cost == 16 and s.flight.sim.sites.size() == 3)
-	check("tidig eller dubblerad start nekas", s.exec_cmd(launch) != null and s.exec_cmd(start) != null and not s.flight.lunar)
-	s.flight_control("pause", serial)
-	for i in 50:
-		s._tick_flight()
-	check("paus rör varken bygget eller malmen", s.flight.sim.tick_n == 0 and s.flight.sim.ore_used.is_empty())
-	s.flight_control("pause", serial)
-	for i in 150:
-		s._tick_flight()
-	check("tio från A räcker inte ens med fria kopior och fylld väska", s.flight.plates(0) >= 10 and s.flight.plates(1) == 0 and not s.flight.finished() and s.flight.sim.store.is_empty() and s.flight.sim.free_copies == 0)
-	for i in 320:
-		s._tick_flight()
-	var duration: int = s.flight.sim.tick_n
-	check("godkänt jordprov väntar på spelaren och ger ingen seger", s.flight.finished() and not s.flight.lunar and s.first_landing.is_empty() and s.flight.plates(1) == 10)
-	check("jordens last, lärling, ryggsäck och fria kopior är orörda", s.store == inventory and s.robots == robots and s.free_copies == 4 and s.payload == payload)
-	var stale = Game.from_bytes(s.to_bytes())
-	stale.robots.clear()
-	check("en skrotad lärling kan inte skickas", stale.exec_cmd(launch) != null and not stale.flight.lunar)
-	var ready = Game.from_text(s.to_text())
-	check("avfärd efter omladdning nollställer båda lagren", ready.exec_cmd(launch) == null and ready.flight.approach > 0 and ready.flight.plates(0) == 0 and ready.flight.plates(1) == 0)
-	check("avfärd sker bara en gång på både värd och gäst", s.exec_cmd(launch) == null and s.exec_cmd(launch) != null and s.flight.lunar)
-	for i in 80:
+	s.play_ms = 7365789
+	s.tick()
+	check("automatisk avfärd med första lärlingen och egen ritning", s.flight.plan.pilot == pilot and s.flight.plan.name == "Gryning" and s.flight.approach == Game.Moon.DESCENT)
+	for i in Game.Moon.DESCENT:
 		s._tick_flight()
 	check("landning före produktion", s.flight.sim.tick_n == 0 and s.flight.approach == 0)
-	for i in 700:
+	for i in 600:
 		s._tick_flight()
 		if not s.flight.sim.robots.front().carry.is_empty():
 			break
 	var remote = Game.from_bytes(s.to_bytes())
 	var resumed = Game.from_text(s.to_text())
 	check("nätanslutning mitt i en hämtning behåller last och gångväg", not remote.flight.sim.robots.front().carry.is_empty() and remote.checksum() == s.checksum())
-	for i in 1800:
+	for i in 1300:
+		if s.flight.plates(1) == 9:
+			break
+		s._tick_flight()
+		resumed._tick_flight()
+		remote._tick_flight()
+	check("bara plåtar från kopian räknas", s.flight.plates(1) == 9 and s.flight.built > 0 and s.first_landing.is_empty() and s.journey.is_empty())
+	for i in 200:
 		s._tick_flight()
 		resumed._tick_flight()
 		remote._tick_flight()
 	check("sparning och nät återupptar samma självbygge", remote.checksum() == s.checksum() and resumed.first_landing == s.first_landing and resumed.flight.plates(1) == 10)
-	check("samma tid som i provet, lärling och ritning i slutresultatet", s.flight.finished() and s.flight.sim.tick_n == duration and s.first_landing.name == "Gryning" and s.first_landing.pilot == pilot and s.first_landing.ticks > s.flight.built)
+	check("automatisk målgång med rätt tid, lärling och ritning", s.flight.finished() and s.first_landing.name == "Gryning" and s.first_landing.pilot == pilot and s.journey.seconds == 7365)
 	var before: int = s.tick_n
-	ticks(s, 4)
-	check("jordfabriken fortsätter och målgången firas en gång", s.tick_n == before + 4 and s.log.filter(func(e): return e.type == "ten_more_plates").size() == 1 and s.flight.plates(1) == 10)
-	var c = Game.from_bytes(s.to_bytes())
-	c.flight_control("return", serial)
-	check("omprov bevarar första målgång och last", c.loaded() and c.first_landing == s.first_landing and c.payload == payload and c.flight == null)
-	var def = c.get_module(mid).versions.front()
-	var corners: Dictionary = def.duplicate(true)
-	corners.ports[1].edge = 2
-	check("felvänd utgång ger råd om väggen", Game.Moon.layout(corners).get("error","").contains("väggen"))
-	var costly: Dictionary = def.duplicate(true)
-	costly.card.cost.trad = 1
-	check("material som inte finns ombord ger ett besked", Game.Moon.layout(costly).has("error"))
-	var template := {"id":"t91", "name":"Asymmetrisk", "parts": [
-		{"t":{"kind":"belt"}, "x":0, "y":0, "rot":1}, {"t":{"kind":"copy","module_id":mid}, "x":1, "y":0, "rot":0},
-		{"t":{"kind":"belt"}, "x":6, "y":0, "rot":1}, {"t":{"kind":"belt"}, "x":7, "y":0, "rot":1}]}
-	c.templates.append(template)
-	check("egen sparad mall kan ha olika långa anslutningar", c.rehearse(mid, 1, pilot, "t91") == null and c.flight.plan.cost == 17)
-	for i in 500:
-		c._tick_flight()
-	check("egen mall betalas och levererar", c.flight.finished() and c.flight.built > 0)
-	c.flight_control("return", c.flight.plan.serial)
-	template.parts[0].rot = 3
-	check("felvända band måste rättas före provet", c.rehearse(mid, 1, pilot, "t91") != null and c.flight == null)
-	for row in 2:
-		var trial = Game.from_bytes(ready.to_bytes())
-		trial.flight.sim.ore_cap[Vector2i(0, row * trial.flight.plan.pitch)] = 0
-		trial.flight_control("speed", serial)
-		for i in 950:
-			trial._tick_flight()
-		check("om metall saknas vid uttag %d uteblir målgången" % (row + 1), trial.flight.stalled() and trial.first_landing.is_empty() and trial.flight.plates(1) == 0 and (trial.flight.built > 0) == (row == 1))
-		trial.flight_control("return", serial)
-		check("stopp %d kan följas av nytt prov utan nya leveranser" % (row + 1), trial.payload == payload and trial.rehearse(mid, 1, pilot, "long") == null and trial.flight.plan.cost == 20)
-		for i in 640:
-			trial._tick_flight()
-		check("sex yttre band tar längre tid än två i omprov %d" % (row + 1), trial.flight.finished() and trial.flight.sim.tick_n > duration)
+	var totals: Dictionary = s.journey.duplicate(true)
+	s.play_ms += 60000
+	for i in 4:
+		s.tick()
+	check("jordfabriken fortsätter och målgången firas en gång", s.tick_n == before + 4 and s.log.filter(func(e): return e.type == "ten_more_plates").size() == 1 and s.flight.plates(1) == 10 and s.payload == payload)
+	var done = Game.from_text(s.to_text())
+	check("statistiken vid segern följer sparningen", done.journey == totals and done.journey_stats().seconds < done.play_ms / 1000)
+	var d: Dictionary = s.to_dict()
+	d.erase("journey")
+	d.erase("flight")
+	var old = Game.from_dict(d)
+	old.tick()
+	check("redan vunnet spel utan historik påbörjar inte ny landning", old.flight == null and old.first_landing == s.first_landing and old.journey.is_empty() and old.journey_stats().seconds == 7425)
 
 func _recovery_tests() -> void:
 	print("Varor vid ombyggnad")

@@ -678,6 +678,9 @@ static func ui_icon(name: String) -> ImageTexture:
 			dot.call(c + Vector2.from_angle(j * TAU / 120.0) * r, w * 0.5)
 	var clear := Color(1, 1, 1, 0)
 	match name:
+		"clock":
+			ring.call(Vector2(12, 12), 9, 2)
+			line.call([Vector2(12, 6), Vector2(12, 12), Vector2(16.5, 14.5)], 2)
 		"bell":
 			line.call([Vector2(4,17),Vector2(6,14),Vector2(6,9),Vector2(7,6),Vector2(10,4),Vector2(14,4),Vector2(17,6),Vector2(18,9),Vector2(18,14),Vector2(20,17),Vector2(4,17)], 2.0)
 			dot.call(Vector2(12,3), 1.8)
@@ -1263,8 +1266,6 @@ func _open_order_step() -> void:
 	var o = s.current_order()
 	if o == null:
 		show_expedition(true)
-		if s.flight == null:
-			expedition_panel.show_finale(true)
 		return
 	if o.item == "motor":
 		show_book(true, "motor")
@@ -1275,10 +1276,7 @@ func _open_order_step() -> void:
 	match step_kind:
 		"research": _focus_research(step_target)
 		"map": show_ore(step_target)
-		"cargo": show_expedition(true, true)
-		"trial":
-			show_expedition(true)
-			expedition_panel.show_finale(true)
+		"cargo": show_expedition(true)
 		"set", "running", "recipe":
 			show_book(true, step_target)
 			book_details.scroll_vertical = 0
@@ -1298,56 +1296,19 @@ func _focus_research(project: String) -> void:
 	if research_cards.has(project):
 		_restore_tree.call_deferred(research_scroll, Vector2i(-1, -1), research_cards[project])
 
-## När kajen är klar följer orderkortet samma körning som expeditionen.
-## Genvägen visar endast provytan. Avfärd kräver alltid ett eget klick.
-func _moon_step(s, tight: bool, full: bool) -> void:
-	var flight = s.flight
-	var headline := B.t("Ten more plates")
-	var status := B.t("Fully loaded")
-	var action := B.t("Prepare the lander")
-	if flight != null:
-		headline = B.t("Moon") if flight.lunar else B.t("Earth  /  Trial")
-		action = B.t("Follow the build")
-		if flight.finished():
-			if flight.lunar:
-				headline = B.t("Order complete")
-				action = B.t("View Moon outpost")
-			else:
-				headline = B.t("Trial passed")
-				action = B.t("Review launch")
-			status = B.t("10 plates from the copy") + "  ·  " + ExpeditionPanel.duration(flight.sim.tick_n)
-		elif flight.stalled():
-			status = B.t("Supply stopped") + "  ·  " + flight.supply_hint()
-			action = B.t("Check supply")
-		elif flight.approach > 0:
-			status = B.t("Landing in %d s") % ceili(float(flight.approach) / B.TPS)
-		elif not flight.built:
-			status = B.t("Built   %d / %d parts") % [flight.plan.parts.size() - flight.sim.sites.size(), flight.plan.parts.size()]
-			status += "  ·  " + dot("plat") + " %d/%d" % [mini(flight.plan.cost, flight.plates(0)), flight.plan.cost]
-		else:
-			status = B.t("B   ·   Copy   %d / 10") % flight.plates(1)
-			status += "  " + _bar(float(flight.plates(1)) / Game.Moon.GOAL, 96)
-		if flight.paused and not flight.finished() and not flight.stalled():
-			action = B.t("Paused · Open expedition")
-	elif not s.first_landing.is_empty():
-		headline = B.t("Order complete")
-		status = B.t("First Moon build") + "  ·  " + ExpeditionPanel.duration(s.first_landing.ticks)
-		action = B.t("New trial")
-	var crew: Dictionary = flight.plan if flight != null else s.first_landing
-	if not crew.is_empty():
-		var design := B.tname(crew.name).left(25).replace("[", "[lb]")
-		headline += "  ·  " + B.t("Apprentice %d") % crew.pilot
-		if full:
-			status += "\n%s  ·  v%d" % [design, crew.version]
+## När lasten är klar följer genvägen månfärden och sedan resan som helhet.
+func _moon_step(s, tight: bool, _full: bool) -> void:
+	var done: bool = not s.first_landing.is_empty()
+	var headline := B.t("You completed Skala 3D!") if done else B.t("Ten more plates")
+	var status := B.t("Your factory on Earth keeps running.") if done else B.t("The lander is on its way.")
+	if not done and s.flight != null and s.flight.approach == 0:
+		status = B.t("Your apprentice is building a copy.") if not s.flight.built else dot("plat") + " %d / 10" % s.flight.plates(1)
 	order_label.text = "[b]%s[/b]\n%s" % [headline, status]
-	if full:
-		var r: Dictionary = s.records
-		order_label.text += "\n[color=#b8cbd9]" + B.t("Factory output · Probe modules %.0f/min\nBest %.1f/min · area %s · cost %s") % [
-			s.probe_output_rate(), r.best_rate, str(r.min_area if r.min_area != null else "–"), str(r.min_cost if r.min_cost != null else "–")] + "\n" + B.t("Send probe modules to storage. At 6/min your area and cost count too.") + "[/color]"
 	step_target = "moon"
 	step_button.visible = not tight
+	var action := B.t("Your journey") if done else B.t("Follow the landing")
 	step_text.text = dot("manlandare") + "  [b]" + action + "[/b]  ·  O"
-	step_button.tooltip_text = B.t("Open Expedition to see the lander and the apprentice.")
+	step_button.tooltip_text = action
 
 func _milestone(goal: Dictionary) -> void:
 	step_kind = goal.kind
@@ -1369,14 +1330,8 @@ func _milestone(goal: Dictionary) -> void:
 			step_button.tooltip_text = goal.tip
 		"cargo":
 			if goal.missing.is_empty():
-				var flight = main.s.flight
-				if flight != null and flight.finished():
-					parts.append(B.t("Trial passed") + "  ·  " + B.t("View cargo"))
-					step_button.tooltip_text = B.t("Trial passed. You can launch once the lander is loaded.")
-				else:
-					step_kind = "trial"
-					parts.append(B.t("Cargo ready · Prepare the trial") if flight == null else B.t("Follow the build"))
-					step_button.tooltip_text = B.t("Test your plate line and apprentice while the lander loads.")
+				parts.append(B.t("Loading lander") + "  ·  " + B.t("View cargo"))
+				step_button.tooltip_text = B.t("The lander launches automatically when full. Your apprentice will build the first copy on the Moon.")
 			else:
 				parts.append(B.t("Minute %d · Still needed") % goal.minute)
 				for it in goal.missing:
@@ -2128,6 +2083,8 @@ func _set_window(panel: Control, v: bool) -> void:
 	if menu_visible():
 		show_menu(false)
 	if panel != active_page:
+		if active_page == expedition_panel:
+			expedition_panel.hide_finale()
 		storage_peek.dismiss()
 		if active_page == distribution_panel and delivery_page != null:
 			delivery_page.close_picker()
@@ -2178,6 +2135,8 @@ func close_window() -> void:
 	close_motor_test()
 	get_viewport().gui_release_focus()
 	var storage := active_page == storage_panel
+	if active_page == expedition_panel:
+		expedition_panel.hide_finale()
 	if active_page == distribution_panel and delivery_page != null:
 		delivery_page.close_picker()
 	active_page.hide()
@@ -2810,18 +2769,12 @@ func open_window() -> String:
 			out.append(k)
 	return ",".join(out)
 
-func show_expedition(v: bool, cargo_only := false) -> void:
+func show_expedition(v: bool) -> void:
 	if v and not main.s.expedition_open():
 		return
 	_set_window(expedition_panel, v)
 	if v:
-		if cargo_only and not main.s.loaded():
-			expedition_panel.show_finale(false)
-			return
-		var current = expedition_panel.finale
-		var flight = main.s.flight
-		expedition_panel.show_finale((flight != null and (main.s.loaded() or not flight.finished())) or
-			(flight == null and current != null and current.visible and current.owns_plan(main.s)))
+		expedition_panel.refresh()
 
 func show_power(v: bool) -> void:
 	_set_window(power_panel, v)
