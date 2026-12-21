@@ -10,6 +10,7 @@ const B = preload("res://scripts/sim/balance.gd")
 var part: Dictionary
 var version: int
 var grid: Grid
+var _lab
 var meter := Grid.PortMeter.new()
 var view := GridView.new()
 var _world: Grid
@@ -29,6 +30,7 @@ func _init(world: Grid, unit: Dictionary, design: Dictionary, ctx) -> void:
 	version = unit.version
 	_box = Grid.box_size(design.frame)
 	grid = Grid.build_test_grid(design.frame, design.entities, design.ports, true)
+	_lab = Grid.process_lab(grid)
 	for e in grid.entities:
 		if e.kind == "source":
 			e.stock = floorf(maxf(0, unit.flow.inbuf.get(e.port_id, 0.0)) + 1e-9)
@@ -120,6 +122,9 @@ func advance(ctx) -> void:
 		hatch.stock += count - feed[1]
 		feed[1] = count
 	grid.tick(ctx) # fristående testutlopp, ingen leverans till spelaren
+	var elapsed := grid.transport_tick() + 1
+	if _lab != null and elapsed % B.TPS == 0:
+		_lab.process_second(elapsed)
 
 func render(frac: float, paused: bool) -> void:
 	var state: String = part.flow.status

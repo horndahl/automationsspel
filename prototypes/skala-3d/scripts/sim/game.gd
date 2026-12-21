@@ -2550,6 +2550,7 @@ const CMD_ARGS := {
 	"fluid_recipe": [TYPE_INT, TYPE_INT, TYPE_INT],
 	"fluid_mode": [TYPE_INT, TYPE_INT, TYPE_INT],
 	"fluid_mark": [TYPE_INT, TYPE_INT, TYPE_STRING],
+	"draft_setting": [TYPE_INT, TYPE_STRING, TYPE_STRING],
 	"set_recipe": [TYPE_INT, TYPE_STRING],
 	"set_sorter_filter": [TYPE_STRING, TYPE_INT, TYPE_STRING],
 	"place_port": [TYPE_INT, TYPE_INT, TYPE_STRING, TYPE_NIL],
@@ -2560,6 +2561,7 @@ const CMD_ARGS := {
 	"refresh_part": [TYPE_STRING],
 	"retry_upgrade": [TYPE_INT],
 	"new_design": [],
+	"process_example": [TYPE_STRING, TYPE_INT],
 	"engineering_board": [TYPE_BOOL, TYPE_STRING],
 	"reset_engineering": [TYPE_INT],
 	"new_hall": [],
@@ -2800,9 +2802,13 @@ func power_demand_of(e: Dictionary) -> float:
 		return float(B.FLUID_PARTS[e.vt].get("kw", 0))
 	if e.kind == "instance":
 		var v = get_version(e.module_id, e.version)
-		var n: int = Grid.machine_count(v.entities, self) if v != null else 0
-		return maxi(n, 1) * B.POWER_MACHINE_KW
+		return design_kw(v) if v != null else B.POWER_MACHINE_KW
 	return 0.0
+
+func design_kw(v: Dictionary) -> int:
+	# Äldre ritningar saknar ett uppmätt elbehov.
+	var kw: int = v.card.kw if v.card.has("kw") else Grid.machine_count(v.entities, self, true)
+	return maxi(B.POWER_MACHINE_KW, kw)
 
 ## El är ett krav när förseglingen är upplåst. Före det (i garaget) går borrarna utan el.
 func power_required() -> bool:
@@ -3185,7 +3191,7 @@ func _fluid_push(e: Dictionary) -> void:
 		if e.out.is_empty():
 			return
 		var o = world.at(c[0].x, c[0].y)
-		if o == null or not (o.kind == "belt" or (o.kind == "sink" and o.role == "depot")):
+		if o == null or not (o.kind == "belt" or (o.kind == "sink" and o.role in ["depot", "test", "trash"])):
 			continue
 		var it: String = e.out.keys()[0]
 		if world.offer(self, c[0].x, c[0].y, it, c[1]):
@@ -5862,6 +5868,57 @@ func _tick_builder(r: Dictionary, spd: float, quick: int) -> bool:
 
 # ---------- tick ----------
 
+## Separat provkörning utan tillgång till spelarens värld eller ryggsäck.
+## Nät och bäddar följer ritbordets rutnät även när man byter utkast.
+var _draft_lab: Game
+var _lab_key := []
+
+func draft_lab() -> Game:
+	var key := [bench.grid.get_instance_id(), bench.grid.parts_rev]
+	if key != _lab_key:
+		if _draft_lab == null or _draft_lab.world != bench.grid:
+			_draft_lab = Grid.process_lab(bench.grid)
+		_lab_key = key
+	return _draft_lab
+
+func process_second(step: int) -> void:
+	tick_n = step
+	_tick_beds()
+	_tick_fluids()
+	events.clear()
+
+func allows_process(t: Dictionary) -> bool:
+	return phase == "floor" and bench_level() == 1 and not Engineering.active(self) and t.get("vt") != "pump"
+
+## Ändra bara provutrustning. Inget kommando här får lasta, skörda eller
+## hämta ur provkörningen. Märkningen ska överleva även ett tomt rörnät.
+func draft_setting(id: int, setting: String, value: String):
+	var e = bench.grid.find_id(id)
+	if e == null or e.kind != "vatska" or not allows_process(e):
+		return B.t("Select a liquid part on the drawing board.")
+	var d: Dictionary = B.FLUID_PARTS[e.vt]
+	if setting == "recipe" and d.has("recipes") and value.is_valid_int() and int(value) >= 0 and int(value) < d.recipes.size():
+		e.rc = int(value)
+		e.prog = -1
+		bench.grid.touch()
+	elif setting == "mode" and d.has("valve") and value.is_valid_int() and int(value) >= 0 and int(value) < B.VALVE_MODES.size():
+		e.mode = int(value)
+	elif setting == "mark" and fluid_member(e) and (value == "" or B.FLUIDS.has(value)):
+		var lab := draft_lab()
+		lab._fluid_sync()
+		for net in lab.nets_at(e):
+			net.kind = value
+			net.amount = 0
+			for m in net.members:
+				if value == "":
+					m.erase("mark")
+				else:
+					m.mark = value
+		lab._fluid_store()
+	else:
+		return B.t("Unknown setting.")
+	return null
+
 func tick() -> void:
 	tick_n += 1
 	if fieldwork.stage == "sampling":
@@ -5880,6 +5937,8 @@ func tick() -> void:
 	if tick_n % 20 == 0:
 		_tick_beds()
 		_tick_fluids()
+		if phase == "floor" and bench_level() == 1 and draft_lab() != null:
+			_draft_lab.process_second(tick_n)
 	if tick_n % 100 == 0 and not felled.is_empty():
 		_tick_regrow()
 	_tick_craft()
@@ -6052,6 +6111,10 @@ func build(view: String, t: Dictionary, x: int, y: int, rot: int, check_reach :=
 			return null
 	if t.kind == "copy":
 		return place_copy(t.module_id, x, y, rot, check_reach, view)
+	if view == "bench" and t.kind in ["odling", "vatska"] and not allows_process(t):
+		if t.get("vt") == "pump":
+			return B.t("The water pump must stand at the edge of a lake.")
+		return B.t("Use a container draft for beds and liquid equipment.")
 	if t.kind == "machine":
 		var in_hall: bool = view == "bench" and bench_level() >= 2
 		var hall_only: bool = B.MACHINES[t.mtype].get("hall_only", false)
@@ -6094,14 +6157,10 @@ func build(view: String, t: Dictionary, x: int, y: int, rot: int, check_reach :=
 				return B.t("The field relay is placed in the world.")
 			e = Grid.make_rela(x, y, rot)
 		"odling":
-			if view != "floor":
-				return B.t("The planter bed is placed in the world.")
 			e = Grid.make_bed(x, y, rot)
 		"vatska":
-			if view != "floor":
-				return B.t("Pipes and liquid machines are placed in the world.")
 			e = Grid.make_fluid(t.vt, x, y, rot)
-			var issue := prepare_fluid(e, world.fluid_links(e))
+			var issue := prepare_fluid(e, grid.fluid_links(e))
 			if issue != "":
 				return issue
 		"lager", "central":
@@ -6533,6 +6592,11 @@ func seal(name := "", job = null) -> Dictionary:
 			return {"error":Engineering.advice(report.reason), "report":report}
 		name = "Motor pair"
 	if job.error != "":
+		if not job.blocked_feed.is_empty():
+			var b: Dictionary = job.blocked_feed
+			var direction: String = [B.t("north"), B.t("east"), B.t("south"), B.t("west")][b.dir]
+			var part_name := B.t("Splitter") if b.kind == "splitter" else B.t("Sorter")
+			return {"error":B.t("%s is stuck. %s in column %d, row %d needs its arrow pointing %s to accept this belt.") % [B.item_name(b.item), part_name, b.column, b.row, direction]}
 		if phase == "bench" and not job.next.is_empty() and job.next.card.outputs.is_empty() and not bench.grid.output_gap("motor", bench.frame).is_empty():
 			return {"error": B.t("No motors reached Stores in the test. Connect the assembler to Stores with a belt, then seal again.")}
 		return {"error": B.t(job.error)}
@@ -6718,6 +6782,40 @@ func new_design() -> void:
 	bench.level = 1
 	sync_bench_ports()
 	log_event("new_design")
+
+func can_try_example(kind: String) -> bool:
+	if phase != "floor" or Engineering.active(self):
+		return false
+	match kind:
+		"skordare": return has_unlock("odling") and has_unlock("skordare")
+		"raffinaderi": return has_unlock("vatska") and has_unlock("aluminium") and item_catalog().has("is")
+	return false
+
+## Vanliga redigerbara ritningar. Bekräftelsen gäller bara det utkast man sett.
+func process_example(kind: String, stamp: int):
+	if not can_try_example(kind) or SealPlan.signature(self) != stamp:
+		return B.t("The drawing board has already changed.")
+	new_design()
+	var g: Grid = bench.grid
+	var harvest := kind == "skordare"
+	bench.ports = [{"edge":3, "offset":5, "dir":"in", "item":"savskott" if harvest else "bauxit"},
+		{"edge":1, "offset":5, "dir":"out", "item":null}]
+	for x in 4:
+		g.add(Grid.make_belt(x, 5, 1))
+	if harvest:
+		g.add(Grid.make_bed(3, 0))
+		g.add(Grid.make_bed(6, 0))
+	else:
+		bench.ports.append({"edge":3, "offset":1, "dir":"in", "item":"is"})
+		g.add(Grid.make_belt(0, 1, 1))
+		g.add(Grid.make_fluid("smaltare", 1, 1, 0))
+		for cell in [Vector2i(3, 2), Vector2i(4, 2), Vector2i(4, 3)]:
+			g.add(Grid.make_fluid("ror", cell.x, cell.y, 0))
+	var station := g.add(Grid.make_fluid(kind, 4, 4, 0))
+	for x in range(station.x + station.w, bench.frame.x):
+		g.add(Grid.make_belt(x, 5, 1))
+	sync_bench_ports()
+	return null
 
 ## Ett tomt utkast för en hall: större ram, och containrar i stället för maskiner.
 func new_hall():

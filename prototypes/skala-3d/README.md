@@ -120,7 +120,20 @@ Vanliga spel sparas automatiskt var tionde sekund och när fönstret stängs. Fi
 - **J** visar tid och meddelande bredvid varandra. Välj *Varningar* för att filtrera. **H** eller **F1** visar kortkommandon efter aktivitet.
 - Under **Esc → Ladda spel** och **Spara spel** växer listan så länge det finns plats. Håll pekaren över ett förkortat namn för att läsa hela namnet.
 
+### Byggkatalog
+
+Öppna **Bibliotek (B) → [Byggkatalog](screenshots/byggkatalog.png)**. Sök på namn med **Ctrl+F**, välj kategori eller visa **Bara upplåsta**. Välj ett kort för att se var delen kan placeras och vilka material som fattas. Låsta delar visar vägen via en beställning eller forskningen. Dina sparade containrar, hallar och mallar ligger kvar under **Ritningar**.
+
 ### Ritbordet
+
+En container kan nu ha egna odlingsbäddar, skördare, bevattnare och vätskemaskiner. **Varor går på band genom ramen. Vätskorna stannar i containerns egna rör.** Sjöpumpen behöver strand och står kvar i världen. I en hall kan du använda flera färdiga containrar.
+
+När du forskat fram delarna finns två redigerbara exempel i byggkatalogen. Försegla först ett utkast som du vill behålla. Du får bekräfta innan exemplet ersätter det du har på ritbordet.
+
+- På kortet **Odlingsbädd** eller **Skördare** kan du prova [skott → savbark](screenshots/odling-container.png). Skördaren planterar och skördar två bäddar. Dra ett band för skott till den förseglade kopian och anslut 10 kW.
+- På kortet **Aluminiumraffinaderi** kan du prova [is + bauxit → aluminium](screenshots/is-container.png). Issmältaren förser raffinaderiet med vatten. Den utställda kopian kräver 50 kW och en separat bandinmatning för varje råvara.
+
+Provkörningen använder egna varor och egna rörnät. Recept, rörmärkningar och ventilinställningar följer ritningen. Förseglade kopior börjar med tomma förråd. Om en delare eller sorterare får varor från fel håll och inget når utporten visar felmeddelandet var det tar stopp. Räkna kolumn och rad från 1 på ritbordet i dess ursprungliga riktning.
 
 [Receptlistan för **Montering**](screenshots/recept-ikoner.png) visar produktens ikon och vilka ingredienser som går åt. Motorpar har samma motorikon som Motor. Läs namnet och mängderna för att jämföra recepten.
 

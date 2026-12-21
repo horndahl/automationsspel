@@ -1,5 +1,15 @@
 SKALA 3D – NYHETER
 ==================
+21 december 2026
+----------------
+- Öppna Bibliotek (B) och välj Byggkatalog. Sök bland maskiner,
+  byggnader och fordon. Filtrera på kategori eller Bara upplåsta.
+- Rita containrar med odlingsbäddar, skördare och egna rörnät.
+  Prova exemplen hos Skördare och Aluminiumraffinaderi. Varor går
+  på band genom ramen. Sjöpumpen behöver fortfarande en strand.
+- En felvänd delare eller sorterare kan stoppa provkörningen.
+  Nu ser du vilken vara som fastnar och åt vilket håll pilen ska peka.
+
 20 december 2026
 ----------------
 - Vid ×2 och ×4 springer du och kör dina fordon i samma tempo

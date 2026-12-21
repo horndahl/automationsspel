@@ -3,6 +3,7 @@ extends VBoxContainer
 const B = preload("res://scripts/sim/balance.gd")
 const Grid = preload("res://scripts/sim/grid.gd")
 const Models = preload("res://scripts/models.gd")
+const Catalog = preload("res://scripts/build_catalog.gd")
 
 signal selected(id: String)
 
@@ -12,6 +13,9 @@ var counter: Label
 var empty: Label
 var buttons := {}
 var active := ""
+var category := ""
+var ready_only := false
+var parts := {}
 var _scroll: ScrollContainer
 var _library := false
 var _large := false
@@ -46,10 +50,14 @@ func _build(hud, entries: Array, query: String) -> void:
 	var counts := {}
 	for entry in entries:
 		var m: Dictionary = entry[1]
-		var title := B.tname(m.name)
+		var title: String = m.name if entry[0] == "build" else B.tname(m.name)
+		if entry[0] == "build":
+			parts[m.id] = m
 		modules.append({"title": title, "m": m, "template": entry[0] == "mall"})
 		counts[title] = counts.get(title, 0) + 1
 	modules.sort_custom(func(a, b):
+		if not parts.is_empty() and a.m.ready != b.m.ready:
+			return a.m.ready
 		var order: int = a.title.naturalnocasecmp_to(b.title)
 		return a.m.id.naturalnocasecmp_to(b.m.id) < 0 if order == 0 else order < 0)
 	var head := HBoxContainer.new()
@@ -62,7 +70,7 @@ func _build(hud, entries: Array, query: String) -> void:
 		head.add_child(help)
 	search.name = "LibrarySearch" if _library else "HallSearch"
 	search.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	search.placeholder_text = B.t("Name or product")
+	search.placeholder_text = B.t("Find a building, machine or vehicle") if not parts.is_empty() else B.t("Name or product")
 	search.tooltip_text = search.placeholder_text + "  (Ctrl+F)"
 	search.clear_button_enabled = true
 	search.add_theme_font_size_override("font_size", 16 if _library else 14)
@@ -70,6 +78,25 @@ func _build(hud, entries: Array, query: String) -> void:
 	search.text_submitted.connect(func(_value): search.release_focus())
 	search.visible = _library or modules.size() > 4
 	head.add_child(search)
+	if not parts.is_empty():
+		var filters := HBoxContainer.new()
+		var choices := [["", B.t("All categories")]]
+		for group in Catalog.GROUPS:
+			choices.append([group, B.t(group)])
+		var groups: OptionButton = hud._options(choices, category, func(value):
+			category = value
+			_filter(search.text))
+		groups.name = "BuildCategory"
+		groups.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		filters.add_child(groups)
+		var available: Button = hud._button(B.t("Unlocked only"), func():
+			ready_only = not ready_only
+			_filter(search.text))
+		available.name = "BuildAvailable"
+		available.toggle_mode = true
+		available.button_pressed = ready_only
+		filters.add_child(available)
+		add_child(filters)
 	grid.columns = 2
 	grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	grid.add_theme_constant_override("h_separation", 8 if _library else 6)
@@ -83,15 +110,26 @@ func _build(hud, entries: Array, query: String) -> void:
 			grid.columns = clampi(int((_scroll.size.x - 12) / 218), 2, 5))
 	else:
 		add_child(grid)
-	var group := ButtonGroup.new()
+	var choices_group := ButtonGroup.new()
 	var ordinal := {}
 	for row in modules:
 		var title: String = row.title
 		if counts[title] > 1:
 			ordinal[title] = ordinal.get(title, 0) + 1
 			title += "  ·  %d" % ordinal[title]
-		var button := _template(hud, row.m, title) if row.template else _card(hud, row.m, title)
-		button.button_group = group
+		var button: Button
+		if not parts.is_empty():
+			var m: Dictionary = row.m
+			var group := B.t(m.group)
+			var info := group if m.ready else B.t("locked").capitalize() + "  ·  " + group
+			var tip := Catalog.about(hud, m) if m.ready else info
+			button = _button(hud, m.id, title, info, title + "\n" + tip, title + " " + group, Catalog.icon(hud, m))
+			if not m.ready:
+				button.get_child(0).modulate.a = 0.55
+				button.get_child(2).add_theme_color_override("font_color", Color("edbd8a"))
+		else:
+			button = _template(hud, row.m, title) if row.template else _card(hud, row.m, title)
+		button.button_group = choices_group
 		buttons[row.m.id] = button
 		grid.add_child(button)
 	empty = hud._grey(B.t("No matches. Try another filter or clear the search.") if _library else B.t("No matches. Try another item."))
@@ -179,6 +217,8 @@ func _filter(text: String) -> void:
 	for id in buttons:
 		var btn: Button = buttons[id]
 		btn.visible = q.is_empty() or q in btn.get_meta("query")
+		if not parts.is_empty():
+			btn.visible = btn.visible and (category == "" or parts[id].group == category) and (not ready_only or parts[id].ready)
 		if btn.visible:
 			if shown == 0:
 				first = id

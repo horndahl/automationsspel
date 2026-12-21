@@ -1008,7 +1008,7 @@ func refresh_top() -> void:
 		b.button_pressed = main.speed == sp and not main.paused
 		top_bar.add_child(b)
 	top_bar.add_child(_top(B.t("Recipes"), "recept", func(): show_book(not book_visible()), B.t("K: what leads to what")))
-	top_bar.add_child(_top(B.t("Library"), "bibliotek", func(): show_library(not library_visible()), B.t("B: your containers, halls and templates")))
+	top_bar.add_child(_top(B.t("Library"), "bibliotek", func(): show_library(not library_visible()), B.t("Build catalogue, designs and lines") + "  (B)"))
 	robots_btn = _top(B.t("Apprentices"), "larlingar", func(): show_robots(not robots_visible()), B.t("L: what each apprentice is doing and where it is"))
 	robots_btn.visible = false
 	top_bar.add_child(robots_btn)
@@ -3062,7 +3062,8 @@ func _clear_distribution() -> void:
 		delivery_page.queue_free()
 		delivery_page = null
 
-const LIB_TABS := [["alla", "All"], ["container", "Containers"], ["hall", "Halls"], ["mall", "Templates"], ["linje", "Lines"], ["updates", "Updates"]]
+const BuildCatalog = preload("res://scripts/build_catalog.gd")
+const LIB_TABS := [["alla", "Designs"], ["build", "Build catalogue"], ["container", "Containers"], ["hall", "Halls"], ["mall", "Templates"], ["linje", "Lines"], ["updates", "Updates"]]
 var line_id := 0
 var line_page: FreightPanel
 var map_lines: Button
@@ -3110,6 +3111,8 @@ func show_updates(mid := "", selected := -1) -> void:
 func show_library(v: bool) -> void:
 	_set_window(lib_panel, v)
 	if v:
+		if lib_tab == "alla" and main.s.library.is_empty() and main.s.templates.is_empty():
+			lib_tab = "build"
 		lib_key = "-"
 		_update_library()
 
@@ -3118,6 +3121,8 @@ func library_visible() -> bool:
 
 ## Det som ska visas under fliken: [["modul", m] eller ["mall", m], ...].
 static func library_entries(s, tab: String) -> Array:
+	if tab == "build":
+		return BuildCatalog.entries(s)
 	var out := []
 	for m in s.library:
 		var hall: bool = int(m.versions[-1].get("level", 1)) >= 2
@@ -3143,14 +3148,19 @@ func _update_library() -> void:
 	if lib_tab == "linje":
 		key += "|%s|%d|%s" % [s.in_car, s.car_no, main.route_rec != null]
 		key += "|%d|%d|%d|%d" % [s.get_instance_id(), s.world.rev, hash(s.lines.map(func(l): return [l.id, l.rev])), hash(s.carriers.map(func(c): return [c.id, c.line]))]
+	elif lib_tab == "build":
+		key += "|%s|%d|%d|%s|%s" % [s.phase, s.item_stamp(), s.bench_level(), s.power_kit, Exam.active(s)]
 	if key == lib_key:
+		if lib_tab == "build" and _lib_details.get_child_count() > 0:
+			_lib_details.get_child(0).refresh_stock()
 		return
 	lib_key = key
 	if _lib_world != s.get_instance_id():
 		_lib_state.clear()
 		_lib_world = s.get_instance_id()
 	elif lib_picker != null:
-		_lib_state[_lib_current] = {"query": lib_picker.search.text, "active": lib_picker.active}
+		_lib_state[_lib_current] = {"query": lib_picker.search.text, "active": lib_picker.active,
+			"category": lib_picker.category, "ready_only": lib_picker.ready_only}
 	_lib_current = lib_tab
 	lib_picker = null
 	_lib_details = null
@@ -3165,14 +3175,12 @@ func _update_library() -> void:
 	for tb0 in LIB_TABS:
 		var tb := [tb0[0], B.t(tb0[1])]
 		var id: String = tb[0]
-		if id == "alla" and s.has_unlock("barare"):
-			tb[1] = B.t("Designs")
 		if id == "linje" and not s.has_unlock("barare"):
 			continue
-		var n: int = s.lines.size() if id == "linje" else library_entries(s, id).size()
+		var n: int = s.lines.size() if id == "linje" else 0 if id == "build" else library_entries(s, id).size()
 		if id == "mall" and not s.has_unlock("mall"):
 			continue
-		var b := _button(tb[1] if id == "updates" else "%s (%d)" % [tb[1], n], func():
+		var b := _button(tb[1] if id in ["updates", "build"] else "%s (%d)" % [tb[1], n], func():
 			lib_tab = id
 			_update_scope = ""
 			_update_library())
@@ -3184,7 +3192,7 @@ func _update_library() -> void:
 	var gap := Control.new()
 	gap.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	head.add_child(gap)
-	if s.has_unlock("mall") and main.view == "floor" and lib_tab not in ["linje", "updates"]:
+	if s.has_unlock("mall") and main.view == "floor" and lib_tab not in ["linje", "updates", "build"]:
 		head.add_child(_cta(B.t("New template") if vp.x < 1320 else B.t("New template: mark area"), func():
 			show_library(false)
 			main.set_tool({"kind": "mall"}), B.t("Drag over what you want to save as a template")))
@@ -3219,6 +3227,8 @@ func _update_library() -> void:
 	lib_box.add_child(body)
 	var state: Dictionary = _lib_state.get(lib_tab, {})
 	lib_picker = HallPicker.new()
+	lib_picker.category = state.get("category", "")
+	lib_picker.ready_only = state.get("ready_only", false)
 	lib_picker.custom_minimum_size.x = 390
 	lib_picker.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	# Få ritningar ger mer plats åt planen. Filtrering ändrar inte fördelningen.
@@ -3242,6 +3252,12 @@ func _show_library_selection(id: String) -> void:
 		_lib_details.remove_child(child)
 		child.queue_free()
 	if id == "":
+		return
+	if lib_tab == "build":
+		var detail := BuildCatalog.new()
+		_lib_details.add_child(detail)
+		detail.setup(self, lib_picker.parts[id])
+		_lib_details.get_parent().scroll_vertical = 0
 		return
 	var m = main.s.get_module(id)
 	if m != null:
@@ -5977,6 +5993,13 @@ func palette() -> Array:
 			if mt == "montering":
 				t.recipe = Exam.RECIPE if Exam.active(s) else main.recipe
 			out.append({"label": B.t(B.MACHINES[mt].name), "tool": t})
+		if s.allows_process({}):
+			if s.has_unlock("odling"):
+				out.append({"label": B.t("Planter bed"), "tool": {"kind":"odling"}})
+			for vt in B.FLUID_PARTS:
+				var t := {"kind":"vatska", "vt":vt}
+				if s.allows_process(t) and s.tool_unlocked(t):
+					out.append({"label": B.t(B.FLUID_PARTS[vt].name), "tool":t})
 		if s.phase == "floor":
 			out.append({"label": B.t("In port"), "tool": {"kind": "inport"}})
 			out.append({"label": B.t("Out port"), "tool": {"kind": "outport"}})
@@ -6012,7 +6035,9 @@ static func tool_about(t: Dictionary, s = null) -> String:
 		"vatska":
 			return fluid_about(t.vt)
 		"robot": return B.t("An apprentice that mines ore, refuels power plants or builds build sites for you.")
-		"copy": return B.t("A copy of the container in the library. Draws %d kW per machine in it.") % B.POWER_MACHINE_KW
+		"copy":
+			var design = s.get_module(t.get("module_id", "")) if s != null else null
+			return B.t("Place a copy of the selected design.") + ("  ·  %d kW" % s.design_kw(design.versions[-1]) if design != null else "")
 		"inport": return B.t("An item enters the box here.")
 		"outport": return B.t("An item leaves the box here.")
 		"machine": return machine_about(str(t.get("mtype", "")), s)
@@ -6061,7 +6086,7 @@ func _confirm_flush(e: Dictionary) -> void:
 
 ## Beskrivning av vätskemaskinen på kartan och i granskaren.
 func _fluid_text(e: Dictionary) -> String:
-	var s = main.s
+	var s = main.s.draft_lab() if main.view == "bench" else main.s
 	var d: Dictionary = B.FLUID_PARTS[e.vt]
 	var lines := ["[b]%s[/b]" % B.t(d.name)]
 	if d.get("harvest", false):
@@ -6075,7 +6100,7 @@ func _fluid_text(e: Dictionary) -> String:
 			"work": lines.append(B.t("[color=#8fe36b]Working.[/color]"))
 			"wait": lines.append(B.t("[color=#aaaaaa]Nothing to do right now: no ripe trees, and no saplings to plant.[/color]") if not hb.is_empty() else "")
 			"full": lines.append(B.t("[color=#ffb060]Full of bark. Put a belt or a storage next to it.[/color]"))
-		return "\n".join(lines.filter(func(l): return l != "")) + _power_text(e)
+		return "\n".join(lines.filter(func(l): return l != "")) + (_power_text(e) if main.view == "floor" else "")
 	var nets: Array = s.nets_at(e)
 	lines.append(_fluid_status(e, nets))
 	if nets.size() == 1:
@@ -6086,7 +6111,7 @@ func _fluid_text(e: Dictionary) -> String:
 	return "\n".join(lines.filter(func(l): return l != ""))
 
 func _fluid_status(e: Dictionary, nets: Array) -> String:
-	var s = main.s
+	var s = main.s.draft_lab() if main.view == "bench" else main.s
 	var rc := Grid.fluid_recipe(e)
 	var warning := "[color=#ffc375]%s[/color]"
 	if e.vt == "post":
@@ -6150,10 +6175,16 @@ var _fluid_id := -1
 func _update_fluid_readout() -> void:
 	if _fluid_id < 0 or not is_instance_valid(_fluid_readout):
 		return
-	var e = main.s.world.find_id(_fluid_id)
+	var s = main.s.draft_lab() if main.view == "bench" else main.s
+	if s == null:
+		return
+	var e = s.world.find_id(_fluid_id)
 	if e == null or e.kind != "vatska":
 		return
-	var nets: Array = main.s.nets_at(e)
+	var nets: Array = s.nets_at(e)
+	if main.view == "bench" and e.vt == "skordare":
+		_fluid_readout.text = _fluid_text(e)
+		return
 	var rc := Grid.fluid_recipe(e)
 	var lines := [_fluid_status(e, nets)]
 	var d: Dictionary = B.FLUID_PARTS[e.vt]
@@ -6169,7 +6200,7 @@ func _update_fluid_readout() -> void:
 		lines.append("%s %s   [b]%d[/b] / %d" % [dot(it), B.item_name(it), int(e.buf.get(it, 0)), int(rc.solid[it]) * 2])
 	for it in e.get("out", {}):
 		lines.append(B.t("%s Ready: %d %s") % [dot(it), int(e.out[it]), B.item_name(it).to_lower()])
-	var summary := "\n".join(lines.filter(func(l): return l != "")) + (_power_text(e) if d.has("kw") else "")
+	var summary := "\n".join(lines.filter(func(l): return l != "")) + (_power_text(e) if main.view == "floor" and d.has("kw") else "")
 	if _fluid_readout.text != summary.strip_edges():
 		_fluid_readout.text = summary.strip_edges()
 		_fluid_readout.visible = _fluid_readout.text != ""
@@ -6258,6 +6289,8 @@ func _fluid_menu() -> void:
 	for k in B.FLUID_PARTS:
 		var t := {"kind": "vatska", "vt": k}
 		# Behåll även den tidigare vägen via Rör för raffinaderiet.
+		if main.view == "bench" and not main.s.allows_process(t):
+			continue
 		if not main.s.tool_unlocked(t) or (not tool_opens_menu(t) and k != "raffinaderi"):
 			continue
 		var d: Dictionary = B.FLUID_PARTS[k]
@@ -6628,7 +6661,11 @@ func refresh_context() -> void:
 	key += "|" + str(main.tool.get("vt", ""))
 	if sel != null and sel.get("ptype") == "batteribank":
 		key += "|" + str(sel.get("out", {}).is_empty())
-	if sel != null and sel.kind == "vatska":
+	if sel != null and sel.kind == "vatska" and main.view == "bench":
+		key += "|%s:%s:%s" % [sel.get("mark", ""), sel.get("rc", 0), sel.get("mode", 0)]
+	elif sel != null and sel.kind == "odling" and main.view == "bench":
+		key += "|%d" % (s.tick_n / B.TPS)
+	elif sel != null and sel.kind == "vatska":
 		var empty := true
 		for net in s.nets_at(sel):
 			if net.amount > 0:
@@ -6914,6 +6951,11 @@ func _context_bench(sel, query: String, port_query: String) -> void:
 			hall_picker = HallPicker.new()
 			hall_picker.setup(self, query)
 			context_box.add_child(hall_picker)
+		elif main.tool.kind in ["odling", "vatska"] or (sel != null and sel.kind in ["vatska", "odling"]):
+			if main.tool.kind in ["odling", "vatska"]:
+				context_box.add_child(_p(_process_hint(main.tool)))
+			if main.tool.kind == "vatska" and tool_opens_menu(main.tool):
+				_fluid_menu()
 		elif not editing_input:
 			context_box.add_child(_p(B.t("[color=#aaaaaa]Ports sit in the dark edge around the frame. The in port / out port tool places them; right-click removes. Click a port to change its item. The test run feeds the in ports without limit.[/color]")))
 	# recept för monteringsverktyget och filter för sorteraren
@@ -6929,8 +6971,53 @@ func _context_bench(sel, query: String, port_query: String) -> void:
 		_recipe_block(main.recipe)
 	if main.tool.kind == "sorter":
 		context_box.add_child(_sorter_row(null))
-	if sel != null and port_search == null:
+	if sel != null and sel.kind in ["vatska", "odling"]:
+		if main.tool.kind not in ["vatska", "odling"]:
+			_draft_part(sel)
+	elif sel != null and port_search == null:
 		_selected_block(sel)
+
+static func _process_hint(t: Dictionary) -> String:
+	if t.kind == "odling" or t.get("vt") == "skordare":
+		return B.t("Feed saplings to a harvester within %d tiles of a bed. Run a belt from the harvester to the bark outlet.") % B.HARVEST_RADIUS
+	if t.get("vt") == "laddare":
+		return B.t("Belt in empty batteries and belt out charged ones. Each charger needs %d kW.") % B.FLUID_PARTS.laddare.kw
+	return B.t("Only goods cross the frame. Make liquids inside, for example by melting ice and piping the water to a refinery.")
+
+func _draft_part(e: Dictionary) -> void:
+	if e.kind == "odling":
+		context_box.add_child(_h(B.t("Selected: Planter bed")))
+		context_box.add_child(_p(_bed_text(e)))
+		context_box.add_child(_p(_process_hint(e)))
+		return
+	var d: Dictionary = B.FLUID_PARTS[e.vt]
+	context_box.add_child(_h(B.t(d.name)))
+	_fluid_id = e.id
+	_fluid_readout = _p("")
+	context_box.add_child(_fluid_readout)
+	_fluid_meters = VBoxContainer.new()
+	context_box.add_child(_fluid_meters)
+	_update_fluid_readout()
+	var options := []
+	if d.has("recipes"):
+		for i in d.recipes.size():
+			options.append([i, fluid_recipe_text(d.recipes[i])])
+		context_box.add_child(_options(options, e.rc, func(v): main.act("draft_setting", [e.id, "recipe", str(v)])))
+	elif d.has("valve"):
+		for i in B.VALVE_MODES.size():
+			options.append([i, valve_mode_text(i)])
+		context_box.add_child(_options(options, e.mode, func(v): main.act("draft_setting", [e.id, "mode", str(v)])))
+	elif Grid.fluid_member(e):
+		options.append(["", B.t("Any liquid")])
+		liquid_book.refresh(main.s)
+		for f in B.FLUIDS:
+			if liquid_book.pages.has(f) or f == e.get("mark", ""):
+				options.append([f, B.t("Only %s") % B.fluid_name(f).to_lower()])
+		context_box.add_child(_options(options, e.get("mark", ""), func(v): main.act("draft_setting", [e.id, "mark", v])))
+		context_box.add_child(_button(B.t("Empty the pipes"), func(): main.act("draft_setting", [e.id, "mark", ""])))
+	if Grid.has_pipe_port(e):
+		context_box.add_child(_button(B.t("Lay pipe"), func(): main.set_tool({"kind":"vatska", "vt":"ror"})))
+	context_box.add_child(_p(_process_hint(e)))
 
 func _input_picker(sel: Dictionary, query: String) -> void:
 	var cell := Vector2i(sel.x, sel.y)
@@ -7936,6 +8023,7 @@ func _library_card(m: Dictionary, in_window := false) -> Control:
 	var lvl: int = int(v.get("level", 1))
 	var meta := "v%d · %d %s" % [m.versions.size(), copies, B.t("copy") if copies == 1 else B.t("copies")]
 	if in_window:
+		meta += "  ·  %d kW" % main.s.design_kw(v)
 		var model := TextureRect.new()
 		model.texture = Models.icons.tool_icon({"kind": "copy", "module_id": mid, "level": lvl})
 		model.custom_minimum_size = Vector2(56, 52)

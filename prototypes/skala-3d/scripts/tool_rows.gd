@@ -18,7 +18,7 @@ const DEFAULTS := {
 	"bench": [
 		["select", "@belt", "@split", "machine:press", "machine:dragverk", "machine:montering", "@machine", "machine:ugn", "inport", "outport"],
 		["select", "belt", "bridge", "splitter", "sorter", "machine:smaltverk", "machine:slipverk", "machine:plantskola", "@port", "@machine"],
-		["select", "belt", "splitter", "", "", "", "", "", "", ""],
+		["select", "@belt", "@split", "machine:plantskola", "@field", "@fluid", "@power", "@machine", "inport", "outport"],
 	],
 	"hall": [
 		["select", "@belt", "@split", "@copy", "machine:slutmontering", "", "", "", "inport", "outport"],

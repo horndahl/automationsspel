@@ -1870,9 +1870,12 @@ func _done(c: Dictionary, r) -> void:
 			if tool.kind == "stamp" and s.template_by_id(tool.tid) == null:
 				tool = {"kind": "select"}
 			hud.refresh_all()
-		"new_hall", "new_design":
+		"new_hall", "new_design", "process_example":
 			if own:
 				err(msg)
+				if c.op == "process_example" and msg == null:
+					hud.close_window()
+					_enter_bench(true)
 				selected_id = -1
 				set_tool({"kind": "select"})
 				if msg == null and c.op == "new_hall":
@@ -4146,14 +4149,18 @@ func _update_mall() -> void:
 ## Samma modell och kontroller som vid bygget. Markera själva skarvarna även när
 ## sockeln döljs av maskinen. En påbörjad ledning kan förlängas direkt från ett rör.
 func _pipe_preview(e: Dictionary, links: Array) -> void:
-	var under = s.world.at(e.x, e.y)
+	var grid: Grid = s.grid_of(view)
+	var under = grid.at(e.x, e.y)
 	if e.get("vt") == "ror" and under != null and Grid.has_pipe_port(under):
 		build_hint = B.t("Drag from here to extend the pipe")
 		ghost.visible = false
 		return
 	var issue: String = s.prepare_fluid(e, links) if e.kind == "vatska" else ""
-	if not s.world.is_free(e.x, e.y, e.w, e.h):
+	if not grid.is_free(e.x, e.y, e.w, e.h):
 		issue = B.t("Occupied.")
+	elif view == "bench":
+		if not s.in_bounds(view, e.x, e.y, e.w, e.h):
+			issue = B.t("Outside the frame.")
 	elif s.in_car:
 		issue = B.t("Get out of the car to build (G).")
 	elif Game.SOLID.has(e.kind) and s.covers_player(e.x, e.y, e.w, e.h):
@@ -4167,7 +4174,7 @@ func _pipe_preview(e: Dictionary, links: Array) -> void:
 		build_hint = issue
 	elif build_error:
 		return # behåll materialbeskedet från placeringskontrollen
-	elif e.get("vt") == "ror" and s.world.pipe_under_bridge(e.x, e.y):
+	elif e.get("vt") == "ror" and grid.pipe_under_bridge(e.x, e.y):
 		build_hint = B.t("Under the bridge  ·  Separate pipes")
 		if e.fk != "":
 			build_hint += "  ·  " + B.fluid_name(e.fk)
@@ -4303,13 +4310,13 @@ func _update_ghost() -> void:
 			for gate in storage_gates:
 				_storage_layout += "|%s:%s" % [gate.fitting, gate.at - Vector2(hover)]
 		key += _storage_layout
-	var plumbing: bool = view == "floor" and Grid.has_pipe_port(tool)
+	var plumbing: bool = Grid.has_pipe_port(tool)
 	var part: Dictionary
 	var links := []
 	if plumbing:
 		part = Grid.make_fluid(tool.vt, hover.x, hover.y, rot) if tool.kind == "vatska" else Grid.make_power(tool.ptype, hover.x, hover.y, rot)
-		links = s.world.fluid_links(part)
-		key += "|%d:%s:%d:%d" % [s.get_instance_id(), hover, s.world.rev, rot]
+		links = g.fluid_links(part)
+		key += "|%d:%s:%d:%d" % [g.get_instance_id(), hover, g.rev, rot]
 	if ghost_key != key:
 		if ghost:
 			ghost.queue_free()
@@ -4318,7 +4325,7 @@ func _update_ghost() -> void:
 			ghost.rotation.y = GridView.rot_y(rot)
 			GridView.mount_gates(ghost, _storage_part, storage_gates)
 		elif plumbing:
-			GridView.mount_gates(ghost, part, GridView.belt_gates(s.world, part))
+			GridView.mount_gates(ghost, part, GridView.belt_gates(g, part))
 			for link in links:
 				if link.span:
 					continue
@@ -4408,7 +4415,7 @@ func _update_ghost() -> void:
 				var y := 0.49
 				if link.span:
 					y = 1.42 if link.dir % 2 else 1.82
-				build_contacts.append(Vector3(link.at.x, y, link.at.y))
+				build_contacts.append(o + Vector3(link.at.x, y, link.at.y))
 	if view == "floor" and tool.kind == "power":
 		if not s.tool_unlocked(tool):
 			build_error = true
@@ -4493,7 +4500,9 @@ func _fits_at(c: Vector2i) -> bool:
 		var hall: bool = s.bench_level() >= 2
 		if t.kind == "copy" and (not hall or s.module_level(t.module_id) >= s.bench_level()):
 			return false
-		if t.kind == "machine" and hall:
+		if t.kind == "machine" and hall != B.MACHINES[t.mtype].get("hall_only", false):
+			return false
+		if t.kind in ["odling", "vatska"] and not s.allows_process(t):
 			return false
 	if view == "floor" and (s.in_car or not s.in_reach(c.x, c.y, sz.x, sz.y) or (Game.SOLID.has(t.kind) and s.covers_player(c.x, c.y, sz.x, sz.y))):
 		return false
@@ -5346,7 +5355,7 @@ func _remote_site_tool(t: Dictionary, c: Vector2i) -> bool:
 
 ## En rörsträcka kan börja i en färdig maskin eller i dess ritning vid utposten.
 func _pipe_start(c: Vector2i, planned: bool):
-	var e = s.world.at(c.x, c.y)
+	var e = s.grid_of(view).at(c.x, c.y)
 	if e != null and Grid.has_pipe_port(e):
 		return e
 	if planned:
@@ -5418,7 +5427,7 @@ func left_press(c: Vector2i) -> void:
 		return
 	var remote := _remote_site_tool(t, c)
 	var planned := remote or as_site(t, Input.is_key_pressed(KEY_SHIFT))
-	if view == "floor" and t.get("vt") == "ror":
+	if t.get("vt") == "ror":
 		drag = {"kind": "pipe", "last": c, "planned": planned}
 		var start = _pipe_start(c, planned)
 		if start != null:
@@ -6076,6 +6085,19 @@ func _test_library_picker() -> void:
 	_st("sökningen väljer hallen utan att skapa nya rutor", halls == hud.lib_picker and halls.buttons[id].button_pressed)
 	hud.lib_box.find_child("LibraryTab_container", true, false).pressed.emit()
 	_st("flikbyte återställer sökning och val", hud.lib_picker.search.text == product and hud.lib_picker.active == "m1")
+	hud.lib_box.find_child("LibraryTab_build", true, false).pressed.emit()
+	var catalog = hud.lib_picker
+	catalog.search.text = B.t("Aluminium refinery")
+	catalog.search.text_changed.emit(catalog.search.text)
+	_st("byggkatalogen hittar även låsta maskiner", catalog.active == "vatska_raffinaderi" and catalog.buttons.vatska_raffinaderi.get_child(0).texture != null)
+	catalog.find_child("BuildAvailable", true, false).pressed.emit()
+	_st("byggkatalogen filtrerar efter upplåsning", catalog.buttons.vatska_raffinaderi.visible == s.has_unlock("aluminium"))
+	catalog.search.text = ""
+	catalog.search.text_changed.emit("")
+	catalog.find_child("BuildCategory", true, false).item_selected.emit(1)
+	_st("maskinfilter visar pressen och döljer band", catalog.buttons.machine_press.visible and not catalog.buttons.belt.visible)
+	hud.lib_box.find_child("LibraryTab_container", true, false).pressed.emit()
+	_st("katalogfilter påverkar inte containrarna", hud.lib_picker.search.text == product and hud.lib_picker.active == "m1")
 	hud.close_window()
 
 func _test_truck_stops() -> void:

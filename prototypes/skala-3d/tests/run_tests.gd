@@ -69,6 +69,7 @@ func _init() -> void:
 	B.set_lang("sv") # testerna jämför med svensk text: så prövas hela översättningen
 	print("Skala 3D – tester")
 	_sim_tests()
+	_process_tests()
 	_large_factory_tests()
 	_game_tests()
 	_discovery_tests()
@@ -335,6 +336,107 @@ func _sim_tests() -> void:
 	var lf := g.add(Grid.make_sink(1, 0, 0, "test"))
 	gticks(g, 300)
 	check("sorteraren skickar filtervaran åt vänster", lf.counts.get("metall", 0) > 50 and st.counts.get("metall", 0) == 0, [lf.counts, st.counts])
+
+func _process_tests() -> void:
+	var s := Game.new_game()
+	var catalog := preload("res://scripts/build_catalog.gd")
+	var rows := {}
+	var all_parts := catalog.entries(s)
+	for entry in all_parts:
+		rows[entry[1].id] = entry[1]
+	check("samma byggkatalog visar alla maskiner, kraftverk, vätskedelar och logistikverktyg utan dubletter",
+		rows.size() == all_parts.size() and B.MACHINES.keys().all(func(k): return rows.has("machine_" + k))
+		and B.POWER.keys().all(func(k): return rows.has("power_" + k)) and B.FLUID_PARTS.keys().all(func(k): return rows.has("vatska_" + k))
+		and B.LOGISTICS_COST.keys().all(func(k): return rows.has(k)))
+	check("redan i garaget syns val och rätt byggplats utan att låsa upp forskning", rows.machine_press.ready and not rows.vatska_raffinaderi.ready
+		and catalog.routes(rows.machine_slutmontering) == ["hall"] and catalog.routes(rows.vatska_pump) == ["floor"]
+		and catalog.routes(rows.odling) == ["floor", "bench"] and rows.pack.price == Game.PackVan.COST)
+	var bed := {"kind":"odling"}
+	var pipe := {"kind":"vatska", "vt":"ror"}
+	s.unlocks.append_array(["odling", "skordare", "vatska", "aluminium", "fraktion", "frostviken", "hall"])
+	check("garaget ger ingen gratis odling", s.build("bench", bed, 6, 4, 0) != null)
+	s.phase = "floor"
+	s.unlocks.append("floor")
+	s.new_design()
+	var before := s.store.duplicate()
+	check("bädd, skördare och rör får stå på ett containerritbord", s.build("bench", bed, 0, 0, 0) == null
+		and s.build("bench", {"kind":"vatska", "vt":"skordare"}, 4, 0, 0) == null and s.build("bench", pipe, 8, 2, 0) == null
+		and s.build("bench", {"kind":"vatska", "vt":"pump"}, 6, 6, 0) != null)
+	var mark: Dictionary = s.bench.grid.at(8, 2)
+	s.draft_setting(mark.id, "mark", "naring")
+	var stamp := Game.SealPlan.signature(s)
+	mark.fl = 7
+	var clean := Grid.clean_copy([mark])[0] as Dictionary
+	check("rörmärkning men ingen provvätska följer med vid försegling", clean.fk == "naring" and clean.fl == 0 and clean.fnet == -1 and Game.SealPlan.signature(s) == stamp)
+	s.draft_setting(mark.id, "mark", "")
+	check("ett ändrat utkast ersätts inte av en gammal bekräftelse", s.process_example("skordare", stamp) != null and s.bench.grid.at(8, 2) != null)
+	s.build("bench", {"kind":"vatska", "vt":"spjalkare"}, 4, 4, 0)
+	s.build("bench", {"kind":"vatska", "vt":"ventil"}, 7, 2, 1)
+	var cracker: Dictionary = s.bench.grid.at(4,4)
+	var valve: Dictionary = s.bench.grid.at(7,2)
+	s.draft_setting(cracker.id, "recipe", "2")
+	s.draft_setting(valve.id, "mode", "1")
+	var cleaned := Grid.clean_copy([cracker, valve])
+	check("recept och ventilinställning bevaras, orimliga index nekas", cleaned[0].rc == 2 and cleaned[1].mode == 1
+		and s.draft_setting(cracker.id, "recipe", "999") != null and s.draft_setting(valve.id, "mode", "-1") != null)
+	check("en laddare i en container drar lika mycket som ute", Grid.machine_count([Grid.make_fluid("laddare",0,0,0)], s, true) == 100)
+	for kind in ["raffinaderi", "skordare"]:
+		var harvest: bool = kind == "skordare"
+		var product := "savbark" if harvest else "aluminium"
+		var result = s.process_example(kind, Game.SealPlan.signature(s))
+		check("öppna provritning " + kind, result == null, result)
+		if result != null:
+			continue
+		var grid: Grid = s.bench.grid
+		var job = s.begin_seal().job
+		ticks(s, 65 * B.TPS)
+		check("provkörning levererar " + product + " bara till provutgången", grid.at(10, 5).counts.get(product, 0) > 0 and s.store == before
+			and s.fluid_nets.is_empty() and s.odlingar().is_empty() and s.production.totals().is_empty(), grid.at(10, 5).counts)
+		job.run()
+		var res := s.seal(kind, job)
+		check("provflöden gör inte förseglingen inaktuell " + kind, res.has("module_id"), res)
+		if not res.has("module_id"):
+			continue
+		var v: Dictionary = s.get_version(res.module_id, 1)
+		var card: Dictionary = v.card
+		check("rätt förbrukning och elbehov " + kind, card.outputs.size() == 1 and card.outputs[0].item == product and card.outputs[0].rate > 0
+			and card.inputs.size() == (1 if harvest else 2) and card.kw == (10 if harvest else 50) and card.cost == Grid.bom(grid.entities)
+			and v.entities.all(func(e): return e.get("fl", 0) == 0 and e.get("plots", []).all(func(p): return p < 0)), card)
+		var copy_grid := Grid.new()
+		var box := copy_grid.add(Grid.make_instance(res.module_id, 1, 0, 0, 0, v.frame))
+		var dest := copy_grid.add(Grid.make_sink(box.w, 2, 1, "test"))
+		for i in 200:
+			copy_grid.tick(s)
+		check("kopian väntar på band utan provvaror " + kind, dest.counts.is_empty() and box.flow.status == "starve"
+			and s.power_demand_of(box) == card.kw and Grid.machine_count([box], s, true) == card.kw)
+		for p in Grid.instance_ports(box, s):
+			if p.dir == "in":
+				copy_grid.add(Grid.make_source(-1, p.ay, 1, p.item, "test", 0, 0, 0))
+		for i in 30 * B.TPS:
+			copy_grid.tick(s)
+		check("förseglad kopia levererar på riktigt " + kind, dest.counts.get(product, 0) > 0, [box.flow, dest.counts])
+		for source in copy_grid.entities.duplicate():
+			if source.kind == "source":
+				copy_grid.remove(source.id)
+		for i in 180 * B.TPS:
+			copy_grid.tick(s)
+		check("kopian stannar när matningen tas bort " + kind, box.flow.status == "starve", box.flow)
+		var saved = Game.from_bytes(s.to_bytes())
+		check("sparning och återladdning behåller inställningar " + kind, saved != null and saved.library[-1].versions[-1].card == card
+			and saved.bench.grid.at(4, 4).vt == kind and saved.draft_lab().world == saved.bench.grid)
+	check("hallen tar emot färdiga containrar men inga egna bäddar eller rör", s.new_hall() == null and s.build("bench", bed, 0, 0, 0) != null and s.build("bench", pipe, 4, 4, 0) != null)
+	s.new_design()
+	s.bench.ports = [{"edge":3,"offset":5,"dir":"in","item":"kol"}, {"edge":1,"offset":6,"dir":"out","item":null}]
+	s.sync_bench_ports()
+	var g: Grid = s.bench.grid
+	g.add(Grid.make_belt(0, 5, 2))
+	g.add(Grid.make_splitter(0, 6, 1))
+	for x in range(1, 10):
+		g.add(Grid.make_belt(x, 6, 1))
+	var error: String = s.seal().get("error","")
+	check("vid felvänd delare anger provet vara, kolumn, rad och rätt riktning", "Kol" in error and "kolumn 1" in error and "rad 7" in error and "söder" in error, error)
+	s.set_rot("bench", 0, 6, 2)
+	check("rättvänd delare kan förseglas", s.seal().has("module_id"))
 
 func _discovery_tests() -> void:
 	const Hud = preload("res://scripts/hud.gd")
@@ -6445,7 +6547,12 @@ func _vatska_tests() -> void:
 	var bed = s.world.at(o.x + 9, o.y + 2)
 	check("allt i anläggningen blev byggt", pump != null and pump.get("vt") == "pump" and tank != null and post != null and ext != null and dist != null and tank2 != null and bio != null and bio.get("ptype") == "biokraft" and bed != null)
 	check("pumpen går bara att ställa vid en sjö", s.build("floor", {"kind": "vatska", "vt": "pump"}, o.x + 6, o.y + 3, 0, false) == "Vattenpumpen måste stå vid kanten av en sjö.")
-	check("rör går inte att lägga på ritbordet", s.build("bench", {"kind": "vatska", "vt": "ror"}, 1, 1, 0, false) == "Rör och vätskemaskiner ställs i världen.")
+	s.new_design()
+	var before_pipe: Dictionary = s.store.duplicate()
+	var drawn: bool = s.build("bench", {"kind":"vatska", "vt":"ror"}, 1, 1, 0) == null
+	check("provritningens rör tar ingen plåt och kopplas bara till ritbordet", drawn and s.store == before_pipe
+		and s.draft_setting(s.bench.grid.at(1, 1).id, "mark", "naring") == null and s.draft_lab().fluid_nets.size() == 1
+		and s.draft_lab().fluid_nets[0].kind == "naring" and not s.world.entities.has(s.bench.grid.at(1, 1)))
 	bed.fert = 100
 	ticks(s, 20)
 	check("rören, tanken och posten blir ett nät, och den nedre raden två egna", s.fluid_nets.size() == 3 and s.nets_at(tank).size() == 1 and s.nets_at(tank)[0].members.size() == 8 and s.nets_at(tank)[0].cap == 20 + 5 * 10 + 400 + 10, s.fluid_nets.map(func(n): return [n.kind, n.cap, n.members.size()]))

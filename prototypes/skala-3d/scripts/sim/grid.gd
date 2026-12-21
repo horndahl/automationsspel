@@ -1633,15 +1633,18 @@ static func bom(ents: Array, ctx = null) -> Dictionary:
 	return c
 
 ## Maskiner i en ritning, räknat genom alla nivåer.
-static func machine_count(ents: Array, ctx = null) -> int:
+static func machine_count(ents: Array, ctx = null, in_kw := false) -> int:
 	var n := 0
 	for e in ents:
 		if e.kind == "machine":
-			n += 1
+			n += B.POWER_MACHINE_KW if in_kw else 1
+		elif e.kind == "vatska" and B.FLUID_PARTS[e.vt].has("kw"):
+			n += int(B.FLUID_PARTS[e.vt].kw) if in_kw else 1
 		elif e.kind == "instance" and ctx != null:
 			var v = ctx.get_version(e.module_id, e.version)
 			if v != null:
-				n += int(v.card.get("machines", 0))
+				var count := int(v.card.get("machines", 0))
+				n += int(v.card.get("kw", count * B.POWER_MACHINE_KW)) if in_kw else count
 	return n
 
 static func cost_diff(next: Dictionary, prev: Dictionary) -> Dictionary:
@@ -1655,10 +1658,20 @@ static func cost_diff(next: Dictionary, prev: Dictionary) -> Dictionary:
 static func clean_copy(ents: Array) -> Array:
 	var out := []
 	for e in ents:
-		if not (e.kind in ["machine", "belt", "splitter", "sorter", "bridge", "instance"]):
+		if not (e.kind in ["machine", "belt", "splitter", "sorter", "bridge", "instance", "vatska", "odling"]):
 			continue
 		var c: Dictionary = e.duplicate(true)
 		match c.kind:
+			"odling":
+				c = make_bed(e.x, e.y, e.rot)
+			"vatska":
+				# Bara medvetna inställningar följer ritningen, aldrig provvätska,
+				# automatisk färgning av rör, växande skott eller färdiga varor.
+				c = make_fluid(e.vt, e.x, e.y, e.rot)
+				for key in ["rc", "mode", "mark"]:
+					if e.has(key):
+						c[key] = e[key]
+				c.fk = e.get("mark", "")
 			"instance":
 				c.flow = empty_flow(); c.pending = null; c.stale = false; c.flash = 0
 				c.erase("pw"); c.erase("pacc")
@@ -1671,6 +1684,8 @@ static func clean_copy(ents: Array) -> Array:
 			"bridge": c.lanes = [null, null]
 			"machine":
 				c.inbuf = {}; c.out = 0; c.prog = -1; c.util = 0.0; c.status = "idle"; c.missing = null
+		if e.has("id"):
+			c.id = e.id
 		out.append(c)
 	return out
 
@@ -1696,9 +1711,18 @@ static func measure(frame: Vector2i, ents: Array, ports: Array, ctx = null) -> D
 	return measured_card(test, ctx)
 
 ## Samma prov för direkt simulering och för ritbordets korta arbetspass mellan bilderna.
+## Samma växt- och rörregler som ute, med egen klocka, el, nät och statistik.
+## Skapas bara för ritningar med sådana delar, aldrig per utställd kopia.
+static func process_lab(g: Grid):
+	if not g.entities.any(func(e): return e.kind in ["vatska", "odling"]):
+		return null
+	var lab = load("res://scripts/sim/game.gd").new()
+	lab.world = g
+	return lab
+
 static func begin_measure(frame: Vector2i, ents: Array, ports: Array) -> Dictionary:
 	var g := build_test_grid(frame, ents, ports)
-	return {"grid": g, "step": 0, "frame": frame, "entities": ents, "ports": ports,
+	return {"grid": g, "lab": process_lab(g), "step": 0, "frame": frame, "entities": ents, "ports": ports,
 		"sources": g.entities.filter(func(e): return e.kind == "source"),
 		"sinks": g.entities.filter(func(e): return e.kind == "sink"), "snap_in": {}, "snap_out": {}}
 
@@ -1713,6 +1737,8 @@ static func advance_measure(test: Dictionary, ctx, steps: int) -> void:
 				for it in s.counts:
 					test.snap_out[s.port_id + "|" + it] = s.counts[it]
 		g.tick(ctx)
+		if test.lab != null and (t + 1) % B.TPS == 0:
+			test.lab.process_second(t + 1)
 	test.step = end
 
 static func measured_card(test: Dictionary, ctx) -> Dictionary:
@@ -1747,7 +1773,7 @@ static func measured_card(test: Dictionary, ctx) -> Dictionary:
 			unused.append(port_id(p))
 	return {
 		"card": {"inputs": inputs, "outputs": outputs, "cost": bom(clean, ctx), "box": box_size(frame),
-			"machines": machine_count(clean, ctx)},
+			"machines": machine_count(clean, ctx), "kw": machine_count(clean, ctx, true)},
 		"unused": unused,
 	}
 

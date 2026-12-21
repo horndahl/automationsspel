@@ -18,6 +18,7 @@ var next := {}
 var removed := []
 var halls := []
 var error := ""
+var blocked_feed := {}
 var index := 0
 var test := {}
 var stalls := {}
@@ -107,6 +108,9 @@ func run() -> void:
 			if index == 0:
 				if v.card.outputs.is_empty():
 					error = "The module produces nothing in the test run. It needs an out port that gets items."
+					if not test.sinks.is_empty():
+						blocked_feed = _wrong_inlet(test.grid)
+						error = "Nothing reached an out port during the test. Check the machines and the belt directions."
 				removed = result.unused
 				next = v
 			elif v.card.outputs.is_empty():
@@ -121,6 +125,17 @@ func run() -> void:
 		_mutex.unlock()
 		if stop:
 			return
+
+## En delare eller sorterare kan bara matas bakifrån. Peka bara ut en
+## infart där en riktig vara har fastnat under själva förseglingsprovet.
+static func _wrong_inlet(g: Grid) -> Dictionary:
+	for e in g.entities:
+		if e.kind != "belt" or e.item == null:
+			continue
+		var part = g.at(e.x + Grid.DX[e.rot], e.y + Grid.DY[e.rot])
+		if part != null and part.kind in ["splitter", "sorter"] and part.rot != e.rot:
+			return {"item":e.item, "kind":part.kind, "column":part.x + 1, "row":part.y + 1, "dir":e.rot}
+	return {}
 
 ## Prova hela bytet på en kopia av hallen så att två växande lådor
 ## inte kan reservera samma ruta eller lämna ett halvt ändrat utkast.
