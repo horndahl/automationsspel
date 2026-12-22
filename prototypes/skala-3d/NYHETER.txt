@@ -1,5 +1,11 @@
 SKALA 3D – NYHETER
 ==================
+22 december 2026
+----------------
+- Lager och centrallager visar aktiva distributionsfordon och
+  driftstopp direkt i fönstret. Se riktning, last och status
+  under Leveransregler. Klicka på ett fordon för att visa rutten.
+
 21 december 2026
 ----------------
 - Öppna Bibliotek (B) och välj Byggkatalog. Sök bland maskiner,

@@ -5,6 +5,15 @@ extends RefCounted
 const NAME := "Svenska"
 
 const T := {
+	"No distribution links": "Ingen förbindelse",
+	"Active vehicles  %d/%d": "Aktiva fordon  %d/%d",
+	"%d stopped": "%d driftstopp",
+	"No delivery booked yet. No apprentice is free.": "Ingen leverans bokad än. Ingen lärling är ledig.",
+	"Needs a battery": "Saknar batteri",
+	"Serving another stop": "Kör till annat lager",
+	"From %s": "Från %s",
+	"To %s": "Till %s",
+	"Active vehicles are loading or travelling to or from this storage.": "Aktiva fordon lastar eller kör till eller från det här lagret.",
 	"Place a copy of the selected design.": "Placera en kopia av den valda ritningen.",
 	"Nothing reached an out port during the test. Check the machines and the belt directions.": "Inget nådde en utport under provkörningen. Kontrollera maskinerna och bandens riktning.",
 	"%s is stuck. %s in column %d, row %d needs its arrow pointing %s to accept this belt.": "%s fastnar. %s i kolumn %d, rad %d behöver ha pilen mot %s för att ta emot från bandet.",

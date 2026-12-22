@@ -7563,7 +7563,7 @@ func show_storage(v := true) -> void:
 		_set_window(storage_panel, false)
 		return
 	_set_window(storage_panel, true)
-	storage_panel.refresh(self, depot)
+	storage_panel.refresh(self, depot, true)
 
 ## Visa på kartan och följ ett stopp ska fortfarande kunna visa världen.
 func _lager_block(sel: Dictionary) -> void:

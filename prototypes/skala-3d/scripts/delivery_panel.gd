@@ -555,7 +555,7 @@ func _fleet() -> void:
 		vehicles.push_front(lead)
 	for vehicle in vehicles:
 		var v: Dictionary = vehicle
-		if D.depot(s,v.home) != null and v.home != home and not v.legs.any(func(leg): return leg.id == home):
+		if not D.serves(v, home) and D.depot(s, v.home) != null:
 			continue
 		var card: PanelContainer = hud._surface(INK,10,7, GOLD if v.id == selected_vehicle else hud.EDGE)
 		var box: VBoxContainer = hud._column(4)
@@ -789,14 +789,17 @@ func _update_values() -> void:
 		if recalculate.has(v.id):
 			recalculate[v.id].visible = v.to != 0 and v.state != "lost"
 		if statuses.has(v.id):
-			var parts := [D.state_text(v)]
-			if v.to > 0:
-				parts[0] += " → " + D.title(D.depot(s,v.to))
-			for it in v.carry:
-				parts.append("%d %s" % [v.carry[it],B.item_name(it)])
-			if v.kind == "air":
-				parts.append(B.t("Range %d tiles") % floori(v.power))
-			parts.append(B.t("%d delivered") % v.delivered)
-			if not v.booking.is_empty():
-				parts.append(B.t("Booked for return") + " " + ", ".join(v.booking.keys().map(func(it): return "%d %s" % [v.booking[it], B.item_name(it)])))
-			statuses[v.id].text = " · ".join(parts)
+			statuses[v.id].text = vehicle_info(s, v)
+
+static func vehicle_info(game, v: Dictionary) -> String:
+	var parts := [D.state_text(v)]
+	if v.to > 0:
+		parts[0] += " → " + D.title(D.depot(game, v.to))
+	for it in v.carry:
+		parts.append("%d %s" % [v.carry[it], B.item_name(it)])
+	if v.kind == "air":
+		parts.append(B.t("Range %d tiles") % floori(v.power))
+	parts.append(B.t("%d delivered") % v.delivered)
+	if not v.booking.is_empty():
+		parts.append(B.t("Booked for return") + " " + ", ".join(v.booking.keys().map(func(it): return "%d %s" % [v.booking[it], B.item_name(it)])))
+	return " · ".join(parts)

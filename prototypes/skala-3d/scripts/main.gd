@@ -7523,6 +7523,52 @@ func _test_delivery_click() -> void:
 		not p.editing and s.couriers.size() == count + 1 and s.couriers[-1].kind == "box"
 		and s.store == Grid.add_cost(before, B.BOX_COST, -1))
 
+func _test_storage_traffic(home: Dictionary) -> void:
+	var p = hud.storage_panel
+	_st("fyra kopplade fordon syns direkt på hemmalagret, ett med två stopp",
+		p.vehicles.size() == 4 and p.traffic.text == B.t("Active vehicles  %d/%d") % [0,4])
+	var original: Dictionary = s.couriers[0]
+	var van := original.duplicate(true)
+	s.couriers[0] = van
+	van.index = 0
+	van.to = van.legs[0].id
+	van.state = "out"
+	van.carry = {"plat":40}
+	van.booking = {"ram":20}
+	var first = s.world.at(26,64)
+	selected_id = first.id
+	hud.show_storage()
+	var row: Dictionary = p.vehicles[van.id]
+	_st("mottagaren ser bara sitt fordon, riktning, last och bokad retur",
+		p.vehicles.size() == 1 and p.traffic.text == B.t("Active vehicles  %d/%d") % [1,1]
+		and row.route.text == B.t("From %s") % Game.Distribution.title(home)
+		and row.cargo.text == "40 " + B.item_name("plat") and row.button.tooltip_text.contains(B.t("Booked for return")))
+	van.state = "blocked"
+	p.refresh(hud, first, true)
+	_st("blockerad väg varnas i lagerhuvudet utan att fordonsknappen flyttas",
+		p.traffic.text.contains(B.t("%d stopped") % 1) and row.state.text == B.t("Route blocked")
+		and row.button == p.vehicles[van.id].button)
+	van.state = "return"
+	van.to = home.id
+	van.carry = {"ram":20}
+	van.booking = {}
+	p.refresh(hud, first, true)
+	_st("returlasten går från samma stopp till hemmalagret",
+		row.route.text == B.t("To %s") % Game.Distribution.title(home) and row.cargo.text == "20 " + B.item_name("ram"))
+	selected_id = van.legs[1].id
+	hud.show_storage()
+	row = p.vehicles[van.id]
+	_st("en tur med det första lagret räknas inte hos det andra",
+		p.traffic.text == B.t("Active vehicles  %d/%d") % [0,1] and row.state.text == B.t("Serving another stop") and not row.cargo.visible)
+	row.button.pressed.emit()
+	_st("fordonsraden öppnar rätt rutt från kundlagret", hud.distribution_panel.visible and hud.delivery_page.selected_vehicle == van.id and hud.delivery_page.home == home.id)
+	van.legs.pop_back()
+	hud.show_storage()
+	_st("borttagen förbindelse försvinner även vid paus", p.vehicles.is_empty() and not p.fleet.visible and p.traffic.text == B.t("No distribution links"))
+	s.couriers[0] = original
+	selected_id = home.id
+	hud.show_storage()
+
 func _test_distribution() -> void:
 	adopt(Demo.distribution())
 	s.unlocks.erase("barare")
@@ -7549,6 +7595,7 @@ func _test_distribution() -> void:
 	_test_storage_peek(a)
 	left_press(Vector2i(24,44))
 	_st("ett klick öppnar samma lager och ersätter minirutan", hud.storage_panel.visible and hud.storage_panel.depot.id == a.id and not hud.storage_peek.visible)
+	_test_storage_traffic(a)
 	var keep = hud.storage_panel.find_child("Keep_stal", true, false)
 	if keep != null:
 		keep.item_selected.emit(0)

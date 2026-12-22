@@ -19,7 +19,7 @@ const VEHICLES := {
 
 static func state_text(v: Dictionary) -> String:
 	match v.state:
-		"out": return B.t("Delivering")
+		"out": return B.t("Picking up supplies") if v.carry.is_empty() else B.t("Delivering")
 		"return": return B.t("Returning home")
 		"turn": return B.t("Turning")
 		"blocked": return B.t("Route blocked")
@@ -48,6 +48,16 @@ static func vehicle(s, id: int):
 		if v.id == id:
 			return v
 	return null
+
+static func serves(v: Dictionary, id: int) -> bool:
+	return v.home == id or v.legs.any(func(leg): return leg.id == id)
+
+## På hemvägen pekar to på hemmet. Index hör fortfarande till samma kund.
+## När bilen står hemma finns föregående index kvar inför nästa stoppval.
+static func trip_stop(v: Dictionary) -> int:
+	if v.to == 0:
+		return 0
+	return v.legs[v.index].id if v.to == v.home and v.index >= 0 else v.to
 
 static func enabled(e: Dictionary, kind: String) -> bool:
 	return not e.get("disabled_supply", []).has(kind)

@@ -6110,8 +6110,19 @@ func _distribution_tests() -> void:
 	var v: Dictionary = s.couriers[0]
 	ticks(s,11)
 	check("avstängda fordonslag hämtar inget åt mottagaren", v.carry.is_empty() and v.booking == {"plat":140})
-	ticks(s,180)
+	check("lastning visar rätt förbindelse även före en tom utresa", Game.Distribution.trip_stop(v) == b.id and Game.Distribution.serves(v, a.id) and Game.Distribution.serves(v, b.id))
+	var pickup := false
+	var returning := false
+	for tick in 180:
+		s.tick()
+		if v.state == "out":
+			pickup = Game.Distribution.state_text(v) == B.t("Picking up supplies")
+		if v.state == "return":
+			returning = v.to == a.id and Game.Distribution.trip_stop(v) == b.id
+	check("en bokad retur med tomt flak visas som hämtning", pickup)
+	check("på hemvägen behåller turen sitt kundlager", returning)
 	check("föraren hämtar en ren returfrakt", a.inv.plat == 140 and b.inv.plat == 100)
+	check("hemma igen är förbindelsen kvar men ingen tur pågår", Game.Distribution.serves(v, b.id) and Game.Distribution.trip_stop(v) == 0)
 	s.supply_rule(b.id,"disabled_supply","van",false)
 	ticks(s,11)
 	check("föraren prioriterar stjärnan och fyller resten av flaket", v.carry.get("motor",0) == 60 and v.carry.get("stal",0) == 100 and s.haul_short(b,"motor") == 0, v)
@@ -6191,10 +6202,13 @@ func _distribution_tests() -> void:
 	check("drönaren levererar 40 i taget och återlämnar tomt batteri", b.inv.stal == 160 and v.trips == 4 and a.inv.batteri == 1 and not a.inv.has("laddat") and is_equal_approx(v.power,496.0),v)
 	s = Demo.distribution()
 	check("sex lager och fyra fordon i provfabriken", s.depots().size() >= 6 and s.couriers.size() == 4 and s.couriers[0].legs.size() == 2)
+	var second: int = s.world.at(44,63).id
+	check("bara distributionsbilen är kopplad till det andra stoppet", s.couriers.filter(func(unit): return Game.Distribution.serves(unit, second)) == [s.couriers[0]])
 	ticks(s,1600)
 	check("samma bil försörjer två mottagare och levererar returlasten", s.world.at(26,64).inv.plat == 280 and s.world.at(44,63).inv.motor == 140 and s.world.at(24,44).inv.ram == 120)
 	check("alla fordon återvänder när behovet är täckt", s.couriers.all(func(unit): return unit.to == 0 and unit.state == "idle" and unit.carry.is_empty()) and s.world.at(24,44).inv.stal == 480 and s.world.at(24,44).inv.litium == 120)
 	check("ett stopp kan tas bort när fordonet är hemma", s.distribution_remove(1,s.world.at(44,63).id) == null and s.couriers[0].legs.size() == 1)
+	check("borttaget stopp försvinner ur fordonets förbindelser", not Game.Distribution.serves(s.couriers[0], second))
 
 func _buffer_tests() -> void:
 	print("buffertlager")

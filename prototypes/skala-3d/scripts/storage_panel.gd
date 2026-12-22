@@ -5,11 +5,13 @@ const B = preload("res://scripts/sim/balance.gd")
 const D = preload("res://scripts/sim/distribution.gd")
 const Grid = preload("res://scripts/sim/grid.gd")
 const Freight = preload("res://scripts/freight_panel.gd")
+const Delivery = preload("res://scripts/delivery_panel.gd")
 const GridView = preload("res://scripts/grid_view.gd")
 const Production = preload("res://scripts/production_panel.gd")
 const BLUE := Color("a9c7dc")
 const GREEN := Color("b4de92")
 const GOLD := Color("ffbe6b")
+const RED := Color("ff947e")
 
 var hud
 var depot := {}
@@ -25,11 +27,14 @@ var slots: Label
 var bar: ProgressBar
 var take: Button
 var put: Button
+var traffic: Label
+var fleet: VBoxContainer
+var vehicles := {}
 var _key := []
 var _scrolls := []
 var _last_poll := -1
 
-func refresh(ui, e: Dictionary) -> void:
+func refresh(ui, e: Dictionary, opened := false) -> void:
 	hud = ui
 	var s = hud.main.s
 	var changed := not is_same(e, depot)
@@ -83,9 +88,11 @@ func refresh(ui, e: Dictionary) -> void:
 	for it in wishes:
 		wishes[it].amount.text = str(e.inv.get(it, 0))
 	# Fasta rader medan band, lärlingar och fordon ändrar saldon.
-	if _last_poll == s.tick_n / 5:
+	if not opened and _last_poll == s.tick_n / 5:
 		return
 	_last_poll = s.tick_n / 5
+	if traffic != null:
+		_refresh_traffic(s)
 	Freight.refresh_minimum(e, minimum)
 	for it in wishes:
 		var hs: Dictionary = s.haul_status(e, it)
@@ -93,6 +100,8 @@ func refresh(ui, e: Dictionary) -> void:
 		status.visible = hs.why != "ok"
 		if status.visible:
 			var text: String = hud.haul_status_text(hs)
+			if not vehicles.is_empty() and hs.why == "noidle":
+				text = "[color=#a9c7dc]" + B.t("No delivery booked yet. No apprentice is free.") + "[/color]"
 			if text != status.text:
 				status.text = text
 	var local: Dictionary = s.nearby_surplus(e)
@@ -145,6 +154,9 @@ func _build(s) -> void:
 	wishes.clear()
 	minimum.clear()
 	editor = null
+	traffic = null
+	fleet = null
+	vehicles.clear()
 	var root: VBoxContainer = hud._column(10)
 	add_child(root)
 	var top := _row(10)
@@ -161,6 +173,11 @@ func _build(s) -> void:
 	if depot.has("hub"):
 		_name_field(top, name_box)
 	if s.has_unlock("barare"):
+		traffic = hud._small("")
+		traffic.name = "TrafficSummary"
+		traffic.mouse_filter = MOUSE_FILTER_PASS
+		traffic.tooltip_text = B.t("Active vehicles are loading or travelling to or from this storage.")
+		top.add_child(traffic)
 		top.add_child(hud._top(B.t("Distribution"), "distribution", func(): hud.show_distribution(true, depot.id), B.t("Manage needs and deliveries")))
 		var connect_btn: Button = hud.transport_link_button(func(): hud.show_distribution(true, depot.id, true), true)
 		connect_btn.name = "CreateLink"
@@ -437,6 +454,106 @@ func _settings(col: VBoxContainer, s) -> void:
 	if s.has_unlock("barare"):
 		col.add_child(Freight.terminal_editor(hud, depot))
 	col.add_child(Freight.minimum_editor(hud, depot, minimum))
+	if s.has_unlock("barare"):
+		fleet = hud._column(4 if _tile_size() < 48 else 6)
+		fleet.add_child(HSeparator.new())
+		fleet.add_child(_heading(B.t("Distribution"), "distribution"))
+		col.add_child(fleet)
+
+## Behåll samma knappar och ordning även när ett fordon vänder eller byter last.
+func _refresh_traffic(s) -> void:
+	var active := 0
+	var stopped := 0
+	var linked := {}
+	for v in s.couriers:
+		if not D.serves(v, depot.id):
+			continue
+		linked[v.id] = true
+		if not vehicles.has(v.id):
+			vehicles[v.id] = _vehicle_row(v)
+		var stop := D.trip_stop(v)
+		var here: bool = stop != 0 and (v.home == depot.id or stop == depot.id)
+		var stalled: bool = v.state in ["blocked", "lost", "battery", "full"]
+		if stalled:
+			stopped += 1
+		elif here:
+			active += 1
+		_update_vehicle(s, vehicles[v.id], v, stop, here, stalled)
+	for id in vehicles.keys():
+		if not linked.has(id):
+			var button: Button = vehicles[id].button
+			fleet.remove_child(button)
+			button.queue_free()
+			vehicles.erase(id)
+	fleet.visible = not linked.is_empty()
+	var summary := B.t("No distribution links") if linked.is_empty() else B.t("Active vehicles  %d/%d") % [active, linked.size()]
+	if stopped:
+		summary += "  ·  " + B.t("%d stopped") % stopped
+	traffic.text = summary
+	traffic.modulate = RED if stopped else (GREEN if active else BLUE)
+
+func _vehicle_row(v: Dictionary) -> Dictionary:
+	var button: Button = hud._button("", hud.show_distribution.bind(true, depot.id, false, v.id))
+	button.name = "Delivery_%d" % v.id
+	button.custom_minimum_size.y = 50 if _tile_size() < 48 else 54
+	button.add_theme_stylebox_override("normal", hud._flat(Color("14293c"), Color("30485d")))
+	fleet.add_child(button)
+	var row := _row(8)
+	row.mouse_filter = MOUSE_FILTER_IGNORE
+	button.add_child(row)
+	row.set_anchors_and_offsets_preset(PRESET_FULL_RECT, PRESET_MODE_MINSIZE, 7)
+	var icon: Texture2D = hud.Models.icons.model_icon("supply_" + v.kind, "", 138.0, 96, hud.main.deliveries.preview.bind(v.kind))
+	row.add_child(Freight._icon(icon, 36))
+	var lines: VBoxContainer = hud._column(0)
+	lines.mouse_filter = MOUSE_FILTER_IGNORE
+	row.add_child(lines)
+	var head := _row()
+	var detail := _row(4)
+	for line in [head, detail]:
+		line.mouse_filter = MOUSE_FILTER_IGNORE
+		lines.add_child(line)
+	head.add_child(Freight._text("%s %d" % [D.label(v.kind), v.id], 14, Color("edf6ff"), true))
+	var state := Freight._text("", 14)
+	head.add_child(state)
+	var route := Freight._text("", 13, BLUE, true)
+	detail.add_child(route)
+	var item := Freight._icon(null, 18)
+	detail.add_child(item)
+	var cargo := Freight._text("", 13)
+	detail.add_child(cargo)
+	row.add_child(Freight._text("›", 22, BLUE))
+	return {"button":button, "state":state, "route":route, "item":item, "cargo":cargo}
+
+func _update_vehicle(s, row: Dictionary, v: Dictionary, stop: int, here: bool, stalled: bool) -> void:
+	var state := D.state_text(v)
+	if v.state == "battery":
+		state = B.t("Needs a battery")
+	elif stop != 0 and not here and not stalled:
+		state = B.t("Serving another stop")
+	var other: int = v.home
+	if depot.id == v.home:
+		other = stop if stop != 0 else v.legs[0].id
+	var name_other := D.title(D.depot(s, other))
+	var route := "↔ " + name_other
+	if here:
+		route = (B.t("From %s") if v.to == depot.id else B.t("To %s")) % name_other
+	elif depot.id == v.home and v.legs.size() > 1:
+		route += "  ·  " + B.t("+%d more") % (v.legs.size() - 1)
+	row.route.text = route
+	row.state.text = state
+	row.state.modulate = RED if stalled else (GREEN if here else BLUE)
+	# En bokad returlast är ännu kvar på hyllan. Visa bara verklig last på den här turen.
+	var loaded: bool = here and not v.carry.is_empty()
+	row.item.visible = loaded
+	row.cargo.visible = loaded
+	if loaded:
+		var it: String = v.carry.keys()[0]
+		row.item.texture = hud.item_icon(it)
+		var amount := "%d %s" % [v.carry[it], B.item_name(it)]
+		if v.carry.size() > 1:
+			amount += "  +%d" % (v.carry.size() - 1)
+		row.cargo.text = amount
+	row.button.tooltip_text = route + "\n" + Delivery.vehicle_info(s, v) + "\n" + B.t("Show route")
 
 func _output(col: VBoxContainer) -> void:
 	var links := GridView.inlets(hud.main.world_view.nodes.get(depot.id))

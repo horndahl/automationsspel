@@ -260,6 +260,10 @@ Leveransbilen vid lastkajen kör in med hytten först. Den svänger runt på den
 
 ## Distribution mellan lager
 
+I [lagerfönstret](screenshots/lager-distribution.png) betyder **Aktiva fordon 3/4** att tre av fyra kopplade fordon lastar eller kör en tur till eller från just det här lagret. Driftstopp visas bredvid antalet. Ett fordon med flera stopp räknas en gång och är bara aktivt här när turen gäller det här lagret.
+
+Under **Leveransregler** ser du fordon, riktning, last och status. Håll pekaren över en rad för att se hela lasten och eventuella bokningar för returresan. Klicka på raden för att se fordonets rutt på kartan.
+
 Välj [**Skapa förbindelse**](screenshots/skapa-forbindelse.png) och ett nytt fordon. [Tillgängligt / kostnad](screenshots/distribution-material.png) visar hur mycket du har i ryggsäcken, i lager inom räckhåll och på flaket om du kör. **Saknas just nu** visar vilka varor du behöver och hur många som fattas. Knappen **Bygg och starta** blir aktiv när både material och körväg är klara.
 
 När du har forskat fram **Bärare + packbil** hittar du **Distribution** bredvid **Produktion** i toppraden och under **Översikt** i sidomenyn. På smala skärmar visas en ikon med tre hopkopplade paket. Tryck **U** för att öppna eller stänga sidan. Du kan växla till en annan sida och komma tillbaka till samma lager, kartläge och påbörjade förbindelse. Klickar du på ett distributionsfordon i världen öppnas dess hemmalager.
