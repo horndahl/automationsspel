@@ -272,5 +272,5 @@ func _process(dt: float) -> void:
 		bot.rotation.y = lerp_angle(bot.rotation.y, atan2(-move.x, -move.z), minf(dt * 16.0, 1.0))
 	bot.position = bot.position.lerp(dest, 1.0 - exp(-dt * (4 if f.built else 20))) if active else dest
 	Robot.animate(bot, (f.sim.tick_n + frac) / B.TPS, dt, {"walk": move.length() > 0.04, "work": r.state == "build",
-		"carry": int(r.carry.get("plat", 0)) > 0, "item": B.item_color("plat")})
+		"job": "build", "carry": int(r.carry.get("plat", 0)) > 0, "cargo": "plat", "item": B.item_color("plat")})
 	view.render_target_update_mode = SubViewport.UPDATE_ONCE

@@ -6,6 +6,7 @@ extends RefCounted
 const Robot = preload("res://scripts/robot.gd")
 const ORANGE := Color("e2792c")
 const Models = preload("res://scripts/models.gd")
+const Workshop = preload("res://scripts/workshop.gd")
 const Shapes = preload("res://scripts/shapes.gd")
 static var _deck: Mesh
 
@@ -44,6 +45,7 @@ static func build() -> Node3D:
 	var black := Robot._mat(Color("0d0e12"), 0.0, 0.15)
 	var n := Node3D.new()
 	var rig := Robot._node(n, "Rig", Vector3.ZERO)
+	Workshop.fit(rig, "carrier")
 	# chassit och flaket
 	Robot._part(rig, Robot._rbox(1.0, 0.3, 1.7, 0.1), main, Vector3(0, 0.45, 0))
 	Robot._part(rig, Robot._rbox(1.04, 0.08, 1.74, 0.03), acc, Vector3(0, 0.33, 0))
@@ -63,6 +65,7 @@ static func build() -> Node3D:
 			Robot._part(w, Robot._cyl(0.24, 0.2), black, Vector3.ZERO, Vector3(0, 0, PI / 2))
 			Robot._part(w, Robot._cyl(0.11, 0.22), acc, Vector3.ZERO, Vector3(0, 0, PI / 2))
 			Robot._part(w, Robot._box(0.23, 0.05, 0.3), dark, Vector3.ZERO) # en eker, så att snurret syns
+			Robot._combine(w, "carrier_wheel")
 			i += 1
 	# huvudet längst fram, med samma ansikte som lärlingen
 	var head := Robot._node(rig, "Head", Vector3(0, 0.6, -0.62))
@@ -70,12 +73,17 @@ static func build() -> Node3D:
 	Robot._part(head, Robot._rbox(0.58, 0.34, 0.04, 0.018), black, Vector3(0, 0.22, -0.19))
 	var face := Robot._part(head, Robot._quad(0.5, 0.5 * Robot.FACE_H / Robot.FACE_W), Robot._decal(Robot._face("idle"), 1.5), Vector3(0, 0.22, -0.2125), Vector3(0, PI, 0))
 	face.name = "Face"
-	var ant := Robot._node(head, "Ant", Vector3(0.22, 0.44, 0.05))
+	Robot._part(head, Robot._rbox(0.736, 0.093, 0.474, 0.045), acc, Vector3(0, 0.442, -0.02))
+	Robot._part(head, Robot._box(0.116, 0.022, 0.415), main, Vector3(-0.141, 0.49, -0.022))
+	var ant := Robot._node(head, "Ant", Vector3(0.22, 0.48, 0.05))
 	Robot._part(ant, Robot._cyl(0.016, 0.3), dark, Vector3(0, 0.15, 0))
 	Robot._part(ant, Robot._ball(0.06), Robot._mat(Color("ffc21f"), 0.9), Vector3(0, 0.32, 0))
 	for sx in [-1.0, 1.0]:
 		Robot._part(rig, Robot._ball(0.055), Robot._mat(Color("fff0c0"), 1.6), Vector3(0.36 * sx, 0.47, -0.86)) # lyktor
 	Robot._node(rig, "Crates", Vector3(0, 0.67, 0.22))
+	Robot._combine(ant, "carrier_antenna")
+	Robot._combine(head, "carrier_head")
+	Robot._combine(rig, "carrier_deck")
 	return n
 
 ## Lådorna på flaket: en per bunt, höjden efter hur full bunten är. `stacks` är [[vara, antal], …].

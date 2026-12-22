@@ -3,6 +3,7 @@ extends RefCounted
 ## hjulen delar nät och de främre sitter på egna styrleder.
 const S = preload("res://scripts/shapes.gd")
 const Models = preload("res://scripts/models.gd")
+const Workshop = preload("res://scripts/workshop.gd")
 const WHEELS := ["WheelFL", "WheelFR", "WheelML", "WheelMR", "WheelRL", "WheelRR"]
 const RADIUS := 0.45
 static var _body: Mesh
@@ -25,6 +26,7 @@ static func build() -> Node3D:
 	body.name = "Body"
 	body.mesh = _body
 	truck.add_child(body)
+	Workshop.fit(truck, "box")
 	for i in 6:
 		var pos := Vector3(-0.88 if i % 2 == 0 else 0.88, RADIUS, [-1.84, 0.99, 2.03][i / 2])
 		var joint := truck

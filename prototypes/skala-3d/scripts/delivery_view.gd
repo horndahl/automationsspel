@@ -4,6 +4,7 @@ extends RefCounted
 const S = preload("res://scripts/shapes.gd")
 const Truck = preload("res://scripts/box_truck.gd")
 const Models = preload("res://scripts/models.gd")
+const Workshop = preload("res://scripts/workshop.gd")
 const B = preload("res://scripts/sim/balance.gd")
 const PackVan = preload("res://scripts/sim/pack_van.gd")
 const D = preload("res://scripts/sim/distribution.gd")
@@ -37,7 +38,7 @@ func _tire(n) -> void:
 		if i%2 == 0:
 			_box(n,chrome,0.22,0.036,0.036,0,0.135*cos(a),0.135*sin(a))
 
-func _driver(n: Node3D, y: float, z: float, bike: bool) -> void:
+func _driver(n: Node3D, y: float, z: float, bike: bool, cap: Material) -> void:
 	var bot := Node3D.new()
 	n.add_child(bot)
 	bot.position = Vector3(0,y,z)
@@ -50,8 +51,11 @@ func _driver(n: Node3D, y: float, z: float, bike: bool) -> void:
 	S.chamfer(bot,white,0.76,0.57,-0.02,0.415,0.915,0.115,0.026)
 	_box(bot,orange,0.631,0.444,0.065,0,0.665,-0.282)
 	_box(bot,ink,0.59,0.39,0.055,0,0.666,-0.299)
-	_box(bot,white,0.53,0.033,0.34,0,0.923,0)
-	_bar(bot,dark,Vector3(0,0.94,0),Vector3(0.13,1.10,0.045),0.018)
+	# Förarens skärm och reflexband syns genom panoramataket.
+	S.chamfer(bot,cap,0.798,0.617,-0.032,0.869,0.986,0.097,0.045)
+	S.chamfer(bot,ink,0.622,0.207,-0.28,0.855,0.895,0.048)
+	_box(bot,white,0.108,0.022,0.513,-0.146,0.988,-0.038)
+	_bar(bot,dark,Vector3(0,0.972,0),Vector3(0.13,1.10,0.045),0.018)
 	_ball(bot,amber,0.056,0.13,1.10,0.045)
 	for side in [-1.0,1.0]:
 		for part in [[0.37,0.15,orange],[0.405,0.115,dark],[0.422,0.087,cyan],[0.436,0.064,dark]]:
@@ -105,11 +109,11 @@ func _road(n: Node3D, bike: bool, pack := false) -> void:
 		_box(n,dark,0.41,0.108,0.455,0,0.724,0.651)
 		for side in [-1,1]:
 			_bar(n,chrome,Vector3(0.16*side,0.324,0.855),Vector3(0.16*side,0.58,0.43),0.032)
-		_driver(n,0.79,0.653,true)
+		_driver(n,0.79,0.653,true,paint)
 	else:
 		S.chamfer(n,paint,1.53,1.49,-0.77,0.51,0.963,0.088,0.032)
 		_box(n,dark,1.33,0.09,1.13,0,0.974,-0.63)
-		_driver(n,1.025,-0.619,false)
+		_driver(n,1.025,-0.619,false,paint)
 		_box(n,white,1.51,0.96,0.078,0,1.404,-0.076)
 		# Öppet panoramatak så att föraren syns även i den vanliga kameravinkeln.
 		S.chamfer(n,white,1.57,0.31,-0.144,1.97,2.068,0.07)
@@ -265,6 +269,7 @@ func _build(parent, v: Dictionary) -> Dictionary:
 				for j in [-1,1]:
 					entry.rotors.append(_add(n,"blade",Vector3(k*0.78,1.152,j*0.741)))
 		else:
+			Workshop.fit(n, v.kind)
 			entry.packages.append(_add(n,v.kind+"1"))
 			var bike: bool = v.kind == "moped"
 			for k in [-1,1]:

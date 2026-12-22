@@ -7,6 +7,7 @@ const Grid = preload("res://scripts/sim/grid.gd")
 const Game = preload("res://scripts/sim/game.gd")
 const Demo = preload("res://scripts/demo.gd")
 const Models = preload("res://scripts/models.gd")
+const Workshop = preload("res://scripts/workshop.gd")
 const BoxTruck = preload("res://scripts/box_truck.gd")
 const FieldRig = preload("res://scripts/field_rig.gd")
 const GridView = preload("res://scripts/grid_view.gd")
@@ -81,6 +82,7 @@ var _remote_hint_ms := 0
 var _site_refresh_pending := false
 var teach = null # {"robot": id, "steps": []} medan jag visar en syssla
 var robot_nodes := {} # id -> Node3D
+var _robot_clock := 0.0
 var selected_carrier := -1 # bäraren som är vald i världen
 var route_rec = null # {"carrier": id eller -1 för en ny, "steps": [], "last": Vector2} medan jag kör en rutt
 var deliveries := preload("res://scripts/delivery_view.gd").new()
@@ -459,6 +461,8 @@ func _ready() -> void:
 		selected_robot = 1
 		chore_labels = "nummer"
 		hud.refresh_context()
+	if args.get("demo") == "verkstadslag":
+		facing = yaw + PI
 	if args.has("flow") and args.has("demo"):
 		hud.toggle_flow()
 	net = Net.new()
@@ -1301,6 +1305,8 @@ const ROBOT_STATE := {"idle": "waiting for a chore", "walk": "walking", "mine": 
 	"fetch": "fetching material", "tobuild": "carrying to the build", "build": "building", "nomat": "Waiting for building materials", "occupied": "All build sites are taken", "no_path": "path blocked"}
 
 func _update_robots(dt: float) -> void:
+	if not halted():
+		_robot_clock += dt
 	var seen := {}
 	var authors := {}
 	for project in s.ideas:
@@ -1321,6 +1327,7 @@ func _update_robots(dt: float) -> void:
 		if n == null:
 			n = Robot.build(id - 1)
 			n.scale = Vector3.ONE * 0.85
+			n.rotation.y = yaw + PI
 			var l := Label3D.new()
 			l.name = "Tag"
 			l.billboard = BaseMaterial3D.BILLBOARD_ENABLED
@@ -1345,17 +1352,38 @@ func _update_robots(dt: float) -> void:
 			if move.length() > 0.02:
 				n.rotation.y = lerp_angle(n.rotation.y, atan2(-move.x, -move.z), minf(1.0, dt * 10.0))
 			n.position = n.position.lerp(target, minf(1.0, dt * 12.0))
-		var t := Time.get_ticks_msec() / 1000.0 + id
+		var t := _robot_clock + id
+		var watching: bool = teach != null and int(teach.robot) == id
 		var working: bool = r.state in ["mine", "chop", "coal", "feed", "build", "tend"]
 		if working:
 			# vänd dig mot det du arbetar med
 			var ch = s.chore_by_id(r.chore)
-			if ch != null and not ch.steps.is_empty():
+			var aim := Vector2.INF
+			if r.state == "build":
+				# Sök bara när slaget börjar. En stor stämpel kan ha många byggplatser.
+				if not n.has_meta("build_aim"):
+					for site in s.sites:
+						if int(site.by) == id:
+							n.set_meta("build_aim", Vector2(site.x + site.w * 0.5, site.y + site.h * 0.5))
+							break
+				aim = n.get_meta("build_aim", Vector2.INF)
+			elif r.get("dump") != null:
+				aim = Vector2(r.dump) + Vector2(0.5, 0.5)
+			elif ch != null and not ch.steps.is_empty():
 				var st: Dictionary = ch.steps[int(r.step) % ch.steps.size()]
 				var c: Vector2i = r.tc if r.tc != null else st.c
-				var look := Vector3(c.x + 0.5, 0, c.y + 0.5) - n.position
+				if st.k == r.state:
+					aim = Vector2(c) + Vector2(0.5, 0.5)
+			if aim.is_finite() and aim.distance_squared_to(Vector2(n.position.x, n.position.z)) > 0.01:
+				var look := Vector3(aim.x, 0, aim.y) - n.position
 				n.rotation.y = lerp_angle(n.rotation.y, atan2(-look.x, -look.z), minf(1.0, dt * 10.0))
-		# kartongens etikett får färgen av det den bär mest av
+		elif watching or (id == selected_robot and r.state == "idle" and move.length() <= 0.02):
+			var toward: Vector2 = s.player - Vector2(r.x, r.y)
+			var heading := atan2(-toward.x, -toward.y) if watching and toward.length_squared() > 0.01 else yaw + PI
+			n.rotation.y = lerp_angle(n.rotation.y, heading, minf(1.0, dt * 9.0))
+		if r.state != "build" and n.has_meta("build_aim"):
+			n.remove_meta("build_aim")
+		# Visa det lärlingen bär mest av.
 		var carry: Dictionary = r.get("carry", {})
 		var best := ""
 		for it in carry:
@@ -1366,12 +1394,12 @@ func _update_robots(dt: float) -> void:
 			mood = "sad"
 		elif best != "" or working:
 			mood = "happy"
-		# att hacka och fylla på görs med händerna fria; annars bärs lasten i famnen
-		Robot.animate(n, t, dt, {"walk": move.length() > 0.02 and not working, "work": working and r.state != "feed",
+		Robot.animate(n, t, dt, {"walk": move.length() > 0.02 and not working, "work": working and r.state not in ["feed", "coal"],
+			"job": r.state, "watch": watching, "selected": id == selected_robot, "cargo": best,
 			"carry": best != "", "mood": mood, "item": B.item_color(best) if best != "" else Color.WHITE})
 		var tag: Label3D = n.get_node("Tag")
 		var txt := "#%d" % id
-		if teach != null and int(teach.robot) == id:
+		if watching:
 			txt = B.t("Apprentice %d · watching") % id
 		elif (id == selected_robot and not working) or s.robots.size() == 1:
 			if r.state == "nomat" and r.has("shortage"):
@@ -1382,6 +1410,9 @@ func _update_robots(dt: float) -> void:
 			txt += " !"
 		if tag.text != txt:
 			tag.text = txt
+		# En lång status överst, fri från grannens nummer när de står bredvid varandra.
+		var raised: bool = s.robots.size() > 1 and (watching or (id == selected_robot and not working))
+		tag.position.y = 2.0 + (0.75 * zoom if raised else 0.0)
 		tag.modulate = Color("ff9c75") if Game.robot_stuck(r) else (Color("73ffd8") if id == selected_robot else Color.WHITE)
 		tag.visible = zoom < GridView.FAR_ZOOM or id == selected_robot # på håll bara den valda
 		var idea := n.get_node_or_null("Idea") as Sprite3D
@@ -1394,9 +1425,9 @@ func _update_robots(dt: float) -> void:
 			idea.pixel_size = 0.00057
 			idea.no_depth_test = true
 			idea.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-			idea.position.y = 2.77
 			n.add_child(idea)
 		if idea != null:
+			idea.position.y = tag.position.y + 0.77
 			idea.visible = tag.visible and authors.has(id)
 	for id in robot_nodes.keys():
 		if not seen.has(id):
@@ -2193,6 +2224,8 @@ func _garage() -> MeshInstance3D:
 			S._part(base, S._box(0.085, 0.018, 1.09), yellow, Vector3(jamb - side * 0.25, 0.032, back))
 	var facade := MeshInstance3D.new()
 	facade.mesh = Models.one_surface(S.merged(base))
+	Workshop.fit(facade, "garage")
+	facade.get_node("Fittings").position = Vector3(mid, 0, back)
 	base.free()
 	return facade
 
@@ -2603,7 +2636,7 @@ func _build_landmarks() -> void:
 	add_child(dish)
 	radar_head = dish.find_child("Head", true, false)
 	# lastbilen vid lastkajen
-	truck = Models.inst("truck")
+	truck = Workshop.model("truck")
 	Models.one(truck)
 	for axle in ["FrontAxle", "RearAxle"]:
 		truck_axles.append(truck.find_child(axle, true, false))
@@ -3224,7 +3257,7 @@ func clear_parking(nodes: Dictionary) -> void:
 	nodes.clear()
 
 static func vehicle_model(cargo) -> Node3D:
-	return BoxTruck.build() if Game.is_box(cargo) else Models.inst("car")
+	return BoxTruck.build() if Game.is_box(cargo) else Workshop.model("car")
 
 ## En stillastående bil kräver ingen animering. Uppdatera bara vid byte,
 ## köp och återanslutning. Den aktiva bilens modell återanvänds.
@@ -4016,7 +4049,7 @@ func _placement_model(t: Dictionary, model: String) -> Node3D:
 		if m != null:
 			var v: Dictionary = m.versions[-1]
 			return GridView.FactoryCase.body(model == "hall", v.card.outputs, Grid.box_size(v.frame))
-	return Models.inst(model) if model != "" else Node3D.new()
+	return Workshop.model(model) if model != "" else Node3D.new()
 
 ## Samma rörböjar i den vridna mallen som på de väntande byggplatserna.
 func _pipe_cells(parts: Array) -> Dictionary:

@@ -6,6 +6,7 @@ const B = preload("res://scripts/sim/balance.gd")
 const Grid = preload("res://scripts/sim/grid.gd")
 const Game = preload("res://scripts/sim/game.gd")
 const Models = preload("res://scripts/models.gd")
+const Workshop = preload("res://scripts/workshop.gd")
 const Shapes = preload("res://scripts/shapes.gd")
 const FactoryCase = preload("res://scripts/factory_case.gd")
 const Bridge = preload("res://scripts/belt_bridge.gd")
@@ -524,7 +525,7 @@ func _make(e: Dictionary, shape: int, links: Array, track := -1) -> Node3D:
 				sample.scale = Vector3.ONE * (0.17 / mesh.get_aabb().size[mesh.get_aabb().size.max_axis_index()])
 				sample.name = "Filter"
 		"machine":
-			n = Models.inst(e.mtype)
+			n = Workshop.model(e.mtype)
 			n.rotation.y = rot_y(e.rot)
 			var lm := StandardMaterial3D.new()
 			lm.emission_enabled = true
@@ -585,7 +586,7 @@ func _make(e: Dictionary, shape: int, links: Array, track := -1) -> Node3D:
 				n.add_child(chip)
 		"sink":
 			if is_world and e.role != "depot":
-				n = Models.inst("dock")
+				n = Workshop.model("dock")
 				n.add_child(_label(B.t("Loading dock · Norrsken Rymdteknik"), Vector3(0.2, 3.42, 0), 44))
 			else:
 				n = Models.inst("central" if e.has("hub") else "store")
@@ -608,7 +609,7 @@ func _make(e: Dictionary, shape: int, links: Array, track := -1) -> Node3D:
 						mark.visibility_range_end = 24.0
 						n.add_child(mark)
 		"drill":
-			n = Models.inst("drill")
+			n = Workshop.model("drill")
 			n.rotation.y = rot_y(e.rot)
 			n.add_child(drill_spout(e.rot, e.get("far_outlet", false)))
 			if is_world:
@@ -666,11 +667,12 @@ func _make(e: Dictionary, shape: int, links: Array, track := -1) -> Node3D:
 			if _workshop:
 				n = Node3D.new()
 				n.add_child(Shapes.fitting("workshop"))
+				Workshop.fit(n, "workshop")
 				var lug := Shapes.fitting("terminal")
 				lug.position = GARAGE_LUG
 				n.add_child(lug)
 			else:
-				n = Models.inst("workbench")
+				n = Workshop.model("workbench")
 				n.add_child(Shapes.fitting("bench_tools"))
 				n.add_child(_label(B.t("Workbench (E)"), Vector3(0, 2.68, -0.55), 40))
 		"instance":

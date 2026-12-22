@@ -10,6 +10,8 @@ const Production = preload("res://scripts/sim/production.gd")
 const Report = preload("res://scripts/production_report.gd")
 const Advisor = preload("res://scripts/advisor.gd")
 const GridView = preload("res://scripts/grid_view.gd")
+const Robot = preload("res://scripts/robot.gd")
+const Workshop = preload("res://scripts/workshop.gd")
 const RobotPath = preload("res://scripts/sim/robot_path.gd")
 const InstanceView = preload("res://scripts/instance_view.gd")
 const Bridge = preload("res://scripts/belt_bridge.gd")
@@ -5373,7 +5375,58 @@ func _tree_tests() -> void:
 	check("malm är inte ett träd", s.mining != null and not s.mining.tree and s.tree_at(27, 11) == "")
 	check("veden har en modell och ett namn", Models.has("item_ved") and B.item_name("ved") == "Ved" and "ved" in B.ITEMS)
 
+func _crew_tests() -> void:
+	var yard = Demo.build("verkstadslag")
+	check("verkstadslaget har fyra lediga, två som delar en syssla och två olika bilar",
+		yard.robots.size() == 6 and yard.robots[4].chore != "" and yard.robots[4].chore == yard.robots[5].chore
+		and yard.robots.slice(0, 4).all(func(r): return r.chore == "")
+		and yard.cars.size() == 2 and Game.is_box(yard.vehicle_bed(2)))
+	var helmets := {}
+	for i in 5:
+		var bot := Robot.build(i)
+		var portrait := Robot.portrait(Robot.style(i))
+		var head: Node3D = bot.get_node("Rig/Body/Head")
+		var helmet: Mesh = head.get_node("Shell").mesh
+		helmets[helmet] = true
+		check("porträtt och hjälm delar samma modell " + str(i + 1), helmet == portrait.get_node("Head/Shell").mesh
+			and helmet.get_surface_count() == 1 and head.get_node("Face").material_override != portrait.get_node("Head/Face").material_override)
+		portrait.free()
+		bot.free()
+	check("fyra hjälmar oavsett hur många lärlingar", helmets.size() == 4)
+	var member := Robot.build()
+	var arm: Node3D = member.get_node("Rig/Body/ArmR")
+	var tool: MeshInstance3D = arm.get_node("Tool")
+	var box: Node3D = member.get_node("Rig/Body/Box")
+	Robot.animate(member, 0.0, 1.0, {"selected": true})
+	Robot.animate(member, 0.5, 1.0, {"selected": true})
+	check("ledig lärling hälsar på val", arm.rotation.z > 1.0 and not tool.visible and not box.visible)
+	var tools := {}
+	for job in ["mine", "build", "chop", "tend"]:
+		Robot.animate(member, 0.6, 1.0, {"selected": true, "work": true, "job": job, "carry": true})
+		check("jobbet tar över hälsning och last " + job, tool.visible and not box.visible and arm.rotation.z < 0.3)
+		tools[tool.mesh] = true
+	check("hacka, klubba, yxa och kratta har var sitt nät", tools.size() == 4)
+	for it in ["kol", "plat", "trad"]:
+		Robot.animate(member, 0.7, 1.0, {"carry": true, "cargo": it, "job": "feed"})
+		check("överlämning visar lasten " + it, not tool.visible and box.visible and box.get_node("Sample").mesh == Models.one_surface(Models.cargo_mesh("item_" + it)))
+	Robot.animate(member, 0.8, 1.0, {"job": "feed"})
+	Robot.animate(member, 1.04, 1.0, {"walk": true})
+	check("nickar efter avlämning utan att stoppa gången", member.get_node("Rig/Body/Head").rotation.x < -0.2 and not box.visible)
+	Robot.animate(member, 1.1, 1.0, {"watch": true})
+	check("uppmärksam under upplärning, med händerna fria", not tool.visible and not box.visible
+		and member.get_node("Rig/Body/Head/Face").material_override.albedo_texture == Robot._face("watch"))
+	member.free()
+	for kind in B.MACHINES.keys() + ["drill", "workbench", "dock", "car", "truck"]:
+		var instance := Workshop.model(kind)
+		var copy := Workshop.model(kind)
+		check("beslagen följer modellen och delas " + kind, instance.has_node("Fittings")
+			and instance.get_node("Fittings").mesh.get_surface_count() == 1
+			and instance.get_node("Fittings").mesh == copy.get_node("Fittings").mesh)
+		instance.free()
+		copy.free()
+
 func _workshop_detail_tests() -> void:
+	_crew_tests()
 	var workshop := Shapes.fitting("workshop")
 	var tools := Shapes.fitting("bench_tools")
 	check("uppfinnarverkstaden har eget bänkstativ och skärmar efter uppgraderingen",

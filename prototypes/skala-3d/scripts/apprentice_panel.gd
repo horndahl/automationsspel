@@ -24,7 +24,6 @@ var mode := Filter.ALL
 var _members := {}
 var _world := 0
 var _timer := 0.0
-var _robot: Texture2D
 var _styles := []
 
 func setup(owner_hud) -> void:
@@ -136,14 +135,7 @@ func _card(id: int) -> Dictionary:
 	row.add_theme_constant_override("separation", 12)
 	panel.add_child(row)
 	list.add_child(panel)
-	var icon := TextureRect.new()
-	if _robot == null:
-		_robot = Models.icons.robot_icon()
-	icon.texture = _robot
-	icon.custom_minimum_size = Vector2(44, 44)
-	icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	row.add_child(icon)
+	row.add_child(Models.icons.portrait(id, 44))
 	var info: VBoxContainer = hud._column(3)
 	row.add_child(info)
 	var first := HBoxContainer.new()

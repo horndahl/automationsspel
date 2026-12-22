@@ -3,6 +3,7 @@ extends SceneTree
 ## Med --demo=skapbil --travel går och kör man samma sträcka i ×1 och ×4.
 ## Med --demo=skapbil --speed kontrolleras förflyttning i ×1, ×2 och ×4 samt paus.
 ## Lägg till --active för 160 motorlinjer med el, in- och utmatning i ×4.
+## Med --demo=lagarbete --large arbetar 24 lärlingar i bild i ×4 i den stora fabriken.
 ## godot --disable-vsync --resolution 1600x900 -s res://tests/frame_times.gd -- --demo=fel --lang=sv --mute --tid=0.3 --prof
 
 const B = preload("res://scripts/sim/balance.gd")
@@ -282,12 +283,22 @@ func _run() -> void:
 	elif args.has("--demo=lagarbete"):
 		game.hud.toggle_compact()
 		await _measure("team", 0.82)
-		game.s.store = {"plat": 200, "motor": 40, "trad": 200}
-		for i in 9:
+		var large := args.has("--large")
+		game.s.store = {"plat": 300, "motor": 60, "trad": 300}
+		if large:
+			game.s.player = Vector2(24.5, 17.5)
+		for i in (21 if large else 9):
 			assert(game.s.buy_robot(21 + i % 3, 16 + i / 3) == null)
 			assert(game.s.assign_chore(i + 4, "s1") == null)
 		_add_load(0, 24)
-		await _measure("team12", 2.45)
+		if large:
+			# Behåll kameran vid malmfältet i stället för att flytta till lastslingorna.
+			game.s.player = Vector2(25.5, 15.5)
+			game.set_speed(4)
+			await _measure("team24_5k_x4", 1.24)
+			assert(game.robot_nodes.values().filter(func(n): return n.visible).size() == 24)
+		else:
+			await _measure("team12", 2.45)
 	elif args.has("--demo=sortering"):
 		game.selected_id = game.s.world.at(24, 35).id
 		game.hud.toggle_compact()

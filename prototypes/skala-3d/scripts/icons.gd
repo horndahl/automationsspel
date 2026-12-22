@@ -5,6 +5,7 @@ extends Node
 const B = preload("res://scripts/sim/balance.gd")
 const FactoryCase = preload("res://scripts/factory_case.gd")
 const Models = preload("res://scripts/models.gd")
+const Workshop = preload("res://scripts/workshop.gd")
 const Robot = preload("res://scripts/robot.gd")
 const BoxTruck = preload("res://scripts/box_truck.gd")
 const Bridge = preload("res://scripts/belt_bridge.gd")
@@ -113,8 +114,8 @@ func workshop_model(spec: String) -> Node3D:
 				"robot": return Robot.build()
 				"lager": key = "store"
 				"select": key = "player"
-				"copy": key = "container"
-	return Models.inst(key if Models.has(key) else "item")
+				"copy": return FactoryCase.icon(false)
+	return Workshop.model(key if Models.has(key) else "item")
 
 ## Samma pilar och brohöjd som i världen. Stillbilden tas alltid vid samma fas.
 func _belt_model(bridge: bool) -> Node3D:
@@ -131,6 +132,16 @@ func _belt_model(bridge: bool) -> Node3D:
 func robot_icon() -> Texture2D:
 	return model_icon("tool_robot", "", 205.0, 128, Robot.build)
 
+func portrait(id: int, px: int) -> TextureRect:
+	var kind := Robot.style(id - 1)
+	var icon := TextureRect.new()
+	icon.texture = model_icon("apprentice_%d" % kind, "", 198.0, 96, Robot.portrait.bind(kind))
+	icon.custom_minimum_size = Vector2(px, px)
+	icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	return icon
+
 ## Bygg även de sammansatta modellerna först efter uppslag i cachen. Annars blir
 ## en lös lärling och en bädd med fyra träd kvar i minnet vid varje verktygsbyte.
 func model_icon(key: String, model: String, yaw := 35.0, px := 128, make_model := Callable()) -> Texture2D:
@@ -142,7 +153,7 @@ func model_icon(key: String, model: String, yaw := 35.0, px := 128, make_model :
 	vp.transparent_bg = true
 	vp.render_target_update_mode = SubViewport.UPDATE_ONCE
 	add_child(vp)
-	var m: Node3D = make_model.call() if make_model.is_valid() else Models.inst(model)
+	var m: Node3D = make_model.call() if make_model.is_valid() else Workshop.model(model)
 	m.rotation_degrees = Vector3(0, yaw, 0)
 	vp.add_child(m)
 	var aabb := AABB()

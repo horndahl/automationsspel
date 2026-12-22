@@ -1069,7 +1069,7 @@ func _build_pack() -> void:
 	root.add_child(p)
 
 func _flatbed_icon_model() -> Node3D:
-	var car: Node3D = Models.inst("car")
+	var car: Node3D = Workshop.model("car")
 	var trailer: Node3D = main._new_trailer()
 	trailer.position.z = main.HITCH
 	car.add_child(trailer)
@@ -2627,6 +2627,7 @@ func measure_progress(value: float) -> void:
 # ---------- ryggsäcken (Q) ----------
 
 const Models = preload("res://scripts/models.gd")
+const Workshop = preload("res://scripts/workshop.gd")
 var bag_panel: PanelContainer
 var bag_body: VBoxContainer
 var bag_tabs: HBoxContainer
@@ -7823,6 +7824,7 @@ func _context_robot() -> void:
 		return
 	var id: int = int(rb.id)
 	var top := HBoxContainer.new()
+	top.add_child(Models.icons.portrait(id, 36))
 	var title := _h(B.t("Apprentice %d") % id)
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	top.add_child(title)

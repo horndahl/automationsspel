@@ -1,16 +1,16 @@
 extends SceneTree
-## Ritar lärlingen i fem lägen på en rad och sparar en bild. Används när utseendet eller rörelserna ändras.
+## Ritar arbetslaget i olika lägen på en rad. Används när utseendet eller rörelserna ändras.
 ## Kör: godot --path . -s res://tests/robot_preview.gd -- --out=fil.png [--t=0.4] [--yaw=25]
 
 const Robot = preload("res://scripts/robot.gd")
 const B = preload("res://scripts/sim/balance.gd")
 
 const POSES := [
-	{"mood": "idle"},
-	{"walk": true, "mood": "idle"},
+	{"selected": true},
+	{"watch": true},
 	{"walk": true, "carry": true, "mood": "happy", "item": "koppar"},
-	{"carry": true, "mood": "happy", "item": "metall"},
-	{"work": true, "mood": "happy"},
+	{"work": true, "job": "build", "mood": "happy"},
+	{"work": true, "job": "mine", "mood": "happy"},
 	{"mood": "sad"},
 ]
 
@@ -67,8 +67,9 @@ func _process(_dt: float) -> bool:
 	for i in bots.size():
 		var p: Dictionary = POSES[i].duplicate()
 		if p.has("item"):
+			p.cargo = p.item
 			p.item = B.item_color(p.item)
-		Robot.animate(bots[i], t0, 1.0, p)
+		Robot.animate(bots[i], 0.0 if frame == 1 else t0, 1.0, p)
 	if frame == 12:
 		get_root().get_texture().get_image().save_png(out)
 		print("bild: ", out)

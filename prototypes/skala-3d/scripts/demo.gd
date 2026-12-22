@@ -984,6 +984,28 @@ static func build(name: String):
 			for i in B.TICKS_PER_MIN:
 				s.tick()
 			return s
+		"verkstadslag":
+			# Fyra lediga vid arbetsbänken. Två kollegor kan redan visa en syssla österut.
+			var s = floor_phase()
+			s.unlocks.append_array(["robot", "lager", "lastbil"])
+			s.store = {"plat": 240, "trad": 150, "motor": 60, "stal": 60}
+			s.place_car(Vector2(8.47, 15.92))
+			s.car.dir = 2.67
+			s.buy_box_truck(2)
+			s.place_car(Vector2(17.92, 13.45))
+			s.car.dir = -2.91
+			s.player = Vector2(12.5, 17.6)
+			for x in [10, 11, 13, 14]:
+				s.buy_robot(x, 17)
+			s.player = Vector2(24.5, 15.1)
+			s.build("floor", {"kind": "lager"}, 24, 17, 1, false)
+			for x in [24, 25]:
+				s.buy_robot(x, 15)
+			s.teach_robot(5, [{"k": "mine", "c": Vector2i(25, 11), "p": Vector2(25.5, 13.3), "n": 3},
+				{"k": "feed", "c": Vector2i(24, 17), "p": Vector2(24.5, 16.5)}])
+			s.assign_chore(6, s.robots[4].chore)
+			s.player = Vector2(12.5, 17.6)
+			return s
 		"verkstad":
 			# Bilen får plåt på band. Lämna tråd själv eller låt lärlingarna hämta.
 			var s = floor_phase()

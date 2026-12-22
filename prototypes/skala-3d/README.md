@@ -11,6 +11,12 @@ Spelets regel: **en färdig fabrik blir en maskin.** Det du bygger i arbetsbänk
 
 ## Detaljer i verkstaden och fabriken
 
+I [Verkstadslaget](Prova/Prova-verkstadslag.cmd) står fyra lediga lärlingar vid garaget. Välj en så hälsar den. Öppna **L** för att hitta samma hjälm i listan. Välj **Visa** på lärling 5 eller 6 och följ metallen från fältet till lagret. Du kan också ge de andra samma syssla.
+
+![Lärlingarna hälsar vid Uppfinnarverkstaden](screenshots/larlingslag.png)
+
+[Titta närmare på garaget och fordonen](screenshots/verkstadslag.png). Nycklarna på verktygstavlan återkommer som märken på bilar och lastkaj. På maskinerna syns samma mätstickor och beslag som på ritbordet.
+
 På bänken i garaget ligger en blå ritning bredvid skruvstädet. Tryck **E** vid bänken så hittar du samma skiss intill byggytan. Här kan du följa en bit malm från luckan med pilen, genom maskinerna och hela vägen till förrådet.
 
 När du förseglar ritningen viks verkstaden ihop till en låda. Du känner igen ritbordets orange hörnbeslag och ljusa mätskala även när du placerar ut den. På taket sitter miniatyrer av upp till tre olika varor som just den kopian tillverkar. Fläktarna snurrar och det kommer små pustar ur ventilationen när den arbetar.
@@ -93,6 +99,7 @@ Vanliga spel sparas automatiskt var tionde sekund och när fönstret stängs. Fi
 | [`Prova-insyn.cmd`](Prova/Prova-insyn.cmd) | öppnar två motorlinjer där den nedre saknar koppar |
 | [`Prova-verkstadsmodell.cmd`](Prova/Prova-verkstadsmodell.cmd) | visar samma motorlinje med och utan lock. Tryck **I** för att växla. |
 | [`Prova-larlingar.cmd`](Prova/Prova-larlingar.cmd) | visar tre lärlingar som delar upp ett malmfält och går runt en solpanel |
+| [`Prova-verkstadslag.cmd`](Prova/Prova-verkstadslag.cmd) | visar fyra lediga lärlingar, två gruvarbetare och båda bilmodellerna vid garaget |
 | [`Prova-skaplastbil.cmd`](Prova/Prova-skaplastbil.cmd) | startar vid Verkstaden med en skåplastbil och en flakbil |
 | [`Prova-lastrutt.cmd`](Prova/Prova-lastrutt.cmd) | börjar spela in en [rutt för skåplastbilen](#automatisk-rutt-med-skåplastbilen) vid Verkstaden |
 | [`Prova-sondlinjen.cmd`](Prova/Prova-sondlinjen.cmd) | öppnar [sondlinjen](#från-kretskort-till-sondmoduler) med en servolinje att förbättra |
@@ -882,6 +889,8 @@ Förseglingen gör en container av det som står på ritbordet. **Ritningsstämp
 `spela.cmd -- --demo=mall` visar två lärlingar som bygger en stämplad borr med band ur två lager.
 
 ### Lärlingar
+
+Lampan, svetsglasögonen, bygghjälmen och den lila mössan följer lärlingens nummer. Stilarna återkommer från nummer fem. Alla lärlingar kan lära sig samma sysslor. De tar fram en hacka vid gruvan, en yxa vid träden, en kratta vid odlingen och en klubba när de bygger. På kartongen ser du vilken vara lärlingen bär mest av.
 
 **Prova själv.** Starta [`Prova-larlingar.cmd`](Prova/Prova-larlingar.cmd) och välj en av de tre lärlingarna vid metallfältet. Den gröna linjen visar den planerade gångvägen. Punkten visar var lärlingen ska stå och ringen visar var den ska arbeta. Följ metallen från lagret genom bandets båda gula böjar.
 
