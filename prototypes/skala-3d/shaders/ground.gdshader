@@ -30,12 +30,13 @@ void vertex() {
 void fragment() {
 	vec2 p = wp.xz;
 	float nn = n(p * 0.35) * 0.6 + n(p * 1.7) * 0.3 + n(p * 6.0) * 0.1;
-	vec3 grass = mix(vec3(0.115, 0.214, 0.083), vec3(0.247, 0.374, 0.135), nn);
+	// Dämpad mossgrön bas ger kontrast åt verkstadens ljusa linjaler och beslag.
+	vec3 grass = mix(vec3(0.065, 0.148, 0.072), vec3(0.196, 0.300, 0.126), nn);
 	// stora fält av torrare och mossigare gräs, och små fläckar av bar jord
 	float macro = n(p * 0.045 + vec2(7.3, 2.1));
 	float macro2 = n(p * 0.11 + vec2(31.0, 12.0));
-	grass = mix(grass, vec3(0.29, 0.335, 0.12), smoothstep(0.55, 0.85, macro) * 0.6);
-	grass = mix(grass, vec3(0.11, 0.22, 0.12), smoothstep(0.6, 0.9, macro2) * 0.55);
+	grass = mix(grass, vec3(0.255, 0.274, 0.107), smoothstep(0.55, 0.85, macro) * 0.6);
+	grass = mix(grass, vec3(0.058, 0.156, 0.102), smoothstep(0.6, 0.9, macro2) * 0.55);
 	float bare = smoothstep(0.72, 0.8, n(p * 0.5 + vec2(3.0, 9.0))) * smoothstep(0.5, 0.7, macro);
 	grass = mix(grass, vec3(0.30, 0.25, 0.17), bare * 0.7);
 	grass *= 0.92 + 0.16 * n(p * 9.0);

@@ -45,36 +45,6 @@ static func build() -> Node3D:
 static func _block(n: Node3D, mat: Material, w: float, h: float, d: float, x: float, y: float, z: float, rot := Vector3.ZERO) -> void:
 	S._part(n, S._box(w, h, d), mat, Vector3(x, y, z), rot)
 
-static func _face(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, d: Vector3) -> void:
-	var normal := (c - a).cross(b - a).normalized()
-	for pt in [a, b, c, a, c, d]:
-		st.set_normal(normal)
-		st.add_vertex(pt)
-
-## Fasade hörn och en smalare övre kant för vindrutan och takets luftavvisare.
-static func _shell(n: Node3D, mat: Material, w: float, d: float, z: float, low: float, high: float, bevel: float, taper := 0.0) -> void:
-	var st := SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var rings := []
-	for i in 2:
-		var x := w * 0.5 - i * taper
-		var r := d * 0.5 - i * taper
-		var y := low if i == 0 else high
-		var ring := []
-		for pt in [Vector2(-x + bevel, -r), Vector2(x - bevel, -r), Vector2(x, -r + bevel), Vector2(x, r - bevel),
-				Vector2(x - bevel, r), Vector2(-x + bevel, r), Vector2(-x, r - bevel), Vector2(-x, -r + bevel)]:
-			ring.append(Vector3(pt.x, y, pt.y + z))
-		rings.append(ring)
-	for i in 8:
-		var j := (i + 1) % 8
-		_face(st, rings[0][i], rings[0][j], rings[1][j], rings[1][i])
-	for i in [1, 3, 5]:
-		_face(st, rings[1][0], rings[1][i], rings[1][i+1], rings[1][i+2])
-		_face(st, rings[0][0], rings[0][i+2], rings[0][i+1], rings[0][i])
-	# Samma material delas med indexerade lådor när hytten slås ihop.
-	st.index()
-	S._part(n, st.commit(), mat, Vector3.ZERO)
-
 static func _rim(n: Node3D) -> void:
 	var tire := S._mat(Color("161d28"), 0.0, 0.93)
 	var tread := S._mat(Color("2c3440"))
@@ -104,13 +74,13 @@ static func _chassis(n: Node3D) -> void:
 	_block(n, dark, 1.52, 0.44, 5.2, 0, 0.69, -0.02)
 	_block(n, steel, 1.86, 0.16, 5.25, 0, 0.88, 0.01)
 	# Hytt, glas och taklucka
-	_shell(n, dark, 2.02, 1.81, -1.87, 0.3, 0.75, 0.16)
-	_shell(n, red, 2.01, 1.78, -1.86, 0.73, 1.50, 0.16)
-	_shell(n, black, 1.995, 1.77, -1.86, 1.49, 2.34, 0.16, 0.055)
+	S.chamfer(n, dark, 2.02, 1.81, -1.87, 0.3, 0.75, 0.16)
+	S.chamfer(n, red, 2.01, 1.78, -1.86, 0.73, 1.50, 0.16)
+	S.chamfer(n, black, 1.995, 1.77, -1.86, 1.49, 2.34, 0.16, 0.055)
 	_block(n, glass, 1.65, 0.694, 0.028, 0, 1.91, -2.732, Vector3(-0.067, 0, 0))
 	_block(n, glint, 1.65, 0.103, 0.018, 0, 2.15, -2.72)
-	_shell(n, red, 2.04, 1.87, -1.9, 2.28, 2.41, 0.15, 0.04)
-	_shell(n, paint, 1.96, 1.73, -1.86, 2.4, 2.66, 0.15, 0.14)
+	S.chamfer(n, red, 2.04, 1.87, -1.9, 2.28, 2.41, 0.15, 0.04)
+	S.chamfer(n, paint, 1.96, 1.73, -1.86, 2.4, 2.66, 0.15, 0.14)
 	_block(n, red, 1.23, 0.065, 0.87, 0, 2.67, -1.77)
 	_block(n, dark, 0.97, 0.067, 0.64, 0, 2.695, -1.77)
 	_block(n, glass, 0.86, 0.032, 0.53, 0, 2.733, -1.77)
@@ -123,7 +93,7 @@ static func _chassis(n: Node3D) -> void:
 	_block(n, dark, 1.77, 0.13, 0.12, 0, 0.34, -2.75)
 	_block(n, white, 0.4, 0.095, 0.017, 0, 0.36, -2.818)
 	# Skåp med taklister, dubbelport och bakgavellyft
-	_shell(n, edge, 2.09, 3.64, 0.924, 0.96, 2.84, 0.055)
+	S.chamfer(n, edge, 2.09, 3.64, 0.924, 0.96, 2.84, 0.055)
 	_block(n, white, 2.102, 1.72, 3.53, 0, 1.93, 0.924)
 	_block(n, white, 1.97, 0.04, 3.53, 0, 2.85, 0.924)
 	# De längsgående fogarna syns också uppifrån på rutt.

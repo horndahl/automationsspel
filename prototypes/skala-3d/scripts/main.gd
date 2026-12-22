@@ -10,6 +10,7 @@ const Models = preload("res://scripts/models.gd")
 const BoxTruck = preload("res://scripts/box_truck.gd")
 const FieldRig = preload("res://scripts/field_rig.gd")
 const GridView = preload("res://scripts/grid_view.gd")
+const SealView = preload("res://scripts/seal_view.gd")
 const InstanceView = preload("res://scripts/instance_view.gd")
 const Scenery = preload("res://scripts/scenery.gd")
 const Daylight = preload("res://scripts/daylight.gd")
@@ -100,6 +101,7 @@ var _preview_rev := -1
 var _seal_thread: Thread
 var _seal_job: Game.SealPlan
 var _seal_name := ""
+var _seal_view: SealView
 
 # kamera
 var camera: Camera3D
@@ -681,6 +683,7 @@ func halted() -> bool:
 ## Byter till en annan värld: den som värden skickade, eller min egen igen när jag lämnar.
 ## `keep` behåller vyn och verktyget (när världen bara hämtas om).
 func adopt(g, keep := false) -> void:
+	_dismiss_seal()
 	return_stamp = 0
 	_road_check = 0
 	hud.end_flow()
@@ -1717,6 +1720,8 @@ func _done(c: Dictionary, r) -> void:
 					hud.push_message(B.t("Update started. Follow each copy in Library → Updates (B)."))
 			if msg == null and c.a[0] == "update":
 				_clear_insyn()
+			if own and msg == null and s.bench.editing != null:
+				_show_seal(s.bench.editing)
 			hud.refresh_all()
 		"buy_car", "buy_box_truck":
 			if own:
@@ -2743,6 +2748,7 @@ func _rebuild_bench_table() -> void:
 		var board := MeshInstance3D.new()
 		board.mesh = Models.Shapes.bench_board(fr)
 		bench_table.add_child(board)
+		Models.Shapes._part(board, GridView.FactoryCase.bench_rim(fr), null, Vector3.ZERO)
 		var half := Vector2(fr) / 2.0
 		worktop.position = Vector3(half.x, -0.42, half.y)
 		worktop.material_override.set_shader_parameter("board_half", half + Vector2(1.39, 1.39))
@@ -4004,6 +4010,14 @@ func _ghost_model(t: Dictionary) -> String:
 		"matare": return "matare"
 	return ""
 
+func _placement_model(t: Dictionary, model: String) -> Node3D:
+	if t.kind == "copy":
+		var m = s.get_module(t.module_id)
+		if m != null:
+			var v: Dictionary = m.versions[-1]
+			return GridView.FactoryCase.body(model == "hall", v.card.outputs, Grid.box_size(v.frame))
+	return Models.inst(model) if model != "" else Node3D.new()
+
 ## Samma rörböjar i den vridna mallen som på de väntande byggplatserna.
 func _pipe_cells(parts: Array) -> Dictionary:
 	var cells := {}
@@ -4040,17 +4054,10 @@ func _part_ghost(q: Dictionary, ports: Dictionary, placed := false) -> Node3D:
 				mask |= 1 << d
 		return Models.Shapes.pipe(mask)
 	var model := _ghost_model(pt)
-	var n: Node3D = Models.inst(model) if model != "" else Node3D.new()
+	var n := _placement_model(pt, model)
 	n.rotation.y = GridView.rot_y(prot) if Game.turns_with_tool(pt) else 0.0
 	if pt.kind == "drill":
 		n.add_child(GridView.drill_spout(prot, pt.get("far_outlet", false)))
-	if pt.kind == "copy":
-		var m = s.get_module(pt.module_id)
-		if m != null:
-			var v: Dictionary = m.versions[-1]
-			var b := Grid.box_size(v.frame)
-			var hall: bool = int(v.get("level", 1)) >= 2
-			n.scale = Vector3(b.x / 10.0, 1, b.y / 8.0) if hall else Vector3(b.x / 5.0, 1, b.y / 4.0)
 	return n
 
 ## Ritningsstämpeln: området som dras ut, mallen i handen och byggplatserna som väntar.
@@ -4293,6 +4300,10 @@ func _update_ghost() -> void:
 			ghost_relay_ring.visible = false
 		return
 	var key := model + str(tool.get("module_id", ""))
+	if tool.kind == "copy":
+		var m = s.get_module(tool.module_id)
+		if m != null:
+			key += "|%d:%d" % [s.get_instance_id(), m.versions.size()]
 	var sz := Game.tool_size(tool, rot, s)
 	var storage: bool = view == "floor" and tool.kind in ["lager", "central"]
 	if storage:
@@ -4320,7 +4331,7 @@ func _update_ghost() -> void:
 	if ghost_key != key:
 		if ghost:
 			ghost.queue_free()
-		ghost = GridView.pipe_model(part, links, true) if plumbing else Models.inst(model)
+		ghost = GridView.pipe_model(part, links, true) if plumbing else _placement_model(tool, model)
 		if storage:
 			ghost.rotation.y = GridView.rot_y(rot)
 			GridView.mount_gates(ghost, _storage_part, storage_gates)
@@ -4350,15 +4361,6 @@ func _update_ghost() -> void:
 		ghost.rotation.y = GridView.rot_y(direction) if tool.kind == "inport" else 0.0
 	else:
 		ghost.rotation.y = GridView.rot_y(direction) if Game.turns_with_tool(tool) else 0.0
-	if tool.kind == "copy":
-		var m = s.get_module(tool.module_id)
-		if m != null:
-			var v: Dictionary = m.versions[-1]
-			var b := Grid.box_size(v.frame)
-			var hall: bool = int(v.get("level", 1)) >= 2
-			ghost.scale = Vector3(b.x / 10.0, 1, b.y / 8.0) if hall else Vector3(b.x / 5.0, 1, b.y / 4.0)
-	else:
-		ghost.scale = Vector3.ONE
 	var remote_site: bool = _remote_site_tool(tool, hover) or as_site(tool, Input.is_key_pressed(KEY_SHIFT))
 	var valid: bool
 	if remote_site:
@@ -4637,7 +4639,12 @@ func _update_wires() -> void:
 	var groups := {}
 	for l in s.power_links:
 		var a := _wire_point(l[0])
-		var b := _wire_point(l[1])
+		var sink: Dictionary = l[1]
+		var b: Vector3
+		if sink.kind == "instance":
+			b = GridView.FactoryCase.wire_contact(sink, a, s.module_level(sink.module_id) >= 2, insyn.has(sink.id))
+		else:
+			b = _wire_point(sink)
 		var block := Vector2i(floori(a.x) >> 5, floori(a.z) >> 5)
 		if not groups.has(block):
 			groups[block] = []
@@ -4701,7 +4708,10 @@ func toggle_insyn(e: Dictionary) -> void:
 			return
 		var inside := InstanceView.new(s.world, e, v, s)
 		insyn[e.id] = inside
+		wires_key = ""
 		add_child(inside)
+		if world_view.nodes.has(e.id) and not world_view.far_view:
+			inside.lift_cover(world_view.nodes[e.id])
 		s.log_event("insyn", {"module": e.module_id})
 		if hud.flow_id >= 0:
 			hud.end_flow()
@@ -4718,6 +4728,7 @@ func _close_insyn(id: int) -> void:
 		inside.hide()
 		inside.queue_free()
 		insyn.erase(id)
+		wires_key = ""
 
 func _clear_insyn() -> void:
 	for id in insyn.keys():
@@ -4744,7 +4755,7 @@ func _render_insyn(frac: float) -> void:
 			continue
 		inside.visible = view == "floor" and (not world_view.view_rect.has_area() or world_view.view_rect.intersects(Rect2(e.x, e.y, e.w, e.h)))
 		if inside.visible:
-			inside.render(frac, halted())
+			inside.render(frac, halted(), id == selected_id)
 
 # ---------- kamera ----------
 
@@ -5143,6 +5154,8 @@ func cancel_pointer() -> void:
 ## När musen släpps över en panel får världen ingen _unhandled_input.
 ## Avsluta draget här så att marken inte byggs eller rivs när musen kommer tillbaka.
 func _input(ev: InputEvent) -> void:
+	if is_instance_valid(_seal_view) and (ev is InputEventMouseButton or ev is InputEventKey) and ev.pressed:
+		_dismiss_seal() # samma tryck går vidare till spelet
 	if hud != null and preview == null and hud.tool_picker != null and hud.tool_picker.intercept(ev):
 		get_viewport().set_input_as_handled()
 		return
@@ -5743,7 +5756,23 @@ func _finish_seal() -> void:
 	hud.hide_preview()
 	_done({"op":"seal", "a":[_seal_name]}, s.seal(_seal_name, job))
 
+func _dismiss_seal() -> void:
+	if is_instance_valid(_seal_view):
+		_seal_view.hide()
+		_seal_view.queue_free()
+	_seal_view = null
+
+func _show_seal(module_id: String) -> void:
+	if view != "bench":
+		return
+	_dismiss_seal()
+	_seal_view = SealView.new()
+	hud.add_child(_seal_view)
+	_seal_view.present(s.get_module(module_id), s, hud.bench_space())
+
 func _sealed(r: Dictionary) -> void:
+	if r.has("module_id"):
+		_show_seal(r.module_id)
 	if r.has("report"):
 		hud.context_scroll.scroll_vertical = 0
 		hud.refresh_all()
@@ -7739,6 +7768,15 @@ func _selftest(f: int) -> void:
 			do_seal()
 			if _seal_job != null: _finish_seal()
 			_st("första förseglingen ger en container att ställa ut", s.phase == "floor" and tool.kind == "copy")
+			_st("förseglingen visar ritningen utan att fånga klick", is_instance_valid(_seal_view) and _seal_view.mouse_filter == Control.MOUSE_FILTER_IGNORE)
+			var held := _placement_model(tool, _ghost_model(tool))
+			_st("placeringsmodellen visar samma produkt som förseglingen", held.has_node("Lid/Badge_motor"))
+			held.free()
+			var press := InputEventMouseButton.new()
+			press.button_index = MOUSE_BUTTON_LEFT
+			press.pressed = true
+			_input(press)
+			_st("första klicket stänger förseglingen och behåller byggverktyget", _seal_view == null and tool.kind == "copy")
 			s.player = Vector2(36.5, 18.5)
 			left_press(Vector2i(38, 12))
 			var inst = s.world.at(38, 12)
@@ -7746,6 +7784,7 @@ func _selftest(f: int) -> void:
 			if inst != null:
 				toggle_insyn(inst)
 				_st("insyn öppnas", insyn.size() == 1)
+				_st("insyn har en gemensam botten och portkant", insyn.has(inst.id) and insyn[inst.id].get_node("Tray").mesh.get_surface_count() == 1)
 		290:
 			var placed = s.world.at(38, 12)
 			var body: Node3D = world_view.nodes.get(placed.id) if placed else null

@@ -99,6 +99,41 @@ static func _box(x: float, y: float, z: float) -> BoxMesh:
 	b.size = Vector3(x, y, z)
 	return b
 
+static func _flat_face(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, d: Vector3) -> void:
+	var normal := (c - a).cross(b - a).normalized()
+	for pt in [a, b, c, a, c, d]:
+		st.set_normal(normal)
+		st.add_vertex(pt)
+
+## Fasade hörn och valfri avsmalning mot ovansidan på lackerade plåtdelar.
+static func chamfer(n: Node3D, mat: Material, w: float, d: float, z: float, low: float, high: float, bevel: float, taper := 0.0) -> void:
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, chamfer_arrays(w, d, z, low, high, bevel, taper))
+	_part(n, mesh, mat, Vector3.ZERO)
+
+static func chamfer_arrays(w: float, d: float, z: float, low: float, high: float, bevel: float, taper := 0.0) -> Array:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var rings := []
+	for i in 2:
+		var x := w * 0.5 - i * taper
+		var r := d * 0.5 - i * taper
+		var y := low if i == 0 else high
+		var ring := []
+		for pt in [Vector2(-x + bevel, -r), Vector2(x - bevel, -r), Vector2(x, -r + bevel), Vector2(x, r - bevel),
+				Vector2(x - bevel, r), Vector2(-x + bevel, r), Vector2(-x, r - bevel), Vector2(-x, -r + bevel)]:
+			ring.append(Vector3(pt.x, y, pt.y + z))
+		rings.append(ring)
+	for i in 8:
+		var j := (i + 1) % 8
+		_flat_face(st, rings[0][i], rings[0][j], rings[1][j], rings[1][i])
+	for i in [1, 3, 5]:
+		_flat_face(st, rings[1][0], rings[1][i], rings[1][i+1], rings[1][i+2])
+		_flat_face(st, rings[0][0], rings[0][i+2], rings[0][i+1], rings[0][i])
+	# Indexera även de fasade delarna så de kan slås ihop med lådor av samma material.
+	st.index()
+	return st.commit_to_arrays()
+
 ## `caps` false hoppar över lock och botten: de syns ändå inte på stammar, grenar, grankransar och kristaller.
 static func _cyl(r_top: float, r_bot: float, h: float, seg := 16, caps := true) -> CylinderMesh:
 	var c := CylinderMesh.new()

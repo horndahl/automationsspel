@@ -7,6 +7,7 @@ const Grid = preload("res://scripts/sim/grid.gd")
 const Game = preload("res://scripts/sim/game.gd")
 const Models = preload("res://scripts/models.gd")
 const Shapes = preload("res://scripts/shapes.gd")
+const FactoryCase = preload("res://scripts/factory_case.gd")
 const Bridge = preload("res://scripts/belt_bridge.gd")
 const JunctionPath = preload("res://scripts/junction_path.gd")
 
@@ -826,9 +827,8 @@ const FAR_ZOOM := 1.9 # från den zoomen räknas bilden som utzoomad
 var far_view := false # sätts av main: kameran är långt bort
 
 const GARAGE_LUG := Vector3(2.16, 2.33, -1.72)
-const ROOF_Y := 2.3 # takets höjd i containermodellen
-const HALL_ROOF_Y := 3.92 # takkransens höjd i hallmodellen (nedanför sågtandstaket)
 const RING_W := 0.18 # listens bredd
+static var _roof_rings := {} # samma takmått delar geometri, färgen är per kopia
 var ring_mats := {} # id -> listens material
 
 var _drill_mats := {} # läge -> material som alla borrar i det läget delar
@@ -878,7 +878,7 @@ func _make_container(e: Dictionary) -> Node3D:
 	var v = ctx.get_version(e.module_id, e.version)
 	var box: Vector2i = Grid.box_size(v.frame) if v != null else Vector2i(5, 4)
 	var hall: bool = v != null and int(v.get("level", 1)) >= 2
-	var body := Models.inst("hall" if hall else "container")
+	var body := FactoryCase.body(hall, v.card.outputs if v != null else [], box)
 	body.name = "Body"
 	# Låt skalan ärvas av hela aggregatet. Då träffar axlarna rätt
 	# även på långsmala, roterade kopior. Dela näten mellan byggnaderna.
@@ -893,8 +893,6 @@ func _make_container(e: Dictionary) -> Node3D:
 			fan.scale = Vector3.ONE * (2.0 if hall else 1.0)
 			fan.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			cooler.add_child(fan)
-	# hallen har en egen 10×8-modell; containern har 5×4 som grundmått
-	body.scale = Vector3(box.x / 10.0, 1.0, box.y / 8.0) if hall else Vector3(box.x / 5.0, 1.0, box.y / 4.0)
 	var inner := Node3D.new()
 	inner.name = "Inner"
 	inner.rotation.y = rot_y(e.rot)
@@ -910,18 +908,21 @@ func _make_container(e: Dictionary) -> Node3D:
 		lamp.material_override = m
 	# på håll är lampan för liten för att synas: då lyser en list runt takkanten i samma färg
 	var ring := MeshInstance3D.new()
-	ring.mesh = _ring_mesh(box.x, box.y)
+	var ring_key := Vector3i(box.x, box.y, int(hall))
+	if not _roof_rings.has(ring_key):
+		_roof_rings[ring_key] = _ring_mesh(box.x, box.y, 0.27 if hall else 0.21)
+	ring.mesh = _roof_rings[ring_key]
 	var rmat := StandardMaterial3D.new()
 	rmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED # ren färg: med ljus och glöd blir rött till blekrosa
 	ring_mats[e.id] = rmat
 	ring.material_override = rmat
 	ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	ring.position = Vector3(0, (HALL_ROOF_Y if hall else ROOF_Y) - 0.1, 0)
+	ring.position.y = FactoryCase.HALL_TOP if hall else FactoryCase.BOX_TOP
 	ring.name = "Ring"
 	ring.visible = far_view
 	inner.add_child(ring)
 	var mdef = ctx.get_module(e.module_id)
-	var lbl := _label("%s v%d" % [B.tname(mdef.name) if mdef else "?", e.version], Vector3(0, 4.65 if hall else 2.9, 0), 64 if hall else 44)
+	var lbl := _label("%s v%d" % [B.tname(mdef.name) if mdef else "?", e.version], Vector3(0, 5.86 if hall else 3.92, 0), 64 if hall else 44)
 	lbl.name = "Label"
 	root.add_child(lbl)
 	# portmarkeringar i världskoordinater relativt containerns mitt

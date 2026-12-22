@@ -47,7 +47,7 @@ func _driver(n: Node3D, y: float, z: float, bike: bool) -> void:
 	_box(bot,ink,0.21,0.16,0.04,0,0.25,-0.179)
 	_box(bot,cyan,0.083,0.083,0.02,0,0.25,-0.21,Vector3(0,0,PI/4))
 	# Matt hjälm med ett mörkt ansikte och två böjda ljusögon.
-	Truck._shell(bot,white,0.76,0.57,-0.02,0.415,0.915,0.115,0.026)
+	S.chamfer(bot,white,0.76,0.57,-0.02,0.415,0.915,0.115,0.026)
 	_box(bot,orange,0.631,0.444,0.065,0,0.665,-0.282)
 	_box(bot,ink,0.59,0.39,0.055,0,0.666,-0.299)
 	_box(bot,white,0.53,0.033,0.34,0,0.923,0)
@@ -107,13 +107,13 @@ func _road(n: Node3D, bike: bool, pack := false) -> void:
 			_bar(n,chrome,Vector3(0.16*side,0.324,0.855),Vector3(0.16*side,0.58,0.43),0.032)
 		_driver(n,0.79,0.653,true)
 	else:
-		Truck._shell(n,paint,1.53,1.49,-0.77,0.51,0.963,0.088,0.032)
+		S.chamfer(n,paint,1.53,1.49,-0.77,0.51,0.963,0.088,0.032)
 		_box(n,dark,1.33,0.09,1.13,0,0.974,-0.63)
 		_driver(n,1.025,-0.619,false)
 		_box(n,white,1.51,0.96,0.078,0,1.404,-0.076)
 		# Öppet panoramatak så att föraren syns även i den vanliga kameravinkeln.
-		Truck._shell(n,white,1.57,0.31,-0.144,1.97,2.068,0.07)
-		Truck._shell(n,paint,1.53,0.29,-0.144,2.065,2.138,0.06,0.03)
+		S.chamfer(n,white,1.57,0.31,-0.144,1.97,2.068,0.07)
+		S.chamfer(n,paint,1.53,0.29,-0.144,2.065,2.138,0.06,0.03)
 		_box(n,paint,1.51,0.074,0.112,0,2.03,-1.27)
 		_box(n,ink,0.68,0.39,0.08,0,0.656,-1.511)
 		for h in [0.55,0.65,0.75]:
@@ -149,8 +149,8 @@ func _road(n: Node3D, bike: bool, pack := false) -> void:
 			_box(n,amber,0.24,0.05,0.046,0,1.269,1.413)
 
 func _drone(n: Node3D) -> void:
-	Truck._shell(n,orange,0.84,1.08,0,0.79,1.045,0.115,0.045)
-	Truck._shell(n,white,0.78,1.015,0,1.04,1.161,0.115,0.06)
+	S.chamfer(n,orange,0.84,1.08,0,0.79,1.045,0.115,0.045)
+	S.chamfer(n,white,0.78,1.015,0,1.04,1.161,0.115,0.06)
 	_box(n,ink,0.51,0.138,0.085,0,0.95,-0.551)
 	_box(n,dark,0.475,0.037,0.524,0,1.165,0.04)
 	_box(n,orange,0.48,0.103,0.389,0,0.741,0)

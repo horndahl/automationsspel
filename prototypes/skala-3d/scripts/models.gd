@@ -89,32 +89,26 @@ const ONE_SHADER := preload("res://shaders/one.gdshader")
 static var _one_cache := {} # nätets id -> [det sammanslagna nätet, originalet (hålls vid liv)]
 static var _one_mat: ShaderMaterial
 
-## Ett nät med flera material blir ett nät med en yta: färg, strävhet, glans och eget ljus läggs i hörnen
-## och ritas av one.gdshader. Det ser likadant ut men kostar ett ritanrop i stället för ett per material.
-## Nät med bilder eller genomskinliga material lämnas som de är.
-static func one_surface(mesh: Mesh) -> Mesh:
-	if mesh == null or mesh.get_surface_count() < 2:
-		return mesh
-	var key := mesh.get_instance_id()
-	if _one_cache.has(key):
-		return _one_cache[key][0]
-	_one_cache[key] = [mesh, mesh]
+## Sätt ihop geometri på CPU:n innan nätet skickas till grafikkortet.
+## Samma kodning av färg, egenljus, strävhet och metall för modeller och
+## för de delar som vi bygger själva. Normala delar har ingen skalning
+## eller samma skala längs alla axlar.
+class PaintedMesh:
 	var verts := PackedVector3Array()
 	var normals := PackedVector3Array()
 	var colors := PackedColorArray()
 	var uv2 := PackedVector2Array()
 	var idx := PackedInt32Array()
-	for i in mesh.get_surface_count():
-		var mat := mesh.surface_get_material(i) as BaseMaterial3D
-		if mat == null or mat.albedo_texture != null or mat.transparency != BaseMaterial3D.TRANSPARENCY_DISABLED or mat.normal_enabled:
-			return mesh
-		var a: Array = mesh.surface_get_arrays(i)
+
+	func append(a: Array, mat: BaseMaterial3D, xf := Transform3D.IDENTITY) -> void:
 		var v: PackedVector3Array = a[Mesh.ARRAY_VERTEX]
-		if a[Mesh.ARRAY_NORMAL] == null:
-			return mesh
+		var ns: PackedVector3Array = a[Mesh.ARRAY_NORMAL]
 		var base := verts.size()
+		if xf != Transform3D.IDENTITY:
+			v = xf * v
+			ns = Transform3D(xf.basis.orthonormalized(), Vector3.ZERO) * ns
 		verts.append_array(v)
-		normals.append_array(a[Mesh.ARRAY_NORMAL])
+		normals.append_array(ns)
 		var c: Color = mat.albedo_color
 		c.a = clampf(mat.emission_energy_multiplier / 8.0, 0.0, 1.0) if mat.emission_enabled else 0.0
 		var rm := Vector2(mat.roughness, mat.metallic)
@@ -127,19 +121,46 @@ static func one_surface(mesh: Mesh) -> Mesh:
 		else:
 			for k in a[Mesh.ARRAY_INDEX]:
 				idx.append(base + k)
-	var arr := []
-	arr.resize(Mesh.ARRAY_MAX)
-	arr[Mesh.ARRAY_VERTEX] = verts
-	arr[Mesh.ARRAY_NORMAL] = normals
-	arr[Mesh.ARRAY_COLOR] = colors
-	arr[Mesh.ARRAY_TEX_UV2] = uv2
-	arr[Mesh.ARRAY_INDEX] = idx
-	var out := ArrayMesh.new()
-	out.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+
+	func build() -> ArrayMesh:
+		var arr := []
+		arr.resize(Mesh.ARRAY_MAX)
+		arr[Mesh.ARRAY_VERTEX] = verts
+		arr[Mesh.ARRAY_NORMAL] = normals
+		arr[Mesh.ARRAY_COLOR] = colors
+		arr[Mesh.ARRAY_TEX_UV2] = uv2
+		arr[Mesh.ARRAY_INDEX] = idx
+		var out := ArrayMesh.new()
+		out.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+		return out
+
+static func painted(batch: PaintedMesh) -> ArrayMesh:
+	var out := batch.build()
 	if _one_mat == null:
 		_one_mat = ShaderMaterial.new()
 		_one_mat.shader = ONE_SHADER
 	out.surface_set_material(0, _one_mat)
+	return out
+
+## Ett nät med flera material blir ett nät med en yta som ritas av one.gdshader.
+## Nät med bilder eller genomskinliga material lämnas som de är.
+static func one_surface(mesh: Mesh) -> Mesh:
+	if mesh == null or mesh.get_surface_count() < 2:
+		return mesh
+	var key := mesh.get_instance_id()
+	if _one_cache.has(key):
+		return _one_cache[key][0]
+	_one_cache[key] = [mesh, mesh]
+	var batch := PaintedMesh.new()
+	for i in mesh.get_surface_count():
+		var mat := mesh.surface_get_material(i) as BaseMaterial3D
+		if mat == null or mat.albedo_texture != null or mat.transparency != BaseMaterial3D.TRANSPARENCY_DISABLED or mat.normal_enabled:
+			return mesh
+		var a: Array = mesh.surface_get_arrays(i)
+		if a[Mesh.ARRAY_NORMAL] == null:
+			return mesh
+		batch.append(a, mat)
+	var out := painted(batch)
 	_one_cache[key] = [out, mesh]
 	return out
 

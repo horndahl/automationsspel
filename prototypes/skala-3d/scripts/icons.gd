@@ -3,6 +3,7 @@ extends Node
 ## Receptskyltarna är små 2D-bilder (vad som går in och vad som kommer ut) som ritas ovanför maskiner.
 
 const B = preload("res://scripts/sim/balance.gd")
+const FactoryCase = preload("res://scripts/factory_case.gd")
 const Models = preload("res://scripts/models.gd")
 const Robot = preload("res://scripts/robot.gd")
 const BoxTruck = preload("res://scripts/box_truck.gd")
@@ -72,7 +73,7 @@ func tool_icon(t: Dictionary) -> Texture2D:
 			var hall: bool = int(t.get("level", 1)) >= 2
 			if not hall and t.has("module_id") and get_parent() != null and get_parent().get("s") != null:
 				hall = get_parent().s.module_level(t.module_id) >= 2
-			return model_icon("tool_hall" if hall else "tool_copy", "hall" if hall else "container", 35.0)
+			return model_icon("tool_hall" if hall else "tool_copy", "", 35.0, 128, FactoryCase.icon.bind(hall))
 		"inport": return model_icon("tool_inport", "hatch", 200.0)
 		"outport": return model_icon("tool_outport", "store", 200.0)
 		"lager": return model_icon("tool_lager", "store", 200.0)
@@ -170,6 +171,12 @@ func model_icon(key: String, model: String, yaw := 35.0, px := 128, make_model :
 	var center := bounds.get_center()
 	cam.translate_object_local(Vector3(center.x, center.y, 0))
 	cam.size = maxf(0.05, maxf(bounds.size.x, bounds.size.y)) * 1.11
+	studio(vp)
+	_icons[key] = vp.get_texture()
+	return _icons[key]
+
+## Samma belysning i verktygsraden och när lådan förseglas.
+static func studio(vp: SubViewport) -> void:
 	vp.msaa_3d = Viewport.MSAA_4X
 	var sun := DirectionalLight3D.new()
 	sun.rotation_degrees = Vector3(-49, -32, 0)
@@ -187,8 +194,6 @@ func model_icon(key: String, model: String, yaw := 35.0, px := 128, make_model :
 	env.environment.ambient_light_energy = 0.9
 	env.environment.background_mode = Environment.BG_CLEAR_COLOR
 	vp.add_child(env)
-	_icons[key] = vp.get_texture()
-	return _icons[key]
 
 ## En rad med receptets insatsvaror och resultat: "1 [plåt] 3 [tråd] → [motor]". Läggs i ett HBox.
 func recipe_row(rid: String, icon_px := 28, font_px := 15) -> HBoxContainer:

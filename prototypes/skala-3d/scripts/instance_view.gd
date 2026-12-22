@@ -15,7 +15,7 @@ var meter := Grid.PortMeter.new()
 var view := GridView.new()
 var _world: Grid
 var _opened_at: int
-var _box: Vector2i
+var _light := OmniLight3D.new()
 var _feeds := []
 var _rim := StandardMaterial3D.new()
 var _shown_step := -1.0
@@ -28,7 +28,7 @@ func _init(world: Grid, unit: Dictionary, design: Dictionary, ctx) -> void:
 	_opened_at = world.transport_tick()
 	part = unit
 	version = unit.version
-	_box = Grid.box_size(design.frame)
+	var box := Grid.box_size(design.frame)
 	grid = Grid.build_test_grid(design.frame, design.entities, design.ports, true)
 	_lab = Grid.process_lab(grid)
 	for e in grid.entities:
@@ -45,37 +45,37 @@ func _init(world: Grid, unit: Dictionary, design: Dictionary, ctx) -> void:
 	view.scale = Vector3.ONE * 0.5
 	view.position = Vector3(-design.frame.x * 0.25, 0.22, -design.frame.y * 0.25)
 	add_child(view)
+	Shapes._part(self, GridView.FactoryCase.tray(design), null, Vector3.ZERO).name = "Tray"
+	_rim.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	Shapes._part(self, GridView._ring_mesh(box.x, box.y, 0.058), _rim, Vector3.UP * 0.16).scale.y = 0.55
+	_light.light_color = Color("ffc580")
+	_light.omni_range = minf(6.0, maxf(box.x, box.y) * 0.67)
+	_light.light_energy = 1.7
+	_light.position = Vector3(0, 1.57, -box.y * 0.18)
+	_light.hide()
+	add_child(_light)
 
 func _ready() -> void:
-	var box := _box
-	var deck := Node3D.new()
-	Shapes._plinth(deck, Shapes._mat(Color("142339")), Shapes._mat(Color("263745"), 0.0, 0.45, 0.24), box.x, box.y)
-	var steel := Shapes._mat(Color("20334a"), 0.0, 0.36, 0.42)
-	# Försänkta skarvar och fästpunkter på modulgolvet. Samma nät
-	# och material för alla golvplåtar, oberoende av hallens storlek.
-	var plate := Shapes._mat(Color("415266"), 0.0, 0.6, 0.28)
-	var tile := Shapes._box(0.968, 0.014, 0.968)
-	var bolt := Shapes._box(0.044, 0.012, 0.044)
-	for z in box.y:
-		for x in box.x:
-			var middle := Vector3(x + 0.5 - box.x * 0.5, 0.222, z + 0.5 - box.y * 0.5)
-			Shapes._part(deck, tile, plate, middle)
-			Shapes._part(deck, bolt, steel, middle + Vector3(0.406, 0.009, 0.406))
-			Shapes._part(deck, bolt, steel, middle - Vector3(0.406, -0.009, 0.406))
-	_rim.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	for dx in [-1, 1]:
-		for dz in [-1, 1]:
-			var corner := Vector3(dx * (box.x * 0.5 - 0.105), 0.32, dz * (box.y * 0.5 - 0.105))
-			Shapes._part(deck, Shapes._box(0.21, 0.44, 0.21), steel, corner)
-			Shapes._part(deck, Shapes._box(0.17, 0.06, 0.17), _rim, corner + Vector3.UP * 0.24)
-	Shapes._bake(deck)
-	add_child(deck)
-	Shapes._part(self, GridView._ring_mesh(box.x - 0.12, box.y - 0.12, 0.055), _rim, Vector3.UP * 0.16)
 	view.sync()
 	_shortage = view._label("", Vector3.ZERO, 36, 0.006)
 	_shortage.modulate = Color("ffbf58")
 	_shortage.hide()
 	add_child(_shortage)
+
+## Lyft av skalet utan att hålla kvar originalet om spelaren hinner
+## byta ritning, riva eller stänga insynen medan locket är i rörelse.
+func lift_cover(building: Node3D) -> void:
+	var original := building.get_node_or_null("Inner/Body")
+	if original == null:
+		return
+	var cover := original.duplicate(0) as Node3D
+	add_child(cover)
+	var motion := cover.create_tween().set_parallel()
+	motion.tween_property(cover, "position", Vector3(0, 0.62, -0.75), 0.23).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+	for piece in cover.find_children("*", "MeshInstance3D", true, false):
+		piece.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		motion.tween_property(piece, "transparency", 1.0, 0.175).set_delay(0.055)
+	motion.chain().tween_callback(cover.queue_free)
 
 ## Visa bara verklig brist vid den inport som stoppar kopian.
 ## En hall kan ha flera inportar med samma vara.
@@ -126,7 +126,8 @@ func advance(ctx) -> void:
 	if _lab != null and elapsed % B.TPS == 0:
 		_lab.process_second(elapsed)
 
-func render(frac: float, paused: bool) -> void:
+func render(frac: float, paused: bool, selected := false) -> void:
+	_light.visible = selected and part.flow.status != "noel"
 	var state: String = part.flow.status
 	var working: bool = state == "work" and not paused
 	var power: float = part.get("pw", 1.0)

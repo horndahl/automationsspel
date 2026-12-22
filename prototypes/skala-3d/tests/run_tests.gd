@@ -5395,6 +5395,17 @@ func _workshop_detail_tests() -> void:
 	var g := Grid.new()
 	var box = s.world.at(38, 12)
 	var hall = s.world.at(42, 29)
+	var design = s.get_version(box.module_id, box.version)
+	var walls := GridView.FactoryCase.wall_spans(design)
+	check("öppen motorlåda lämnar två portar åt väster och en åt öster",
+		walls == [Vector3i(0, 0, 5), Vector3i(1, 0, 1), Vector3i(1, 2, 4), Vector3i(2, 0, 5), Vector3i(3, 0, 2)], walls)
+	var odd := {"frame":Vector2i(9, 7), "ports":[
+		{"edge":0, "offset":0, "dir":"in", "item":"metall"},
+		{"edge":0, "offset":6, "dir":"in", "item":"koppar"},
+		{"edge":2, "offset":8, "dir":"out", "item":null}],
+		"card":{"inputs":[{"port":"0:0"}], "outputs":[{"port":"2:8"}]}}
+	check("udda ram lämnar hörnportarna fria och stänger den oanvända porten",
+		GridView.FactoryCase.wall_spans(odd) == [Vector3i(0, 1, 5), Vector3i(1, 0, 4), Vector3i(2, 1, 5), Vector3i(3, 0, 4)])
 	var copies := []
 	for source in [box, hall]:
 		var v = s.get_version(source.module_id, source.version)
@@ -5410,11 +5421,24 @@ func _workshop_detail_tests() -> void:
 	for unit in copies:
 		view.fx[unit.id].local_coords = true
 	view.animate(0.1, 0.25)
+	var multi := GridView.FactoryCase.body(false, [{"item":"plat"}, {"item":"plat"}, {"item":"motor"}], Vector2i(8, 3))
+	var lid: MeshInstance3D = multi.get_node("Lid")
+	check("ett märke per utvara och samma beslag även på ett utdraget tak",
+		lid.has_node("Badge_plat") and lid.has_node("Badge_motor") and lid.get_child_count() == 2
+		and lid.mesh == view.nodes[copies[0].id].get_node("Inner/Body/Lid").mesh)
+	multi.free()
 	for unit in copies:
 		var cooler: MeshInstance3D = view.nodes[unit.id].get_node("Inner/Body/Cooling")
+		var high := GridView.FactoryCase.wire_contact(unit, Vector3(30, 2, -8), unit == copies[1], false)
+		var low := GridView.FactoryCase.wire_contact(unit, Vector3(30, 2, -8), unit == copies[1], true)
+		check("elkabeln går till närmaste hörn även med öppet tak på %s" % unit.module_id,
+			high.y > 2.3 and low.y < 0.6 and [high, low].all(func(p): return absf(unit.x + unit.w - p.x) < 0.4 and absf(unit.y - p.z) < 0.4))
 		var rotor: MeshInstance3D = cooler.get_child(0)
 		var angle := rotor.rotation.y
 		var inner: Node3D = view.nodes[unit.id].get_node("Inner")
+		var roof := inner.get_node("Body/Lid") as MeshInstance3D
+		check("vriden %s visar sin motor och har beslagen i en rityta" % unit.module_id,
+			roof.has_node("Badge_motor") and roof.get_child_count() == 1 and roof.mesh.get_surface_count() == 1)
 		var point: Vector3 = inner.basis * (cooler.get_parent().scale * rotor.position)
 		check("två fläktar ryms på det vridna taket och går medan %s arbetar" % unit.module_id,
 			cooler.get_child_count() == 2 and rotor.mesh == cooler.get_child(1).mesh and angle > 0.0

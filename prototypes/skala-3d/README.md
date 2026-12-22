@@ -13,7 +13,11 @@ Spelets regel: **en färdig fabrik blir en maskin.** Det du bygger i arbetsbänk
 
 På bänken i garaget ligger en blå ritning bredvid skruvstädet. Tryck **E** vid bänken så hittar du samma skiss intill byggytan. Här kan du följa en bit malm från luckan med pilen, genom maskinerna och hela vägen till förrådet.
 
-När du har förseglat fabriken känner du igen lastluckorna ute i världen. Titta på taket för att se om fabriken arbetar. Då snurrar fläktarna och det kommer små pustar ur ventilationen. Vid kajen visar den streckade linjen var lastbilen vänder.
+När du förseglar ritningen viks verkstaden ihop till en låda. Du känner igen ritbordets orange hörnbeslag och ljusa mätskala även när du placerar ut den. På taket sitter miniatyrer av upp till tre olika varor som just den kopian tillverkar. Fläktarna snurrar och det kommer små pustar ur ventilationen när den arbetar.
+
+Öppna [Fabriken i en låda](Prova/Prova-verkstadsmodell.cmd) för att se två motorlinjer bredvid varandra. Välj en låda och tryck **I** för att lyfta av eller sätta tillbaka skalet. Följ metallen och kopparn från portarna till monteringen. Prova samma sak med en hall för att se containrarna inuti.
+
+![En öppen motorlinje och en förseglad kopia](screenshots/verkstadsmodell.png)
 
 [Se arbetsbänken med en motorlinje](screenshots/verkstadsbord.png) · [Se lastluckorna för metall och koppar](screenshots/lastluckor.png) · [Se fläktarna på fabrikstaket](screenshots/fabrikstak.png)
 
@@ -87,6 +91,7 @@ Vanliga spel sparas automatiskt var tionde sekund och när fönstret stängs. Fi
 | [`Prova-bandbro.cmd`](Prova/Prova-bandbro.cmd) | visar två korsande band i närbild |
 | [`Prova-sortering.cmd`](Prova/Prova-sortering.cmd) | visar koppar och motorer på väg genom en sorterare och en delare |
 | [`Prova-insyn.cmd`](Prova/Prova-insyn.cmd) | öppnar två motorlinjer där den nedre saknar koppar |
+| [`Prova-verkstadsmodell.cmd`](Prova/Prova-verkstadsmodell.cmd) | visar samma motorlinje med och utan lock. Tryck **I** för att växla. |
 | [`Prova-larlingar.cmd`](Prova/Prova-larlingar.cmd) | visar tre lärlingar som delar upp ett malmfält och går runt en solpanel |
 | [`Prova-skaplastbil.cmd`](Prova/Prova-skaplastbil.cmd) | startar vid Verkstaden med en skåplastbil och en flakbil |
 | [`Prova-lastrutt.cmd`](Prova/Prova-lastrutt.cmd) | börjar spela in en [rutt för skåplastbilen](#automatisk-rutt-med-skåplastbilen) vid Verkstaden |
