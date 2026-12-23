@@ -226,6 +226,12 @@ func item_stamp() -> int:
 	var revision := unlocks.size() + discoveries.size() + research_done.size()
 	return (revision * (B.ORDERS.size() + 1) + order_idx) * 2 + int(research_open())
 
+## Visa bara forskningsmålet när spelaren faktiskt kan tillverka delarna.
+func preparing_navigator() -> bool:
+	var o = current_order()
+	return (o != null and o.item == "manlandare" and recipe_known("laser") and recipe_known("sensor")
+		and research_state("navigator") in ["open", "queued", "active"])
+
 ## Nyckel = synlig vara. Sant värde = visa även tillverkningskedjan.
 func item_catalog() -> Dictionary:
 	var stamp := item_stamp()
@@ -250,6 +256,8 @@ func item_catalog() -> Dictionary:
 	var order = current_order()
 	if order != null and order.item in B.ITEMS:
 		_item_catalog[order.item] = false
+	if preparing_navigator():
+		_item_catalog["navigator"] = false
 	for rid in B.RECIPES:
 		if recipe_known(rid):
 			var recipe: Dictionary = B.RECIPES[rid]

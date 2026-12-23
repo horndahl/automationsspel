@@ -8,6 +8,7 @@ const Trial = preload("res://scripts/sim/prototype.gd")
 const Grid = preload("res://scripts/sim/grid.gd")
 const MotorPlan = preload("res://scripts/motor_plan.gd")
 const AssemblyPlan = preload("res://scripts/assembly_plan.gd")
+const OpticsPlan = preload("res://scripts/optics_plan.gd")
 const ProbePlan = preload("res://scripts/probe_plan.gd")
 
 var hud
@@ -622,6 +623,8 @@ static func suggest(s, view: String, motors: MotorPlan = null, assembly: Assembl
 			var goal := plan.milestone(s, order)
 			if goal.get("kind") == "set":
 				if goal.target == goal.item:
+					if goal.item == "navigator" and AssemblyPlan.navigation_order(s):
+						return _tip(AssemblyPlan.first_navigation(s), "Recipes", goal.item)
 					return _tip(B.t("The parts for one %s are ready. Open the recipe and connect the inputs.") % B.item_name(goal.item).to_lower(), "Recipes", goal.item)
 				if goal.item == "navigator":
 					var issue := plan.diagnose(s)
@@ -892,18 +895,6 @@ static func _garage(s, view: String) -> Dictionary:
 
 ## En gammal ritning eller tidigare tillverkning räcker inte för att säga
 ## att en linje arbetar. Utgå från den version som faktiskt står på golvet.
-static func _running(s) -> Dictionary:
-	var running := {}
-	for e in s.containers():
-		if e.flow.status != "work":
-			continue
-		var v = s.get_version(e.module_id, e.version)
-		if v != null:
-			for output in v.card.outputs:
-				if output.rate > 0:
-					running[output.item] = true
-	return running
-
 static func _has_design(s, it: String) -> bool:
 	return s.library.any(func(m): return m.versions[-1].card.outputs.any(func(o): return o.item == it and o.rate > 0))
 
@@ -977,7 +968,7 @@ static func _prepare_steel(s) -> Dictionary:
 	return {}
 
 static func _alongside(s, item: String) -> Dictionary:
-	var running := _running(s)
+	var running := ProductionReport.running_lines(s)
 	if item == "kretskort" and running.has(item):
 		return _prepare_steel(s)
 	if item == "sondmodul":
@@ -985,12 +976,36 @@ static func _alongside(s, item: String) -> Dictionary:
 	if item == "manlandare":
 		if running.has(item):
 			return _prepare_beds(s)
-		if running.has("laser") and s.recipe_known("tryckkarl") and not running.has("tryckkarl") and s.research_stock("tryckkarl") == 0:
-			return _meanwhile(B.t("Lasers are underway. Prepare pressure vessels on another line. Each navigator needs one."), "Recipes", "tryckkarl")
-		if running.has("sensor") and s.research_state("navigator") == "open" and s.recipe_known("lins") and not running.has("lins") and not running.has("laser"):
-			var missing: int = s.research_cost("navigator").laser - s.research_stock("laser") - s.research_stock("lins")
-			if missing > 0:
-				return _meanwhile(B.t("Sensors are underway. Grind %d more lenses for the lasers needed in Navigator research.") % missing, "Recipes", "lins")
+		if s.preparing_navigator() and AssemblyPlan.lander_project(s) == "navigator":
+			if s.research_state("navigator") != "open":
+				return _project(s, "navigator")
+			var data := OpticsPlan.calculate(s)
+			if data.ready:
+				return _project(s, "navigator")
+			if (running.has("laser") and (running.has("sensor") or data.missing.sensor == 0)
+				and s.recipe_known("tryckkarl") and not running.has("tryckkarl") and ProbePlan.available(s, "tryckkarl") == 0):
+				return _meanwhile(B.t("Lasers are underway. Prepare pressure vessels on another line. Each navigator needs one."), "Recipes", "tryckkarl")
+			return _tip(OpticsPlan.guide(data, running), "Recipes", "navigator")
+		if s.recipe_known("navigator") and not s.has_unlock("slutmontering"):
+			return _navigation(s, running)
+	return {}
+
+## Skilj på det som är avsatt för verkstaden och det som går till kajen.
+static func _navigation(s, running: Dictionary) -> Dictionary:
+	var cost: Dictionary = s.research_cost("slutmontering")
+	var modules: int = maxi(0, cost.sondmodul - s.research_stock("sondmodul", "slutmontering"))
+	var nav: int = maxi(0, cost.navigator - s.research_stock("navigator", "slutmontering"))
+	if modules + nav == 0:
+		return {}
+	if running.has("navigator"):
+		if modules > 0 and not running.has("sondmodul") and s.recipe_known("sondmodul"):
+			return _meanwhile(B.t("Navigators are underway. Make %d more probe modules for Final assembly on a separate line.") % modules, "Recipes", "sondmodul")
+		if nav > 0 and AssemblyPlan.navigation_order(s):
+			return _meanwhile(B.t("Send %d navigators per minute to Bergslaget. Keep %d more for research in storage before the dock.") % [s.current_side_order().amount, nav], "Recipes", "navigator")
+	if modules > 0 and running.has("sondmodul") and nav == 0:
+		return _meanwhile(B.t("The navigator reserve is ready. Save %d more probe modules for the workshop.") % modules, "Recipes", "sondmodul")
+	if nav > 0 and running.has("navigator"):
+		return _tip(B.t("Navigator assembly is running. Set aside %d more for research.") % nav, "Recipes", "navigator")
 	return {}
 
 static func _probe_lines(s, running: Dictionary) -> Dictionary:
@@ -1194,7 +1209,7 @@ static func _expedition(s) -> Dictionary:
 		if batteries < s.payload_goal(it):
 			var charger: Dictionary = B.FLUID_PARTS.laddare
 			if batteries > 0:
-				if s.recipe_known(it) and not _running(s).has(it):
+				if s.recipe_known(it) and not ProductionReport.running_lines(s).has(it):
 					var inputs: Dictionary = B.RECIPES[it].inputs
 					var batch: int = mini(batteries, mini(s.research_stock("aluminium") / int(inputs.aluminium), s.research_stock("kretskort") / int(inputs.kretskort)))
 					if batch > 0:

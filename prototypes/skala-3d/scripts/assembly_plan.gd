@@ -3,6 +3,9 @@ extends RefCounted
 const B = preload("res://scripts/sim/balance.gd")
 const Grid = preload("res://scripts/sim/grid.gd")
 const Models = preload("res://scripts/models.gd")
+const LineTiles = preload("res://scripts/line_tiles.gd")
+const ProbePlan = preload("res://scripts/probe_plan.gd")
+const ProductionReport = preload("res://scripts/production_report.gd")
 const MotorPlan = preload("res://scripts/motor_plan.gd")
 const ITEMS := ["sondmodul", "navigator"]
 const PARTS := B.RECIPES.navigator.inputs
@@ -17,6 +20,8 @@ var amounts := {}
 var title: Label
 var hint: Label
 var locate: Button
+var dock: Label
+var set_rate: Button
 var stock: Label
 var research: Button
 var warehouse: Button
@@ -27,6 +32,7 @@ var _stock_stamp := []
 var _counts := {}
 var _buffer_stamp := []
 var _buffer
+var _buffers := []
 
 ## Följ första hela satsen även när en fabrik är byggd utan separata
 ## mellanlager. När den första produkten finns handlar nästa mål om takten.
@@ -130,6 +136,12 @@ static func navigation_order(s) -> bool:
 	var o = s.current_side_order()
 	return o != null and o.item == "navigator"
 
+## Exempel med en enda montering. Den uppmätta takten visas separat i planen.
+static func first_navigation(s) -> String:
+	var per_min: int = 60 * B.RECIPES.navigator.count / B.RECIPES.navigator.seconds
+	var ship: int = s.current_side_order().amount
+	return B.t("Start assembling navigators. At full speed one assembler makes %d/min. Send %d/min to Bergslaget and save %d/min for research.") % [per_min, ship, per_min - ship]
+
 func build_strip(ui, parent: Control) -> void:
 	strip = HBoxContainer.new()
 	strip.name = "AssemblyStock"
@@ -196,7 +208,7 @@ func sample(s) -> Dictionary:
 	var goal: int = B.SIDE_ORDERS[3].amount if navigation_order(s) else 60 / B.RECIPES.navigator.seconds
 	for it in PARTS.keys() + ["navigator"]:
 		_rows[it] = {"target":goal * PARTS.get(it, 1), "made":speeds.get(it, Vector3.ZERO).x,
-			"capacity":0.0, "best":0.0, "issue":{}}
+			"capacity":0.0, "best":0.0, "issue":{}, "working":false}
 	for e in s.containers():
 		var v = s.get_version(e.module_id, e.version)
 		for p in v.card.outputs:
@@ -206,6 +218,8 @@ func sample(s) -> Dictionary:
 			row.capacity += p.rate
 			row.best = maxf(row.best, p.rate)
 			var flow: Dictionary = e.flow
+			if flow.status == "work":
+				row.working = true
 			if flow.status == "noel" or (row.issue.is_empty() and flow.status in ["starve", "block"]):
 				row.issue = {"id":e.id, "kind":flow.status, "item":flow.reason,
 					"x":e.x + e.w * 0.5, "y":e.y + e.h * 0.5}
@@ -229,6 +243,8 @@ func diagnose(s) -> Dictionary:
 			return {"item":"navigator", "issue":cause}
 	if out.made >= out.target:
 		return {}
+	if out.working and cause.is_empty() and out.capacity >= out.target and (s.production.seconds < 60 or not s.production.has_unit("navigator")):
+		return {"item":"navigator", "issue":{}, "starting":true}
 	var low := ""
 	var share := 1.0
 	for it in PARTS:
@@ -241,6 +257,8 @@ func diagnose(s) -> Dictionary:
 	return {"item":low, "issue":rows[low].issue}
 
 func advice(s, result: Dictionary) -> String:
+	if result.get("starting", false):
+		return B.t("Assembly is running. Keep the three inputs supplied while the first navigators come through.")
 	if result.is_empty():
 		if navigation_order(s) and s.flow_rate("navigator") < _rows.navigator.target:
 			return B.t("Production is on target. Check the belt from the navigator line to the dock.")
@@ -258,6 +276,8 @@ func advice(s, result: Dictionary) -> String:
 		"starve": return B.t("%s needs %s. Check the incoming belt and supply.") % [product, B.item_name(t.item).to_lower()]
 		"block": return B.t("%s cannot leave the container. Check the output belt.") % product
 	if row.capacity == 0:
+		if it == "navigator" and navigation_order(s) and PARTS.keys().all(func(k): return ProbePlan.available(s, k) >= PARTS[k]):
+			return first_navigation(s)
 		return B.t("Build a line for %s. You can make the other parts at the same time.") % product.to_lower()
 	if row.capacity < row.target:
 		return B.t("%s can make %s/min. Improve the drawing or add a copy for %s/min in total at full supply.") % [product, MotorPlan.pace(row.capacity), MotorPlan.pace(row.capacity + row.best)]
@@ -274,7 +294,8 @@ func _show_stop(ui) -> void:
 
 ## Bara ett lager med belägg för varan och obrutet band till kajen.
 ## Filtren för terminal och lärlingar styr inte bandet.
-static func dock_buffer(s, item: String):
+static func dock_buffers(s, item: String) -> Array:
+	var found := []
 	for depot in s.depots():
 		if depot.has("hub"):
 			continue
@@ -286,12 +307,17 @@ static func dock_buffer(s, item: String):
 		for i in 32:
 			cell += Vector2i(Grid.DX[rot], Grid.DY[rot])
 			if i > 0 and B.DELIVERY.has_point(cell):
-				return depot
+				found.append(depot)
+				break
 			var belt = s.world.at(cell.x, cell.y)
 			if belt == null or belt.kind != "belt" or (i == 0 and belt.rot != rot) or belt.rot == Grid.opposite(rot):
 				break
 			rot = belt.rot
-	return null
+	return found
+
+static func dock_buffer(s, item: String):
+	var buffers := dock_buffers(s, item)
+	return null if buffers.is_empty() else buffers[0]
 
 func _open_storage(ui) -> void:
 	var buffer = dock_buffer(ui.main.s, ui.book_item)
@@ -304,6 +330,24 @@ func _open_storage(ui) -> void:
 		ui.main.stop_watch()
 		ui.main.set_tool({"kind":"lager"})
 
+## Hastighetsknappen gäller ett enda, entydigt utlager. Kontrollera
+## bandet och innehållet igen vid klick även om spelet kör i ×4.
+static func dedicated_buffer(buffers: Array, item: String):
+	if buffers.size() != 1:
+		return null
+	var items: Dictionary = buffers[0].get("inv", {})
+	return buffers[0] if items.size() == 1 and items.get(item, 0) > 0 else null
+
+func _set_rate(ui) -> void:
+	var s = ui.main.s
+	var item: String = ui.book_item
+	var buyer = s.current_order() if item == "sondmodul" else s.current_side_order()
+	var e = dedicated_buffer(dock_buffers(s, item), item)
+	if e != null and _buffer != null and e.id == _buffer.id and buyer != null and buyer.item == item:
+		ui.main.act("lager_rate", [e.x, e.y, int(buyer.amount)])
+	_buffer_stamp.clear()
+	refresh(ui)
+
 func build(ui, parent: Control, item: String) -> void:
 	card = ui._surface(Color("0e1e2e"), 12, 10, ui.EDGE)
 	card.name = "AssemblyPlan"
@@ -314,24 +358,10 @@ func build(ui, parent: Control, item: String) -> void:
 	if item == "navigator":
 		title = ui._group_label("")
 		col.add_child(title)
-		var row := HBoxContainer.new()
-		row.add_theme_constant_override("separation", 6)
-		col.add_child(row)
-		for it in PARTS.keys() + [item]:
-			var tile: PanelContainer = ui._surface(Color("1d3144"), 7, 6)
-			tile.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			row.add_child(tile)
-			var stack: VBoxContainer = ui._column(3)
-			tile.add_child(stack)
-			var head := HBoxContainer.new()
-			head.alignment = BoxContainer.ALIGNMENT_CENTER
-			head.add_child(Models.icons._icon_rect(it, 24))
-			head.add_child(ui._small(B.item_name(it)))
-			stack.add_child(head)
-			var value: Label = ui._h("")
-			value.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-			stack.add_child(value)
-			amounts[it] = value
+		amounts = LineTiles.build(ui, col, PARTS.keys() + [item], "Assembly_")
+		dock = ui._small("")
+		dock.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		col.add_child(dock)
 		hint = ui._small("")
 		hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		col.add_child(hint)
@@ -354,6 +384,10 @@ func build(ui, parent: Control, item: String) -> void:
 		warehouse.expand_icon = true
 		warehouse.add_theme_constant_override("icon_max_width", 22)
 		actions.add_child(warehouse)
+		set_rate = ui._button("", _set_rate.bind(ui))
+		set_rate.name = "SetDockRate"
+		set_rate.icon = ui.ui_icon("lager")
+		actions.add_child(set_rate)
 		research = ui._button(B.t("Final assembly") + "  ·  F", ui._focus_research.bind("slutmontering"))
 		research.icon = ui.ui_icon("forskning")
 		actions.add_child(research)
@@ -364,11 +398,19 @@ func refresh(ui) -> void:
 	if not amounts.is_empty():
 		var result := diagnose(s)
 		var scope := B.t("Bergslaget") if navigation_order(s) else B.t("Full speed")
-		title.text = scope.to_upper() + "  ·  " + B.t("Made / target per min  ·  Last %d s") % mini(s.production.seconds, 60)
+		var period := B.t("Made / target per min  ·  Last %d s") % mini(s.production.seconds, 60) if s.production.seconds else B.t("Target per minute · waiting for readings")
+		title.text = scope.to_upper() + "  ·  " + period
 		for it in amounts:
 			var row: Dictionary = _rows[it]
-			amounts[it].text = "%s/%d" % [MotorPlan.pace(row.made) if s.production.seconds else "–", row.target]
-			amounts[it].modulate = GREEN if row.made >= row.target else AMBER
+			var value := "%s/%d" % [MotorPlan.pace(row.made), row.target] if s.production.seconds else "%d/min" % row.target
+			LineTiles.update(amounts[it], value, B.t("On hand %d") % ProbePlan.available(s, it), row.made, row.target, s.production.seconds > 0)
+		dock.visible = navigation_order(s)
+		if dock.visible:
+			var goal = s.current_side_order()
+			var left := ceili(float(goal.minutes * B.TICKS_PER_MIN - s.side_hold) / B.TPS)
+			dock.text = B.t("Bergslaget · %d/%d per min at the dock · %s left") % [s.flow_rate("navigator"), goal.amount, ProductionReport.duration(left)]
+			if not s.has_unlock("slutmontering"):
+				dock.text += "  ·  " + B.t("Deliveries do not count towards research.")
 		hint.text = advice(s, result)
 		_issue = result.get("issue", {})
 		locate.visible = not _issue.is_empty()
@@ -377,23 +419,36 @@ func refresh(ui) -> void:
 	var count := _stock(s)
 	var cost: Dictionary = s.research_cost("slutmontering")
 	var parts := []
-	for it in count:
-		parts.append("%s %d/%d" % [B.item_name(it), count[it], cost[it]])
 	var item: String = ui.book_item
 	var buyer = s.current_order() if item == "sondmodul" else s.current_side_order()
 	var tip := B.t("Keep parts for research in storage or take them to the workshop before they reach the dock.")
 	var key := [s.get_instance_id(), item, s.tick_n / B.TPS, s.world.rev]
 	if key != _buffer_stamp:
 		_buffer_stamp = key
-		_buffer = dock_buffer(s, item)
+		_buffers = dock_buffers(s, item)
+		_buffer = null if _buffers.is_empty() else _buffers[0]
+	set_rate.visible = false
 	warehouse.text = B.t("Show storage") if _buffer != null else B.t("Select storage")
+	for it in count:
+		var label := "%s %d/%d" % [B.item_name(it), count[it], cost[it]]
+		if it == item and _buffer != null and buyer != null and buyer.item == it:
+			var at_dock := 0
+			for depot in _buffers:
+				at_dock += Grid.stock_free(depot, it)
+			if at_dock > 0:
+				label += " " + B.t("(%d in dock storage)") % at_dock
+		parts.append(label)
 	if buyer != null and buyer.item == item:
 		if _buffer != null and _buffer.get("per_min", 0) == buyer.amount:
 			tip = B.t("Storage output is set to %d/min. Leave the surplus there for research.") % buyer.amount
 		else:
+			if dedicated_buffer(_buffers, item) != null and buyer.amount in B.DEPOT_RATES:
+				set_rate.visible = true
+				set_rate.text = B.t("Set to %d/min") % buyer.amount
+				set_rate.tooltip_text = B.t("Set storage output to %d/min.") % buyer.amount + "  (%d, %d)" % [_buffer.x, _buffer.y]
 			tip = B.t("Set storage output to %d/min before the dock to keep surplus items.") % buyer.amount if s.has_unlock("lager") else B.t("Research Storage (F) to keep the surplus before the dock.")
 	elif _buffer != null and count.get(item, 0) < cost[item]:
-		tip = B.t("Disconnect the belt after storage to keep the next batch for research.")
+		tip = B.t("The dock is not requesting this item. Collect the next batch at the storage for research.")
 	stock.text = B.t("For final assembly") + "  ·  " + "   ·   ".join(parts) + "\n" + tip
 	stock.tooltip_text = B.t("Available for research, including parts already delivered. Open the plan.")
 	warehouse.visible = s.has_unlock("lager")

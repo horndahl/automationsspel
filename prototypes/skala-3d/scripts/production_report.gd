@@ -122,6 +122,18 @@ static func stalled_source(s, item: String) -> Dictionary:
 					return e
 	return {}
 
+static func running_lines(s) -> Dictionary:
+	var running := {}
+	for e in s.containers():
+		if e.flow.status != "work":
+			continue
+		var v = s.get_version(e.module_id, e.version)
+		if v != null:
+			for output in v.card.outputs:
+				if output.rate > 0:
+					running[output.item] = true
+	return running
+
 static func duration(seconds: int) -> String:
 	if seconds >= 3600:
 		return "%d h %02d min" % [seconds / 3600, seconds / 60 % 60]

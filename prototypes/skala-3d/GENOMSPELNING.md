@@ -91,6 +91,32 @@ godot --headless --path . -s res://tests/campaign.gd -- --link-lines --timings
 godot --headless --path . -s res://tests/campaign.gd -- --probe-flow --timings
 ```
 
+## Optik och navigering
+
+23 december 2026. Två skriptade omgångar från ett nytt garage till månen med ordinarie recept och kostnader på ×1. Vägarna är identiska till 59:42 när sondordern är klar. Väntan är den tid skriptet står stilla för att invänta ett resultat. Att välja ritningar, fundera över placering och lära sig spelet tar också tid för en mänsklig spelare.
+
+| Händelse | Hela satser efter sondordern | Parallell optik |
+| --- | ---: | ---: |
+| Navigator färdigforskad | 1:24:24 | 1:03:33 |
+| Slutmontering färdigforskad | 1:32:20 | 1:15:17 |
+| Tid i etapp 6 | 35 min 13 s | 17 min 18,7 s |
+| Varav väntan | 31 min 28 s | 10 min 23,8 s |
+| Tio plåtar på månen | 2:42:54 | 2:24:53 |
+| Simuleringssteg vid provets slut | 195 581 | 173 963 |
+
+1. Efter sondordern fick [laser och sensor](screenshots/optik.png) dela på de första kretskorten. Tio av varje gick till Uppfinnarverkstaden medan wafer, kort, linser och kolfiber fortsatte att produceras.
+2. De första tolv uppsättningarna med laser, sensor och tryckkärl startade navigatorlinjen. Sexton till fylldes på under gång. En del av monteringsplatserna kunde nu göra ramar, servopar och sensorer till fler sondmoduler.
+3. I provet skickades 13 navigatorer till lagret vid kajen för uppstart och två minuters leverans med en enhets marginal. Bergslagets takt höll utan avbrott. Tio andra navigatorer gick till forskningen och fem till landarna. En navigator som blev kvar på kajbandet togs tillbaka. Med löpande produktion kan [en matad montering ge 6/min medan lagret skickar 4/min](screenshots/navigatortakt.png).
+
+Väntan i etapp 6 minskade med 67 procent. Den snabbare vägen använde två extra arbetsplatser. Över hela kampanjen gick det åt 17 fler byggdelar, 61 fler handlingar och 1 244 extra rutor till fots. I båda fallen slutfördes 29 projekt och spelaren bröt 226 enheter för hand. Den längsta kvarvarande väntan är i odling och biodrivmedel, 18 min 49,5 s av 23 min 59,3 s.
+
+Kör från spelmappen. Lägg till `--until=6` för att avsluta efter optik och navigering. Använd `--capture=<befintlig katalog>` för kontrollpunkter, sparningar och råd. Från etapp 5 kan du jämföra båda vägarna med samma fabrik. Vid `--resume=6` väljer du samma flagga som skapade kontrollpunkten. Jag startade om med `--optics --resume=6` och fick identiska sparfiler efter etapp 7, 9, 10 och 11.
+
+```text
+godot --headless --path . -s res://tests/campaign.gd -- --probe-flow --timings
+godot --headless --path . -s res://tests/campaign.gd -- --optics --timings
+```
+
 ## Industriepoken till och med nivå 6 · 20 december 2026
 
 Nivå 7 öppnades efter **2 h 26 min 57 s** i normal spelhastighet. Vid konstant fyrdubbel fart motsvarar det ungefär 37 minuter. Den automatiska spelaren började i samma sparning som klarade månen, gick mellan lagren, flyttade uttömda borrar, betalade för byggen och lät fabriken tillverka och leverera varorna. Målgången på månen fanns kvar efter varje omladdning.

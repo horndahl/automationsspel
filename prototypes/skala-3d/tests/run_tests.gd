@@ -151,6 +151,7 @@ func _init() -> void:
 	_fleet_limit_tests()
 	_buffer_tests()
 	_probe_tests()
+	_optics_tests()
 	_truck_route_tests()
 	_buy_line_truck_tests()
 	_save_line_tests()
@@ -7308,6 +7309,12 @@ func _order_pace_tests() -> void:
 	check("fyra per minut går till kajen medan linjen gör sex", demo.flow_rate("navigator") == 4 and plan.sample(demo).navigator.made >= 5.9 and plan.diagnose(demo).is_empty())
 	var buffer = Plan.dock_buffer(demo, "navigator")
 	check("överskottet stannar i lagret framför kajen", buffer != null and buffer.x == 48 and buffer.per_min == 4 and buffer.inv.navigator > 0)
+	var buffers := Plan.dock_buffers(demo, "navigator")
+	check("bara ett entydigt utlager kan doseras från planen", Plan.dedicated_buffer(buffers, "navigator") == buffer)
+	check("inget förval när två lager skickar samma vara", Plan.dedicated_buffer([buffer, {"inv":{"navigator":4}}], "navigator") == null)
+	Grid.inv_add(buffer, "trad", 2)
+	check("planen ändrar inte takten för ett blandlager", Plan.dedicated_buffer(buffers, "navigator") == null)
+	buffer.inv.erase("trad")
 	check("möter bara lager för den efterfrågade varan", Plan.dock_buffer(demo, "sondmodul") == null)
 	demo.remove_at("floor", 50, 17, false)
 	check("ett brutet utband leder inte till ett felaktigt lagerråd", Plan.dock_buffer(demo, "navigator") == null)
@@ -7746,6 +7753,9 @@ func _steady_production_tests() -> void:
 	s.tick_n += B.TPS
 	goal = plan.milestone(s, s.current_order())
 	check("alla delar räcker till en navigator", goal.target == "navigator" and goal.parts.laser == Vector2i.ONE)
+	s.side_idx = 3
+	var split := Advisor.suggest(s, "floor", null, plan)
+	check("den första navigatorn visar hur sex i minuten kan fördelas", split.get("target") == "navigator" and split.text.contains("6/min") and split.text.contains("4/min") and split.text.contains("2/min"), split)
 	s.production.made("navigator")
 	ticks(s.production, B.TPS)
 	s.tick_n += B.TPS
@@ -7989,6 +7999,45 @@ func _smart_robot_tests() -> void:
 	check("en isolerad ståplats får lärlingen att leta efter samma malm intill", r.tc != null and r.tc != ore and int(r.carry.get("metall", 0)) > 0, r)
 
 ## Andreas 2026-12-11: lagerrutan ska säga om någon levererar dit.
+func _optics_tests() -> void:
+	var Optics = preload("res://scripts/optics_plan.gd")
+	var s = Demo.floor_phase()
+	s.order_idx = 6
+	s.unlocks.append_array(["kol", "kristall", "smaltverk", "slipverk", "sol", "recipe:tryckkarl", "recipe:laser"])
+	check("optikplanen avslöjar inte en okänd sensor", not s.preparing_navigator() and "navigator" not in s.item_catalog())
+	s.unlocks.append_array(["ugn", "recipe:kretskort", "recipe:sensor"])
+	check("bara namnet på det aktuella forskningsmålet visas", s.preparing_navigator() and s.item_catalog().get("navigator", true) == false)
+	var data := Optics.calculate(s)
+	check("båda monteringarna delar på kretskorten", data.needs == {"kretskort":20, "stal":10, "wafer":10, "lins":10}, data)
+	s.store = {"laser":3, "sensor":5, "kretskort":8, "lins":4}
+	s.workshop = {"sensor":2, "kretskort":2}
+	var depot = s.world.add(Grid.make_sink(30, 30, 1, "depot"))
+	Grid.inv_add(depot, "kretskort", 8)
+	s.lager_minimum(30, 30, "kretskort", 7)
+	var before: String = s.to_text()
+	data = Optics.calculate(s)
+	check("tre sensorer och sju lasrar behöver tio kort, nio kan användas", data.free.kretskort == 9 and data.needs.kretskort == 10 and data.needs.wafer == 3 and data.needs.stal == 7)
+	check("slipa bara linserna som fattas", Optics.guide(data, {"sensor":true}).contains("6 kristaller") and Optics.guide(data, {"sensor":true}).contains("3 linser"))
+	check("linjer i gång ger inget råd att bygga fler", Optics.guide(data, {"laser":true, "sensor":true}).contains("igång"))
+	var tip := Advisor._alongside(s, "manlandare")
+	check("rådgivaren öppnar optikplanen utan uttag", tip.get("target") == "navigator" and tip.get("action") == "Recipes" and s.to_text() == before, tip)
+	s.store.laser += 7
+	s.store.sensor += 3
+	tip = Advisor._alongside(s, "manlandare")
+	check("tillräckligt med delar går direkt till forskning", tip.get("target") == "navigator" and tip.get("action") == "Research", tip)
+	s.research_active = "navigator"
+	s.research_paid = {"laser":4}
+	s.store.laser = 5
+	data = Optics.calculate(s)
+	check("redan bearbetade delar räknas en gång även efter sparning", data.missing.laser == 1 and data.needs.kretskort == 1 and Optics.calculate(Game.from_text(s.to_text())) == data)
+	s = Demo.build("navigator")
+	s.store.sondmodul = 9
+	tip = Advisor._navigation(s, {"navigator":true})
+	check("navigatorlinjen ger tid till återstående sondmoduler", tip.target == "sondmodul" and tip.text.contains("11"), tip)
+	s.store.navigator = 3
+	tip = Advisor._navigation(s, {"navigator":true, "sondmodul":true})
+	check("rådet skiljer kajtakten från det som ska sparas", tip.target == "navigator" and tip.text.contains("4 navigatorer") and tip.text.contains("7 till"), tip)
+
 func _probe_tests() -> void:
 	print("från kretskort till sondmoduler")
 	var Plan = preload("res://scripts/probe_plan.gd")

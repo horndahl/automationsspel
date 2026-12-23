@@ -6502,7 +6502,35 @@ func _test_stock_watch(depot: Dictionary) -> void:
 	_st("rivning avslutar bevakningen", not watch.visible and watch.target == 0 and not watch.shortcut.is_visible_in_tree())
 	set_advisor(advice)
 
+func _test_optics() -> void:
+	adopt(Demo.floor_phase())
+	s.order_idx = 6
+	s.unlocks.append_array(["kol", "kristall", "smaltverk", "slipverk", "sol", "recipe:tryckkarl", "recipe:laser", "ugn", "recipe:kretskort", "recipe:sensor"])
+	s.store = {"laser":2, "sensor":5, "kretskort":10}
+	hud._update_texts()
+	_st("beställningen leder till delarna före navigatorforskningen", hud.step_kind == "recipe" and hud.step_target == "navigator")
+	hud.step_button.pressed.emit()
+	var plan = hud.optics_plan
+	_st("optikplanen visar båda serierna och det gemensamma kortbehovet", hud.book_item == "navigator" and plan.cells.laser.amount.text == "2/10" and plan.supplies.kretskort.text.contains("10 / 13"))
+	var before: int = s.checksum()
+	plan.supplies.kretskort.pressed.emit()
+	var base = hud.production_panel.base
+	_st("kretskorten leder vidare till båda kända monteringarna", base.visible and base.item == "kretskort" and base.find_child("Next_laser", true, false) != null and base.find_child("Next_sensor", true, false) != null)
+	hud.show_book(true, "navigator")
+	s.store.sensor = 10
+	hud._refresh_recipe_plan()
+	_st("en färdig serie kräver inga fler wafers", not plan.supplies.wafer.visible and plan.supplies.kretskort.text.contains("10 / 8"))
+	s.store.sensor = 5
+	plan.project.pressed.emit()
+	_st("forskningsknappen väljer Navigator utan att starta eller dra material", hud.research_visible() and hud.research_sel == "navigator" and s.checksum() == before)
+	hud.close_window()
+	s.store.sensor = 10
+	s.store.laser = 10
+	hud._update_texts()
+	_st("med alla delar går beställningen direkt till forskning", hud.step_kind == "research" and hud.step_target == "navigator")
+
 func _test_order_pace() -> void:
+	_test_optics()
 	adopt(Demo.build("navigator"))
 	hud._update_texts()
 	var plan = hud.assembly_plan
@@ -6519,6 +6547,19 @@ func _test_order_pace() -> void:
 	_st("sidokundens mätare förklarar nästa leverans", hud.side_orders.get_parsed_text().contains(B.t("Due at dock in %d s") % s.flow_forecast(s.current_side_order(), s.side_hold).seconds))
 	plan.counters.navigator.pressed.emit()
 	_st("reparerad linje visar lagret och rätt inställd takt", not plan.locate.visible and plan.warehouse.text == B.t("Show storage") and plan.stock.text.contains("4/min"))
+	_st("leverans och tillverkning visas separat", plan.dock.text.contains("4/4") and plan.amounts.navigator.amount.text == "6/4" and not plan.set_rate.visible)
+	var buffer = s.world.at(48, 17)
+	s.lager_rate(48, 17, 0)
+	plan.refresh(hud)
+	_st("rätt kajtakt kan väljas när lagret ger full fart", plan.set_rate.visible)
+	Grid.inv_add(buffer, "trad", 1)
+	plan.set_rate.pressed.emit()
+	_st("ny vara i lagret mellan visning och klick stoppar ändringen", buffer.per_min == 0 and not plan.set_rate.visible)
+	buffer.inv.erase("trad")
+	s.tick_n += B.TPS
+	plan.refresh(hud)
+	plan.set_rate.pressed.emit()
+	_st("dosering i planen ändrar rätt lager med ett klick", buffer.per_min == 4 and not plan.set_rate.visible and plan.stock.text.contains("4/min"))
 	plan.warehouse.pressed.emit()
 	_st("visa lagret markerar rätt byggnad", selected_id == s.world.at(48, 17).id and not hud.window_visible())
 	stop_watch()

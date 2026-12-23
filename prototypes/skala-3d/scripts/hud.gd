@@ -13,6 +13,7 @@ const MotorPlan = preload("res://scripts/motor_plan.gd")
 const Exam = preload("res://scripts/sim/engineering.gd")
 const EngineeringPanel = preload("res://scripts/engineering_panel.gd")
 const ProbePlan = preload("res://scripts/probe_plan.gd")
+const OpticsPlan = preload("res://scripts/optics_plan.gd")
 const AssemblyPlan = preload("res://scripts/assembly_plan.gd")
 const Advisor = preload("res://scripts/advisor.gd")
 const WorkshopNote = preload("res://scripts/workshop_note.gd")
@@ -1227,6 +1228,7 @@ var motor_plan := MotorPlan.new()
 const MotorSandbox = preload("res://scripts/motor_sandbox.gd")
 var motor_test: MotorSandbox
 var probe_plan := ProbePlan.new()
+var optics_plan := OpticsPlan.new()
 var assembly_plan := AssemblyPlan.new()
 var advisor: Advisor
 var notice := preload("res://scripts/advisor_notice.gd").new()
@@ -1404,7 +1406,8 @@ func _order_step(s, o, tight: bool) -> void:
 			status = B.t("Queued · %d") % (s.research_queue.find(project) + 1)
 		parts.append("[b]%s[/b] · %s" % [B.t(r.name), status])
 		var cost: Dictionary = s.research_cost(project)
-		var plan_parts: bool = project == "sond" and s.research_state(project) == "open" and ProbePlan.preparing(s)
+		var plan_parts: bool = s.research_state(project) == "open" and (
+			(project == "sond" and ProbePlan.preparing(s)) or (project == "navigator" and s.preparing_navigator()))
 		var missing := false
 		for it in cost:
 			var n: int = mini(cost[it], s.research_stock(it, project))
@@ -1414,7 +1417,7 @@ func _order_step(s, o, tight: bool) -> void:
 		step_button.tooltip_text = B.t("Total in the factory, including the workshop. Open Research to see what still needs delivery.")
 		if plan_parts and missing:
 			step_kind = "recipe"
-			step_target = o.item
+			step_target = "navigator" if project == "navigator" else o.item
 			step_button.tooltip_text = B.t("Compare both lines and open the project when the parts are ready.")
 	else:
 		step_target = o.item
@@ -5353,6 +5356,8 @@ func show_book(v: bool, item := "") -> void:
 	_refresh_recipe_plan()
 
 func _refresh_recipe_plan() -> void:
+	if book_visible() and is_instance_valid(optics_plan.hint) and optics_plan.hint.is_inside_tree():
+		optics_plan.refresh(main.s)
 	if book_visible() and book_item in AssemblyPlan.ITEMS and is_instance_valid(assembly_plan.card) and assembly_plan.card.is_inside_tree():
 		assembly_plan.refresh(self)
 	if book_visible() and book_item == "motor" and is_instance_valid(motor_plan.heading) and motor_plan.heading.is_inside_tree():
@@ -5622,6 +5627,9 @@ func _rebuild_book() -> void:
 		liquid_book.build(self, item)
 		return
 	if not chain and (rid != "" or BOOK_STATIONS.has(item)):
+		if item == "navigator" and main.s.preparing_navigator():
+			optics_plan.build(self, book_right)
+			return
 		if item == "sondmodul" and ProbePlan.preparing(main.s):
 			probe_plan.build(self, book_right, true)
 			return
@@ -5659,6 +5667,8 @@ func _rebuild_book() -> void:
 			probe_plan.build(self, book_right)
 		elif item in ["servo", "sensor"] and ProbePlan.preparing(main.s):
 			probe_plan.build(self, book_right, true)
+		elif item in ["laser", "sensor", "lins"] and main.s.preparing_navigator():
+			optics_plan.build(self, book_right)
 		if item in AssemblyPlan.ITEMS and recipe_known(item) and (item == "navigator" or not main.s.has_unlock("slutmontering")):
 			assembly_plan.build(self, book_right, item)
 		# hela kedjan ner till råvarorna

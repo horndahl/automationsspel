@@ -229,14 +229,22 @@ Gamla sparningar med Sondmodul får också Servopar. Befintliga ritningar behål
 
 ### Från sondmoduler till slutmontering
 
+**Forska på Navigator.** Under beställningen av månlandare kan du klicka på **Navigator** i beställningsrutan när laser och sensor är upplåsta och forskningen är tillgänglig. Om delar saknas öppnas [planen för optik](screenshots/optik.png). Klicka på en vara för att följa dess linje i Basproduktion. När delarna räcker leder samma knapp i beställningen direkt till forskningen.
+
+- För de första 10 lasrarna och 10 sensorerna behöver du totalt 20 kretskort, 10 linser, 10 stål och 10 extra wafers. Kör två monteringar samtidigt. Dela korten mellan dem och låt slipverket göra linser av två kristaller per styck.
+- Planen räknar om behovet när delar blir klara. Den jämför lösa varor med vad recepten kräver. Om monteringen går kan det som fattas redan finnas inne i maskinen eller på bandet.
+- Lämna första omgången i Uppfinnarverkstaden. Behåll båda linjerna och förbered tryckkärl. Börja sedan montera navigatorer medan du fyller på med fler delar.
+
 När du har låst upp recepten visar **Till slutmontering** hur mycket av de 20 sondmodulerna och 10 navigatorerna som finns tillgängligt för forskningen. Siffrorna räknar ryggsäcken, lager över skyddat saldo, verkstadens hyllor och det som redan bearbetats i projektet. Räknaren flyttar eller reserverar inga varor. Klicka på en siffra för att öppna planen i receptboken.
 
 [**Prova navigatorlinjen**](Prova/Prova-navigator.cmd) utan autosparning.
 
 1. Jämför [delarnas takt](screenshots/navigatorplan.png) med Bergslagets mål. Navigatorn behöver en laser, en sensor och ett tryckkärl. I exemplet står laserlinjen stilla.
 2. Klicka på **Visa stopp**. Lägg ett rullband åt höger på [den markerade rutan](screenshots/linsband.png) mellan lagret och laserlinjen.
-3. Klicka på navigatorn under **Till slutmontering**. När linjen är igång tillverkas sex navigatorer/min. **Visa lager** leder till lagret som matar kajen med fyra/min. Då blir två/min över. När ordern är klar kan du koppla bort bandet till kajen för att behålla hela produktionen.
+3. Klicka på navigatorn under **Till slutmontering**. [Jämför fabrik och kaj](screenshots/navigatortakt.png). Linjen gör sex navigatorer/min och lagret skickar fyra/min till Bergslaget. Då blir två/min över. Det som lämnas vid kajen går åt. När beställningen är klar stannar nästa vara på bandet.
 4. Välj **Slutmontering · F** i planen för att se forskningskraven. I din egen fabrik kan du välja **Välj lager** om du vill placera ett lager och ställa in **Band ut** själv.
+
+**Ställ in 4/min** ändrar takten direkt från planen när ett enda vanligt lager med enbart navigatorer har en obruten bandväg till kajen och går i annan takt. Motsvarande val för sondmoduler är **6/min**. För blandlager och flera möjliga utlager väljer du själv rätt lager. En ändrad takt styr hela utgången.
 
 ## Flakbil och skåplastbil
 

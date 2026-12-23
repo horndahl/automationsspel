@@ -8,6 +8,7 @@ extends SceneTree
 ## --overlap använder samma linjer och gör nästa jobb medan det förra går.
 ## --link-lines bygger två fasta linjer redan under motorordern. Ett band mellan dem matar två omgångar kretskort.
 ## --probe-flow fortsätter med en tredje arbetsplats och börjar leverera under tillverkningen.
+## --optics fortsätter med parallella linjer för optik, navigatorer och månlandarens delar.
 ## Med --capture sparas också rådgivarens förslag var tionde spelsekund.
 const Advisor = preload("res://scripts/advisor.gd")
 const B = preload("res://scripts/sim/balance.gd")
@@ -30,7 +31,8 @@ var advice: FileAccess
 var idle_ticks := 0
 # Kontrollomgång med samma leveranser och samma slutlager men enbart grundreceptet.
 var paired := not OS.get_cmdline_user_args().has("--single-servos")
-var probe_flow := OS.get_cmdline_user_args().has("--probe-flow")
+var optics := OS.get_cmdline_user_args().has("--optics")
+var probe_flow := optics or OS.get_cmdline_user_args().has("--probe-flow")
 var linked := probe_flow or OS.get_cmdline_user_args().has("--link-lines")
 var overlap := linked or OS.get_cmdline_user_args().has("--overlap")
 var steady := overlap or OS.get_cmdline_user_args().has("--steady")
@@ -70,8 +72,10 @@ func _initialize() -> void:
 			printerr("Kunde inte läsa kampanjen")
 			quit(1)
 			return
-		if overlap != data.get("overlap", false) or (stage > 3 and steady != data.get("steady", false)) or (stage >= 2 and linked != data.get("linked", false)) or (stage >= 5 and probe_flow != data.get("probe_flow", false)):
-			printerr("Välj samma produktionssätt som vid kontrollpunkten (--steady, --overlap, --link-lines, --probe-flow eller utan).")
+		if (overlap != data.get("overlap", false) or (stage > 3 and steady != data.get("steady", false))
+			or (stage >= 2 and linked != data.get("linked", false)) or (stage >= 5 and probe_flow != data.get("probe_flow", false))
+			or (stage >= 6 and optics != data.get("optics", false))):
+			printerr("Välj samma produktionssätt som vid kontrollpunkten (--steady, --overlap, --link-lines, --probe-flow, --optics eller utan).")
 			quit(1)
 			return
 		recipes = data.recipes
@@ -118,7 +122,8 @@ func _initialize() -> void:
 			if dest == null:
 				check(false, "Kan inte skriva kontrollpunkt")
 				break
-			dest.store_var({"state": s.snapshot(), "steady": steady, "overlap": overlap, "linked": linked, "probe_flow": probe_flow, "recipes": recipes, "walked": walked, "driven": driven, "actions": actions})
+			dest.store_var({"state": s.snapshot(), "steady": steady, "overlap": overlap, "linked": linked, "probe_flow": probe_flow,
+				"optics": optics, "recipes": recipes, "walked": walked, "driven": driven, "actions": actions})
 			dest.close()
 	print("KAMPANJ ", "FEL" if failed else "OK", " etapp ", stage, "  ", s.tick_n, " steg, ", roundi(walked), " rutor till fots, ",
 		roundi(driven), " med bil, ", actions, " handlingar, ", s.research_done.size(), " projekt, ",
@@ -937,6 +942,9 @@ func mount_parts(modules: int, extra_frames := 0) -> void:
 		batch("ram", modules + extra_frames)
 
 func navigation() -> void:
+	if optics:
+		optics_and_navigation()
+		return
 	# Behåll samma reserv och leveranser när forskningskostnaden ändras.
 	var price: Dictionary = s.research_cost("slutmontering")
 	var modules := int(price.sondmodul) + 10
@@ -993,6 +1001,108 @@ func navigation() -> void:
 	research("slutmontering")
 	batch("stal", 50)
 	wait_for(func(): return s.side_idx == 4, 190, "navigatorer till Bergslaget")
+	note("Lager " + str(s.store))
+
+# Två nya platser för kolfiber → navigator och laser → servopar.
+# Behåll sensor- och sondlinjerna och växla mellan lins, tryckkärl och ram.
+const FIBRE_SITE := Vector2i(3, 14)
+const LASER_SITE := Vector2i(12, 14)
+const PROBE_SITE := DOCK - Vector2i(2, 0) - OUT
+
+func take_parts(it: String, n: int, offset: Vector2i) -> void:
+	wait_for(func(): return stock(OUT + offset, it) >= n, 250, "%d %s" % [n, B.item_name(it)])
+	fetch(OUT + offset, it, n)
+
+func optics_and_navigation() -> void:
+	# Samma 223 wafers och 155 kretskort som i jämförelsen. Låt även
+	# sensorerna få lösa wafers medan nya kort tillverkas.
+	var gap := DOCK + Vector2i.LEFT
+	near(gap)
+	expect(s.remove_at("floor", gap.x, gap.y), "Skilj sondlagret från kajen")
+	batch("wafer", 55)
+	prepare("kretskort", 40)
+	prepare("wafer", 90)
+	supply("kristall", 80)
+	collect_prepared("kretskort", 4)
+	start_batch("lins", 40)
+	workshop(FIBRE_SITE)
+	start_batch("kolfiber", 58, "", FIBRE_SITE)
+	collect_prepared("kretskort", 10)
+	start_batch("sensor", 10, "", EXTRA_LINE)
+	workshop(LASER_SITE)
+	take_parts("lins", 10, Vector2i.ZERO)
+	collect_prepared("kretskort", 10)
+	start_batch("laser", 10, "", LASER_SITE)
+	save_view("optics")
+	batch("wafer", 38)
+	prepare("kretskort", 38)
+	take_parts("sensor", 10, EXTRA_LINE)
+	take_parts("laser", 10, LASER_SITE)
+	research("navigator")
+	# Lasrar och sensorer till de första navigatorerna. Behåll kopiorna.
+	finish_batch("lins", 30)
+	collect_prepared("kretskort", 24)
+	feed_line(B.RECIPES.laser, 28, LASER_SITE)
+	finish_batch("kolfiber", 58, "", FIBRE_SITE)
+	start_batch("tryckkarl", 28)
+	batch("wafer", 23)
+	collect_prepared("kretskort", 12)
+	feed_line(B.RECIPES.sensor, 12, EXTRA_LINE)
+	save_view("navigation")
+	batch("wafer", 29)
+	prepare("wafer", 78)
+	prepare("kretskort", 29)
+	collect_prepared("kretskort", 18)
+	feed_line(B.RECIPES.sensor, 16, EXTRA_LINE)
+	# De första tolv räcker för att starta nästa montering.
+	take_parts("laser", 12, LASER_SITE)
+	take_parts("sensor", 12, EXTRA_LINE)
+	take_parts("tryckkarl", 12, Vector2i.ZERO)
+	start_batch("navigator", 12, "", FIBRE_SITE)
+	finish_batch("tryckkarl", 16)
+	finish_batch("laser", 16, "", LASER_SITE)
+	# Tre lediga platser får göra delar till fler sondmoduler.
+	walk(Vector2i(16, 19))
+	start_batch("ram", 50)
+	collect_prepared("kretskort", 12)
+	start_batch("servo", 24, "servo_par", LASER_SITE)
+	collect_prepared("kretskort", 17)
+	batch("wafer", 24)
+	prepare("kretskort", 24)
+	take_parts("sensor", 16, EXTRA_LINE)
+	feed_line(B.RECIPES.navigator, 16, FIBRE_SITE)
+	batch("wafer", 12)
+	feed_line(B.RECIPES.sensor, 12, EXTRA_LINE)
+	take_parts("navigator", 13, FIBRE_SITE)
+	ship(DOCK, "navigator", 13, 4)
+	save_view("navigation-dock")
+	collect_prepared("kretskort", 12)
+	take_parts("servo", 24, LASER_SITE)
+	feed_line(B.RECIPES.servo_par, 36, LASER_SITE)
+	take_parts("ram", 12, Vector2i.ZERO)
+	take_parts("sensor", 12, EXTRA_LINE)
+	feed_line(B.RECIPES.sondmodul, 12, PROBE_SITE)
+	batch("wafer", 24)
+	prepare("kretskort", 24)
+	batch("wafer", 18)
+	collect_prepared("kretskort", 18)
+	feed_line(B.RECIPES.sensor, 18, EXTRA_LINE)
+	batch("stal", navigation_steel())
+	prepare("stal", 50)
+	finish_batch("navigator", 15, "", FIBRE_SITE)
+	finish_batch("ram", 38)
+	finish_batch("servo", 36, "servo_par", LASER_SITE)
+	collect_prepared("kretskort", 18)
+	finish_batch("sensor", 18, "", EXTRA_LINE)
+	feed_line(B.RECIPES.sondmodul, 18, PROBE_SITE)
+	take_parts("sondmodul", 20, PROBE_SITE)
+	save_view("navigation-research")
+	research("slutmontering")
+	take_parts("sondmodul", 10, PROBE_SITE)
+	batch("stal", 50)
+	wait_for(func(): return s.side_idx == 4, 190, "navigatorer till Bergslaget")
+	check(not s.last_flow_break.has("navigator"), "Håll Bergslagets takt utan avbrott")
+	check(bag("navigator") >= 5 and bag("sondmodul") >= 10 and bag("ram") >= 20, "Fem månlandare efter forskningen")
 	note("Lager " + str(s.store))
 
 func landers() -> void:

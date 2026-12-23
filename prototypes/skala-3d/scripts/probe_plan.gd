@@ -3,11 +3,11 @@ extends RefCounted
 ## Utfallet mäts vid containrarnas portar, precis som i Produktionsöversikten.
 const B = preload("res://scripts/sim/balance.gd")
 const Grid = preload("res://scripts/sim/grid.gd")
-const Models = preload("res://scripts/models.gd")
+const LineTiles = preload("res://scripts/line_tiles.gd")
 const ORDER := B.ORDERS[5]
 const PARTS := B.RECIPES.sondmodul.inputs
-const GOOD := Color("71e3bf")
-const LOW := Color("ffc171")
+const GOOD := LineTiles.GOOD
+const LOW := LineTiles.LOW
 
 var _sample := -1
 var _source := 0
@@ -175,43 +175,8 @@ func build(hud, parent: Control, for_research := false) -> void:
 	heading.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	header.add_child(heading)
 	header.add_child(hud._grey(B.t("Select a line below")))
-	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", 6)
-	col.add_child(row)
-	cells.clear()
 	var items: Array = ["servo", "sensor"] if research else PARTS.keys() + [ORDER.item]
-	for it in items:
-		var tile: Button = hud._button("", hud.production_panel.open_base.bind(it), B.t("Steady production") + " · " + B.item_name(it))
-		tile.tooltip_text += "\n" + (B.t("Total in the factory, including the workshop. Open Research to see what still needs delivery.") if research else B.t("Backpack and storage above the protected minimum. Parts already fed to a line are excluded."))
-		tile.name = "Probe_" + it
-		tile.custom_minimum_size.y = 96
-		tile.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		row.add_child(tile)
-		var stack: VBoxContainer = hud._column(2)
-		tile.add_child(stack)
-		stack.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT, Control.PRESET_MODE_MINSIZE, 6)
-		stack.alignment = BoxContainer.ALIGNMENT_CENTER
-		var title := HBoxContainer.new()
-		title.alignment = BoxContainer.ALIGNMENT_CENTER
-		title.add_child(Models.icons._icon_rect(it, 24))
-		title.add_child(hud._small(B.item_name(it)))
-		stack.add_child(title)
-		var amount: Label = hud._h("")
-		amount.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		stack.add_child(amount)
-		var stock: Label = hud._grey("")
-		stock.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		stack.add_child(stock)
-		var meter := ProgressBar.new()
-		meter.show_percentage = false
-		meter.custom_minimum_size.y = 4
-		meter.add_theme_stylebox_override("background", hud._flat(Color("101d2c"), Color.TRANSPARENT, 0, 0))
-		var fill: StyleBoxFlat = hud._flat(GOOD, Color.TRANSPARENT, 0, 0)
-		meter.add_theme_stylebox_override("fill", fill)
-		stack.add_child(meter)
-		for control in [stack, title, amount, stock, meter] + title.get_children():
-			control.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		cells[it] = {"button":tile, "amount":amount, "stock":stock, "meter":meter, "fill":fill}
+	cells = LineTiles.build(hud, col, items, "Probe_", research)
 	hint = hud._small("")
 	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	col.add_child(hint)
@@ -248,19 +213,13 @@ func refresh(s) -> void:
 		var cell: Dictionary = cells[it]
 		var have: int = s.research_stock(it, "sond") if research else available(s, it)
 		var goal: int = cost[it] if research else target(it)
-		var value: float = rate(it)
 		var measured := _sample > 0
 		if research or first:
-			value = have
-			cell.amount.text = "%d/%d" % [mini(have, goal), goal]
-			cell.stock.text = B.t("Made · %s/min") % _shown_rate(it) if measured else B.t("On hand %d") % have
+			var stock := B.t("Made · %s/min") % _shown_rate(it) if measured else B.t("On hand %d") % have
+			LineTiles.update(cell, "%d/%d" % [mini(have, goal), goal], stock, have, goal)
 		else:
-			cell.amount.text = reading(it) if measured else "%d/min" % goal
-			cell.stock.text = B.t("On hand %d") % have
-		cell.amount.modulate = (GOOD if value >= goal else LOW) if research or first or measured else Color.WHITE
-		cell.meter.max_value = goal
-		cell.meter.value = value
-		cell.fill.bg_color = cell.amount.modulate
+			var value := reading(it) if measured else "%d/min" % goal
+			LineTiles.update(cell, value, B.t("On hand %d") % have, rate(it), goal, measured)
 	if research:
 		if s.research_active == "sond":
 			hint.text = B.t("All parts delivered") if s.workshop_gaps().is_empty() else B.t("Still needed at the workshop · %s") % B.cost_label(s.workshop_gaps())

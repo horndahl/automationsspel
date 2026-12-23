@@ -170,7 +170,14 @@ func _next(page, s, col: Control, graph: Dictionary) -> void:
 					if o.rate > 0 and o.item != page.item:
 						next[o.item] = id
 	if next.is_empty():
-		for it in ["motor", "kretskort", "sensor", "servo", "tryckkarl", "sondmodul"]:
+		var order = s.current_order()
+		var choices := ["motor", "kretskort", "sensor", "servo", "tryckkarl", "sondmodul", "laser", "navigator"]
+		if order != null and order.item == "manlandare":
+			# Behåll plats för optikens båda grenar när ett kort har många användningar.
+			choices = ["navigator", "laser", "sensor", "motor", "kretskort", "servo", "tryckkarl", "sondmodul"]
+		for it in choices:
+			if next.size() >= 2:
+				break
 			if it not in page.rows or it == page.item:
 				continue
 			var goal := plan(s, it)
