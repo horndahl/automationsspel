@@ -1191,7 +1191,7 @@ För en stor fabrik kan du byta ut `--demo=fel` i kommandot ovan.
 - `--demo=skapbil --large` fortsätter från fordonslistan till elkartan och elöversikten med 5 280 delar i ×1 och ×4.
 - `--demo=transport --large` mäter samma fabrik med sex bärare och öppet transportfönster vid ×1, ×2 och ×4.
 
-Läs även `ticks` för att se om simuleringen hinner med 20, 40 eller 80 steg per sekund. [Resultat för gång och körning](SPELGLADJE.md#jämnare-färder-i-4--23-december).
+Läs även `ticks` för att se om simuleringen hinner med 20, 40 eller 80 steg per sekund. Se [resultaten för gång och körning](SPELGLADJE.md#jämnare-färder-i-4--23-december). Demovärldarna har autosparningen avstängd. I [körprovet med autosparning](SPELGLADJE.md#autosparning-och-simulering-i-4) fick en kopia av en stor fabrik spara till en separat fil under varje färd.
 
 Byt till `--demo=sortering` för att först mäta sorteringen med filterpanelen öppen och sedan 64 slutna bandslingor med var sin delare och sorterare.
 

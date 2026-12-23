@@ -74,6 +74,8 @@ func _init() -> void:
 	_sim_tests()
 	_process_tests()
 	_large_factory_tests()
+	_prepared_save_tests()
+	_autosave_tests()
 	_game_tests()
 	_discovery_tests()
 	_kol_tests()
@@ -263,6 +265,84 @@ func _large_factory_tests() -> void:
 			diff = t
 	check("lager och band vilar tills en hel vara ryms även vid halv effekt", queued and diff < 0, diff)
 	check("plock väcker lagret och rätt antal varor kommer ut i rätt steg", picked and diff < 0 and line.at(5, 1).counts.get("plat", 0) == 7, diff)
+
+func _prepared_save_tests() -> void:
+	var s = Game.new_game()
+	var g := queue_grid()
+	s.world = g
+	gticks(g, 150)
+	var ok := true
+	var prepared := false
+	var previous := {}
+	var text := ""
+	for i in 100:
+		g.prepare_save(5)
+		gticks(g, 1)
+		if i % 7 == 4:
+			prepared = prepared or g._prepared.any(func(row): return row != null)
+			var snap: Dictionary = s.snapshot(true)
+			ok = ok and var_to_str(snap) == s.to_text()
+			if previous.is_empty():
+				previous = snap
+				text = var_to_str(snap)
+	check("förberedda band, köer och överlämningar ger samma spartext", ok and prepared)
+	check("en färdig autosparning är orörd när nästa förbereds", var_to_str(previous) == text)
+
+	var pair := Grid.new()
+	s.world = pair
+	var a := pair.add(Grid.make_belt(0, 0, 1))
+	var b := pair.add(Grid.make_belt(1, 0, 1))
+	a.item = "plat"
+	b.item = "kol"
+	gticks(pair, 20)
+	pair.prepare_save()
+	var picked := pair.take_belt_item(a, -1, "plat")
+	check("plock från ett förberett köband syns direkt", picked and s.snapshot(true).world.entities[0].item == null)
+	pair.prepare_save()
+	var offered := pair.offer(s, 0, 0, "trad", 1)
+	check("ny last följer med även mellan steg", offered and s.snapshot(true).world.entities[0].item == "trad")
+	gticks(pair, 20)
+	pair.prepare_save()
+	pair.remove(b.id)
+	pair.add(Grid.make_belt(2, 0, 3))
+	check("rivning och bygge precis före sparning ger rätt delar", var_to_str(s.snapshot(true)) == s.to_text())
+	gticks(pair, 1)
+	pair.prepare_save(1)
+	pair.add(Grid.make_belt(3, 0, 3))
+	check("en påbörjad kopia tar med nytillkomna band", var_to_str(s.snapshot(true)) == s.to_text())
+
+func _autosave_tests() -> void:
+	# Kör riktiga skrivartråden två gånger mot en egen tillfällig fil.
+	var scratch := FileAccess.create_temp(FileAccess.WRITE, "skala-test", "sav", true)
+	if scratch == null:
+		check("kunde skapa tillfällig sparfil", false)
+		return
+	var path := scratch.get_path_absolute()
+	scratch.close()
+	var main = load("res://scripts/main.gd").new()
+	main.save_path = path
+	main.s = Game.new_game()
+	var g: Grid = main.s.world
+	for y in 8:
+		for x in 100:
+			g.add(Grid.make_belt(x, y, 1))
+	g.tick(main.s)
+	var heavy := Time.get_ticks_usec() - 20000
+	main.save_timer = 9.99
+	main._autosave(0.02, heavy)
+	check("autosparningen väntar om bilden redan är tung", main.save_thread == null and not g._prepared.is_empty())
+	var expected: String = main.s.to_text()
+	main._autosave(0.1, heavy)
+	check("även tunga bilder får en sparning efter högst 100 ms", main.save_thread != null and is_equal_approx(main.save_timer, 0.11))
+	main.s.tick()
+	main._save_join()
+	check("sparfilen innehåller hela fabriken från ett och samma steg", FileAccess.get_file_as_string(path) == expected)
+	main._autosave(10.0, heavy)
+	main._save_join()
+	check("nästa sparning följer den nya spelvärlden", FileAccess.get_file_as_string(path) == main.s.to_text())
+	main.saving = false
+	main.free()
+	DirAccess.remove_absolute(path)
 
 func _sim_tests() -> void:
 	print("simulering")
@@ -7933,6 +8013,23 @@ func dict_with(d: Dictionary, key: String, value) -> Dictionary:
 
 func _haul_range_tests() -> void:
 	print("räckvidd för lagerbehov")
+	var test = Game.new_game()
+	var dest := test.world.add(Grid.make_sink(-45, 20, 0, "depot")) as Dictionary
+	dest.inv = {}
+	dest.want = {"plat":12}
+	var left := test.world.add(Grid.make_sink(-47, 20, 0, "depot")) as Dictionary
+	left.inv = {"plat":8}
+	var right := test.world.add(Grid.make_sink(-43, 20, 0, "depot")) as Dictionary
+	right.inv = {"plat":10}
+	var mid := {"x":-44.5, "y":20.5}
+	var first = test._find_haul(mid)
+	check("vid lika avstånd väljer lärlingen första lagret", first != null and first.from == Vector2i(-47,20))
+	mid.retry_pickup = {left.id: test.tick_n + 1}
+	var other = test._find_haul(mid)
+	check("lärlingen går vidare till nästa tillgängliga lager", other != null and other.from == Vector2i(-43,20))
+	right.inv.clear()
+	check("ändrat saldo syns vid nästa sökning i samma steg", test._find_haul(mid) == null)
+
 	var Hud = load("res://scripts/hud.gd")
 	var s = Game.new_game()
 	var target := Grid.make_sink(-70, 5, 0, "depot")

@@ -47,6 +47,10 @@ var _t_ports := {} # containerns id -> [version, x, y, rot, portar]
 ## framför har lämnat sin vara. Då väcks det. Resultatet är detsamma steg för steg, men en fabrik som
 ## står och väntar kostar nästan ingenting.
 var _t_sleep := PackedByteArray()
+## Inför autosparning kopieras vilande band i små omgångar. Ordningen i
+## listan följer transportregistret. En väckt eller plockad ruta stryks
+## ur förberedelsen och kopieras på nytt vid själva sparögonblicket.
+var _prepared: Array = []
 var _t_back: Array = [] # för varje entitet: index på banden som matar in i den (eller null)
 ## En vara på väg längs ett band räknas inte upp i varje steg. Bandet vilar (läge 2) och väcks det steg då
 ## varan är framme. Ett tomt band vilar (läge 1) tills någon lämnar en vara på det. Resultatet är detsamma
@@ -118,6 +122,8 @@ func belt_prog(e: Dictionary) -> int:
 ## Ett band har fått en vara: det vilar tills varan är framme. `passed` säger att bandets tur i det här
 ## steget redan har varit, så att varan börjar röra sig först i nästa steg.
 func _belt_wait(j: int, passed: bool) -> void:
+	if j < _prepared.size():
+		_prepared[j] = null
 	var due: int = _t_now + _t_bs - (0 if passed else 1)
 	if due <= _t_now:
 		_t_sleep[j] = 0
@@ -168,6 +174,8 @@ func take_belt_item(e, lane: int, expected: String) -> bool:
 	return true
 
 func _belt_emptied(i: int) -> void:
+	if i < _prepared.size():
+		_prepared[i] = null
 	_t_sleep[i] = 1
 	var incoming = _t_back[i]
 	if incoming != null:
@@ -470,6 +478,32 @@ func find_id(id: int):
 func to_data() -> Dictionary:
 	sync_prog()
 	return {"entities": entities, "next_id": next_id}
+
+func prepare_save(batch := 128) -> void:
+	var first := _prepared.size()
+	if _t_rev != rev or first == entities.size():
+		return
+	var stop := mini(first + batch, entities.size())
+	_prepared.resize(stop)
+	for i in range(first, stop):
+		# Läge 2 har ett ankomststeg. Dess prog räknas fram först i sync_prog.
+		if _t_sleep[i] == 1 or _t_sleep[i] == 3:
+			var e: Dictionary = entities[i]
+			if e.kind == "belt":
+				_prepared[i] = e.duplicate(true)
+
+## Anropas efter to_data. Lämna över hela listan till skrivartråden.
+## Alla nytillkomna och förändrade delar får sitt aktuella innehåll här.
+func snapshot_entities() -> Array:
+	var frozen := _prepared
+	_prepared = []
+	if _t_rev != rev or frozen.is_empty():
+		return entities.duplicate(true)
+	frozen.resize(entities.size())
+	for i in entities.size():
+		if frozen[i] == null:
+			frozen[i] = entities[i].duplicate(true)
+	return frozen
 
 static func from_data(d: Dictionary) -> Grid:
 	var g := Grid.new()
@@ -1156,6 +1190,7 @@ func _merge_turn(target: Dictionary, incoming: PackedInt32Array, i: int, dir: in
 
 func _tick_cache(step: int) -> void:
 	sync_prog() # de gamla väntetiderna skrivs tillbaka innan de räknas om
+	_prepared = []
 	var idx := index()
 	_t_ents = entities.duplicate()
 	_t_fwd = []
@@ -1279,6 +1314,8 @@ func tick(ctx) -> void:
 		var e: Dictionary = ents[i]
 		match e.kind:
 			"belt":
+				if i < _prepared.size():
+					_prepared[i] = null
 				var bi = e.item
 				if bi == null:
 					_t_sleep[i] = 1 # tomt band: vilar tills det får en vara
@@ -1435,6 +1472,10 @@ func tick(ctx) -> void:
 				e.util += ((1.0 if working else 0.0) - e.util) * UTIL_A
 			"instance":
 				_tick_instance(ctx, e)
+			_:
+				# El, rör, odlingar och reläer sköts av egna system. Behåll
+				# platsen i ordningen men hoppa över den i transportsteget.
+				_t_sleep[i] = 4
 	_t_in = false
 	_t_cur = -1
 	_t_now += 1

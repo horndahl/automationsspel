@@ -48,6 +48,8 @@ var paused := false
 var frame_n := 0
 var save_timer := 0.0
 var save_thread: Thread = null
+const SAVE_INTERVAL := 10.0
+const SAVE_FRAME_USEC := 7500 # lämnar plats för kopiering och rendering
 var slow_max := 0.0
 var slow_n := 0
 var proc_sum := 0.0 # skriptens tid per bild, för --shot
@@ -507,6 +509,24 @@ func _save() -> void:
 	if f:
 		f.store_string(s.to_text())
 
+func _autosave(dt: float, frame_start: int) -> void:
+	if not saving:
+		return
+	save_timer += dt
+	if save_timer < SAVE_INTERVAL - 2.0:
+		return
+	var large: bool = s.world.entities.size() >= 700
+	if large:
+		s.world.prepare_save()
+	if save_timer < SAVE_INTERVAL:
+		return
+	# Vänta på en lättare bild i högst 100 ms. Räkna av väntan från
+	# nästa intervall så att sparningarna håller samma takt över tid.
+	if large and save_timer < SAVE_INTERVAL + 0.1 and Time.get_ticks_usec() - frame_start >= SAVE_FRAME_USEC:
+		return
+	save_timer = fmod(save_timer, SAVE_INTERVAL)
+	_save_async()
+
 ## Autosparningen. Ögonblicksbilden tas här, men texten skrivs i en egen tråd: att göra text av en stor
 ## fabrik tar flera bilder, och då hackade spelet var tionde sekund.
 func _save_async() -> void:
@@ -522,7 +542,10 @@ func _save_async() -> void:
 	save_thread.start(func():
 		var f := FileAccess.open(path, FileAccess.WRITE)
 		if f:
-			f.store_string(var_to_str(snap)))
+			f.store_string(var_to_str(snap))
+		# Trådens anrop håller annars kvar kopian tills nästa sparning.
+		# Släpp den här så att huvudtråden slipper frigöra hela fabriken.
+		snap.clear())
 
 ## Väntar in en sparning som pågår, så att två aldrig skriver i filen samtidigt.
 func _save_join() -> void:
@@ -6101,10 +6124,7 @@ func _process(dt: float) -> void:
 		var pt: float = (Time.get_ticks_usec() - proc_t0) / 1000000.0
 		proc_sum += pt
 		proc_max = maxf(proc_max, pt)
-	save_timer += dt
-	if save_timer > 10.0:
-		save_timer = 0.0
-		_save_async()
+	_autosave(dt, proc_t0)
 	if args.has("klicka") and frame_n == 30:
 		# Sök i hela katalogen även om genvägen ligger på en annan rad.
 		for p in hud.palette():

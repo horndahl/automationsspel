@@ -4240,6 +4240,22 @@ func _find_haul(r: Dictionary):
 	var groups := _catalog()
 	var sources: Array = groups.depots
 	var centers: PackedVector2Array = groups.centers
+	# Bevara lagrens turordning vid lika avstånd. Sök bara bland varor som
+	# lärlingen kan gå och hämta nu. Nästa lärling kan redan ha andra saldon.
+	var by_item := {}
+	var retry: Dictionary = r.get("retry_pickup", {})
+	for i in sources.size():
+		if here.distance_to(centers[i]) > B.HAUL_RANGE:
+			continue
+		var src: Dictionary = sources[i]
+		if retry.get(src.id, 0) > tick_n:
+			continue
+		for it in src.get("inv", {}):
+			if not by_item.has(it):
+				by_item[it] = []
+			by_item[it].append(i)
+	if by_item.is_empty():
+		return null
 	var targets := sources
 	# Verkstaden är bara ett mål. Den får aldrig ingå i lagersaldot för byggen.
 	if workshop_haul and research_active != "" and not targets.is_empty():
@@ -4252,25 +4268,25 @@ func _find_haul(r: Dictionary):
 		for it in want:
 			if d.kind != "workbench" and d.has("inv") and int(d.inv.get(it, 0)) >= int(want[it]):
 				continue
-			if not accepts_drop(d, it):
+			if not by_item.has(it) or not accepts_drop(d, it):
 				continue
-			var short := haul_short(d, it)
-			if short <= 0:
-				continue
+			var short := -1
 			var bias := -1000.0 if Distribution.priority(d, it) else 0.0
-			for i in sources.size():
+			for i: int in by_item[it]:
 				var src: Dictionary = sources[i]
-				# Bara lager med varan kan bli aktuella. Räkna av bokningar
-				# först när avståndet också kan slå det bästa alternativet.
-				if not src.has("inv") or not src.inv.has(it) or is_same(src, d):
-					continue
-				if r.has("retry_pickup") and r.retry_pickup.get(src.id, 0) > tick_n:
+				if is_same(src, d):
 					continue
 				var sp := centers[i]
 				var leg := sp.distance_to(dp)
 				var walk := here.distance_to(sp)
-				if leg > B.HAUL_RANGE or walk > B.HAUL_RANGE or walk + leg + bias >= bd:
+				if leg > B.HAUL_RANGE or walk + leg + bias >= bd:
 					continue
+				# Räkna av bokningar och kontrollera plats först när båda
+				# sträckorna fungerar, högst en gång per behov.
+				if short < 0:
+					short = haul_short(d, it)
+					if short <= 0:
+						break
 				var spare := haul_offer(src, d, it)
 				if spare <= 0:
 					continue
@@ -6880,9 +6896,11 @@ func snapshot(for_disk := false) -> Dictionary:
 	if for_disk:
 		d.library = null
 		d.power_meter = null
+		d.world.entities = null
 	d = d.duplicate(true)
 	d.log = log.duplicate()
 	if for_disk:
+		d.world.entities = world.snapshot_entities()
 		d.library = []
 		for m in library:
 			# Namn och versionslistor kan ändras. En redigering i ritbordet

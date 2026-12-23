@@ -44,7 +44,25 @@ En separat spelvärld med 4 433 byggdelar, 23 lärlingar och 15 distributionsfor
 
 Efter ändringen tog förberedelsen för autosparning i median 14,96 ms. Själva filskrivningen sker i bakgrunden. Alla 15 bildrutor där en sparning startade tog mer än 20 ms. Försök med andra sätt att kopiera spelvärlden gav ojämna resultat och ingår inte i ändringen. Båda versionerna läste tillbaka sina sparfiler med alla 4 433 byggdelar.
 
-Följ upp tidsåtgången per simuleringssteg under bilfärd och topparna när autosparningen startar. Varken speltakten eller filformatet ändrades i det här arbetet.
+### Autosparning och simulering i ×4
+
+I uppföljningen jämförde vi `0620ae8` med den nya versionen i samma fabrik med 4 433 delar. Lärlingarna söker nu bland de lager som har rätt vara inom räckhåll. Vid lika avstånd avgör samma turordning som tidigare. Varje sökning utgår från det aktuella lagersaldot och andra lärlingars bokningar. Transportbandens simulering kan också hoppa över delar som redan hanteras av andra system.
+
+Vi körde fem turer per färdsätt och version vid 1 600 × 900 på samma dator som ovan. Varje tur började efter 100 uppvärmningsbilder och omfattade 42 rutor med en autosparning under färd. Tabellen visar medianen per färdsätt och det sammanlagda antalet långsamma bilder. Vid ×4 ska fabriken hinna med 80 simuleringssteg per sekund.
+
+| Färdsätt | Bilder/s före → efter | p95 i ms före → efter | Bilder över 20 ms före → efter | Steg/s före → efter |
+|---|---:|---:|---:|---:|
+| Till fots | 74,6 → 94,2 | 16,92 → 13,24 | 8/490 → 0/634 | 77,1 → 79,9 |
+| Flakbil | 60,5 → 71,9 | 20,82 → 19,18 | 17/181 → 11/221 | 67,2 → 78,2 |
+| Skåplastbil | 62,3 → 71,4 | 21,44 → 18,28 | 19/267 → 4/319 | 68,3 → 79,3 |
+
+Andelen bilder över 20 ms sjönk från 44 av 938 (4,7 %) till 15 av 1 174 (1,3 %). Antalet bilder där simuleringen nådde sin tidsgräns sjönk från 415 till 3. Båda fordonen har fortfarande enstaka ryck.
+
+**Autosparningen** tog tidigare 15,12 ms i median på huvudtråden när den startade. Nu tar den 6,26 ms. Hela bilden där sparningen började gick från 31,07 till 18,73 ms i median. Sex av de femton bilderna tog fortfarande över 20 ms.
+
+I fabriker med minst 700 delar förbereder spelet kopior av vilande band under de sista två sekunderna före sparning. Om ett band ändras kopieras det på nytt. En tung bild kan skjuta upp starten med upp till 100 ms. Spelet sparar fortfarande var tionde sekund och tråden som skriver filen frigör också kopian.
+
+**Kontroll av spelvärlden.** Utan grafik sjönk snittiden per simuleringssteg från 5,26 till 3,21 ms under 1 600 steg efter 80 uppvärmningssteg. Alla 40 kontrollsummor stämde mot den tidigare versionen. I 13 jämförelser gav den förberedda kopian exakt samma spartext som en direkt sparning. Den sista filen från körprovet gick att läsa tillbaka med alla 4 433 delar. I ett separat prov med 160 motorlinjer och 5 216 delar var marken på plats i alla 436 bilder.
 
 ## Körprov i en sparad fabrik · 19 december
 
