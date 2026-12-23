@@ -1191,9 +1191,21 @@ För en stor fabrik kan du byta ut `--demo=fel` i kommandot ovan.
 - `--demo=skapbil --large` fortsätter från fordonslistan till elkartan och elöversikten med 5 280 delar i ×1 och ×4.
 - `--demo=transport --large` mäter samma fabrik med sex bärare och öppet transportfönster vid ×1, ×2 och ×4.
 
-Läs även `ticks` för att se om simuleringen hinner med 20, 40 eller 80 steg per sekund. Se [resultaten för gång och körning](SPELGLADJE.md#jämnare-färder-i-4--23-december). Demovärldarna har autosparningen avstängd. I [körprovet med autosparning](SPELGLADJE.md#autosparning-och-simulering-i-4) fick en kopia av en stor fabrik spara till en separat fil under varje färd.
+Läs även `ticks` för att se om simuleringen hinner med 20, 40 eller 80 steg per sekund. Se [resultaten för gång och körning](SPELGLADJE.md#jämnare-färder-i-4--23-december). De korta demoproven körs med autosparningen avstängd. I [körprovet med autosparning](SPELGLADJE.md#autosparning-och-simulering-i-4) fick en kopia av en stor fabrik spara till en separat fil under varje färd.
 
 I [uppföljningen med flakbilen](SPELGLADJE.md#flakbilen-och-terminalerna) mätte vi även arbetet när ett lager med en ny terminalvara kommer in i bild. Kör gärna sträckan direkt efter inläsning och sedan en gång till. På andra varvet kan spelet återanvända skyltarna.
+
+### Längre spelpass i en aktiv fabrik
+
+Kör följande från projektkatalogen med spelets vanliga grafikinställningar.
+
+```sh
+godot --windowed --disable-vsync --max-fps 0 --audio-driver Dummy --resolution 1600x900 -s res://tests/long_session.gd -- --demo=skapbil --lang=sv --mute --tid=0.3 --prof --rounds=10
+```
+
+Testet går och kör i samma fabrik på ×4 under hela passet. Varje varv innehåller fyra sträckor till fots, åtta med flakbil och sex med skåplastbil. En sträcka är 74 rutor. Vid byte av färdsätt fyller testet på insatsvaror och bränsle och hämtar motorerna från de 160 linjerna. En tillfällig fil används för spelets vanliga autosparningar. Sista sparningen läses in och körs en spelsekund innan filen tas bort.
+
+Jämför raderna `LEG` för samma färdsätt mellan varven. `over` räknar bilder över 20 ms och `heavy` bilder över 33,33 ms. `save_ms` mäter den längsta tiden på huvudtråden när en sparning startar. `save_frame` är tiden för hela bilden. `mem` och `gpu` är Godots mått på statiskt allokerat minne respektive grafikminne i MiB. Raden `END` visar bland annat hur många motorer som hämtats och om återläsningen lyckades. Se [resultaten från långprovet](SPELGLADJE.md#långprov-med-160-motorlinjer).
 
 Byt till `--demo=sortering` för att först mäta sorteringen med filterpanelen öppen och sedan 64 slutna bandslingor med var sin delare och sorterare.
 

@@ -82,6 +82,44 @@ Totalt tog 11 av 1 238 bilder över 20 ms före ändringarna och 0 av 1 324 i sl
 
 Utan grafik sjönk snittiden per simuleringssteg från 3,19 till 2,89 ms och p95 från 4,59 till 3,66 ms. Efter 80 uppvärmningssteg stämde alla 40 kontrollsummor under de följande 1 600 stegen. Vid 13 prov gav förberedda och direkta sparningar identisk text. Den separata autosparningen gick att läsa tillbaka med alla 4 433 delar.
 
+### Långprov med 160 motorlinjer
+
+Här är målet att se om samma fabrik tappar fart med tiden och var de riktigt långa bildrutorna uppstår. [Körkommandot](README.md#längre-spelpass-i-en-aktiv-fabrik) använder en egen demovärld med 5 216 delar. Alla 160 motorlinjer får påfyllning och deras färdiga motorer hämtas vid varje byte av färdsätt. Spelaren rör sig i båda riktningarna över samma 74 rutor med en svängande kamera. Testet vänder fordonet vid ändpunkterna. Bara första starten har uppvärmning. Spelet autosparar som vanligt var tionde sekund.
+
+Vi jämförde sex varv på `d2fe818` med de första sex i det längre provet efter ändringarna. Båda tog cirka 187 sekunder och gav 23 840 hämtade motorer. Testet kördes i ×4 med Godot 4.7.2, Vulkan och RTX 2070 SUPER i 1 600 × 900. Bildfrekvensen avser alla uppmätta bilder delat med tiden för färdsättet. p95 är medianen av varvens p95.
+
+| Färdsätt | Bilder/s före → efter | p95 i ms före → efter | Bilder över 20 ms före → efter |
+|---|---:|---:|---:|
+| Till fots | 108,5 → 114,2 | 13,28 → 12,64 | 71/8 060 → 30/8 470 |
+| Flakbil | 69,4 → 72,3 | 19,63 → 18,45 | 190/4 173 → 143/4 355 |
+| Skåplastbil | 58,3 → 60,5 | 22,99 → 22,33 | 405/3 049 → 311/3 174 |
+
+Totalt sjönk andelen bilder över 20 ms från 4,36 % till 3,03 %. Antalet bilder över 33,33 ms sjönk från 23 till 10. Simuleringen hann med i snitt 79,41 respektive 79,64 av 80 steg/s. Skåplastbilen har fortfarande flest långsamma bilder.
+
+**Varuflöden.** Var hundrade simuleringssteg kunde 320 band mata in råvaror samtidigt som alla 160 kopiorna lämnade ifrån sig motorer. Nu hittar bandet rätt mottagare direkt. Containern använder både ruta och riktning för att skilja inportar åt. Den kontrollerar utportarna först när en hel vara är klar eller det kan finnas last kvar efter ett stopp.
+
+**Autosparning.** Spelet förbereder nu även band i rörelse. I sparögonblicket uppdaterar det last, läge och turordning vid sammanfogningar på de band som kan ha ändrats. En kö som stått still får behålla sin förberedda kopia. För de 18 sparningarna per version sjönk mediantiden på huvudtråden från 12,27 till 8,92 ms. Hela bilden där sparningen startade gick från 24,84 till 21,73 ms.
+
+**Kontroll av förloppet.** I ett separat prov utan grafik sjönk p99 för 1 600 simuleringssteg från 10,81 till 8,62 ms. Alla 40 kontrollsummor mot den tidigare versionen stämde. De 16 förberedda sparningarna gav exakt samma text som direkta sparningar vid samma steg.
+
+I en annan fabrik med 4 433 delar står fler band stilla. Där jämfördes tre sätt att förbereda sparningen vid 15 tidpunkter i samma förlopp. Vi växlade vilken variant som kördes först. Att göra en sista uppdatering av alla band tog 7,99 ms i median. Den tidigare metoden tog 6,44 ms och den valda lösningen tog 5,71 ms. Tiderna gäller kopian i minnet. Alla varianter gav samma spartext som en direkt sparning och samma kontrollsummor.
+
+#### Håller farten i sig?
+
+Efter ändringarna fortsatte samma fabrik i totalt tio varv. På 5 min 12 s i verklig tid gick 20 min 40 s i spelet. Vi hämtade 39 680 motorer och alla 160 linjer arbetade vid samtliga 30 kontroller. Spelet autosparade 31 gånger. Den sista filen öppnades på rätt simuleringssteg med alla 5 216 delar och kördes vidare en spelsekund. Marken var på plats i alla 26 572 uppmätta bilder.
+
+Första varvet värmer upp modellen och terrängen. Jämförelsen nedan gäller samma delar av provet efter uppvärmning och i slutet. Minnet mättes på samma plats efter gångsträckan på varv 2 och 10.
+
+| Mått | Varv 2–4 | Varv 8–10 |
+|---|---:|---:|
+| Bilder/s till fots | 112,4 | 111,9 |
+| Bilder/s med flakbil | 71,9 | 72,4 |
+| Bilder/s med skåplastbil | 60,4 | 60,8 |
+| Simuleringssteg/s | 79,65 | 79,63 |
+| Andel bilder över 20 ms | 3,09 % | 2,84 % |
+
+Godots minnesmätare visade 887,1 respektive 887,4 MiB och grafikminnet 576,3 respektive 576,4 MiB. Inget tydligt farttapp eller växande minnesbehov syntes under passet. Enstaka ryck finns kvar. Av 15 bilder över 33,33 ms under de tio varven kom alla i skåplastbilen. Längsta bilden tog 42,4 ms.
+
 ## Körprov i en sparad fabrik · 19 december
 
 En kopia av en pågående fabrik med 1 068 byggdelar, 20 lärlingar, fyra distributionsfordon och en packbil kördes vid ×4. Före ändringen användes `3373026`. Godot 4.7.2, Vulkan Forward+, RTX 2070 SUPER, fri bildfrekvens och avstängt ljud. Windows gav spelytan 2 560 × 1 421 vid begärda 2 560 × 1 440. Vi mätte även vid 1 600 × 900.

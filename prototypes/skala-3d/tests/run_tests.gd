@@ -74,6 +74,7 @@ func _init() -> void:
 	_sim_tests()
 	_process_tests()
 	_large_factory_tests()
+	_port_lookup_tests()
 	_queue_tests()
 	_prepared_save_tests()
 	_autosave_tests()
@@ -267,6 +268,34 @@ func _large_factory_tests() -> void:
 	check("lager och band vilar tills en hel vara ryms även vid halv effekt", queued and diff < 0, diff)
 	check("plock väcker lagret och rätt antal varor kommer ut i rätt steg", picked and diff < 0 and line.at(5, 1).counts.get("plat", 0) == 7, diff)
 
+func _port_lookup_tests() -> void:
+	var s = Game.new()
+	var g := Grid.new()
+	var frame := Vector2i(8, 8)
+	var v := {"frame":frame, "ports":[{"edge":3,"offset":0,"dir":"in","item":"plat"},
+		{"edge":0,"offset":0,"dir":"in","item":"trad"}], "card":{"inputs":[
+		{"port":"3:0","item":"plat","rate":60.0}, {"port":"0:0","item":"trad","rate":120.0}], "outputs":[]}}
+	var next := v.duplicate(true)
+	next.ports[0].item = "stal"
+	next.card.inputs[0].item = "stal"
+	s.library = [{"id":"corner", "versions":[v, next]}]
+	var unit := g.add(Grid.make_instance("corner", 1, 0, 0, 0, frame))
+	check("två inportar på samma hörnruta skiljer på bandens riktningar",
+		not g.offer(s, 0, 0, "trad", 1) and not g.offer(s, 0, 0, "plat", 2)
+		and g.offer(s, 0, 0, "plat", 1) and g.offer(s, 0, 0, "trad", 2)
+		and unit.flow.inbuf == {"3:0":1.0, "0:0":1.0})
+	unit.flow.inbuf["3:0"] = Grid.in_cap(60.0) - 0.5
+	check("en halv plats räcker inte för bandets nästa plåt", not g.offer(s, 0, 0, "plat", 1))
+	unit.version = 2
+	unit.flow = Grid.empty_flow()
+	g.instance_changed(unit, frame / 2)
+	check("uppdaterad container tar emot den nya varan på samma plats",
+		not g.offer(s, 0, 0, "plat", 1) and g.offer(s, 0, 0, "stal", 1))
+	unit.rot = 1
+	g.touch()
+	check("en vriden inport tappar sin gamla anslutning",
+		not g.offer(s, 0, 0, "stal", 1) and g.offer(s, 3, 0, "stal", 2))
+
 func _queue_tests() -> void:
 	print("väntande band och lager")
 	var g := Grid.new()
@@ -362,6 +391,28 @@ func _prepared_save_tests() -> void:
 	pair.prepare_save(1)
 	pair.add(Grid.make_belt(3, 0, 3))
 	check("en påbörjad kopia tar med nytillkomna band", var_to_str(s.snapshot(true)) == s.to_text())
+
+	var merge := Grid.new()
+	s.world = merge
+	var left := merge.add(Grid.make_belt(-1, 0, 1))
+	var top := merge.add(Grid.make_belt(0, -1, 2))
+	var exit_belt := merge.add(Grid.make_belt(0, 0, 1))
+	left.item = "trad"
+	top.item = "plat"
+	merge.tick(null)
+	merge.prepare_save()
+	check("även band i rörelse förbereds", merge._prepared[0] != null and merge._prepared[1] != null)
+	gticks(merge, Grid.belt_step - 1)
+	var saved: Dictionary = s.snapshot(true)
+	check("ny last, läge och turordning följer med vid en sammanfogning",
+		exit_belt.has("merge_from") and exit_belt.item != null and var_to_str(saved) == s.to_text())
+	var restored := Grid.from_data(saved.world)
+	merge.take_belt_item(exit_belt, -1, exit_belt.item)
+	restored.take_belt_item(restored.at(0, 0), -1, restored.at(0, 0).item)
+	gticks(merge, 2)
+	gticks(restored, 2)
+	check("samma band får lämna nästa vara efter återläsning",
+		exit_belt.item != null and merge.to_data() == restored.to_data())
 
 func _autosave_tests() -> void:
 	# Kör riktiga skrivartråden två gånger mot en egen tillfällig fil.
