@@ -9,6 +9,8 @@ const Grid = preload("res://scripts/sim/grid.gd")
 const MotorPlan = preload("res://scripts/motor_plan.gd")
 const AssemblyPlan = preload("res://scripts/assembly_plan.gd")
 const FuelPlan = preload("res://scripts/fuel_plan.gd")
+const FrostPlan = preload("res://scripts/frost_plan.gd")
+const ChargePlan = preload("res://scripts/charge_plan.gd")
 const OpticsPlan = preload("res://scripts/optics_plan.gd")
 const ProbePlan = preload("res://scripts/probe_plan.gd")
 
@@ -537,6 +539,8 @@ static func suggest(s, view: String, motors: MotorPlan = null, assembly: Assembl
 			return _tip(B.t("Seal again to preview your changes. You can update the copies or keep a separate design."))
 		if s.bench.grid.entities.any(func(e): return e.get("vt") == "tappverk"):
 			return _tip(B.t("Follow the two pipes from bark to biofuel. Pressure vessels arrive by belt. Seal the design when fuel cells reach the test output."))
+		if s.bench.grid.entities.any(func(e): return e.get("vt") == "laddare"):
+			return _tip(B.t("Watch the batteries split between the chargers. Connect their outputs to assembly or send charged batteries to an output port."))
 		if s.bench.grid.entities.any(func(e): return e.get("mtype") == "plantskola"):
 			return _tip(B.t("One bark becomes two saplings. Seal the nursery and connect its output to your harvester."))
 		return _tip(B.t("Build a line from input to output. Seal it to add a reusable container to your library."))
@@ -1239,6 +1243,9 @@ static func _fuel_tip(s, waiting: String) -> Dictionary:
 static func _expedition(s) -> Dictionary:
 	var it: String = s.waiting_for()
 	if it == "":
+		var order = s.current_ice_order()
+		if order != null and s.item_catalog().has(order.item) and FrostPlan.reserved(s, order.item) == 0:
+			return _meanwhile(B.item_name(order.item) + " · " + FrostPlan.progress(s, order) + "\n" + FrostPlan.guide(s, order), "Recipes", order.item)
 		return _meanwhile(B.t("The lander launches automatically when full. Your apprentice will build the first copy on the Moon."), "Expedition", "moon")
 	var fuel := _fuel_tip(s, it)
 	if not fuel.is_empty():
@@ -1254,21 +1261,23 @@ static func _expedition(s) -> Dictionary:
 		return _tip(B.t("%s · %d available in storage. Send them to the dock by belt or vehicle. The lander still needs %d.") % [B.item_name(it), spare, s.payload_goal(it) - s.received(it)], "Expedition")
 	var project: String = {"drivcell": "vatskor", "kraftmodul": "batteri"}.get(it, "")
 	if it == "kraftmodul" and s.research_state("batteri") == "open" and s.research_stock("litium") == 0:
-		return _meanwhile(B.t("Ice and fuel have started arriving. Scout for lithium in the southwest for Battery logistics."), "Map", "litium")
+		return _meanwhile(B.t("Look for lithium south of the garage. Save one for Battery logistics and one for each empty battery."), "Map", "litium")
 	if project != "" and not s.research_is_done(project) and s.depots_with(it).is_empty():
 		return _project(s, project)
-	if it == "kraftmodul" and s.has_unlock("batteri") and s.received(it) == 0 and s.research_stock(it) == 0:
-		var batteries: int = s.research_stock("laddat")
-		if batteries < s.payload_goal(it):
-			var charger: Dictionary = B.FLUID_PARTS.laddare
-			if batteries > 0:
-				if s.recipe_known(it) and not ProductionReport.running_lines(s).has(it):
-					var inputs: Dictionary = B.RECIPES[it].inputs
-					var batch: int = mini(batteries, mini(s.research_stock("aluminium") / int(inputs.aluminium), s.research_stock("kretskort") / int(inputs.kretskort)))
-					if batch > 0:
-						return _meanwhile(B.t("Ready for assembly · %d × Power module. Start a small batch while the other batteries charge.") % batch, "Recipes", it)
-				return _tip(B.t("%d charged batteries available. One charger makes %d/min. Two can keep one power module line running.") % [batteries, 60 / int(charger.seconds)], "Recipes", "kraftmodul")
-			return _tip(B.t("Power modules need charged batteries, aluminium and boards. Feed empty batteries to a charger with %d kW.") % charger.kw, "Recipes", "batteri")
+	if it == "kraftmodul" and s.has_unlock("batteri"):
+		var plan := ChargePlan.calculate(s)
+		if plan.stock.kraftmodul > 0:
+			return _tip(B.t("Send finished modules on a separate belt. Loading can start with one of each cargo item."), "Expedition")
+		if ProductionReport.running_lines(s).has(it):
+			return _meanwhile(B.t("The line is running. The dock can take each module as soon as it is ready."), "Expedition")
+		if plan.batch > 0 and s.recipe_known(it):
+			return _meanwhile(B.t("Ready for assembly · %d × Power module. Start a small batch while the other batteries charge.") % plan.batch, "Recipes", it)
+		if plan.stock.laddat > 0:
+			return _tip(B.t("%d charged batteries available. One charger makes %d/min. Two can keep one power module line running.") % [plan.stock.laddat, 60 / int(ChargePlan.CELL.seconds)], "Recipes", it)
+		if plan.stock.batteri > 0:
+			return _tip(B.t("Feed the empty batteries directly to the chargers. Keep charged batteries for assembly instead of sending them to a battery bank."), "Recipes", "batteri")
+		if s.can_try_example(it):
+			return _tip(B.t("Try the power module line. Two chargers and two assemblers need %d kW. Send the first module straight to the dock.") % ChargePlan.POWER, "Recipes", it)
 	if it == "is" and s.received(it) == 0 and s.depots_with(it).is_empty():
 		if s.exploration.known(B.ICE_FIELD):
 			return _tip(B.t("Ice discovered. Power a drill, fill a storage and haul the ice to a storage belted to the dock."), "Expedition" if s.player.distance_to(B.ICE_FIELD) <= B.SNOW_R else "Map", it)

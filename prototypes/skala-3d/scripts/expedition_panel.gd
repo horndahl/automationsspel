@@ -241,10 +241,15 @@ func refresh() -> void:
 	if model.sync(s):
 		preview.render_target_update_mode = SubViewport.UPDATE_ONCE
 	var waiting: String = s.waiting_for()
+	var frost = s.current_ice_order()
 	for it in rows:
 		var r: Dictionary = rows[it]
 		if it == "drivcell":
 			r.recipe.text = B.t("Fuel line") if s.has_unlock("vatska") else B.t("Cultivation")
+		elif it == "kraftmodul":
+			r.recipe.text = B.t("Charging line")
+		elif it == "is":
+			r.recipe.text = B.t("Frostviken") if frost != null and frost.item == it else B.t("Recipes")
 		var need: int = s.payload_goal(it)
 		var aboard: int = s.aboard(it)
 		var total: int = s.received(it)
@@ -260,17 +265,22 @@ func refresh() -> void:
 		if total == need:
 			var extra: float = s.flow_rate(it)
 			r.rate.text = B.t("Delivered  %.0f/min") % extra if extra > 0 else B.t("Target met")
-			if s.dock_wants(it):
-				r.detail.text = B.t("All received. Further deliveries go to Frostviken.")
+			if frost != null and frost.item == it:
+				r.detail.text = hud.FrostPlan.progress(s, frost)
+			elif it == "drivcell" and frost != null:
+				r.detail.text = B.t("Frostviken is still taking ice.")
 			else:
-				r.detail.text = B.t("Orders only. Other goods stay on the belt.")
+				r.detail.text = B.t("Extra goods stay on the belt.")
 			r.rate.tooltip_text = r.detail.text
 		else:
 			r.rate.text = "%d / %d %s" % [s.arrival_rate(it), B.EXPEDITION[it], B.t("per min")]
 			r.rate.tooltip_text = B.t("Received for the expedition in the last minute, compared with the loading rate.")
 			var status := B.t("%d needed") % (need - total) if blocked else B.t("%s reserve") % duration(s.reserve_ticks(it))
 			buffer += " · " + status
-			r.detail.text = _supply_text(s, it, carrier)
+			if carrier == null and frost != null and frost.item == it:
+				r.detail.text = hud.FrostPlan.priority(s, it)
+			else:
+				r.detail.text = _supply_text(s, it, carrier)
 		r.buffer.text = buffer
 		r.buffer.add_theme_color_override("font_color", AMBER if blocked else MUTED)
 		r.detail.tooltip_text = r.detail.text
@@ -362,7 +372,9 @@ func _supply_text(s, it: String, carrier) -> String:
 				state = B.t("%d on board  ·  next stop in %d s") % [carrier.carry[it], ceili(next.ticks / float(B.TPS))]
 		return Freight.vehicle_name(carrier) + "  ·  " + state
 	if it == "kraftmodul":
-		return hud.recipe_text(it)
+		if not s.has_unlock("batteri"):
+			return B.t("Research Battery logistics to build chargers.")
+		return B.t("Two chargers + two assemblers · %d kW · %d/min") % [hud.ChargePlan.POWER, 60 / B.RECIPES.kraftmodul.seconds]
 	if it == "drivcell":
 		var available: int = hud.FuelPlan.in_storage(s)
 		if available:

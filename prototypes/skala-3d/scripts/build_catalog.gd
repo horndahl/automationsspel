@@ -12,7 +12,8 @@ const LABELS := {"belt":"Belt", "bridge":"Belt bridge", "splitter":"Splitter", "
 const GROUPS := ["Machines", "Belts and storage", "Power", "Cultivation", "Liquids", "Vehicles", "Designs"]
 const EXAMPLES := {"odling":"skordare", "vatska_skordare":"skordare", "vatska_raffinaderi":"raffinaderi",
 	"vatska_smaltare":"raffinaderi", "vatska_ror":"raffinaderi", "machine_plantskola":"plantskola",
-	"vatska_extraktor":"tappverk", "vatska_destillator":"tappverk", "vatska_tappverk":"tappverk"}
+	"vatska_extraktor":"tappverk", "vatska_destillator":"tappverk", "vatska_tappverk":"tappverk",
+	"vatska_laddare":"kraftmodul"}
 
 static func _entry(id: String, title: String, category: int, unlocked: bool, requirement: String, tool := {}, price := {}) -> Array:
 	return ["build", {"id":id, "name":B.t(title), "group":GROUPS[category], "ready":unlocked,
@@ -215,7 +216,26 @@ static func example_label(which: String) -> String:
 		"plantskola": return B.t("Try bark → saplings")
 		"skordare": return B.t("Try saplings → bark")
 		"tappverk": return B.t("Try bark + vessels → fuel cells")
+		"kraftmodul": return B.t("Try the power module line")
 	return B.t("Try ice + bauxite → aluminium")
+
+static func add_example(ui, row: Control, which: String) -> void:
+	if not ui.main.s.can_try_example(which):
+		return
+	var button: Button = ui._cta(example_label(which), open_example.bind(ui, which), B.t("Drawing board"), true)
+	button.name = "Try_" + which
+	row.add_child(button)
+
+static func part_button(ui, tool: Dictionary, caption: String, key: String) -> Button:
+	var button: Button = ui._button(caption, ui.show_library.bind(true, key), B.t("Library") + " · " + caption)
+	button.name = "Part_" + key
+	button.icon = ui.Models.icons.tool_icon(tool)
+	button.expand_icon = true
+	button.add_theme_constant_override("icon_max_width", 34)
+	button.add_theme_font_size_override("font_size", 14)
+	button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	button.custom_minimum_size.y = 42
+	return button
 
 static func open_example(hud, which: String) -> void:
 	var main = hud.main

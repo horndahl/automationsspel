@@ -4,8 +4,6 @@ const B = preload("res://scripts/sim/balance.gd")
 const Grid = preload("res://scripts/sim/grid.gd")
 const BuildCatalog = preload("res://scripts/build_catalog.gd")
 const ProbePlan = preload("res://scripts/probe_plan.gd")
-const FROST := B.ICE_ORDERS[3]
-const BUFFER := int(FROST.amount) * (int(FROST.minutes) + 1) + 2
 
 var hint: Label
 var status: Label
@@ -96,13 +94,6 @@ static func _text(ui, parent: Control, msg: String, muted := false) -> Label:
 	parent.add_child(label)
 	return label
 
-static func _example(ui, row: Control, which: String) -> void:
-	if not ui.main.s.can_try_example(which):
-		return
-	var button: Button = ui._cta(BuildCatalog.example_label(which), BuildCatalog.open_example.bind(ui, which), B.t("Drawing board"), true)
-	button.name = "Try_" + which
-	row.add_child(button)
-
 static func _link(ui, row: Control, it: String) -> void:
 	if ui.main.s.item_catalog().has(it):
 		row.add_child(ui._item_button(it))
@@ -129,10 +120,10 @@ func build(ui, parent: Control, item: String) -> void:
 	var actions := HFlowContainer.new()
 	col.add_child(actions)
 	if fuel:
-		_example(ui, actions, "tappverk")
+		BuildCatalog.add_example(ui, actions, "tappverk")
 		_link(ui, actions, "savbark")
 	else:
-		_example(ui, actions, "plantskola")
+		BuildCatalog.add_example(ui, actions, "plantskola")
 		if not s.has_unlock("skordare"):
 			actions.add_child(ui._top(B.t("Harvester"), "forskning", ui._focus_research.bind("skordare")))
 		if s.has_unlock("vatska") and item == "savskott" and not s.has_unlock("skordare"):
@@ -141,17 +132,6 @@ func build(ui, parent: Control, item: String) -> void:
 			actions.add_child(ui._top(B.t("Liquids"), "forskning", ui._focus_research.bind("vatskor")))
 	refresh(s)
 
-static func _part(ui, tool: Dictionary, caption: String, key: String) -> Button:
-	var button: Button = ui._button(caption, ui.show_library.bind(true, key), B.t("Library") + " · " + caption)
-	button.name = "Part_" + key
-	button.icon = ui.Models.icons.tool_icon(tool)
-	button.expand_icon = true
-	button.add_theme_constant_override("icon_max_width", 34)
-	button.add_theme_font_size_override("font_size", 14)
-	button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	button.custom_minimum_size.y = 42
-	return button
-
 ## Två grenar från delaren. Returbandet går tillbaka till samma skördare.
 static func _loop(ui, col: Control) -> void:
 	var grid := GridContainer.new()
@@ -159,11 +139,11 @@ static func _loop(ui, col: Control) -> void:
 	grid.add_theme_constant_override("h_separation", 8)
 	grid.add_theme_constant_override("v_separation", 2)
 	col.add_child(grid)
-	grid.add_child(_part(ui, {"kind":"vatska","vt":"skordare"}, B.t("Harvester"), "vatska_skordare"))
+	grid.add_child(BuildCatalog.part_button(ui, {"kind":"vatska","vt":"skordare"}, B.t("Harvester"), "vatska_skordare"))
 	grid.add_child(ui._h("→"))
-	grid.add_child(_part(ui, {"kind":"splitter"}, B.t("Splitter"), "splitter"))
+	grid.add_child(BuildCatalog.part_button(ui, {"kind":"splitter"}, B.t("Splitter"), "splitter"))
 	grid.add_child(ui._h("→"))
-	grid.add_child(_part(ui, {"kind":"lager"}, B.t("Storage"), "lager"))
+	grid.add_child(BuildCatalog.part_button(ui, {"kind":"lager"}, B.t("Storage"), "lager"))
 	var process: bool = ui.main.s.has_unlock("vatska")
 	for arrow in ["↑", "", "↓", "", "↓" if process else ""]:
 		var mark: Label = ui._h(arrow)
@@ -173,7 +153,7 @@ static func _loop(ui, col: Control) -> void:
 	sprouts.alignment = HORIZONTAL_ALIGNMENT_CENTER
 	grid.add_child(sprouts)
 	grid.add_child(ui._h("←"))
-	grid.add_child(_part(ui, {"kind":"machine","mtype":"plantskola"}, B.t("Nursery"), "machine_plantskola"))
+	grid.add_child(BuildCatalog.part_button(ui, {"kind":"machine","mtype":"plantskola"}, B.t("Nursery"), "machine_plantskola"))
 	if process:
 		grid.add_child(Control.new())
 		var cells: Button = ui._item_button("drivcell")
@@ -194,7 +174,7 @@ static func _steps(ui, col: Control) -> void:
 		row.add_child(card)
 		var v: VBoxContainer = ui._column(2)
 		card.add_child(v)
-		var title := _part(ui, {"kind":"vatska","vt":station}, B.t(B.FLUID_PARTS[station].name), "vatska_" + station)
+		var title := BuildCatalog.part_button(ui, {"kind":"vatska","vt":station}, B.t(B.FLUID_PARTS[station].name), "vatska_" + station)
 		title.alignment = HORIZONTAL_ALIGNMENT_LEFT
 		title.flat = true
 		v.add_child(title)
@@ -227,14 +207,10 @@ func refresh(s) -> void:
 		if s.expedition_open() and not s.loaded():
 			var goal: int = s.payload_goal("drivcell")
 			var received: int = s.received("drivcell")
-			status.text += B.t(" · Lander %d/%d") % [received, goal]
 			if received < goal and spare >= goal - received:
 				hint.text = B.t("Fuel cells are ready in storage. You can deliver them before the ice. Connect the storage to the dock.")
 				return
-		if s.current_ice_order() == FROST and s.flow_rate("drivcell") < FROST.amount:
-			hint.text = B.t("For Frostviken, save %d cells in one storage. Set its belt to %d/min, then connect it to the dock. The buffer covers the first minute and the timed order.") % [BUFFER, FROST.amount]
-		else:
-			hint.text = B.t("One extractor and one distiller supply 5 cells/min. Stockpile cells while exploring or run a second line for a steady 6/min.")
+		hint.text = B.t("One extractor and one distiller supply 5 cells/min. Stockpile cells while exploring or run a second line for a steady 6/min.")
 		return
 	var data := garden(s)
 	status.text = B.t("Ripe %d · Growing %d · Empty %d · Beds in reach of a harvester %d/%d") % [data.ready, data.growing, data.empty, data.covered, data.beds]

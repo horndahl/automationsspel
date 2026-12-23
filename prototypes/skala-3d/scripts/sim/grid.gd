@@ -1827,6 +1827,53 @@ static func advance_measure(test: Dictionary, ctx, steps: int) -> void:
 			test.lab.process_second(t + 1)
 	test.step = end
 
+## En tom eller redan laddad cell på lager ersätter en nytillverkad.
+static func module_inputs(count: int, batteries := 0) -> Dictionary:
+	var cost := add_cost({}, B.RECIPES.kraftmodul.inputs, count)
+	var make := maxi(0, int(cost.laddat) - batteries)
+	cost.erase("laddat")
+	return add_cost(cost, B.RECIPES.batteri.inputs, make)
+
+## Två laddare gör sex batterier per minut medan monteringen tar fem.
+## Kön växer genom hela mätningen. Den är en engångsfyllning och ska
+## inte debiteras varje minut i en förseglad kopia. Använd utportens
+## uppmätta takt och receptens mängder för entydiga laddningslinjer.
+static func _balance_charge_inputs(ents: Array, inputs: Array, outputs: Array) -> void:
+	if outputs.size() != 1 or outputs[0].item != "kraftmodul":
+		return
+	var charger := false
+	var cells := false
+	var modules := false
+	for e in ents:
+		match e.kind:
+			"vatska":
+				if e.vt != "laddare":
+					return
+				charger = true
+			"machine":
+				match e.recipe:
+					"batteri": cells = true
+					"kraftmodul": modules = true
+					_: return
+			"instance", "odling": return
+	if not charger or not modules:
+		return
+	var cost := module_inputs(1)
+	if not cells:
+		cost = B.RECIPES.kraftmodul.inputs.duplicate()
+		cost.erase("laddat")
+		cost.merge(B.FLUID_PARTS.laddare.solid)
+	# Blandade flöden och flera inportar med samma vara behåller mätningen.
+	var rates := {}
+	for p in inputs:
+		if not cost.has(p.item) or rates.has(p.item):
+			return
+		rates[p.item] = snappedf(cost[p.item] * outputs[0].rate, 0.01)
+	if rates.size() != cost.size():
+		return
+	for p in inputs:
+		p.rate = rates[p.item]
+
 static func measured_card(test: Dictionary, ctx) -> Dictionary:
 	var frame: Vector2i = test.frame
 	var ents: Array = test.entities
@@ -1847,6 +1894,7 @@ static func measured_card(test: Dictionary, ctx) -> Dictionary:
 			var rate := snappedf((s.counts[it] - snap_out.get(s.port_id + "|" + it, 0)) / minutes, 0.01)
 			if rate > 0:
 				outputs.append({"port": s.port_id, "item": it, "rate": rate})
+	_balance_charge_inputs(ents, inputs, outputs)
 	var used := {}
 	for i in inputs:
 		used[i.port] = true

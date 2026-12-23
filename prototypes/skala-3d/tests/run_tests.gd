@@ -658,8 +658,15 @@ func _process_tests() -> void:
 	check("en laddare i en container drar lika mycket som ute", Grid.machine_count([Grid.make_fluid("laddare",0,0,0)], s, true) == 100)
 	check("inga provritningar för skott och drivceller före respektive forskning", not s.can_try_example("plantskola") and not s.can_try_example("tappverk"))
 	s.unlocks.append_array(["plantskola", "recipe:tryckkarl"])
+	s.unlocks.append_array(["recipe:kraftmodul", "splitter", "montering"])
+	check("laddningslinjen kräver även batterilogistik", not s.can_try_example("kraftmodul"))
+	s.unlocks.append_array(B.research_def("batteri").unlocks)
+	s.unlocks.erase("recipe:kraftmodul")
+	check("laddare i sig avslöjar inte kraftmodulerna", not s.can_try_example("kraftmodul"))
+	s.unlocks.append("recipe:kraftmodul")
 	for spec in [["raffinaderi", "aluminium", 5, 2, 50], ["skordare", "savbark", 5, 1, 10],
-			["plantskola", "savskott", 1, 1, 10], ["tappverk", "drivcell", 3, 2, 30]]:
+			["plantskola", "savskott", 1, 1, 10], ["tappverk", "drivcell", 3, 2, 30],
+			["kraftmodul", "kraftmodul", 3, 5, 220]]:
 		var kind: String = spec[0]
 		var product: String = spec[1]
 		var result = s.process_example(kind, Game.SealPlan.signature(s))
@@ -689,6 +696,13 @@ func _process_tests() -> void:
 			for input in card.inputs:
 				rates[input.item] = input.rate
 			check("ett par separata rör ger rätt förbrukning vid fem drivceller i minuten", rates == {"savbark":60.0, "tryckkarl":5.0} and card.outputs[0].rate == 5.0)
+		if kind == "kraftmodul":
+			var rates := {}
+			for input in card.inputs:
+				rates[input.item] = input.rate
+			check("två laddare och montering tar ett batteri per kraftmodul även när interna köer växer",
+				rates == {"litium":5.0, "grafit":5.0, "koppar":5.0, "aluminium":10.0, "kretskort":5.0}
+				and card.outputs[0].rate == 5.0 and card.kw == Advisor.ChargePlan.POWER, card)
 		var copy_grid := Grid.new()
 		var box := copy_grid.add(Grid.make_instance(res.module_id, 1, 0, 0, 0, v.frame))
 		var dest := copy_grid.add(Grid.make_sink(box.w, int(spec[2]) / 2, 1, "test"))
@@ -698,9 +712,15 @@ func _process_tests() -> void:
 			and s.power_demand_of(box) == card.kw and Grid.machine_count([box], s, true) == card.kw)
 		for p in Grid.instance_ports(box, s):
 			if p.dir == "in":
-				copy_grid.add(Grid.make_source(p.ax + Grid.DX[p.outward], p.ay + Grid.DY[p.outward], Grid.opposite(p.outward), p.item, "test", 0, 0, 0))
-		for i in 30 * B.TPS:
+				var supply := Grid.make_source(p.ax + Grid.DX[p.outward], p.ay + Grid.DY[p.outward], Grid.opposite(p.outward), p.item, "test", 0, 0, 0)
+				if kind == "kraftmodul":
+					supply.role = "hatch"
+					supply.stock = 40 if p.item == "aluminium" else 20
+				copy_grid.add(supply)
+		for i in (260 if kind == "kraftmodul" else 30) * B.TPS:
 			copy_grid.tick(s)
+		if kind == "kraftmodul":
+			check("exakt material till 20 kraftmoduler ger alla 20 genom portarna", dest.counts.get(product, 0) == 20, dest.counts)
 		check("förseglad kopia levererar på riktigt " + kind, dest.counts.get(product, 0) > 0, [box.flow, dest.counts])
 		for source in copy_grid.entities.duplicate():
 			if source.kind == "source":
@@ -710,7 +730,7 @@ func _process_tests() -> void:
 		check("kopian stannar när matningen tas bort " + kind, box.flow.status == "starve", box.flow)
 		var saved = Game.from_bytes(s.to_bytes())
 		check("sparning och återladdning behåller inställningar " + kind, saved != null and saved.library[-1].versions[-1].card == card
-			and saved.bench.grid.entities.any(func(e): return e.get("vt", e.get("mtype")) == kind)
+			and saved.bench.grid.entities.any(func(e): return e.get("vt", e.get("mtype")) == ("laddare" if kind == "kraftmodul" else kind))
 			and (saved.draft_lab() == null if kind == "plantskola" else saved.draft_lab() != null and saved.draft_lab().world == saved.bench.grid))
 	check("hallen tar emot färdiga containrar men inga egna bäddar eller rör", s.new_hall() == null and s.build("bench", bed, 0, 0, 0) != null and s.build("bench", pipe, 4, 4, 0) != null)
 	s.new_design()
@@ -5087,6 +5107,32 @@ func _advisor_tests() -> void:
 	s.store.kretskort = 4
 	advice = Advisor.suggest(s,"floor")
 	check("en första serie räknar även aluminium och kretskort", advice.get("parallel", false) and advice.target == "kraftmodul" and advice.text.contains("3"), advice)
+	s.store.batteri = 4
+	s.store.kraftmodul = 2
+	s.payload.kraftmodul = range(6)
+	var charge := Advisor.ChargePlan.calculate(s)
+	check("rådet skiljer mottagna moduler, färdiga moduler, tomma och laddade batterier", charge.remaining == 14 and charge.make == 12
+		and charge.batch == 3 and charge.parts == {"litium":3, "koppar":3, "grafit":3, "aluminium":24, "kretskort":12}, charge)
+	s.store.batteri = 24
+	check("extra batterier gör inte behovet negativt", Advisor.ChargePlan.calculate(s).parts.litium == 0)
+	s.unlocks.append("frostviken")
+	s.ice_idx = 2
+	var frost := Advisor.FrostPlan
+	check("landaren har förtur också när Frostviken bytt till drivceller", frost.reserved(s, "drivcell") == 29 and frost.guide(s, s.current_ice_order()).contains("29"))
+	s.payload.drivcell = range(30)
+	s.ice_count = 11
+	advice = Advisor._expedition(s)
+	check("medan landaren lastas syns både återstående antal och nästa takt", advice.target == "drivcell" and advice.get("parallel", false)
+		and advice.text.contains("19") and advice.text.contains("6/min"), advice)
+	s.ice_idx = 3
+	s.ice_count = 0
+	advice = Advisor._expedition(s)
+	check("Frostvikens buffert räcker för upptakt och tre hela minuter", frost.buffer(B.ICE_ORDERS[1]) == 122 and advice.text.contains("26"), advice)
+	s.ice_hold = 2 * B.TICKS_PER_MIN
+	s.flow_buckets.drivcell = [6]
+	check("takt i mål visar kvarvarande tid utan ny buffert", frost.progress(s,s.current_ice_order()).contains("1 min") and not frost.guide(s, s.current_ice_order()).contains("26"))
+	s.ice_idx = 4
+	check("efter Frostviken återgår rådgivaren till månen", Advisor._expedition(s).target == "moon")
 	var advanced = Demo.floor_phase()
 	advanced.unlocks.append_array(["recipe:laser", "recipe:sensor", "recipe:kretskort", "recipe:ram", "slipverk", "smaltverk", "ugn"])
 	advanced.store = {"lins":4, "laser":3, "sensor":5, "kretskort":20, "stal":7}

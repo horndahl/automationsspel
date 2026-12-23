@@ -144,6 +144,35 @@ godot --headless --path . -s res://tests/campaign.gd -- --optics --timings
 godot --headless --path . -s res://tests/campaign.gd -- --biofuel --timings
 ```
 
+## Batteriladdning, kraftmoduler och Frostviken
+
+23 december 2026. Två skriptade genomspelningar från ett nytt garage på ×1. Båda avslutade odlingen efter 1:27:02. Den nya vägen nådde tio plåtar på månen **13 min 6 s tidigare**. Väntan avser tiden när skriptet står still och inväntar ett resultat. Hur lång tid en ny spelare behöver för att planera och bygga ingår inte i mätningen.
+
+| Händelse | En laddare och delserier med `--biofuel` | Sammanhängande linje med `--charging` |
+| --- | ---: | ---: |
+| Etapp 9, fältprov och transporter | 17 min 10,3 s | 18 min 34,3 s |
+| Varav väntan i etapp 9 | 8 min 15,8 s | 8 min 2,0 s |
+| Etapp 10, kraftmoduler och lastning | 20 min 10,8 s | 5 min 40,6 s |
+| Varav väntan i etapp 10 | 15 min 0,3 s | 5 min 18,8 s |
+| Väntan i etapp 9 och 10 tillsammans | 23 min 16,1 s | 13 min 20,8 s |
+| Tio plåtar på månen | 2:04:49 | 1:51:43 |
+| Simuleringssteg vid provets slut | 149 884 | 134 160 |
+
+**Fältresan.** Vi startade isrutten före bygget av raffinaderiet. Medan Bergslaget tog emot aluminium hämtade vi 21 litium från det lilla fältet söder om garaget, forskade fram kolkraft och förberedde material till laddningslinjen. Drivcellslagret innehöll då 67. Vi skickade 60 till kajen och fyllde på med 26 under lastningen. Is och drivceller hade separata band med full fart. Kajen portionerade ut varorna efter efterfrågan.
+
+**Laddningen.** I den första fabriken väntade vi på 20 tomma batterier och flyttade tio laddade åt gången. I den nya använde vi [provritningen i receptboken](README.md#batteriladdning-kraftmoduler-och-frostviken) och anslöt utporten direkt till kajen. Ett kolkraftverk på 240 kW täckte linjens 220 kW. [Frostviken](screenshots/frostviken-kaj.png) blev klar 1:49:27 och landaren var full 1:51:17. De fem obligatoriska spelminuterna för lastning ingår i tiden. Fabriken krävde 21 fler byggdelar och ett extra forskningsprojekt. Spelaren gick 1 273 färre rutor och gjorde 13 färre handlingar.
+
+**Kontroll av materialet.** Två laddare kan fylla på sex batterier per minut medan monteringen tar fem. När kön växte under provet räknades den som bestående förbrukning. Material till 20 moduler gav då bara 16 i kopian. Vid försegling av en ren laddningslinje med en utport för kraftmoduler och en inport per vara beräknas nu mängderna från receptet och den uppmätta utmatningen. Testet matar kopian med exakt en sats och kräver 20 färdiga moduler. Äldre ritningar behåller sina sparade värden tills de förseglas på nytt.
+
+**Omstart.** Vi laddade om mitt i lastningen och på månen. En separat omstart från etapp 8 gav identiska sparfiler för isrutten, etapp 9, materialet före bygget, laddningslinjen, lastningen, etapp 10, månlandningen och etapp 11. Även den tidigare vägen gick att upprepa från samma utgångsläge.
+
+Kör från spelmappen. Använd separata befintliga kataloger med `--capture=<katalog>` för kontrollpunkter, sparfiler och rådgivarens förslag. Vid `--resume=8` kan du välja båda vägarna. Från etapp 9 behövs samma flagga som när du sparade.
+
+```text
+godot --headless --path . -s res://tests/campaign.gd -- --biofuel --timings
+godot --headless --path . -s res://tests/campaign.gd -- --charging --timings
+```
+
 ## Industriepoken till och med nivå 6 · 20 december 2026
 
 Nivå 7 öppnades efter **2 h 26 min 57 s** i normal spelhastighet. Vid konstant fyrdubbel fart motsvarar det ungefär 37 minuter. Den automatiska spelaren började i samma sparning som klarade månen, gick mellan lagren, flyttade uttömda borrar, betalade för byggen och lät fabriken tillverka och leverera varorna. Målgången på månen fanns kvar efter varje omladdning.

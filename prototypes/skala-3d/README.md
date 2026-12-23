@@ -161,12 +161,13 @@ Vanliga spel sparas automatiskt var tionde sekund och när fönstret stängs. Fi
 
 En container kan nu ha egna odlingsbäddar, skördare, bevattnare och vätskemaskiner. **Varor går på band genom ramen. Vätskorna stannar i containerns egna rör.** Sjöpumpen behöver strand och står kvar i världen. I en hall kan du använda flera färdiga containrar.
 
-När du forskat fram delarna finns fyra redigerbara exempel i byggkatalogen. Försegla först ett utkast som du vill behålla. Du får bekräfta innan exemplet ersätter det du har på ritbordet.
+När du låst upp delarna finns fem redigerbara exempel i byggkatalogen. Försegla först ett utkast som du vill behålla. Du får bekräfta innan exemplet ersätter det du har på ritbordet.
 
 - På kortet **Odlingsbädd** eller **Skördare** kan du prova [skott → savbark](screenshots/odling-container.png). Skördaren planterar och skördar två bäddar. Dra ett band för skott till den förseglade kopian och anslut 10 kW.
 - På kortet **Plantskola** kan du prova [savbark → skott](screenshots/odlingsflode.png). En kopia gör upp till 60 skott/min av 30 savbark/min och drar 10 kW.
 - Från **Extraktor**, **Destillator** och **Tappverk** kan du prova [savbark + tryckkärl → drivceller](screenshots/drivcellslinje.png). Kopian drar 30 kW och behöver två separata inmatningsband.
 - På kortet **Aluminiumraffinaderi** kan du prova [is + bauxit → aluminium](screenshots/is-container.png). Issmältaren förser raffinaderiet med vatten. Den utställda kopian kräver 50 kW och en separat bandinmatning för varje råvara.
+- På kortet **Laddare** kan du [prova linjen för kraftmoduler](screenshots/kraftmoduler-ritbord.png) när du forskat fram Batterilogistik och klarat månlandarordern. En delare fördelar batterierna mellan två laddare. Banden går ihop före den sista monteringen.
 
 Provkörningen använder egna varor och egna rörnät. Recept, rörmärkningar och ventilinställningar följer ritningen. Förseglade kopior börjar med tomma förråd. Om en delare eller sorterare får varor från fel håll och inget når utporten visar felmeddelandet var det tar stopp. Räkna kolumn och rad från 1 på ritbordet i dess ursprungliga riktning.
 
@@ -258,6 +259,17 @@ När du har låst upp recepten visar **Till slutmontering** hur mycket av de 20 
 4. **Fyll på medan du utforskar.** Öppna [bränslelinjen](screenshots/drivcellslinje.png) och välj **Prova bark + kärl → drivceller**. I den förseglade kopians ursprungliga riktning kommer savbark in från vänster och tryckkärl nedifrån. Ett kärl och 12 savbark ger en drivcell. Destillatorn ger 30 liter/min, så linjen klarar fem drivceller/min. Kontrollera att antalet i lager ökar innan du åker för att ta bauxitprover eller ordna is.
 
 Landaren kan ta emot sina 30 drivceller före isen. Frostviken beställer också 30 efter sina isleveranser. För den sista taktordern kan du samla 26 till i ett lager och ställa **Band ut** på **6/min**. Det räcker till en minuts uppstart, tre minuter i rätt takt och två extra celler i marginal. En andra linje är ett alternativ om du vill producera i takt med leveransen.
+
+### Batteriladdning, kraftmoduler och Frostviken
+
+Öppna **Expedition (O) → Laddning** eller **Recept (K) → Kraftmodul**. Före Batterilogistik finns en genväg till forskningen. Leta efter litium söder om garaget. En enhet går till forskningen och varje nytt batteri behöver ytterligare en.
+
+1. **Prova linjen för kraftmoduler** på ritbordet. [Skissen i receptboken](screenshots/kraftmoduler-flode.png) visar hur snabbt varje steg går. En laddare behöver 100 kW och laddar tre batterier i minuten. Med två laddare och två monteringar behöver du 220 kW. Linjen ger fem kraftmoduler i minuten vid full fart. Landaren lastar fyra.
+2. **Anslut de fem inportarna.** Med ritningen i ursprungsläget kommer litium från vänster, grafit och aluminium uppifrån samt koppar och kretskort nedifrån. Till 20 moduler går det åt 20 litium, 20 grafit, 20 koppar, 40 aluminium och 20 kretskort. Själva containern kostar dessutom 33 plåt, 36 tråd, 12 aluminium och 4 kretskort.
+3. **Använd det du redan har.** Receptboken räknar av levererade moduler och visar vad som finns i ryggsäcken och i lager över skyddat saldo. På bilden har 5 av 20 moduler nått kajen. Med 5 laddade och 2 tomma batterier behöver du tillverka 8 nya. Ladda de tomma och använd en separat montering för batterierna från lagret. Provritningen bygger sina egna batterier. När linjen går kan du jämföra produktionen med vad som når kajen.
+4. **Dra ett eget band till kajen.** Lastningen kan börja med den första modulen så snart det också finns is och drivceller. [Expeditionen](screenshots/frostviken-kaj.png) visar vad som är ombord, vad som står i kö och hur Frostvikens leveranser går under tiden.
+
+I **Recept → Is** och **Drivcell** ser du hur mycket landaren ska ha först. Samma band kan sedan försörja Frostviken. Den första leveransen till kunden och minutmålet räknas var för sig. [Exemplet med is](screenshots/frostviken-is.png) visar 50 till landaren, 200 till Frostviken och en föreslagen buffert på 122 för att nå och hålla 30/min. Har du ett stadigt flöde kan du låta bandet gå hela tiden. Obeställda varor stannar på bandet.
 
 ## Flakbil och skåplastbil
 

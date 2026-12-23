@@ -6866,6 +6866,7 @@ func can_try_example(kind: String) -> bool:
 	match kind:
 		"plantskola": return has_unlock("plantskola") and has_unlock("odling")
 		"tappverk": return has_unlock("vatska") and recipe_known("tryckkarl") and item_catalog().has("savbark")
+		"kraftmodul": return has_unlock("batteri") and recipe_known("batteri") and recipe_known("kraftmodul") and has_unlock("splitter") and has_unlock("montering")
 		"skordare": return has_unlock("odling") and has_unlock("skordare")
 		"raffinaderi": return has_unlock("vatska") and has_unlock("aluminium") and item_catalog().has("is")
 	return false
@@ -6876,6 +6877,31 @@ func process_example(kind: String, stamp: int):
 		return B.t("The drawing board has already changed.")
 	new_design()
 	var g: Grid = bench.grid
+	if kind == "kraftmodul":
+		# Tomma batterier delas mellan laddarna. Båda lämnar till bandet i mitten.
+		bench.ports = [{"edge":3, "offset":3, "dir":"in", "item":"litium"},
+			{"edge":0, "offset":2, "dir":"in", "item":"grafit"},
+			{"edge":2, "offset":2, "dir":"in", "item":"koppar"},
+			{"edge":0, "offset":8, "dir":"in", "item":"aluminium"},
+			{"edge":2, "offset":8, "dir":"in", "item":"kretskort"},
+			{"edge":1, "offset":3, "dir":"out", "item":null}]
+		for x in [2, 8]:
+			for y in 3:
+				g.add(Grid.make_belt(x, y, 2))
+				g.add(Grid.make_belt(x, 7 - y, 0))
+		g.add(Grid.make_belt(0, 3, 1))
+		g.add(Grid.make_machine("montering", 1, 3, 1, "batteri"))
+		g.add(Grid.make_splitter(3, 3, 1))
+		for y in [2, 4]:
+			g.add(Grid.make_belt(3, y, 1))
+			g.add(Grid.make_belt(6, y, 2 if y == 2 else 0))
+		for y in [1, 4]:
+			g.add(Grid.make_fluid("laddare", 4, y, 0))
+		g.add(Grid.make_belt(6, 3, 1))
+		g.add(Grid.make_machine("montering", 7, 3, 1, "kraftmodul"))
+		g.add(Grid.make_belt(9, 3, 1))
+		sync_bench_ports()
+		return null
 	if kind == "plantskola":
 		bench.frame = Vector2i(4, 4)
 		bench.ports = [{"edge":3, "offset":1, "dir":"in", "item":"savbark"},

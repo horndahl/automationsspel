@@ -15,6 +15,8 @@ const EngineeringPanel = preload("res://scripts/engineering_panel.gd")
 const ProbePlan = preload("res://scripts/probe_plan.gd")
 const OpticsPlan = preload("res://scripts/optics_plan.gd")
 const FuelPlan = preload("res://scripts/fuel_plan.gd")
+const ChargePlan = preload("res://scripts/charge_plan.gd")
+const FrostPlan = preload("res://scripts/frost_plan.gd")
 const AssemblyPlan = preload("res://scripts/assembly_plan.gd")
 const Advisor = preload("res://scripts/advisor.gd")
 const WorkshopNote = preload("res://scripts/workshop_note.gd")
@@ -1231,6 +1233,8 @@ var motor_test: MotorSandbox
 var probe_plan := ProbePlan.new()
 var optics_plan := OpticsPlan.new()
 var fuel_plan := FuelPlan.new()
+var charge_plan := ChargePlan.new()
+var frost_plan := FrostPlan.new()
 var assembly_plan := AssemblyPlan.new()
 var advisor: Advisor
 var notice := preload("res://scripts/advisor_notice.gd").new()
@@ -5359,6 +5363,10 @@ func show_book(v: bool, item := "") -> void:
 	_refresh_recipe_plan()
 
 func _refresh_recipe_plan() -> void:
+	if book_visible() and is_instance_valid(charge_plan.hint) and charge_plan.hint.is_inside_tree():
+		charge_plan.refresh(main.s)
+	if book_visible() and is_instance_valid(frost_plan.panel) and frost_plan.panel.is_inside_tree():
+		frost_plan.refresh(main.s)
 	if book_visible() and is_instance_valid(fuel_plan.hint) and fuel_plan.hint.is_inside_tree():
 		fuel_plan.refresh(main.s)
 	if book_visible() and is_instance_valid(optics_plan.hint) and optics_plan.hint.is_inside_tree():
@@ -5652,6 +5660,10 @@ func _rebuild_book() -> void:
 				book_right.add_child(shortcut)
 				break
 		return
+	if item in ["kraftmodul", "batteri", "laddat"] and recipe_known("kraftmodul"):
+		charge_plan.build(self, book_right)
+	if item in ["is", "drivcell"] and main.s.has_unlock("frostviken"):
+		frost_plan.build(self, book_right, item)
 	match item:
 		"bauxit", "aluminium": _book_station("raffinaderi")
 		"laddat":
@@ -5720,8 +5732,6 @@ func _rebuild_book() -> void:
 		book_right.add_child(Models.icons.recipe_row(alt, 32, 17))
 	if item == "batteri" and catalog.get("laddat", false):
 		_book_station("laddare")
-	if item == "kraftmodul":
-		book_right.add_child(_p(B.t("Complete the moon lander order to unlock this assembler recipe. Each power module keeps its battery. Two chargers can supply one assembly line.")))
 	# vad varan används till
 	var uses: Array = liquid_book.solid_uses.get(item, []).duplicate()
 	for vt in ["raffinaderi", "laddare", "tappverk"]:
@@ -8973,13 +8983,11 @@ func _update_texts() -> void:
 		details += B.t("\n\n[color=#aaaaaa]BERGSLAGET · all orders done[/color]")
 	# Frostvikens beställning (isen långt norrut)
 	if io != null:
-		var ip := ""
-		if io.kind == "count":
-			ip = _count_progress(s.ice_count, io.amount)
-			if full:
-				ip += B.t("\n[color=#aaaaaa]Counted at the loading dock.[/color]")
-		else:
-			ip = _rate_text(io, s.ice_hold, full)
+		var ip := _count_progress(s.ice_count, io.amount) if io.kind == "count" else _rate_text(io, s.ice_hold, full)
+		if FrostPlan.reserved(s, io.item) > 0:
+			ip += "\n[color=#ffbf70]" + FrostPlan.priority(s, io.item) + "[/color]"
+		elif full and io.kind == "count":
+			ip += B.t("\n[color=#aaaaaa]Counted at the loading dock.[/color]")
 		details += B.t("\n\n[color=#aaaaaa]FROSTVIKEN DRIVMEDEL %d OF %d[/color]\n%s [b]%s[/b]\n%s") % [io.id, B.ICE_ORDERS.size(), dot(io.item), B.t(io.text), ip]
 		if full:
 			details += "\n[color=#bbbbbb]%s[/color]" % B.t(io.short if both else io.flavor)

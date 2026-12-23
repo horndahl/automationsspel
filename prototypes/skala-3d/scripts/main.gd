@@ -7364,6 +7364,38 @@ func _test_dock_receipts() -> void:
 	hud.show_expedition(true)
 	page.rows.drivcell.recipe.pressed.emit()
 	_st("expeditionen visar bränslelinjen efter vätskor", hud.book_visible() and hud.book_item == "drivcell" and page.rows.drivcell.recipe.text == B.t("Fuel line"))
+	if not s.has_unlock("frostviken"):
+		s.unlocks.append("frostviken")
+	s.ice_idx = 2
+	s.ice_count = 0
+	hud.show_expedition(true)
+	_st("kajen visar de 28 drivceller som går till landaren först", page.rows.drivcell.detail.text == hud.FrostPlan.priority(s, "drivcell") and page.rows.drivcell.detail.text.contains("28"))
+	page.rows.drivcell.recipe.pressed.emit()
+	_st("boken skiljer de båda fasta leveranserna från bufferten för taktordern", hud.frost_plan.panel.is_visible_in_tree()
+		and hud.frost_plan.hint.text.contains("58") and hud.frost_plan.hint.text.contains("26"))
+	s.payload.drivcell = range(30)
+	s.ice_idx = 3
+	hud._refresh_recipe_plan()
+	_st("bränslevyn byter till minutmålet medan den är öppen", hud.frost_plan.status.text.contains("0/6") and hud.frost_plan.hint.text.contains("26"))
+	s.unlocks.append_array(["recipe:kraftmodul", "splitter", "montering"])
+	hud.show_expedition(true)
+	page.rows.kraftmodul.recipe.pressed.emit()
+	_st("före batterilogistik syns forskning utan provknapp", hud.book_item == "kraftmodul" and hud.book_right.find_child("ChargePlan",true,false) != null
+		and hud.book_right.find_child("Try_kraftmodul",true,false) == null)
+	s.unlocks.append_array(B.research_def("batteri").unlocks)
+	s.payload.kraftmodul = range(5)
+	hud._update_book()
+	_st("ritning, laddare och återstående moduler är åtkomliga från expeditionen", hud.book_right.find_child("Try_kraftmodul",true,false) != null
+		and hud.charge_plan.status.text.contains("5/20") and hud.charge_plan.supplies.aluminium.text.contains("/ 30"))
+	s.store.laddat = 5
+	s.store.batteri = 2
+	hud._refresh_recipe_plan()
+	_st("lösa batterier får ett eget råd och ersätter sju nytillverkade", hud.charge_plan.use_stock.is_visible_in_tree()
+		and hud.charge_plan.use_stock.text.contains("7") and hud.charge_plan.supplies.litium.text.contains("/ 8"))
+	var charger := hud.book_right.find_child("Part_vatska_laddare",true,false) as Button
+	if charger:
+		charger.pressed.emit()
+	_st("laddaren öppnar rätt byggkort", charger != null and hud.library_visible() and hud.lib_picker.active == "vatska_laddare")
 	hud.close_window()
 	hover = null
 
