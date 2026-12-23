@@ -656,9 +656,12 @@ func _process_tests() -> void:
 	check("recept och ventilinställning bevaras, orimliga index nekas", cleaned[0].rc == 2 and cleaned[1].mode == 1
 		and s.draft_setting(cracker.id, "recipe", "999") != null and s.draft_setting(valve.id, "mode", "-1") != null)
 	check("en laddare i en container drar lika mycket som ute", Grid.machine_count([Grid.make_fluid("laddare",0,0,0)], s, true) == 100)
-	for kind in ["raffinaderi", "skordare"]:
-		var harvest: bool = kind == "skordare"
-		var product := "savbark" if harvest else "aluminium"
+	check("inga provritningar för skott och drivceller före respektive forskning", not s.can_try_example("plantskola") and not s.can_try_example("tappverk"))
+	s.unlocks.append_array(["plantskola", "recipe:tryckkarl"])
+	for spec in [["raffinaderi", "aluminium", 5, 2, 50], ["skordare", "savbark", 5, 1, 10],
+			["plantskola", "savskott", 1, 1, 10], ["tappverk", "drivcell", 3, 2, 30]]:
+		var kind: String = spec[0]
+		var product: String = spec[1]
 		var result = s.process_example(kind, Game.SealPlan.signature(s))
 		check("öppna provritning " + kind, result == null, result)
 		if result != null:
@@ -666,8 +669,9 @@ func _process_tests() -> void:
 		var grid: Grid = s.bench.grid
 		var job = s.begin_seal().job
 		ticks(s, 65 * B.TPS)
-		check("provkörning levererar " + product + " bara till provutgången", grid.at(10, 5).counts.get(product, 0) > 0 and s.store == before
-			and s.fluid_nets.is_empty() and s.odlingar().is_empty() and s.production.totals().is_empty(), grid.at(10, 5).counts)
+		var test_out: Dictionary = grid.at(s.bench.frame.x, spec[2])
+		check("provkörning levererar " + product + " bara till provutgången", test_out.counts.get(product, 0) > 0 and s.store == before
+			and s.fluid_nets.is_empty() and s.odlingar().is_empty() and s.production.totals().is_empty(), test_out.counts)
 		job.run()
 		var res := s.seal(kind, job)
 		check("provflöden gör inte förseglingen inaktuell " + kind, res.has("module_id"), res)
@@ -676,18 +680,25 @@ func _process_tests() -> void:
 		var v: Dictionary = s.get_version(res.module_id, 1)
 		var card: Dictionary = v.card
 		check("rätt förbrukning och elbehov " + kind, card.outputs.size() == 1 and card.outputs[0].item == product and card.outputs[0].rate > 0
-			and card.inputs.size() == (1 if harvest else 2) and card.kw == (10 if harvest else 50) and card.cost == Grid.bom(grid.entities)
+			and card.inputs.size() == spec[3] and card.kw == spec[4] and card.cost == Grid.bom(grid.entities)
 			and v.entities.all(func(e): return e.get("fl", 0) == 0 and e.get("plots", []).all(func(p): return p < 0)), card)
+		if kind == "plantskola":
+			check("plantskolan gör två skott av varje bark", card.inputs[0].rate == 30 and card.outputs[0].rate == 60)
+		if kind == "tappverk":
+			var rates := {}
+			for input in card.inputs:
+				rates[input.item] = input.rate
+			check("ett par separata rör ger rätt förbrukning vid fem drivceller i minuten", rates == {"savbark":60.0, "tryckkarl":5.0} and card.outputs[0].rate == 5.0)
 		var copy_grid := Grid.new()
 		var box := copy_grid.add(Grid.make_instance(res.module_id, 1, 0, 0, 0, v.frame))
-		var dest := copy_grid.add(Grid.make_sink(box.w, 2, 1, "test"))
+		var dest := copy_grid.add(Grid.make_sink(box.w, int(spec[2]) / 2, 1, "test"))
 		for i in 200:
 			copy_grid.tick(s)
 		check("kopian väntar på band utan provvaror " + kind, dest.counts.is_empty() and box.flow.status == "starve"
 			and s.power_demand_of(box) == card.kw and Grid.machine_count([box], s, true) == card.kw)
 		for p in Grid.instance_ports(box, s):
 			if p.dir == "in":
-				copy_grid.add(Grid.make_source(-1, p.ay, 1, p.item, "test", 0, 0, 0))
+				copy_grid.add(Grid.make_source(p.ax + Grid.DX[p.outward], p.ay + Grid.DY[p.outward], Grid.opposite(p.outward), p.item, "test", 0, 0, 0))
 		for i in 30 * B.TPS:
 			copy_grid.tick(s)
 		check("förseglad kopia levererar på riktigt " + kind, dest.counts.get(product, 0) > 0, [box.flow, dest.counts])
@@ -699,7 +710,8 @@ func _process_tests() -> void:
 		check("kopian stannar när matningen tas bort " + kind, box.flow.status == "starve", box.flow)
 		var saved = Game.from_bytes(s.to_bytes())
 		check("sparning och återladdning behåller inställningar " + kind, saved != null and saved.library[-1].versions[-1].card == card
-			and saved.bench.grid.at(4, 4).vt == kind and saved.draft_lab().world == saved.bench.grid)
+			and saved.bench.grid.entities.any(func(e): return e.get("vt", e.get("mtype")) == kind)
+			and (saved.draft_lab() == null if kind == "plantskola" else saved.draft_lab() != null and saved.draft_lab().world == saved.bench.grid))
 	check("hallen tar emot färdiga containrar men inga egna bäddar eller rör", s.new_hall() == null and s.build("bench", bed, 0, 0, 0) != null and s.build("bench", pipe, 4, 4, 0) != null)
 	s.new_design()
 	s.bench.ports = [{"edge":3,"offset":5,"dir":"in","item":"kol"}, {"edge":1,"offset":6,"dir":"out","item":null}]
@@ -5034,6 +5046,38 @@ func _advisor_tests() -> void:
 	check("inget myllningsråd utan skott", Advisor.suggest(s,"floor").target == "skordare")
 	storage.inv.drivcell = 30
 	check("färdiga drivceller kan gå före isen", Advisor.suggest(s,"floor").action == "Expedition")
+	var fuel_plan := preload("res://scripts/fuel_plan.gd")
+	storage.inv.drivcell = 0
+	s.unlocks.append_array(["skordare", "plantskola", "lastbil"])
+	var cutter: Dictionary = s.world.add(Grid.make_fluid("skordare", 42, 31, 0))
+	bed.plots = [-1,-1,-1,-1]
+	check("stannad återplantering pekar på skott till skördaren", Advisor.suggest(s,"floor").target == "savbark" and fuel_plan.garden(s).no_shoots == 4)
+	cutter.buf.savskott = 4
+	bed.plots = [B.GROW_TICKS,0,0,0]
+	cutter.st = "full"
+	check("full skördare utan utmatning behöver band", fuel_plan.garden(s).blocked == 1)
+	var outlet: Dictionary = s.world.add(Grid.make_belt(44, 31, 1))
+	check("normal kö vid skördaren ger inget falsklarm", fuel_plan.garden(s).blocked == 0)
+	s.world.remove(outlet.id)
+	bed.plots = [-1,-1,-1,-1]
+	cutter.st = "work"
+	var other: Dictionary = s.world.add(Grid.make_fluid("skordare", 42, 34, 0))
+	other.st = "nopower"
+	var garden := fuel_plan.garden(s)
+	check("två skördare räknar bara en bädd och en fungerande räcker", garden.covered == 1 and garden.empty == 4 and fuel_plan.tending(garden) == ""
+		and Advisor.suggest(s,"floor").target == "drivcell", garden)
+	storage.inv.drivcell = 4
+	check("några sparade drivceller betyder inte att linjen är igång", Advisor.suggest(s,"floor").target == "drivcell")
+	var plant: Dictionary = s.world.add(Grid.make_fluid("tappverk", 45, 31, 0))
+	s._rebuild_fluids()
+	plant.st = "work"
+	advice = Advisor.suggest(s,"floor")
+	check("med bränsle på gång kan spelaren ta provstationen till fältet", advice.target == "aluminium" and advice.get("parallel", false), advice)
+	s.world.remove(cutter.id)
+	s.world.remove(other.id)
+	s.world.remove(plant.id)
+	s._rebuild_fluids()
+	storage.inv.drivcell = 30
 	s.payload = {"is":[0], "drivcell":[0]}
 	s.unlocks.append_array(B.research_def("batteri").unlocks)
 	storage.inv.laddat = 5

@@ -3207,9 +3207,7 @@ func _fluid_plan(e: Dictionary, outs: Dictionary, blocked = null):
 	return plan
 
 ## Färdiga varor lämnas på band och i lager som står intill maskinen.
-func _fluid_push(e: Dictionary) -> void:
-	if e.out.is_empty():
-		return
+static func fluid_edges(e: Dictionary) -> Array:
 	var cells := []
 	for dx in int(e.w):
 		cells.append([Vector2i(e.x + dx, e.y - 1), 0])
@@ -3219,7 +3217,12 @@ func _fluid_push(e: Dictionary) -> void:
 		cells.append([Vector2i(e.x + dx, e.y + e.h), 2])
 	for dy in int(e.h):
 		cells.append([Vector2i(e.x - 1, e.y + dy), 3])
-	for c in cells:
+	return cells
+
+func _fluid_push(e: Dictionary) -> void:
+	if e.out.is_empty():
+		return
+	for c in fluid_edges(e):
 		if e.out.is_empty():
 			return
 		var o = world.at(c[0].x, c[0].y)
@@ -3647,6 +3650,9 @@ func _tick_fluids() -> void:
 
 func odlingar() -> Array:
 	return _catalog().beds
+
+func harvesters() -> Array:
+	return _catalog().fluids.filter(func(e): return e.get("vt") == "skordare")
 
 func _bed_at(x: int, y: int):
 	var e = world.at(x, y)
@@ -6858,6 +6864,8 @@ func can_try_example(kind: String) -> bool:
 	if phase != "floor" or Engineering.active(self):
 		return false
 	match kind:
+		"plantskola": return has_unlock("plantskola") and has_unlock("odling")
+		"tappverk": return has_unlock("vatska") and recipe_known("tryckkarl") and item_catalog().has("savbark")
 		"skordare": return has_unlock("odling") and has_unlock("skordare")
 		"raffinaderi": return has_unlock("vatska") and has_unlock("aluminium") and item_catalog().has("is")
 	return false
@@ -6868,6 +6876,32 @@ func process_example(kind: String, stamp: int):
 		return B.t("The drawing board has already changed.")
 	new_design()
 	var g: Grid = bench.grid
+	if kind == "plantskola":
+		bench.frame = Vector2i(4, 4)
+		bench.ports = [{"edge":3, "offset":1, "dir":"in", "item":"savbark"},
+			{"edge":1, "offset":1, "dir":"out", "item":null}]
+		g.add(Grid.make_belt(0, 1, 1))
+		g.add(Grid.make_machine("plantskola", 1, 1, 1))
+		g.add(Grid.make_belt(2, 1, 1))
+		g.add(Grid.make_belt(3, 1, 1))
+		sync_bench_ports()
+		return null
+	if kind == "tappverk":
+		# Håll råsav och biodrivmedel i var sitt nät. Kärl kommer från söder.
+		bench.ports = [{"edge":3, "offset":3, "dir":"in", "item":"savbark"},
+			{"edge":2, "offset":7, "dir":"in", "item":"tryckkarl"},
+			{"edge":1, "offset":3, "dir":"out", "item":null}]
+		g.add(Grid.make_belt(0, 3, 1))
+		g.add(Grid.make_fluid("extraktor", 1, 3, 0))
+		g.add(Grid.make_fluid("ror", 3, 3, 0))
+		g.add(Grid.make_fluid("destillator", 4, 3, 0))
+		g.add(Grid.make_fluid("ror", 6, 3, 0))
+		g.add(Grid.make_fluid("tappverk", 7, 3, 0))
+		g.add(Grid.make_belt(9, 3, 1))
+		for y in range(5, bench.frame.y):
+			g.add(Grid.make_belt(7, y, 0))
+		sync_bench_ports()
+		return null
 	var harvest := kind == "skordare"
 	bench.ports = [{"edge":3, "offset":5, "dir":"in", "item":"savskott" if harvest else "bauxit"},
 		{"edge":1, "offset":5, "dir":"out", "item":null}]

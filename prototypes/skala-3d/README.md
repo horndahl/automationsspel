@@ -161,9 +161,11 @@ Vanliga spel sparas automatiskt var tionde sekund och när fönstret stängs. Fi
 
 En container kan nu ha egna odlingsbäddar, skördare, bevattnare och vätskemaskiner. **Varor går på band genom ramen. Vätskorna stannar i containerns egna rör.** Sjöpumpen behöver strand och står kvar i världen. I en hall kan du använda flera färdiga containrar.
 
-När du forskat fram delarna finns två redigerbara exempel i byggkatalogen. Försegla först ett utkast som du vill behålla. Du får bekräfta innan exemplet ersätter det du har på ritbordet.
+När du forskat fram delarna finns fyra redigerbara exempel i byggkatalogen. Försegla först ett utkast som du vill behålla. Du får bekräfta innan exemplet ersätter det du har på ritbordet.
 
 - På kortet **Odlingsbädd** eller **Skördare** kan du prova [skott → savbark](screenshots/odling-container.png). Skördaren planterar och skördar två bäddar. Dra ett band för skott till den förseglade kopian och anslut 10 kW.
+- På kortet **Plantskola** kan du prova [savbark → skott](screenshots/odlingsflode.png). En kopia gör upp till 60 skott/min av 30 savbark/min och drar 10 kW.
+- Från **Extraktor**, **Destillator** och **Tappverk** kan du prova [savbark + tryckkärl → drivceller](screenshots/drivcellslinje.png). Kopian drar 30 kW och behöver två separata inmatningsband.
 - På kortet **Aluminiumraffinaderi** kan du prova [is + bauxit → aluminium](screenshots/is-container.png). Issmältaren förser raffinaderiet med vatten. Den utställda kopian kräver 50 kW och en separat bandinmatning för varje råvara.
 
 Provkörningen använder egna varor och egna rörnät. Recept, rörmärkningar och ventilinställningar följer ritningen. Förseglade kopior börjar med tomma förråd. Om en delare eller sorterare får varor från fel håll och inget når utporten visar felmeddelandet var det tar stopp. Räkna kolumn och rad från 1 på ritbordet i dess ursprungliga riktning.
@@ -245,6 +247,17 @@ När du har låst upp recepten visar **Till slutmontering** hur mycket av de 20 
 4. Välj **Slutmontering · F** i planen för att se forskningskraven. I din egen fabrik kan du välja **Välj lager** om du vill placera ett lager och ställa in **Band ut** själv.
 
 **Ställ in 4/min** ändrar takten direkt från planen när ett enda vanligt lager med enbart navigatorer har en obruten bandväg till kajen och går i annan takt. Motsvarande val för sondmoduler är **6/min**. För blandlager och flera möjliga utlager väljer du själv rätt lager. En ändrad takt styr hela utgången.
+
+### Odling och biodrivmedel
+
+Öppna **Expedition** med **O**. Knappen på raden för drivceller leder först till **Odling**, sedan till skotten och efter forskningen om vätskor till **Bränslelinje**. Du kan också söka efter **Savbark** och **Drivcell** i receptboken med **K**.
+
+1. **Börja under månlandarordern.** Hugg småträd för att få skott. En bädd rymmer fyra träd. I [spelprovet](GENOMSPELNING.md#odling-och-biodrivmedel) började vi med två rader om fyra bäddar och lämnade fyra rutor mellan raderna för maskiner och band.
+2. **Spara bark till nästa omgång.** En hel skörd från åtta bäddar ger 96 savbark. Avsätt 40 till 20 harts för Vätskor, 30 till forskningen om skördaren och 16 till 32 nya skott. Då återstår 10 savbark. Du kan förbereda harts i ryggsäcken medan du bygger.
+3. **Låt skördaren ta över.** Se [skissen i receptboken](screenshots/odlingsflode.png) eller [kopplingen i fabriken](screenshots/skordare-retur.png). Ställ skördaren inom fyra rutor från bäddarna. Dela bandet med savbark. Led ena grenen till plantskolan och den andra till ett lager. Dra ett band med skott från plantskolan tillbaka till skördaren. Klicka på en maskin i skissen för att se den i byggkatalogen.
+4. **Fyll på medan du utforskar.** Öppna [bränslelinjen](screenshots/drivcellslinje.png) och välj **Prova bark + kärl → drivceller**. I den förseglade kopians ursprungliga riktning kommer savbark in från vänster och tryckkärl nedifrån. Ett kärl och 12 savbark ger en drivcell. Destillatorn ger 30 liter/min, så linjen klarar fem drivceller/min. Kontrollera att antalet i lager ökar innan du åker för att ta bauxitprover eller ordna is.
+
+Landaren kan ta emot sina 30 drivceller före isen. Frostviken beställer också 30 efter sina isleveranser. För den sista taktordern kan du samla 26 till i ett lager och ställa **Band ut** på **6/min**. Det räcker till en minuts uppstart, tre minuter i rätt takt och två extra celler i marginal. En andra linje är ett alternativ om du vill producera i takt med leveransen.
 
 ## Flakbil och skåplastbil
 

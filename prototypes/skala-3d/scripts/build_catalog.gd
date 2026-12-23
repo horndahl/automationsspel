@@ -11,7 +11,8 @@ const LABELS := {"belt":"Belt", "bridge":"Belt bridge", "splitter":"Splitter", "
 	"odling":"Planter bed", "inport":"In port", "outport":"Out port", "robot":"Apprentice"}
 const GROUPS := ["Machines", "Belts and storage", "Power", "Cultivation", "Liquids", "Vehicles", "Designs"]
 const EXAMPLES := {"odling":"skordare", "vatska_skordare":"skordare", "vatska_raffinaderi":"raffinaderi",
-	"vatska_smaltare":"raffinaderi", "vatska_ror":"raffinaderi"}
+	"vatska_smaltare":"raffinaderi", "vatska_ror":"raffinaderi", "machine_plantskola":"plantskola",
+	"vatska_extraktor":"tappverk", "vatska_destillator":"tappverk", "vatska_tappverk":"tappverk"}
 
 static func _entry(id: String, title: String, category: int, unlocked: bool, requirement: String, tool := {}, price := {}) -> Array:
 	return ["build", {"id":id, "name":B.t(title), "group":GROUPS[category], "ready":unlocked,
@@ -202,21 +203,28 @@ func setup(hud, m: Dictionary) -> void:
 			if not on_board and not s.near_workbench():
 				action = B.t("Find workbench")
 			_button(action, _choose.bind(t, "bench"), hud.main.view == "bench" or "floor" not in places)
-	if t.kind in ["odling", "vatska"] and "bench" in places:
+	if (t.kind in ["odling", "vatska"] or t.get("mtype") == "plantskola") and "bench" in places:
 		add_child(HSeparator.new())
 		add_child(hud._p(hud._process_hint(t)))
 		var example: String = EXAMPLES.get(m.id, "")
 		if example != "" and s.can_try_example(example):
-			_button(B.t("Try saplings → bark") if example == "skordare" else B.t("Try ice + bauxite → aluminium"), _example.bind(example))
+			_button(example_label(example), open_example.bind(hud, example))
 
-func _example(which: String) -> void:
-	var main = _hud.main
-	if not _hud.bench_free("example:" + which):
+static func example_label(which: String) -> String:
+	match which:
+		"plantskola": return B.t("Try bark → saplings")
+		"skordare": return B.t("Try saplings → bark")
+		"tappverk": return B.t("Try bark + vessels → fuel cells")
+	return B.t("Try ice + bauxite → aluminium")
+
+static func open_example(hud, which: String) -> void:
+	var main = hud.main
+	if not hud.bench_free("example:" + which):
 		return
 	var cmd := [which, Game.SealPlan.signature(main.s)]
 	var apply: Callable = main.act.bind("process_example", cmd)
 	if main.s.bench_has_content() or main.s.bench.editing != null or main.s.bench.ports != B.DEFAULT_PORTS:
-		_hud.ask(B.t("Replace the current draft with this example? Unsaved changes will be lost. Sealed designs stay in the library."), B.t("Open example"), apply)
+		hud.ask(B.t("Replace the current draft with this example? Unsaved changes will be lost. Sealed designs stay in the library."), B.t("Open example"), apply)
 	else:
 		apply.call()
 

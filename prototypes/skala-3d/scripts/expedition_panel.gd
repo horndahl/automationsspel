@@ -203,11 +203,12 @@ func _bay(parent: Control, it: String, color: Color) -> void:
 	box.add_child(detail)
 	var tools := _row(6)
 	tools.add_child(hud._top(B.t("Production"), "produktion", func(): production(it)))
-	tools.add_child(hud._top(B.t("Recipes"), "recept", func(): hud.show_book(true, it)))
+	var recipe: Button = hud._top(B.t("Recipes"), "recept", _recipe.bind(it))
+	tools.add_child(recipe)
 	var carrier: Button = hud._top(B.t("Follow cargo"), "bil", func(): _follow(it))
 	tools.add_child(carrier)
 	box.add_child(tools)
-	rows[it] = {"box": shell, "count": count, "bar": bar, "buffer": buffer, "rate": rate, "follow": carrier, "detail": detail,
+	rows[it] = {"box": shell, "count": count, "bar": bar, "buffer": buffer, "rate": rate, "follow": carrier, "detail": detail, "recipe":recipe,
 		"normal": hud._flat(Color("192f43"), STEEL, 14, 10), "alert": hud._flat(Color("322d2b"), Color("d69445"), 14, 10)}
 
 ## Filmen är ett eget lager i samma fönster, framför navigeringen.
@@ -233,7 +234,7 @@ func refresh() -> void:
 	hide_finale()
 	if preview == null:
 		setup(hud)
-	var key := [s.get_instance_id(), s.tick_n / 4, s.world.rev, s.order_idx, s.ice_idx]
+	var key := [s.get_instance_id(), s.tick_n / 4, s.world.rev, s.order_idx, s.ice_idx, s.item_stamp()]
 	if _stamp == key:
 		return
 	_stamp = key
@@ -242,6 +243,8 @@ func refresh() -> void:
 	var waiting: String = s.waiting_for()
 	for it in rows:
 		var r: Dictionary = rows[it]
+		if it == "drivcell":
+			r.recipe.text = B.t("Fuel line") if s.has_unlock("vatska") else B.t("Cultivation")
 		var need: int = s.payload_goal(it)
 		var aboard: int = s.aboard(it)
 		var total: int = s.received(it)
@@ -340,6 +343,16 @@ func _act() -> void:
 		_stamp.clear()
 		refresh()
 
+func _recipe(it: String) -> void:
+	var s = hud.main.s
+	if it == "drivcell" and not s.has_unlock("vatska"):
+		if s.has_unlock("odling"):
+			hud.show_book(true, "savskott")
+		else:
+			hud._focus_research("odling")
+		return
+	hud.show_book(true, it)
+
 func _supply_text(s, it: String, carrier) -> String:
 	if carrier != null:
 		var state: String = hud.main.carrier_status(carrier)
@@ -350,6 +363,12 @@ func _supply_text(s, it: String, carrier) -> String:
 		return Freight.vehicle_name(carrier) + "  ·  " + state
 	if it == "kraftmodul":
 		return hud.recipe_text(it)
+	if it == "drivcell":
+		var available: int = hud.FuelPlan.in_storage(s)
+		if available:
+			return B.t("%d available in storage. Send to the dock.") % available
+		if not s.has_unlock("vatska"):
+			return B.t("Grow bark for resin, then research Liquids.") if s.has_unlock("odling") else B.t("Cut a small tree to unlock Cultivation research.")
 	return B.t("Supply by belt from the ice field.") if it == "is" else B.t("Run a belt from a bottling plant.")
 
 func _investigate() -> void:

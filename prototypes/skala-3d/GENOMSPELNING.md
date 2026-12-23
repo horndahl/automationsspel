@@ -117,6 +117,33 @@ godot --headless --path . -s res://tests/campaign.gd -- --probe-flow --timings
 godot --headless --path . -s res://tests/campaign.gd -- --optics --timings
 ```
 
+## Odling och biodrivmedel
+
+23 december 2026. Två skriptade omgångar från nytt garage på ×1 med samma regler, karta, recept och kostnader. Båda vägarna nådde slutet av etapp 6 efter 1:17:00. Väntan avser tiden som skriptet uttryckligen väntar på ett resultat. Mätningen säger inget om hur lång tid det tar en ny spelare att lära sig bygga linjen.
+
+| Händelse | Handplockning med `--optics` | Återplantering med `--biofuel` |
+| --- | ---: | ---: |
+| Etapp 7, månlandare | 6 min 13,4 s | 6 min 32,4 s |
+| Etapp 8, odling och biodrivmedel | 23 min 59,3 s | 3 min 29,7 s |
+| Varav väntan i etapp 8 | 18 min 49,5 s | 1 min 19,5 s |
+| Etapp 9, fältprov och transporter | 17 min 3,6 s | 17 min 10,3 s |
+| Etapp 10, batterier och lastning | 20 min 11,0 s | 20 min 10,8 s |
+| Tio plåtar på månen | 2:24:53 | 2:04:49 |
+| Simuleringssteg vid provets slut | 173 963 | 149 884 |
+
+Den manuella vägen inväntade fjorton skördar och alla 86 drivceller före avfärd. I den andra omgången fick stål och kolfiber ett försprång under månlandarordern. Efter en handskörd och en återplantering tog [skördaren och plantskolan](screenshots/skordare-retur.png) över alla åtta bäddarna. Plantskolan och [bränslelinjen](screenshots/drivcellslinje.png) byggdes med samma redigerbara exempel som spelaren har i receptboken. En separat montering matade in tryckkärl. Aluminiumtransporten fick svänga söder om den nya fabriken.
+
+Vid avfärd fanns fyra drivceller i lager. Vid hemkomsten fanns 77. De första 60 gick till lagret vid kajen och ytterligare 26 fylldes på medan batterierna laddades. Utmatningen hölls på 6/min. Beställningar, forskning och lastning slutfördes med ordinarie leveranskrav. Efter omstart från etapp 6 blev sparfilerna för etapp 7, odlingen, etapp 9, 10 och 11 identiska med den obrutna körningens.
+
+Väntan under odlingen minskade med 17 min 30 s, cirka 93 procent. Hela vägen till månen sparade 20 min 4 s. Den nya fabriken hade 39 fler byggdelar och krävde ett forskningsprojekt till. Skriptet gjorde 193 färre handlingar och gick 767 färre rutor. Båda omgångarna innehöll 226 handbrutna enheter. Störst kvarvarande väntan är i etapp 10 med 15 min 0,3 s, bland annat batteriladdning och Frostvikens leveranser.
+
+Kör från spelmappen. Lägg till `--capture=<befintlig katalog>` för råd, sparfiler och kontrollpunkter. Från `--resume=6` kan du välja båda vägarna. Från etapp 7 behöver du fortsätta med samma flagga. `--until=8` avslutar när odlingen och bränslelinjen är igång.
+
+```text
+godot --headless --path . -s res://tests/campaign.gd -- --optics --timings
+godot --headless --path . -s res://tests/campaign.gd -- --biofuel --timings
+```
+
 ## Industriepoken till och med nivå 6 · 20 december 2026
 
 Nivå 7 öppnades efter **2 h 26 min 57 s** i normal spelhastighet. Vid konstant fyrdubbel fart motsvarar det ungefär 37 minuter. Den automatiska spelaren började i samma sparning som klarade månen, gick mellan lagren, flyttade uttömda borrar, betalade för byggen och lät fabriken tillverka och leverera varorna. Målgången på månen fanns kvar efter varje omladdning.

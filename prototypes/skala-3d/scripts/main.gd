@@ -7345,6 +7345,7 @@ func _test_dock_receipts() -> void:
 	_st("lastkortet visar alla 50 is, fyra ombord och 46 i kö", ice.count.text == "50 / 50" and ice.bar.value == 50 and ice.buffer.text == B.t("%d on board · %d queued") % [4, 46])
 	_st("extra is redovisas och klockan väntar på drivceller", ice.rate.text == B.t("Delivered  %.0f/min") % 1 and page.clock.text == "0:20  /  5:00" and page.rows.drivcell.bar.value == 2)
 	_st("bara ledigt lager föreslås vid en brist", page.action.text == B.t("Show storage") and page.stock_id == spare.id)
+	_st("bränsleraden räknar bort lagrets skyddade drivceller", page.rows.drivcell.detail.text == B.t("%d available in storage. Send to the dock.") % 35)
 	var previous: Vector2 = s.player
 	page.action.pressed.emit()
 	_st("Visa lager pekar ut förrådet utan att flytta spelaren", not hud.window_visible() and selected_id == spare.id and s.player == previous)
@@ -7353,6 +7354,16 @@ func _test_dock_receipts() -> void:
 	spare.inv.clear()
 	page.action.pressed.emit()
 	_st("ett tömt lager försvinner från förslaget även mellan uppdateringar", hud.window_visible() and page.stock_id < 0 and page.action.text != B.t("Show storage"))
+	page.rows.drivcell.recipe.pressed.emit()
+	_st("expeditionen leder till odling före första skörden", hud.research_sel == "odling" and hud.research_panel.visible)
+	s.unlocks.append_array(["savskott", "odling", "plantskola"])
+	hud.show_expedition(true)
+	page.rows.drivcell.recipe.pressed.emit()
+	_st("expeditionen visar återplantering före vätskor", hud.book_visible() and hud.book_item == "savskott")
+	s.unlocks.append("vatska")
+	hud.show_expedition(true)
+	page.rows.drivcell.recipe.pressed.emit()
+	_st("expeditionen visar bränslelinjen efter vätskor", hud.book_visible() and hud.book_item == "drivcell" and page.rows.drivcell.recipe.text == B.t("Fuel line"))
 	hud.close_window()
 	hover = null
 
@@ -7536,6 +7547,37 @@ func _test_liquid_book() -> void:
 	if solid != null:
 		solid.pressed.emit()
 	_st("tappverkets tryckkärl leder tillbaka till fasta varor", hud.book_item == "tryckkarl" and hud.book_all.button_pressed)
+	hud.show_book(true, "drivcell")
+	_st("bränslelinjen går inte att kopiera före tryckkärl", hud.book_right.find_child("Try_tappverk", true, false) == null)
+	s.unlocks.append("recipe:tryckkarl")
+	s.new_design()
+	hud.show_book(true, "drivcell")
+	var sap = hud.book_right.find_child("Ingredient_rasav", true, false)
+	if sap != null:
+		sap.pressed.emit()
+	_st("råsav i bränslelinjen leder till vätskesidan", hud.book_item == "rasav" and hud.book_rows.rasav.button_pressed)
+	hud.show_book(true, "savbark")
+	var branch = hud.book_right.find_child("Part_splitter", true, false)
+	if branch != null:
+		branch.pressed.emit()
+	_st("delaren i skissen öppnar rätt byggkort", hud.library_visible() and hud.lib_tab == "build" and hud.lib_picker.active == "splitter")
+	hud.show_book(true, "savbark")
+	var nursery = hud.book_right.find_child("Try_plantskola", true, false)
+	var stock_before: Dictionary = s.store.duplicate()
+	if nursery != null:
+		nursery.pressed.emit()
+	_st("plantskolan öppnas på ritbordet utan att förbruka något", view == "bench" and s.store == stock_before
+		and s.bench.grid.entities.any(func(e): return e.get("mtype") == "plantskola"))
+	hud.show_book(true, "drivcell")
+	var fuel = hud.book_right.find_child("Try_tappverk", true, false)
+	if fuel != null:
+		fuel.pressed.emit()
+	_st("bränslelinjen kräver bekräftelse före byte av utkast", hud.confirm.visible and s.bench.frame == Vector2i(4,4))
+	if hud.confirm.visible:
+		hud.confirm.hide()
+		hud.confirm.confirmed.emit()
+	_st("godkänt byte ger separata ingångar för bark och kärl", not hud.book_visible() and s.bench.ports.size() == 3
+		and s.bench.grid.entities.any(func(e): return e.get("vt") == "tappverk") and s.store == stock_before)
 	hud.close_window()
 	var scene := Demo.fraction_setup()
 	adopt(scene[0])

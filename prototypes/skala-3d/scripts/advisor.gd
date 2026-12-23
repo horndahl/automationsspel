@@ -8,6 +8,7 @@ const Trial = preload("res://scripts/sim/prototype.gd")
 const Grid = preload("res://scripts/sim/grid.gd")
 const MotorPlan = preload("res://scripts/motor_plan.gd")
 const AssemblyPlan = preload("res://scripts/assembly_plan.gd")
+const FuelPlan = preload("res://scripts/fuel_plan.gd")
 const OpticsPlan = preload("res://scripts/optics_plan.gd")
 const ProbePlan = preload("res://scripts/probe_plan.gd")
 
@@ -534,6 +535,10 @@ static func suggest(s, view: String, motors: MotorPlan = null, assembly: Assembl
 			return _tip(B.t("Place containers inside the hall. Connect the ports at the edge, then seal the hall."))
 		if s.bench.editing != null:
 			return _tip(B.t("Seal again to preview your changes. You can update the copies or keep a separate design."))
+		if s.bench.grid.entities.any(func(e): return e.get("vt") == "tappverk"):
+			return _tip(B.t("Follow the two pipes from bark to biofuel. Pressure vessels arrive by belt. Seal the design when fuel cells reach the test output."))
+		if s.bench.grid.entities.any(func(e): return e.get("mtype") == "plantskola"):
+			return _tip(B.t("One bark becomes two saplings. Seal the nursery and connect its output to your harvester."))
 		return _tip(B.t("Build a line from input to output. Seal it to add a reusable container to your library."))
 	if Trial.Field.active(s):
 		if s.in_car and s.has_truck():
@@ -1045,6 +1050,8 @@ static func _prepare_beds(s) -> Dictionary:
 		return _meanwhile(B.t("While the landers are on their way, cut a small tree. The sapling opens up cultivation for fuel."), "Research", "odling")
 	if s.research_state("odling") == "open":
 		return _meanwhile(B.t("Research Cultivation now. The first trees can grow while you deliver the landers."), "Research", "odling")
+	if s.has_unlock("odling") and s.odlingar().is_empty():
+		return _meanwhile(B.t("Plant four saplings in a bed while the landers travel. Leave space between the beds for a harvester and belts."), "Recipes", "savskott")
 	return {}
 
 # Följ trädets egna krav i stället för att föreslå ett låst slutprojekt.
@@ -1169,27 +1176,73 @@ static func _project(s, id: String) -> Dictionary:
 		"ugn": return _tip(B.t("Research Furnace to make wafers and unlock circuit boards."), "Research", r.id)
 	return _tip(B.t("You have everything for %s. Open Research to start the project.") % project, "Research", r.id)
 
+## Ge råd vid odlingen även om is står först i lastlistan. När produktionen
+## klarar sig själv kan spelaren ta provstationen eller åka till isfältet.
+static func _fuel_tip(s, waiting: String) -> Dictionary:
+	if s.in_car or waiting not in ["is", "drivcell"] or s.received("drivcell") >= s.payload_goal("drivcell"):
+		return {}
+	if not s.has_unlock("odling"):
+		return {}
+	# I garaget förbereder spelaren nästa utbyggnad. Utanför basen gäller bara närliggande bäddar.
+	var at_base := B.GARAGE.grow(12).has_point(Vector2i(s.player))
+	var beds := FuelPlan.garden(s, not at_base)
+	if not beds.beds and (not s.odlingar().is_empty() or s.production.has_unit("drivcell")):
+		return {}
+	var remaining: int = s.payload_goal("drivcell") - s.received("drivcell")
+	var stored := FuelPlan.in_storage(s)
+	if stored >= remaining:
+		if s.arrival_rate("drivcell") > 0:
+			return {}
+		if waiting == "is":
+			return _tip(B.t("Fuel cells are ready in storage. You can deliver them before the ice. Connect the storage to the dock."), "Expedition")
+		return {}
+	if waiting == "drivcell" and (stored > 0 or s.arrival_rate("drivcell") > 0):
+		return {}
+	if not beds.beds:
+		return _meanwhile(FuelPlan.planting(beds), "Recipes", "savskott")
+	var problem := FuelPlan.tending(beds)
+	if problem != "":
+		return _tip(problem, "Recipes", "savbark")
+	if beds.manual and not s.has_unlock("skordare") and s.research_state("skordare") == "open" and s.research_stock("savbark") >= s.research_cost("skordare").savbark:
+		return _meanwhile(B.t("You have the bark for a harvester. Research it and use a nursery to supply the next round of saplings."), "Research", "skordare")
+	if beds.manual:
+		return _tip(FuelPlan.planting(beds), "Recipes", "savskott")
+	if beds.to_pick:
+		return _tip(FuelPlan.planting(beds), "Recipes", "savbark")
+	if beds.worn and s.store.get("savskott", 0) > 0:
+		return _meanwhile(B.t("These trees grow at half speed. Select the bed and use Mulch to improve the soil with spare saplings."), "Recipes", "savskott")
+	if not s.has_unlock("skordare") and s.research_state("skordare") not in ["active", "queued"]:
+		return _meanwhile(B.t("Research the Harvester to tend several beds. Feed it saplings by belt and collect bark for the fuel cells."), "Research", "skordare")
+	if not s.has_unlock("vatska"):
+		return _project(s, "vatskor")
+	for trouble in s.troubles():
+		if trouble.kind != "starve" or trouble.item not in ["tryckkarl", "savbark"]:
+			continue
+		var unit = s.world.find_id(trouble.id)
+		if unit == null or unit.kind != "instance":
+			continue
+		var v = s.get_version(unit.module_id, unit.version)
+		if v != null and v.card.outputs.any(func(p): return p.item == "drivcell"):
+			return _tip(B.t("Your fuel line is waiting for %s. Check the input belt before heading out.") % B.item_name(trouble.item).to_lower(), "Recipes", trouble.item)
+	if waiting == "is" and (stored > 0 or s.arrival_rate("drivcell") > 0) and (
+			s._fluid_active.any(func(e): return e.get("vt") == "tappverk" and e.st == "work")
+			or ProductionReport.running_lines(s).has("drivcell")):
+		if s.research_state("aluminium") == "open":
+			return _meanwhile(B.t("Fuel cells can build up while you take samples. Start Aluminium research and take the mobile station to the bauxite field."), "Research", "aluminium")
+		if s.received("is") == 0 and s.depots_with("is").is_empty():
+			return _meanwhile(B.t("Let the fuel cells build up in storage. Explore north of the garage for ice while the line runs."), "Map", "is")
+		return {}
+	if beds.covered < beds.beds and s.has_unlock("skordare"):
+		return _meanwhile(FuelPlan.planting(beds), "Recipes", "savbark")
+	return _tip(B.t("Try the fuel line on the drawing board. Feed it bark and pressure vessels, then store the cells while you explore."), "Recipes", "drivcell")
+
 static func _expedition(s) -> Dictionary:
 	var it: String = s.waiting_for()
 	if it == "":
 		return _meanwhile(B.t("The lander launches automatically when full. Your apprentice will build the first copy on the Moon."), "Expedition", "moon")
-	# Lasten får komma i valfri ordning. Vid bäddarna hjälper vi med drivceller
-	# även om nästa vara i landarens lastschema är is.
-	if not s.in_car and it == "is" and s.received("drivcell") < s.payload_goal("drivcell"):
-		for bed in s.odlingar():
-			if s.player.distance_squared_to(Grid.storage_center(bed)) > 12 * 12:
-				continue
-			if not s.has_unlock("vatska"):
-				return _project(s, "vatskor")
-			if s.depots_with("drivcell").any(func(d): return s.haul_spare(d, "drivcell") >= s.payload_goal("drivcell") - s.received("drivcell")):
-				return _tip(B.t("Fuel cells are ready in storage. You can deliver them before the ice. Connect the storage to the dock."), "Expedition")
-			if s.bed_empty(bed) > 0:
-				return _tip(B.t("Replant right after harvest. Spare saplings stay in your backpack. Use them on the next bed or mulch worn soil."), "Recipes", "savskott")
-			if bed.fert < B.FERT_SLOW and s.bed_ripe(bed) == 0 and s.store.get("savskott", 0) > 0:
-				return _meanwhile(B.t("These trees grow at half speed. Select the bed and use Mulch to improve the soil with spare saplings."), "Recipes", "savskott")
-			if not s.has_unlock("skordare"):
-				return _tip(B.t("Research the Harvester to tend several beds. Feed it saplings by belt and collect bark for the fuel cells."), "Research", "skordare")
-			return _tip(B.t("The fuel cells need biofuel. Distil raw sap from bark and supply pressure vessels to the bottling plant."), "Recipes", "drivcell")
+	var fuel := _fuel_tip(s, it)
+	if not fuel.is_empty():
+		return fuel
 	if s.arrival_rate(it) >= B.EXPEDITION[it]:
 		return _tip(B.t("Keep the %s delivery running. The dock has received %d/%d. All three supplies can arrive in any order.") % [B.item_name(it).to_lower(), s.received(it), s.payload_goal(it)], "Expedition")
 	var spare := 0

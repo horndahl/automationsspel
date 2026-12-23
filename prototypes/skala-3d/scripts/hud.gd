@@ -14,6 +14,7 @@ const Exam = preload("res://scripts/sim/engineering.gd")
 const EngineeringPanel = preload("res://scripts/engineering_panel.gd")
 const ProbePlan = preload("res://scripts/probe_plan.gd")
 const OpticsPlan = preload("res://scripts/optics_plan.gd")
+const FuelPlan = preload("res://scripts/fuel_plan.gd")
 const AssemblyPlan = preload("res://scripts/assembly_plan.gd")
 const Advisor = preload("res://scripts/advisor.gd")
 const WorkshopNote = preload("res://scripts/workshop_note.gd")
@@ -1229,6 +1230,7 @@ const MotorSandbox = preload("res://scripts/motor_sandbox.gd")
 var motor_test: MotorSandbox
 var probe_plan := ProbePlan.new()
 var optics_plan := OpticsPlan.new()
+var fuel_plan := FuelPlan.new()
 var assembly_plan := AssemblyPlan.new()
 var advisor: Advisor
 var notice := preload("res://scripts/advisor_notice.gd").new()
@@ -3139,13 +3141,13 @@ func show_updates(mid := "", selected := -1) -> void:
 	lib_tab = "updates"
 	show_library(true)
 
-func show_library(v: bool) -> void:
+func show_library(v: bool, build_part := "") -> void:
 	_set_window(lib_panel, v)
 	if v:
-		if lib_tab == "alla" and main.s.library.is_empty() and main.s.templates.is_empty():
+		if build_part != "" or (lib_tab == "alla" and main.s.library.is_empty() and main.s.templates.is_empty()):
 			lib_tab = "build"
 		lib_key = "-"
-		_update_library()
+		_update_library(build_part)
 
 func library_visible() -> bool:
 	return lib_panel != null and lib_panel.visible
@@ -3164,7 +3166,7 @@ static func library_entries(s, tab: String) -> Array:
 			out.append(["mall", m])
 	return out
 
-func _update_library() -> void:
+func _update_library(build_part := "") -> void:
 	var s = main.s
 	var vp: Vector2 = root.get_viewport_rect().size if root.is_inside_tree() else Vector2(1600, 900)
 	if lib_tab == "linje" and not s.has_unlock("barare"):
@@ -3256,7 +3258,8 @@ func _update_library() -> void:
 	body.add_theme_constant_override("separation", 16)
 	body.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	lib_box.add_child(body)
-	var state: Dictionary = _lib_state.get(lib_tab, {})
+	# Direktlänkar ur receptboken ska synas även efter en tidigare filtrering.
+	var state: Dictionary = _lib_state.get(lib_tab, {}) if build_part == "" else {"active":build_part}
 	lib_picker = HallPicker.new()
 	lib_picker.category = state.get("category", "")
 	lib_picker.ready_only = state.get("ready_only", false)
@@ -5356,6 +5359,8 @@ func show_book(v: bool, item := "") -> void:
 	_refresh_recipe_plan()
 
 func _refresh_recipe_plan() -> void:
+	if book_visible() and is_instance_valid(fuel_plan.hint) and fuel_plan.hint.is_inside_tree():
+		fuel_plan.refresh(main.s)
 	if book_visible() and is_instance_valid(optics_plan.hint) and optics_plan.hint.is_inside_tree():
 		optics_plan.refresh(main.s)
 	if book_visible() and book_item in AssemblyPlan.ITEMS and is_instance_valid(assembly_plan.card) and assembly_plan.card.is_inside_tree():
@@ -5652,7 +5657,11 @@ func _rebuild_book() -> void:
 		"laddat":
 			_book_station("laddare")
 			_book_station("batteribank")
-		"drivcell": _book_station("tappverk")
+		"drivcell":
+			fuel_plan.build(self, book_right, item)
+		"savskott", "savbark":
+			if main.s.has_unlock("odling"):
+				fuel_plan.build(self, book_right, item)
 	if rid != "":
 		book_right.add_child(Models.icons.recipe_row(rid, 40, 20))
 		if item == "motor" and main.s.order_idx == 3 and main.s.phase == "floor":
@@ -5737,6 +5746,7 @@ func _rebuild_book() -> void:
 			"tryckkarl", "navigator": use = B.t("Delivered to Bergslaget.")
 			"aluminium": use = B.t("Research") if not catalog.has("batteri") else B.t("Battery research, chargers, battery banks and orders from Bergslaget.")
 			"drivcell": use = B.t("Delivered to Frostviken Drivmedel.")
+			"savskott": use = B.t("Plant in empty beds, mulch worn soil or supply a harvester by belt.")
 			"ved": use = B.t("Fuel for boilers and material for planter beds and nurseries.")
 		book_right.add_child(_p(use))
 	else:
@@ -7057,6 +7067,10 @@ func _context_bench(sel, query: String, port_query: String) -> void:
 		_selected_block(sel)
 
 static func _process_hint(t: Dictionary) -> String:
+	if t.get("mtype") == "plantskola":
+		return B.t("Split the bark belt. Send one branch to the nursery and return its saplings to the harvester.")
+	if t.get("vt") in ["extraktor", "destillator", "tappverk"]:
+		return B.t("Connect the extractor to the distiller by pipe. Use a separate pipe to the bottling plant and a belt for pressure vessels.")
 	if t.kind == "odling" or t.get("vt") == "skordare":
 		return B.t("Feed saplings to a harvester within %d tiles of a bed. Run a belt from the harvester to the bark outlet.") % B.HARVEST_RADIUS
 	if t.get("vt") == "laddare":

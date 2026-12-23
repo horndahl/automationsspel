@@ -9,6 +9,7 @@ extends SceneTree
 ## --link-lines bygger två fasta linjer redan under motorordern. Ett band mellan dem matar två omgångar kretskort.
 ## --probe-flow fortsätter med en tredje arbetsplats och börjar leverera under tillverkningen.
 ## --optics fortsätter med parallella linjer för optik, navigatorer och månlandarens delar.
+## --biofuel låter odlingen och bränslelinjen arbeta under resan till bauxit och is.
 ## Med --capture sparas också rådgivarens förslag var tionde spelsekund.
 const Advisor = preload("res://scripts/advisor.gd")
 const B = preload("res://scripts/sim/balance.gd")
@@ -31,7 +32,8 @@ var advice: FileAccess
 var idle_ticks := 0
 # Kontrollomgång med samma leveranser och samma slutlager men enbart grundreceptet.
 var paired := not OS.get_cmdline_user_args().has("--single-servos")
-var optics := OS.get_cmdline_user_args().has("--optics")
+var biofuel := OS.get_cmdline_user_args().has("--biofuel")
+var optics := biofuel or OS.get_cmdline_user_args().has("--optics")
 var probe_flow := optics or OS.get_cmdline_user_args().has("--probe-flow")
 var linked := probe_flow or OS.get_cmdline_user_args().has("--link-lines")
 var overlap := linked or OS.get_cmdline_user_args().has("--overlap")
@@ -74,8 +76,9 @@ func _initialize() -> void:
 			return
 		if (overlap != data.get("overlap", false) or (stage > 3 and steady != data.get("steady", false))
 			or (stage >= 2 and linked != data.get("linked", false)) or (stage >= 5 and probe_flow != data.get("probe_flow", false))
-			or (stage >= 6 and optics != data.get("optics", false))):
-			printerr("Välj samma produktionssätt som vid kontrollpunkten (--steady, --overlap, --link-lines, --probe-flow, --optics eller utan).")
+			or (stage >= 6 and optics != data.get("optics", false))
+			or (stage >= 7 and biofuel != data.get("biofuel", false))):
+			printerr("Välj samma produktionssätt som vid kontrollpunkten (--steady, --overlap, --link-lines, --probe-flow, --optics, --biofuel eller utan).")
 			quit(1)
 			return
 		recipes = data.recipes
@@ -123,7 +126,7 @@ func _initialize() -> void:
 				check(false, "Kan inte skriva kontrollpunkt")
 				break
 			dest.store_var({"state": s.snapshot(), "steady": steady, "overlap": overlap, "linked": linked, "probe_flow": probe_flow,
-				"optics": optics, "recipes": recipes, "walked": walked, "driven": driven, "actions": actions})
+				"optics": optics, "biofuel": biofuel, "recipes": recipes, "walked": walked, "driven": driven, "actions": actions})
 			dest.close()
 	print("KAMPANJ ", "FEL" if failed else "OK", " etapp ", stage, "  ", s.tick_n, " steg, ", roundi(walked), " rutor till fots, ",
 		roundi(driven), " med bil, ", actions, " handlingar, ", s.research_done.size(), " projekt, ",
@@ -1133,12 +1136,16 @@ func landers() -> void:
 	deposit(input[2], "ram", 20)
 	if overlap:
 		saplings(20)
+		if biofuel:
+			prepare("stal", 94)
 	wait_for(func(): return stock(output, "manlandare") >= 5, 210, "fem verkliga månlandare")
 	fetch(output, "manlandare", 5)
 	ship(DOCK, "manlandare", 5, 1)
 	if overlap:
-		saplings(34)
+		saplings(36 if biofuel else 34)
 		plant_beds()
+		if biofuel:
+			start_batch("kolfiber", 56, "", FIBRE_SITE)
 	wait_for(func(): return s.expedition_open(), 240, "månlandarordern")
 	check(s.order_idx == 7 and not s.loaded() and s.has_unlock("recipe:kraftmodul"), "tom last efter order 7")
 	note("Lager " + str(s.store))
@@ -1174,11 +1181,93 @@ func plant_beds() -> void:
 	deposit(OUT, "savskott", 2)
 	research("odling")
 	for i in 8:
-		var p := Vector2i(6 + 4 * (i % 4), 36 + 4 * (i / 4))
+		var p := Vector2i(6 + 4 * (i % 4), 35 + 7 * (i / 4) if biofuel else 36 + 4 * (i / 4))
 		build({"kind": "odling"}, p)
 		expect(s.tend(p.x, p.y), "Plantera")
 
+## En enda handskörd räcker till forskning och skott. Sedan matar delaren både
+## plantskolan och bränslelinjen. Samma ritningar kan öppnas från receptboken.
+func orchard() -> void:
+	start_batch("grafit", 28, "", LASER_SITE)
+	supply("motor", 60)
+	supply("trad", 80)
+	supply("plat", 195)
+	wait_for(func(): return s.odlingar().all(func(e): return Game.bed_ripe(e) == 4), 130, "första skörden")
+	for b in s.odlingar():
+		near(Vector2i(b.x, b.y) + Vector2i.ONE)
+		expect(s.tend(b.x, b.y), "Skörda")
+	expect(s.queue_craft("savskott", 16), "Skott till nästa omgång")
+	expect(s.queue_craft("harts", 20), "Harts till vätskor")
+	research("skordare")
+	expect(s.process_example("plantskola", Game.SealPlan.signature(s)), "Prova plantskola")
+	seal("savskott", "Plantskola")
+	wind(Vector2i(10, 38))
+	build({"kind": "power", "ptype": "pole"}, Vector2i(17, 37))
+	line("savskott", Vector2i(16, 39))
+	belt(Vector2i(18, 39), 2)
+	belt(Vector2i(18, 40), 2)
+	for x in range(18, 13, -1):
+		belt(Vector2i(x, 41), 3)
+	belt(Vector2i(13, 41), 0)
+	belt(Vector2i(13, 40), 0)
+	belt(Vector2i(15, 39))
+	build({"kind": "splitter"}, Vector2i(15, 38))
+	belt(Vector2i(14, 38))
+	wait_for(func(): return bag("savskott") >= 32, 60, "nya skott")
+	for b in s.odlingar():
+		near(Vector2i(b.x, b.y) + Vector2i.ONE)
+		expect(s.tend(b.x, b.y), "Plantera andra omgången")
+	fluid("skordare", 12, 38)
+	if failed:
+		return
+	check(s.harvester_beds(s.world.at(12, 38)).size() == 8, "Skördaren når alla bäddar")
+	var bark := Vector2i(28, 38)
+	for x in range(16, 28):
+		belt(Vector2i(x, 38))
+	depot(bark)
+	wait_for(func(): return s.craft.is_empty(), 80, "harts")
+	deposit(bark, "savbark", bag("savbark"))
+	research("vatskor")
+	if failed:
+		return
+	expect(s.process_example("tappverk", Game.SealPlan.signature(s)), "Prova drivceller")
+	seal("drivcell", "Drivceller")
+	supply("plat", 195)
+	wind(Vector2i(32, 34))
+	line("drivcell", Vector2i(30, 37))
+	belt(Vector2i(29, 38))
+	for x in range(35, 40):
+		belt(Vector2i(x, 38))
+	belt(Vector2i(40, 38), 0)
+	belt(Vector2i(40, 37), 0)
+	depot(FUEL)
+	wind(Vector2i(25, 41))
+	line("tryckkarl", Vector2i(29, 43))
+	depot(Vector2i(27, 43))
+	belt(Vector2i(28, 43))
+	depot(Vector2i(30, 41), 2)
+	belt(Vector2i(30, 42), 2)
+	belt(Vector2i(31, 43))
+	belt(Vector2i(32, 43))
+	for y in range(43, 40, -1):
+		belt(Vector2i(33, y), 0)
+	batch("stal", 80)
+	finish_batch("kolfiber", 56, "", FIBRE_SITE)
+	deposit(Vector2i(27, 43), "stal", 172)
+	deposit(Vector2i(30, 41), "kolfiber", 86)
+	batch("wafer", 60)
+	prepare("kretskort", 60)
+	finish_batch("grafit", 28, "", LASER_SITE)
+	batch("stal", 40)
+	collect_prepared("kretskort", 10)
+	save_view("orchard")
+	note("Drivceller inför avfärd %d" % stock(FUEL, "drivcell"))
+	note("Lager " + str(s.store))
+
 func cultivate() -> void:
+	if biofuel:
+		orchard()
+		return
 	if not overlap:
 		saplings(34)
 		plant_beds()
@@ -1283,7 +1372,7 @@ func route(src: Vector2i, dst: Vector2i, it: String) -> void:
 	var way := [Vector2(-526, -159), Vector2(-523, -147), Vector2(-515, -142), Vector2(-508, -139), Vector2(-485, -139),
 		Vector2(-414, -71), Vector2(-342, -36), Vector2(-171, -5), Vector2(-152, 13),
 		Vector2(-127, 18), Vector2(-28, 37), Vector2(-17, 55), Vector2(6, 53), # söder om den extra motorlinjen
-		Vector2(26, 44), Vector2(46, 45), Vector2(54, 39)] if it == "aluminium" else [
+		Vector2(26, 52 if biofuel else 44), Vector2(46, 52 if biofuel else 45), Vector2(54, 39)] if it == "aluminium" else [
 		Vector2(10, -163), Vector2(10, -144), Vector2(19, -132), Vector2(48, -129), Vector2(53, -119), Vector2(52, -28), Vector2(54, 1)]
 	for p in way:
 		drive(stops, p, 3.8)
@@ -1348,6 +1437,9 @@ func field_trip() -> void:
 
 func outpost() -> void:
 	field_trip()
+	if biofuel:
+		batch("stal", 54)
+		collect_prepared("kretskort", 50)
 	supply("plat", 200)
 	supply("trad", 125)
 	supply("motor", 60)
@@ -1397,8 +1489,12 @@ func ice_route() -> void:
 func ship_fuel() -> void:
 	if not overlap:
 		wait_for(func(): return s.ice_idx >= 2, 1300, "Frostviken och expeditionsis")
-	fetch(FUEL, "drivcell", 86)
-	ship(DOCK, "drivcell", 86, 6)
+	if biofuel:
+		note("Drivceller efter resa %d" % stock(FUEL, "drivcell"))
+		wait_for(func(): return stock(FUEL, "drivcell") >= 60, 600, "drivceller efter resa")
+	var count := 60 if biofuel else 86
+	fetch(FUEL, "drivcell", count)
+	ship(DOCK, "drivcell", count, 6)
 
 func frost() -> void:
 	if not overlap:
@@ -1418,6 +1514,11 @@ func frost() -> void:
 	depot(Vector2i(34, 48))
 	deposit(Vector2i(30, 48), "batteri", 20)
 	var charged := Vector2i(34, 48)
+	if biofuel:
+		# Fyll på samma lager under laddningen. Behåll utmatningen på 6/min.
+		wait_for(func(): return stock(FUEL, "drivcell") >= 26, 240, "buffert för Frostviken")
+		fetch(FUEL, "drivcell", 26)
+		deposit(DOCK, "drivcell", 26)
 	if overlap:
 		wait_for(func(): return stock(charged, "laddat") >= 10, 250, "första tio batterierna")
 		fetch(charged, "laddat", 10)
