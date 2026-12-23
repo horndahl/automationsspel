@@ -9,6 +9,20 @@ Spelets regel: **en färdig fabrik blir en maskin.** Det du bygger i arbetsbänk
 
 ![Fabriken vid sjön med en rörbro över bandet och två markerade röranslutningar](screenshots/rorbro-bygg.png)
 
+## Första halvtimmen
+
+När du fått ihop **20 motorer** kan du välja **Försegla bänken** vid arbetsbänken i garaget. Hela linjen blir en container. Ställ ut den första kopian gratis, anslut borrarna med band och ordna el. När en motor lämnar containern får du en kort bekräftelse ovanför byggraden. Du kan läsa den igen under **Meddelanden (J)**.
+
+Medan motorerna samlas kan du forska fram **Lärling**. Rådgivarens genväg tar dig till forskningen, byggverktyget eller en ledig lärling beroende på hur långt du har kommit. Du kan stänga av råden i inställningarna.
+
+1. Ställ lärlingen nära ett malmfält. Välj **Visa en syssla**.
+2. Håll vänster musknapp på malmen. Klicka på ett lager om du vill att lärlingen ska lämna där varje vända.
+3. Kontrollera de numrerade stegen och välj **Klar**. Nu upprepar lärlingen arbetet.
+
+[Se hur lärlingen tar över](screenshots/forsta-sysslan.png). Prova att dra ett band från lagret till en egen plåtlinje. Om du redan har en plåtlinje kan du använda samma ritning igen. Välj en av kopiorna, öppna ritbordet och lägg till en press med egna band och en delare. Försegla igen för att granska kostnaden och välja om kopiorna ska uppdateras.
+
+[Se skillnaden när båda kopiorna fått en ny press](screenshots/forsta-andringen.png). Kapaciteten kommer från provkörningen. Den verkliga takten beror på tillgången på metall, el och plats på bandet. Du kan följa den i **Produktion (T)**.
+
 ## Detaljer i verkstaden och fabriken
 
 I [Verkstadslaget](Prova/Prova-verkstadslag.cmd) står fyra lediga lärlingar vid garaget. Välj en så hälsar den. Öppna **L** för att hitta samma hjälm i listan. Välj **Visa** på lärling 5 eller 6 och följ metallen från fältet till lagret. Du kan också ge de andra samma syssla.

@@ -1996,10 +1996,14 @@ func _factory_start_tests() -> void:
 	s = Demo.floor_phase()
 	var plan = preload("res://scripts/motor_plan.gd").new()
 	var data: Dictionary = plan.sample(s)
+	s.record_motor_output(s.bench.grid, {}, {"inputs":[]})
+	s.record_motor_output(s.world, {}, {"inputs":[{"item":"motor"}]})
+	check("prov och vidarebefordran ger ingen första tillverkad motor", not s.first_steps.has("motor"))
 	check("motorplanen räknar på den egna ritningen", data.copies == 4 and is_equal_approx(data.rate,12.0) and is_equal_approx(data.capacity,24.0), data)
 	ticks(s, B.TICKS_PER_MIN + B.TPS)
 	data = plan.sample(s)
 	check("tillverkning och kaj avläses separat", data.made > 0 and data.delivered == int(s.flow_rate("motor")) and data.delivered > 0 and s.first_motor_docked, data)
+	check("två produktionslinjer ger en enda första motor", s.events.filter(func(ev): return ev.kind == "first_motor").size() == 1)
 	s = Game.from_text(s.to_text())
 	var count: int = s.messages.size()
 	s.on_deliver(s.world.at(B.DELIVERY.position.x, B.DELIVERY.position.y), "motor")
@@ -2941,6 +2945,7 @@ func _map_tests() -> void:
 	check("lärlingen byggs av varor ur ryggsäcken", rg.buy_robot(roc.x, roc.y + 3) == null and rg.robots.size() == 1 and rg.store.plat == 20 and rg.store.motor == 4)
 	var rid: int = rg.robots[0].id
 	check("en syssla utan steg nekas", rg.teach_robot(rid, []) != null and rg.chores.is_empty())
+	check("inget diplom för en tom syssla", not rg.first_steps.has("taught"))
 	var rsteps := [{"k": "mine", "c": roc, "p": rg.player, "n": 3}]
 	check("stegen godkänns som kommando", Game.valid_cmd(cmd("teach_robot", [rid, rsteps], rg.player)))
 	check("trasiga steg nekas", not Game.valid_cmd(cmd("teach_robot", [rid, [{"k": "dansa", "c": roc, "p": rg.player}]], rg.player)) and not Game.valid_cmd(cmd("teach_robot", [rid, [{"k": "mine", "c": roc, "p": rg.player, "n": 999}]], rg.player)))
@@ -2951,6 +2956,7 @@ func _map_tests() -> void:
 	rg.world.add(Grid.make_sink(roc.x + 2, roc.y + 5, 0, "depot"))
 	var rdep = rg.world.at(roc.x + 2, roc.y + 5)
 	var rcopy = Game.from_bytes(rg.to_bytes())
+	check("första sysslan bekräftas en gång", rcopy.first_steps.has("taught") and rg.events.filter(func(ev): return ev.kind == "first_chore").size() == 1)
 	ticks(rg, 400)
 	ticks(rcopy, 400)
 	var got: int = Grid.inv_total(rdep) + Game.carried(rg.robots[0])
@@ -2961,6 +2967,7 @@ func _map_tests() -> void:
 	var rid2: int = rg.robots[1].id
 	check("en andra lärling kan dela sysslan", rg.assign_chore(rid2, "s1") == null and rg.chore_users("s1") == 2 and rg.assign_chore(rid2, "finns_inte") != null)
 	rg.teach_robot(rid2, [{"k": "mine", "c": roc, "p": rg.player, "n": 1}])
+	check("en ändrad syssla utlöser inget nytt diplom", rg.events.filter(func(ev): return ev.kind == "first_chore").size() == 1)
 	check("visar man om sysslan ändras den för alla som delar den", rg.chores.size() == 1 and rg.chores[0].steps[0].n == 1 and rg.robots[0].step == 0 and rg.robots[0].chore == "s1")
 	check("en lärling kan lämna sysslan", rg.assign_chore(rid2, "") == null and rg.chore_users("s1") == 1 and rg.robots[1].chore == "")
 	rg.ore_used[roc] = rg.ore_cap[roc]
@@ -3276,6 +3283,13 @@ func _game_tests() -> void:
 		ticks(s, 40)
 		insts = s.world.entities.filter(func(e): return e.kind == "instance")
 		check("vågen uppgraderar alla kopior", insts.all(func(e): return e.version == 2), insts.map(func(e): return [e.version, e.pending, e.stale]))
+		check("en enda bekräftelse när flera kopior uppdaterats", s.events.filter(func(ev): return ev.kind == "first_wave").size() == 1)
+		var changed: Dictionary = preload("res://scripts/workshop_note.gd").describe(s, {"kind":"first_wave", "module":"m1", "version":2})
+		check("kapacitet för olika utportar summeras inte till en enda takt", not changed.detail.contains("→"), changed.detail)
+		var before_notes: Dictionary = s.to_dict()
+		before_notes.erase("first_steps")
+		var existing = Game.from_dict(before_notes)
+		check("en äldre fabrik får inte gamla framsteg på nytt", existing.first_steps.has("motor") and existing.first_steps.has("wave"))
 		ticks(s, B.TICKS_PER_MIN * 3)
 		# den nya versionen har nya portar som inte är anslutna i världen ännu: kopiorna väntar på råvara
 		insts = s.world.entities.filter(func(e): return e.kind == "instance")
@@ -3312,6 +3326,11 @@ func _game_tests() -> void:
 		check("ett lager inom räckhåll löser bristen", resumed.upgrade_status(pending_copy).state == "queued")
 		resumed._tick_wave()
 		check("en kopia i taget betalas och får ny version", resumed.upgrade_status(pending_copy).state == "current" and nearby.inv.is_empty() and resumed.upgrade_status(resumed.containers()[1]).state == "material")
+		check("ingen bekräftelse medan bara en kopia fått material", not resumed.first_steps.has("wave"))
+		var split_save = Game.from_bytes(resumed.to_bytes())
+		split_save.store = shortage.missing.duplicate()
+		split_save._tick_wave()
+		check("laddning mitt i vågen minns den första kopian", split_save.first_steps.has("wave"))
 		# En billigare kopia längre bak ska inte blockeras av den första.
 		insts[1].module_id = "m2"
 		var old_design = s.get_module("m1").versions[0]

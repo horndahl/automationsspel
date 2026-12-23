@@ -25,6 +25,7 @@ var _fold_chosen := false
 var research_link: Button
 var more: Button
 var van_link: Button
+var apprentice_link: Button
 var projects := []
 var project_id := ""
 var tip := {}
@@ -94,6 +95,8 @@ func setup(view) -> void:
 	options.add_child(more)
 	van_link = _extra("bil", hud.show_pack)
 	extras.add_child(van_link)
+	apprentice_link = _extra("larlingar", _open_apprentice)
+	extras.add_child(apprentice_link)
 	hide()
 
 func _update_heading() -> void:
@@ -122,7 +125,41 @@ func _set_folded(value: bool) -> void:
 func _update_body() -> void:
 	later.visible = not folded and not tip.is_empty()
 	message.visible = not folded and not _muted and not tip.is_empty()
-	extras.visible = not folded and (research_link.visible or van_link.visible)
+	extras.visible = not folded and (research_link.visible or van_link.visible or apprentice_link.visible)
+
+## Ett val under motorbeställningen. Förslag om el och stopp får behålla huvudraden.
+static func apprentice_tip(s) -> Dictionary:
+	if s.order_idx not in [3, 4] or s.phase != "floor" or s.in_car or s.first_steps.has("taught") or not s.chores.is_empty():
+		return {}
+	if not s.has_unlock("robot"):
+		if not s.first_steps.has("motor") or not s.has_unlock("lager") or s.research_active != "" or s.research_state("robot") != "open":
+			return {}
+		var price: Dictionary = s.research_cost("robot")
+		# Låt den första uppsättningen motorer räcka till fler vindkraftverk.
+		if not s.has_unlock("vind") and s.research_stock("motor") < price.motor + s.research_cost("vind").motor:
+			return {}
+		for it in price:
+			if s.research_stock(it) < price[it]:
+				return {}
+		return {"action":"research", "text":B.t("Research Apprentice. Show it how to mine and unload while the motors build up.")}
+	if s.robots.is_empty():
+		if s.can_pay(B.ROBOT_COST):
+			return {"action":"place", "text":B.t("Choose Apprentice and place it near ore. You can teach it a chore.")}
+		return {}
+	for r in s.robots:
+		if r.state == "idle" and r.chore == "":
+			return {"action":"watch", "robot":r.id, "text":B.t("Find apprentice %d. Choose Show a chore to teach it by example.") % r.id}
+	return {}
+
+func _open_apprentice() -> void:
+	var main = hud.main
+	if main.view != "floor" or main.is_remote() or main.teach != null:
+		return
+	var next := apprentice_tip(main.s)
+	match next.get("action", ""):
+		"research": hud._focus_research("robot")
+		"place": main.set_tool({"kind":"robot"})
+		"watch": main.watch(next.robot)
 
 func _extra(icon: String, cb: Callable) -> Button:
 	var btn: Button = hud._top("", icon, cb)
@@ -247,14 +284,15 @@ func refresh() -> void:
 		_fold_chosen = false
 		hide()
 		return
-	if hud.streamlined() or main.selected_robot >= 0 or main.selected_carrier >= 0:
+	if hud.streamlined() or main.teach != null or main.selected_robot >= 0 or main.selected_carrier >= 0:
 		hide()
 		return
 	var s = main.s
 	# Högst två avläsningar i sekunden vid normal fart, även med många lager.
 	var key := [s.get_instance_id(), s.tick_n / (B.TPS / 2), main.view, s.phase, s.order_idx,
 		s.research_active, s.free_copies, s.world.power_rev, s.bench.editing, s.bench.level, s.order_count, s.bench.grid.rev,
-		s.store.hash(), s.workshop.hash(), s.research_done.size(), s.pack_vans.size(), s.in_car, s.industry.get("revision", 0)]
+		s.store.hash(), s.workshop.hash(), s.research_done.size(), s.pack_vans.size(), s.in_car, s.industry.get("revision", 0),
+		s.robots.size(), main.tool.kind, main.is_remote(), s.first_steps.has("motor"), s.first_steps.has("taught")]
 	if key != _stamp:
 		_stamp = key
 		var next := suggest(s, main.view, hud.motor_plan, hud.assembly_plan)
@@ -273,6 +311,11 @@ func refresh() -> void:
 		var show_extra: bool = s.research_open() and main.view == "floor" and not s.lunar
 		var primary: String = tip.target if tip.get("action") == "Research" else ""
 		projects = ready_projects(s, primary) if show_extra else []
+		var helper := apprentice_tip(s) if show_extra and primary != "robot" and not main.is_remote() else {}
+		apprentice_link.visible = not helper.is_empty() and not (helper.action == "place" and main.tool.kind == "robot")
+		if apprentice_link.visible:
+			apprentice_link.text = helper.text
+			projects.erase("robot")
 		if project_id not in projects:
 			project_id = projects.front() if not projects.is_empty() else ""
 		_show_project()
@@ -287,7 +330,7 @@ func refresh() -> void:
 	# Kretskort och sondmoduler har redan en klickbar rad med material och takt.
 	action.visible = not _muted and action.text != "" and (hud.step_target == "" or hud.step_target != tip.target or tip.action == "Show stop")
 	_update_body()
-	visible = not tip.is_empty() or research_link.visible or van_link.visible
+	visible = not tip.is_empty() or research_link.visible or van_link.visible or apprentice_link.visible
 
 ## Endast konkreta delar i ryggsäcken och på verkstadens hylla.
 ## Material för ett pågående projekt får aldrig lovas till nästa.

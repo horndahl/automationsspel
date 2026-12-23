@@ -2,6 +2,33 @@
 
 Se [genomgången av spelglädje](SPELGLADJE.md) för de elva etapperna, jämförelsen av servorecept, rådgivaren och prioriteringar inför 1.0.
 
+## Första halvtimmen
+
+23 december 2026. Jag jämförde två skriptade vägar från ett nytt garage vid ×1. Tiderna mäter speltid. En ny spelare behöver också tid för att läsa, fundera och bygga om. Inga resurser, forskningsprojekt eller färdiga linjer lades till utifrån.
+
+I den vanliga kampanjrutten kom lärlingsforskningen först efter 42 min 6 s. Det fanns tid att prova den långt tidigare medan motorerna samlades. Därför visar rådgivaren en frivillig väg till lärlingen. Rådet väntar tills spelaren har råd och kan avvara motorerna som behövs till vindkraft. Ingen tidsgräns styr förslaget.
+
+| Speltid | Den alternativa vägen | Vad spelaren får syn på |
+| --- | --- | --- |
+| 1 min 3 s | Första ordern klar | Genvägen till borren finns kvar tidigt. |
+| 5 min 50 s | 20 motorer klara, första linjen förseglas | Tidigare dolde forskningstipset nästa handling. Nu syns förseglingen först och den kostnadsfria kopian förklaras. |
+| 10 min 37 s | Två motorer har nått lagret | Den första bekräftelsen kommer när en motor lämnar containern. En kö bakom en stängd utport räcker inte. |
+| 12 min 40 s | Lärling färdigforskad | Rådgivarens genväg byts från forskning till placering när byggmaterialet finns. |
+| 12 min 58 s | Lärlingen har lämnat metall två gånger | Tre metall per vända, i samma lager som i demonstrationen. |
+| 14 min 11 s | Två linjer har fått ytterligare en press var | Kapaciteten ökar från 30 till 60 plåtar/min per kopia. Notisen väntar tills båda har bytt version. |
+| 30 min | Fabriken har gått vidare efter sparning och laddning | 212 motorer i lager och 400 plåtar i lagret på lärlingens linje. |
+
+Vid 14 min 11 s sparade och laddade provet fabriken och lät den arbeta ostört för att kontrollera att sysslan fortsatte. En spelare kan använda tiden till att koppla in kajen eller förbereda kretskort. I kontrollkörningen med oförändrad byggordning gick de tre första kampanjetapperna på exakt 50 912 simuleringssteg före och efter ändringarna.
+
+Kör båda proven från spelmappen med Godot 4.7. Lägg till `--capture=<befintlig katalog>` efter `--` för att spara kontrollpunkter i en egen katalog.
+
+```text
+godot --headless --path . -s res://tests/first_shift.gd -- --timings
+godot --headless --path . -s res://tests/campaign.gd -- --overlap --until=3 --timings
+```
+
+Nästa speltest med en ny spelare bör visa om spelaren själv upptäcker att den andra plåtlinjen kan använda samma ritning och hur skillnaden mellan kapacitet och verklig takt uppfattas.
+
 ## Industriepoken till och med nivå 6 · 20 december 2026
 
 Nivå 7 öppnades efter **2 h 26 min 57 s** i normal spelhastighet. Vid konstant fyrdubbel fart motsvarar det ungefär 37 minuter. Den automatiska spelaren började i samma sparning som klarade månen, gick mellan lagren, flyttade uttömda borrar, betalade för byggen och lät fabriken tillverka och leverera varorna. Målgången på månen fanns kvar efter varje omladdning.

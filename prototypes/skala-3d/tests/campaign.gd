@@ -320,6 +320,7 @@ func garage() -> void:
 	walk(Vector2i(12, 16))
 	check(s.near_workbench() and s.load_hatch(-1, 1) and s.load_hatch(-1, 3), "Mata motorlinjen")
 	wait_for(func(): return s.order_idx == 3, 210, "motorer")
+	save_view("first-seal")
 	seal("motor", "Startmotorn")
 
 const PLATE := Vector2i(50, 28)
@@ -488,7 +489,7 @@ func connect_motor(end: Vector2i, metal: Vector2i, copper: Vector2i) -> void:
 			belt(Vector2i(end.x - 7, y), 2 if i == 0 else 0)
 		belt(Vector2i(end.x - 7, goal))
 
-func startup() -> void:
+func first_lines() -> void:
 	research("bro")
 	research("lager")
 	# Den första kopian är gratis. Två borrar matar den med metall och koppar.
@@ -502,12 +503,18 @@ func startup() -> void:
 		near(p)
 		expect(s.remove_at("floor", p.x, p.y), "Flytta startverk")
 	connect_motor(MOTOR, Vector2i(26, 11), Vector2i(26, 27))
+	save_view("first-motor")
 	wait_for(func(): return stock(MOTOR, "motor") >= 2, 45, "första motorn i lager")
+	check(s.first_steps.has("motor"), "Första motorn har lämnat containern")
+	note("Motorlinjen fyller lagret")
 	check(s.world.at(35, 15).pw == 1.0 and not s.has_unlock("vind"), "Startverket driver hela motorlinjen")
 	research("vind")
 	supply("motor", 12)
 	wind(Vector2i(45, 26))
 	wind(Vector2i(7, 27))
+
+func startup() -> void:
+	first_lines()
 	supply("plat", 65)
 	depot(DOCK)
 	belt(Vector2i(51, 17))

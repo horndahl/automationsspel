@@ -583,6 +583,8 @@ static func write_advisor(path: String, enabled: bool) -> Error:
 func set_advisor(enabled: bool) -> void:
 	advisor_on = enabled
 	hud.advisor.refresh()
+	hud.context_key = ""
+	hud.refresh_context()
 	if (saving or own_saving) and not args.has("save"):
 		if write_advisor(ADVISOR_CFG, enabled) != OK:
 			hud.push_message(B.t("The advisor setting could not be saved."))
@@ -713,6 +715,7 @@ func halted() -> bool:
 ## `keep` behåller vyn och verktyget (när världen bara hämtas om).
 func adopt(g, keep := false) -> void:
 	_dismiss_seal()
+	hud.clear_first_notes()
 	return_stamp = 0
 	_road_check = 0
 	hud.end_flow()
@@ -861,6 +864,8 @@ func act(op: String, a := []) -> void:
 
 ## Börja visa en syssla för lärlingen: det jag gör för hand från och med nu blir stegen.
 func start_teach(id: int) -> void:
+	# Sysslan spelas in vid spelaren, även om man hittade lärlingen via Följ.
+	stop_watch()
 	teach = {"robot": id, "steps": []}
 	set_tool({"kind": "select"})
 	hud.refresh_context()
@@ -1433,13 +1438,13 @@ func _update_robots(dt: float) -> void:
 			if r.state == "nomat" and r.has("shortage"):
 				txt += "  " + B.missing_short(r.shortage.items)
 			else:
-				txt += "  " + B.t(ROBOT_STATE.get(r.state, ""))
+				txt += "  " + Hud.robot_activity(r, ROBOT_STATE)
 		elif Game.robot_stuck(r):
 			txt += " !"
 		if tag.text != txt:
 			tag.text = txt
 		# En lång status överst, fri från grannens nummer när de står bredvid varandra.
-		var raised: bool = s.robots.size() > 1 and (watching or (id == selected_robot and not working))
+		var raised: bool = watching or (id == selected_robot and (s.robots.size() > 1 or r.chore != "") and not working)
 		tag.position.y = 2.0 + (0.75 * zoom if raised else 0.0)
 		tag.modulate = Color("ff9c75") if Game.robot_stuck(r) else (Color("73ffd8") if id == selected_robot else Color.WHITE)
 		tag.visible = zoom < GridView.FAR_ZOOM or id == selected_robot # på håll bara den valda
@@ -3915,6 +3920,14 @@ func _handle_events() -> void:
 					audio.play_at("remove", Vector3(ev.at.x, 0.5, ev.at.y), -8.0)
 			"seal":
 				play("seal", -3.0)
+				if ev.data.get("first", false):
+					hud.first_note(ev)
+			"first_motor", "first_chore", "first_wave":
+				hud.first_note(ev)
+				if ev.kind == "first_motor" and view == "floor":
+					var line = s.world.find_id(ev.id)
+					if line != null:
+						_spawn_particles(Vector3(line.x + line.w * 0.5, 1.8, line.y + line.h * 0.5), Color("ffcd84"), 16)
 			"ten_more_plates", "industry_done":
 				play("order", -2.0)
 				audio.play_jingle()
@@ -7895,6 +7908,8 @@ func _selftest(f: int) -> void:
 			if _seal_job != null: _finish_seal()
 			_st("första förseglingen ger en container att ställa ut", s.phase == "floor" and tool.kind == "copy")
 			_st("förseglingen visar ritningen utan att fånga klick", is_instance_valid(_seal_view) and _seal_view.mouse_filter == Control.MOUSE_FILTER_IGNORE)
+			_handle_events()
+			_st("notisen väntar på att lådan ska vikas ihop", hud._first_notes.any(func(n): return n.kind == "seal" and n.product == "motor"))
 			var held := _placement_model(tool, _ghost_model(tool))
 			_st("placeringsmodellen visar samma produkt som förseglingen", held.has_node("Lid/Badge_motor"))
 			held.free()
@@ -8013,6 +8028,8 @@ func _selftest(f: int) -> void:
 			_st("det jag bryter medan den tittar blir steg", teach != null and teach.steps.size() == 1 and teach.steps[0].n >= 1)
 			finish_teach()
 			_st("Klar ger lärlingen sysslan", teach == null and s.chores.size() == 1 and s.robots[0].chore == "s1")
+			_handle_events()
+			_st("lärlingens nya syssla bekräftas med rätt råvara", hud._first_notes.any(func(n): return n.kind == "first_chore" and n.product == "metall"))
 			var pause_job = hud.context_box.find_child("PauseChore", true, false)
 			if pause_job:
 				pause_job.pressed.emit()

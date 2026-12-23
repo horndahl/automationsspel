@@ -15,6 +15,7 @@ const EngineeringPanel = preload("res://scripts/engineering_panel.gd")
 const ProbePlan = preload("res://scripts/probe_plan.gd")
 const AssemblyPlan = preload("res://scripts/assembly_plan.gd")
 const Advisor = preload("res://scripts/advisor.gd")
+const WorkshopNote = preload("res://scripts/workshop_note.gd")
 const ReturnPanel = preload("res://scripts/return_panel.gd")
 const Graph = preload("res://scripts/supply_graph.gd")
 const RoutingOverlay = preload("res://scripts/routing_overlay.gd")
@@ -425,6 +426,7 @@ var tools_panel: Control
 var tools_info: Label
 var turn_buttons: HBoxContainer
 var msg_box: VBoxContainer
+var _first_notes := []
 var help_panel: PanelContainer
 const ProductionPanel = preload("res://scripts/production_panel.gd")
 var production_panel: ProductionPanel
@@ -1238,7 +1240,8 @@ func _first_drill() -> bool:
 		and main.selected_robot < 0 and main.selected_carrier < 0
 
 func _update_drill_button() -> void:
-	drill_button.visible = _first_drill() and main.tool.kind != "drill"
+	var first_box: bool = main.s.has_unlock("floor") and (main.s.phase == "bench" or (main.s.free_copies > 0 and main.tool.kind == "copy"))
+	drill_button.visible = not first_box and _first_drill() and main.tool.kind != "drill"
 	if not drill_button.visible:
 		return
 	var bench: bool = main.view == "bench"
@@ -1705,6 +1708,9 @@ func _fit_context() -> void:
 	var total := maxf(100.0, floorf(tools_panel.get_global_rect().position.y - y) - 28.0)
 	total = _fit_factory_panel(total)
 	var reserve := minf(want + 26.0, total * 0.54) if context_panel.visible else 0.0
+	# Ritbord, insyn och flöde ska rymmas även med en öppen rådgivare i 720p.
+	if context_panel.visible and main.selected_id >= 0 and context_box.has_node("CopyUpdate"):
+		reserve = maxf(reserve, minf(minf(196, want + 26.0), total - 88))
 	# Ge biblioteket mer plats. Sidouppdragen finns kvar om man rullar i orderpanelen.
 	if port_search != null or (hall_picker != null and hall_picker.search.visible) or (main.view == "bench" and Exam.active(main.s)):
 		reserve = maxf(reserve, total - maxf(88, order_label.get_combined_minimum_size().y))
@@ -2972,12 +2978,20 @@ static func _builder_chore(s, r: Dictionary) -> String:
 
 ## En rad per lärling i nummerordning: {id, name, chore, doing, carry, where, bad, free}.
 ## `states` är texterna för lärlingens tillstånd, `from` platsen avståndet räknas från.
+static func robot_activity(r: Dictionary, states: Dictionary) -> String:
+	if r.state == "idle":
+		if r.chore != "":
+			return B.t("Starting up")
+		if r.has("paused_chore"):
+			return B.t("Ready to build or deliver")
+	return B.t(states.get(r.state, str(r.state)))
+
 static func robot_rows(s, from: Vector2, states: Dictionary) -> Array:
 	var out := []
 	for r in s.robots:
 		var ch = s.chore_by_id(r.chore) if r.chore != "" else null
 		var bad := Game.robot_stuck(r)
-		var doing: String = B.t(states.get(r.state, str(r.state)))
+		var doing := robot_activity(r, states)
 		if ch == null and r.state == "idle":
 			doing = B.t("idle, waiting for a build site") if s.sites.is_empty() else B.t("idle, on its way to a build site")
 		elif ch == null and r.state == "nomat":
@@ -5839,6 +5853,31 @@ func _log_add(t: String, error: bool) -> void:
 	while msg_log.size() > 80:
 		msg_log.pop_front()
 
+func first_note(event: Dictionary) -> void:
+	var note := WorkshopNote.describe(main.s, event)
+	_log_add((note.title + " · " + note.detail).replace("[", "[lb]"), false)
+	_first_notes.append(note)
+
+func clear_first_notes() -> void:
+	_first_notes.clear()
+	if messages.any(func(m): return m.has("note")):
+		messages = messages.filter(func(m): return not m.has("note"))
+		_render_messages()
+
+func _show_first_note(now: int) -> void:
+	if window_visible() or menu_visible() or preview_panel.visible or is_instance_valid(main._seal_view):
+		return
+	if messages.any(func(m): return m.until > now and (m.error or m.has("note"))):
+		return
+	var note: Dictionary = _first_notes.pop_front()
+	messages.clear()
+	messages.append({"note":note, "text":note.title, "until":now + 6500, "error":false})
+	_render_messages()
+	if note.kind == "first_motor":
+		main.play("working", -5.0)
+	elif note.kind == "first_chore":
+		main.play("learned", -5.0)
+
 func push_message(t: String) -> void:
 	if t == "":
 		return
@@ -6614,6 +6653,8 @@ func refresh_context() -> void:
 	var key := "%s|%s|%s|%s|%d|%s|%s|%s|%d|%s" % [main.view, s.phase, str(s.bench.editing), s.bench.name, s.library.size(),
 		str(sel.id if sel else -1), str(sel.get("recipe", "") if sel else ""), kind, s.item_stamp(), str(s.bench.frame)]
 	if main.view == "bench":
+		if s.phase == "bench":
+			key += "|seal" + str(s.has_unlock("floor"))
 		key += "|servo%d" % ProbePlan.bench_servo(s)
 		if Exam.active(s):
 			key += "|exam:%s:%d:%d" % [main.motor_hints, s.bench.grid.rev, hash(s.engineering.get("report", {}))]
@@ -6867,10 +6908,14 @@ func _context_bench(sel, query: String, port_query: String) -> void:
 	var s = main.s
 	if s.phase == "bench":
 		context_box.add_child(_h(B.t("Workbench")))
-		context_box.add_child(_p(B.t("Click a hatch to put in ore from the backpack. Belts from drills in the world can also feed the hatches (the arrows on the left side of the bench). What reaches [b]Stores[/b] ends up in the backpack.")))
 		if s.has_unlock("floor"):
-			context_box.add_child(_button(B.t("Seal the bench"), func(): main.do_seal(), B.t("Everything on the bench becomes a container")))
+			var seal := _cta(B.t("Seal the bench"), main.do_seal, B.t("Everything on the bench becomes a container"), true)
+			seal.icon = Models.icons.tool_icon({"kind":"copy"})
+			seal.add_theme_constant_override("icon_max_width", 26)
+			context_box.add_child(seal)
+			context_box.add_child(_p(B.t("This whole line becomes one container. Keep the design in your library and place the first copy for free.")))
 		else:
+			context_box.add_child(_p(B.t("Click a hatch to put in ore from the backpack. Belts from drills in the world can also feed the hatches (the arrows on the left side of the bench). What reaches [b]Stores[/b] ends up in the backpack.")))
 			context_box.add_child(_p(B.t("[color=#aaaaaa]Sealing is unlocked when 20 motors are delivered.[/color]")))
 	elif Exam.active(s):
 		EngineeringPanel.build(self)
@@ -7251,11 +7296,17 @@ func _selected_block(sel: Dictionary) -> void:
 				context_box.add_child(row)
 				return
 			_copy_update(sel)
-			context_box.add_child(_flow_button())
 			var look := B.t("Close") + "  I" if main.insyn.has(sel.id) else B.t("Look inside (I)")
 			row.add_child(_button(look, func(): main.toggle_insyn(sel)))
-			row.add_child(_button(B.t("Open on the drawing board"), func(): open_module(sel.module_id)))
+			var edit := _button(B.t("Open on the drawing board"), func(): open_module(sel.module_id))
+			if main.advisor_on and not s.first_steps.has("wave") and m.versions.size() == 1:
+				var copies: int = s.containers().filter(func(e): return e.module_id == sel.module_id).size()
+				if copies > 1:
+					edit.text = B.t("Drawing board · %d copies") % copies
+					edit.tooltip_text = B.t("These %d copies share a design. Edit it once and seal again to see what each copy needs.") % copies
+			row.add_child(edit)
 			context_box.add_child(row)
+			context_box.add_child(_flow_button())
 		"power":
 			if sel.ptype == "biokraft":
 				_liquid_link(sel)
@@ -7768,9 +7819,7 @@ func _update_robot_readout() -> void:
 		return
 	var ch = s.chore_by_id(r.chore) if r.chore != "" else null
 	var color := "#ff9c75" if Game.robot_stuck(r) else "#73efd1"
-	var status := B.t(main.ROBOT_STATE.get(r.state, ""))
-	if r.state == "idle" and r.has("paused_chore"):
-		status = B.t("Ready to build or deliver")
+	var status := robot_activity(r, main.ROBOT_STATE)
 	var route = r.get("route")
 	if r.state == "nomat" and r.has("shortage"):
 		status = B.t("Missing in storage · %s") % Game.cost_text(r.shortage.items)
@@ -7814,6 +7863,52 @@ func _shared_chore_warning(rb) -> String:
 		return ""
 	return B.t("New steps will apply to apprentices %s, including anyone on a break.") % ", ".join(ids.map(func(i): return str(i)))
 
+func _teaching_steps(steps: Array) -> void:
+	var s = main.s
+	var instructions := B.t("Do the chore yourself now: mine ore or crystal, or fell a tree (hold the left mouse button). Click a storage if the apprentice should unload right there, otherwise it goes to the nearest storage when it is full. A click on a coal plant makes it refuel the plant with coal it has mined. A click on a planter bed makes it tend the bed.")
+	var row := HBoxContainer.new()
+	var done := _cta(B.t("Done"), main.finish_teach, B.t("The apprentice starts working"), true)
+	done.disabled = steps.is_empty()
+	row.add_child(done)
+	row.add_child(_button(B.t("Cancel"), main.cancel_teach))
+	row.add_child(help_card.badge(B.t("Show a chore"), instructions, "teach"))
+	context_box.add_child(row)
+	if steps.is_empty():
+		context_box.add_child(_p(B.t("Hold the left mouse button on ore or a tree. The apprentice watches what you do.")))
+		return
+	var list := GridContainer.new()
+	list.columns = 3
+	list.add_theme_constant_override("h_separation", 9)
+	context_box.add_child(list)
+	for i in steps.size():
+		var st: Dictionary = steps[i]
+		var number := _small(str(i + 1))
+		number.add_theme_color_override("font_color", Color("ffcd84"))
+		list.add_child(number)
+		var icon := TextureRect.new()
+		icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		icon.custom_minimum_size = Vector2(26, 26)
+		match st.k:
+			"mine": icon.texture = item_icon(s.ore.get(st.c, "metall"))
+			"chop": icon.texture = item_icon("ved")
+			"tend": icon.texture = Models.icons.tool_icon({"kind":"odling"})
+			"coal": icon.texture = Models.icons.tool_icon({"kind":"power", "ptype":"kolkraft"})
+			"feed":
+				var dest = s.world.at(st.c.x, st.c.y)
+				if dest != null:
+					icon.texture = Models.icons.tool_icon({"kind":"matare" if dest.kind == "source" else ("central" if dest.has("hub") else "lager")})
+		list.add_child(icon)
+		list.add_child(_small(s.step_text(st)))
+	if main.advisor_on and not s.first_steps.has("taught"):
+		if steps[-1].k in ["mine", "chop"]:
+			var tip := B.t("Click a storage to unload there each trip. Or choose Done to unload when full.")
+			if s.depots().is_empty():
+				tip = B.t("Choose Done to start. Build a storage for the apprentice to unload when full.")
+			context_box.add_child(_p(tip))
+		elif steps[-1].k == "feed" and steps.size() > 1:
+			context_box.add_child(_p(B.t("Choose Done. The apprentice will repeat these steps on its own.")))
+
 func _context_robot() -> void:
 	var s = main.s
 	if main.teach != null:
@@ -7821,13 +7916,7 @@ func _context_robot() -> void:
 		var warning := _shared_chore_warning(s.robot_by_id(main.teach.robot))
 		if warning != "":
 			context_box.add_child(_p("[color=#ffba69]" + warning + "[/color]"))
-		context_box.add_child(_p(B.t("Do the chore yourself now: mine ore or crystal, or fell a tree (hold the left mouse button). Click a storage if the apprentice should unload right there, otherwise it goes to the nearest storage when it is full. A click on a coal plant makes it refuel the plant with coal it has mined. A click on a planter bed makes it tend the bed.")))
-		var done: String = s.steps_text(main.teach.steps)
-		context_box.add_child(_p(B.t("[b]So far:[/b] %s") % (done if done != "" else B.t("nothing yet"))))
-		var trow := HBoxContainer.new()
-		trow.add_child(_button(B.t("Done"), func(): main.finish_teach(), B.t("The apprentice starts working")))
-		trow.add_child(_button(B.t("Cancel"), func(): main.cancel_teach()))
-		context_box.add_child(trow)
+		_teaching_steps(main.teach.steps)
 		context_box.add_child(_chore_labels_button())
 		return
 	var rb = s.robot_by_id(main.selected_robot) if main.selected_robot >= 0 else null
@@ -7868,7 +7957,7 @@ func _context_robot() -> void:
 		else:
 			context_box.add_child(_p(B.t("Without a chore, the apprentice builds and moves goods between storages.")))
 		var r0 := HBoxContainer.new()
-		r0.add_child(_button(B.t("Show a chore"), func(): main.start_teach(id)))
+		r0.add_child(_cta(B.t("Show a chore"), func(): main.start_teach(id), "", paused == null and not s.first_steps.has("taught")))
 		context_box.add_child(r0)
 	else:
 		var n: int = s.chore_users(ch.id)
@@ -8549,6 +8638,8 @@ func update(dt: float) -> void:
 	_update_tool_costs(dt)
 	main._pf("h:toolcost")
 	var now0 := Time.get_ticks_msec()
+	if not _first_notes.is_empty():
+		_show_first_note(now0)
 	for m in messages: # den sista sekunden tonar meddelandet bort
 		var nd = m.get("node")
 		if nd != null and is_instance_valid(nd):
@@ -8628,6 +8719,12 @@ func _render_messages() -> void:
 	msg_box.offset_left = -width * 0.5 - 36
 	msg_box.offset_right = width * 0.5 - 36
 	for m in messages.slice(-1):
+		if m.has("note"):
+			var note := WorkshopNote.new()
+			msg_box.add_child(note)
+			note.setup(self, m.note, width)
+			m.node = note
+			return
 		var p := _panel(Color("632e32f7") if m.error else INK)
 		var l := _rich(0)
 		var body: String = m.text

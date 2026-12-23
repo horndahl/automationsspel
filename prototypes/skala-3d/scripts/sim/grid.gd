@@ -1674,6 +1674,8 @@ func _tick_instance(ctx, inst: Dictionary) -> void:
 			outacc[k] = maxf(0.0, outacc[k] - 1.0)
 			if o.item == "sondmodul" and production != null:
 				ctx.record_probe_output(self, card)
+			if o.item == "motor" and production != null and ctx.order_idx == 3 and not ctx.first_steps.has("motor"):
+				ctx.record_motor_output(self, inst, card)
 			if meters.has(inst.id):
 				var counts: Dictionary = meters[inst.id].shipped
 				counts[k] = counts.get(k, 0) + 1

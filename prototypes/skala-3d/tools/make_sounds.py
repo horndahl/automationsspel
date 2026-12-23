@@ -7,6 +7,7 @@ import math
 import os
 import random
 import struct
+import sys
 import wave
 
 OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'sounds')
@@ -118,6 +119,18 @@ def mix(*parts, dur=None, rate=44100):
             out[o + i] += v * g
     return out
 
+
+# Två korta svar i förseglingens D-dur. Slag på verkstadsbänken när
+# linjen levererar, ett mjukare fråge- och svarsljud från lärlingen.
+write('working', mix((partials([147, 294, 441], 0.26, 0.002, 0.052), 0, 0.7),
+                     (bell(440, 0.56, 0.125), 0.04, 0.7),
+                     (bell(587.33, 0.75, 0.145), 0.18, 0.78)), peak_to=0.65)
+write('learned', mix((sweep(533, 587, 0.12, 0.01, 0.036, harm=(1, 0.12)), 0, 0.9),
+                     (sweep(694, 740, 0.13, 0.01, 0.035), 0.13, 0.72),
+                     (bell(880, 0.55, 0.09), 0.225, 0.6)), peak_to=0.54)
+
+if '--workshop' in sys.argv:
+    sys.exit(0)
 
 # ---------- effekter ----------
 

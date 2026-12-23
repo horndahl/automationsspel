@@ -24,6 +24,8 @@ var first_landing := {}
 var journey := {}
 var industry := {}
 var first_motor_docked := false
+# Bara återkoppling till spelaren. Sparas med fabriken och påverkar inte simuleringen.
+var first_steps := {}
 
 const SAVE_VERSION := 3
 const SOLID := {"drill": true, "instance": true, "workbench": true, "sink": true, "power": true, "rela": true, "odling": true}
@@ -1967,9 +1969,10 @@ func _complete_order() -> void:
 	var nxt = current_order()
 	if "floor" in o.unlocks:
 		power_kit = STARTER_POWER.duplicate()
-		say(B.t("The bench is no longer enough. Go into it (E) and press Seal – what you have built becomes a container you can place in the world."))
 		say(B.t("The garage supplies %d kW. Place a pole within %d tiles of the workshop. You also have two turbines.") % [B.GARAGE_KW, B.POWER_WIRE])
 		say(B.t("Research opens when you have sealed (F). There you unlock new buildings, vehicles and upgrades."))
+		# Bara sista raden syns direkt. Nästa handling ska inte hamna bakom forskningen.
+		say(B.t("20 motors in Stores! Choose Seal the bench at the workbench (E) to turn your line into a container."))
 	elif nxt != null:
 		say(B.t("Done: %s. %s") % [B.t(o.text), B.t(nxt.flavor)])
 	if nxt == null:
@@ -2296,6 +2299,13 @@ func floor_cost() -> int:
 		t += c[k]
 	return t
 
+## En motor har precis lämnat utporten. Hoppa över provkörning och rena genomflöden.
+func record_motor_output(grid: Grid, inst: Dictionary, card: Dictionary) -> void:
+	if not is_same(world, grid) or card.inputs.any(func(p): return p.item == "motor"):
+		return
+	first_steps.motor = true
+	events.append({"kind":"first_motor", "module":inst.module_id, "id":inst.id})
+
 ## Efter sista ordern stannar obeställda varor vid kajen. Räkna vid den
 ## verkliga utporten, aldrig i provkörningen eller när varor bara leds vidare.
 func record_probe_output(grid: Grid, card: Dictionary) -> void:
@@ -2502,6 +2512,19 @@ func _upgrade(inst: Dictionary, target: int, sz: Vector2i) -> void:
 	_recover(moved.cargo, false, true)
 	world.instance_changed(inst, old_size)
 	log_event("upgrade", {"module": inst.module_id, "version": target, "id": inst.id})
+	# Räkna först när två befintliga kopior faktiskt har bytt version.
+	# En nybyggd kopia eller en som väntar på plats eller material räknas inte.
+	if not first_steps.has("wave"):
+		var mid: String = inst.module_id
+		var previous: Dictionary = first_steps.get("updates", {})
+		var other = world.find_id(previous[mid]) if previous.has(mid) else null
+		if other != null and other.id != inst.id and other.version == target:
+			first_steps.erase("updates")
+			first_steps.wave = true
+			events.append({"kind":"first_wave", "module":mid, "version":target})
+		else:
+			previous[mid] = inst.id
+			first_steps.updates = previous
 
 # ---------- nätspel: kommandon och kontrollsumma ----------
 
@@ -4549,6 +4572,9 @@ func teach_robot(id: int, steps: Array):
 		if o.chore == ch.id:
 			_reset_robot(o)
 	log_event("robot_taught", {"steps": clean.size()})
+	if not first_steps.has("taught"):
+		first_steps.taught = true
+		events.append({"kind":"first_chore", "robot":id, "steps":clean})
 	return null
 
 ## Ge lärlingen en syssla som redan finns, eller ingen ("").
@@ -6900,7 +6926,7 @@ func bench_has_content() -> bool:
 
 # ---------- sparning ----------
 
-const FIELDS := ["first_landing", "industry", "first_motor_docked", "power_kit", "tick_n", "play_ms", "phase", "store", "unlocks", "order_idx", "order_count", "flow_hold", "payload", "flow_buckets",
+const FIELDS := ["first_landing", "industry", "first_motor_docked", "first_steps", "power_kit", "tick_n", "play_ms", "phase", "store", "unlocks", "order_idx", "order_count", "flow_hold", "payload", "flow_buckets",
 	"flow_cur", "side_idx", "side_count", "side_hold", "ice_idx", "ice_count", "ice_hold", "ore_used", "discoveries", "research_done", "trials", "ideas", "fieldwork", "engineering", "research_active", "research_paid", "research_queue", "workshop", "workshop_haul", "library", "next_module_id", "player", "cars", "car_no", "in_car", "mined_total", "free_copies", "records", "log", "last_action_ms", "messages", "craft", "craft_prog", "crew", "tree", "robots", "chores", "next_robot_id", "next_chore_id",
 	"templates", "next_template_id", "sites", "next_site_id", "beds", "carriers", "next_carrier_id", "lines", "couriers", "next_courier", "pack_vans", "felled", "chop_hits"]
 
@@ -6981,6 +7007,13 @@ static func from_dict(d):
 		s.fieldwork.stage = "legacy"
 	if not d.has("first_motor_docked"):
 		s.first_motor_docked = s.flow_buckets.has("motor") or s.flow_cur.has("motor")
+	if not d.has("first_steps"):
+		if s.first_motor_docked or s.order_idx > 3 or (s.phase == "floor" and s.world.entities.any(func(e): return e.kind == "instance")):
+			s.first_steps.motor = true
+		if s.next_chore_id > 1 or not s.chores.is_empty():
+			s.first_steps.taught = true
+		if s.library.any(func(m): return m.versions.size() > 1):
+			s.first_steps.wave = true
 	if not d.has("power_kit") and s.has_unlock("floor"):
 		# Äldre fabriker behåller sin effekt fram till rivning. Redan köpta
 		# verk ger vanlig återbetalning. Gamla byggplatser är också betalda med varor.
