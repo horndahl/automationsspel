@@ -3137,6 +3137,7 @@ func lager_put(x: int, y: int, item: String, n := 0):
 var fluid_nets: Array = []
 var _fluid_key := ""
 var _fluid_active: Array = []
+var _fluid_ports := {} # maskinens id -> angränsande nät i portordning
 
 static func fluid_member(e: Dictionary) -> bool:
 	return Grid.fluid_member(e)
@@ -3152,7 +3153,7 @@ func _net_of(o):
 func _fluid_plan(e: Dictionary, outs: Dictionary, blocked = null):
 	var plan := {}
 	var taken := []
-	var nets: Array = nets_at(e)
+	var nets: Array = _connected_nets(e)
 	for f in outs:
 		var pick = null
 		var has_own := false
@@ -3246,7 +3247,6 @@ func fluid_mark(x: int, y: int, kind: String):
 		return B.t("Unknown liquid.")
 	if not in_reach(e.x, e.y, e.w, e.h):
 		return B.t("Too far away – go closer.")
-	_fluid_sync()
 	for net in nets_at(e):
 		if int(net.amount) > 0 and net.kind != kind:
 			return B.t("There is liquid in the pipes. Empty them first.")
@@ -3279,8 +3279,10 @@ func prepare_fluid(e: Dictionary, links: Array) -> String:
 	return ""
 
 func _rebuild_fluids() -> void:
+	_fluid_key = "%d:%d" % [world.get_instance_id(), world.fluid_rev]
 	fluid_nets = []
 	_fluid_active = []
+	_fluid_ports.clear()
 	var members := []
 	for e in _catalog().fluids:
 		if e.kind == "vatska":
@@ -3312,14 +3314,29 @@ func _rebuild_fluids() -> void:
 					queue.append(o)
 		net.amount = mini(net.amount, net.cap)
 		fluid_nets.append(net)
+	# Kopplingarna ligger still tills nästa ombyggnad. Behåll referenser
+	# till näten så att varje maskin ser vad den förra just har förbrukat.
+	for e in _fluid_active:
+		if not fluid_member(e) and Grid.has_pipe_port(e):
+			_fluid_ports[e.id] = _adjacent_nets(e)
 
 ## Näten som `e` står intill (eller hör till).
 func nets_at(e: Dictionary) -> Array:
-	var out := []
+	# Även när spelet är pausat kan rör ha byggts eller rivits sedan förra steget.
+	_fluid_sync()
+	return _connected_nets(e).duplicate()
+
+## Inuti vätskesteget är näten redan uppdaterade. Ändra inte själva listan.
+func _connected_nets(e: Dictionary) -> Array:
 	if fluid_member(e):
-		if int(e.fnet) >= 0 and int(e.fnet) < fluid_nets.size():
-			out.append(fluid_nets[int(e.fnet)])
-		return out
+		var net = _net_of(e)
+		return [net] if net != null else []
+	if _fluid_ports.has(e.get("id")) and is_same(world.at(e.x, e.y), e):
+		return _fluid_ports[e.id]
+	return _adjacent_nets(e)
+
+func _adjacent_nets(e: Dictionary) -> Array:
+	var out := []
 	for link in world.fluid_links(e):
 		var o: Dictionary = link.other
 		if fluid_member(o) and int(o.fnet) >= 0 and int(o.fnet) < fluid_nets.size():
@@ -3330,7 +3347,7 @@ func nets_at(e: Dictionary) -> Array:
 
 ## Ett nät intill `e` som har minst `n` liter av vätskan, eller null.
 func _fluid_source(e: Dictionary, kind: String, n: int):
-	for net in nets_at(e):
+	for net in _connected_nets(e):
 		if net.kind == kind and int(net.amount) >= n:
 			return net
 	return null
@@ -3338,7 +3355,7 @@ func _fluid_source(e: Dictionary, kind: String, n: int):
 ## Ett nät intill `e` som tar emot `n` liter av vätskan: helst ett som redan för den, annars ett omärkt.
 func _fluid_dest(e: Dictionary, kind: String, n: int):
 	var blank = null
-	for net in nets_at(e):
+	for net in _connected_nets(e):
 		if int(net.cap) - int(net.amount) < n:
 			continue
 		if net.kind == kind:
@@ -3380,7 +3397,6 @@ func fluid_flush(x: int, y: int):
 		return B.t("That is not a pipe or a tank.")
 	if not in_reach(e.x, e.y, e.w, e.h):
 		return B.t("Too far away – go closer.")
-	_fluid_sync()
 	for net in nets_at(e):
 		net.amount = 0
 		net.kind = ""
@@ -3389,14 +3405,18 @@ func fluid_flush(x: int, y: int):
 	return null
 
 func _fluid_sync() -> void:
-	var key := "%d:%d" % [world.get_instance_id(), world.fluid_rev]
-	if key != _fluid_key:
-		_fluid_key = key
+	if _fluid_key != "%d:%d" % [world.get_instance_id(), world.fluid_rev]:
 		_rebuild_fluids()
 
 ## Skriver tillbaka nätens mängd på delarna, i proportion till vad de rymmer.
 func _fluid_store() -> void:
 	for net in fluid_nets:
+		# Samma mängd och märkning ger exakt samma fördelning.
+		# Nya nät saknar dessa värden även om antalet liter är oförändrat.
+		if net.get("stored_amount") == net.amount and net.get("stored_kind") == net.kind:
+			continue
+		net["stored_amount"] = net.amount
+		net["stored_kind"] = net.kind
 		var left: int = int(net.amount)
 		for m in net.members:
 			var share: int = int(net.amount) * int(B.FLUID_PARTS[m.vt].cap) / maxi(1, int(net.cap))
@@ -5921,7 +5941,6 @@ func draft_setting(id: int, setting: String, value: String):
 		e.mode = int(value)
 	elif setting == "mark" and fluid_member(e) and (value == "" or B.FLUIDS.has(value)):
 		var lab := draft_lab()
-		lab._fluid_sync()
 		for net in lab.nets_at(e):
 			net.kind = value
 			net.amount = 0

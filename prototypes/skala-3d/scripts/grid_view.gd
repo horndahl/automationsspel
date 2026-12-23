@@ -970,9 +970,9 @@ func _make_container(e: Dictionary) -> Node3D:
 var view_rect := Rect2() # rutorna som syns just nu (sätts av main för världen). Tom = rita alla varor.
 var _c_rev := -2
 var _c_grid = null
-var _anim: Array = [] # [entitet, nod, delar, markyta] för det som rör sig eller lyser
+var _anim: Array = [] # [entitet, nod, delar, markyta, har effekter] för det som rör sig eller lyser
 const BRIDGE_TRACK := 2 # anslutning på övre eller undre nivån, skilt från rakt (0) och böjar (±1)
-var _belts: Array = [] # [entitet, form, x, y, geometri …, går till kaj, tog steg vid överlämningen]
+var _belts: Array = [] # [entitet, form, x, y, geometri …, slutläge, går till kaj, tog steg vid överlämningen]
 var _others: Array = [] # broar, delare och sorterare
 var _c_ent := {} # id -> [nod, bandpost, är bro/delare/sorterare, animeringspost]
 
@@ -1095,6 +1095,12 @@ func _ensure_cache(changed = null) -> void:
 					var din: int = (r + 3) % 4 if shape == 1 else (r + 1) % 4
 					var dinv := Vector3(DX[din], 0, DY[din])
 					rec[1] = [e, shape, int(e.x), int(e.y), c - dinv * 0.5 + dout * 0.5, dout, dinv, rot_y(din), rot_y(r)]
+				# Även böjar och ramper slutar mitt på kanten, vågrätt i
+				# utgående riktning. Kön kan då använda samma läge varje bild.
+				var end_pos := c + dout * 0.5
+				if track >= 0 and track & Bridge.HIGH_OUT:
+					end_pos.y = Bridge.DECK_Y
+				rec[1].append(Transform3D(Basis(Vector3.UP, rot_y(r)), end_pos))
 				rec[1].append(_to_dock(e, r))
 				rec[1].append(Bridge.early(grid, e, Bridge.inlet(r, shape)))
 				lists[0].append(rec[1])
@@ -1132,6 +1138,7 @@ func _ensure_cache(changed = null) -> void:
 			"vatska":
 				p["fluid"] = n.get_node_or_null("Fluid")
 				p["spin"] = n.get_node_or_null("Spin")
+				p["pipe"] = e.vt == "ror" or e.vt == "rorbro"
 				if e.vt == "laddare":
 					p["glow"] = n.get_node_or_null("Glow")
 			"rela":
@@ -1164,10 +1171,10 @@ func _ensure_cache(changed = null) -> void:
 				if p.cooling:
 					p["fans"] = p.cooling.get_children()
 				p["near"] = n.get_children().filter(func(c): return c.is_in_group("near_sign"))
-			_:
-				if not smoke.has(e.id) and not fx.has(e.id):
-					continue # band och annat som står stilla
-		rec[3] = [e, n, p, Rect2(e.x, e.y, e.get("w", 1), e.get("h", 1))]
+		var effects := smoke.has(e.id) or fx.has(e.id)
+		if p.is_empty() and not effects:
+			continue # band, elstolpar och andra delar utan animation
+		rec[3] = [e, n, p, Rect2(e.x, e.y, e.get("w", 1), e.get("h", 1)), effects]
 		lists[2].append(rec[3])
 
 ## Varningssymbolerna ritas i ett gemensamt 2D-lager ovanför fabriken.
@@ -1192,22 +1199,21 @@ static var _terminals := {}
 static func terminal_mesh(item: String) -> Mesh:
 	if _terminals.has(item):
 		return _terminals[item]
-	var top := Node3D.new()
+	var top := FactoryCase.Parts.new()
 	var dark := Shapes._mat(Color("14212c"))
 	var brushed := Shapes._mat(Color("95afc0"), 0.0, 0.43, 0.34)
 	var tint := Shapes._mat(B.item_color(item), 0.3)
 	var white := Shapes._mat(Color("eefbff"), 0.46)
-	Shapes._part(top, Shapes._box(0.9, 0.12, 0.86), dark, Vector3(0, 0.62, 0))
-	Shapes._part(top, Shapes._box(0.68, 0.046, 0.60), brushed, Vector3(0, 0.688, 0))
-	Shapes._part(top, Shapes._box(0.58, 0.03, 0.50), dark, Vector3(0, 0.718, 0))
+	top.box(Vector3(0.9, 0.12, 0.86), dark, Vector3(0, 0.62, 0))
+	top.box(Vector3(0.68, 0.046, 0.60), brushed, Vector3(0, 0.688, 0))
+	top.box(Vector3(0.58, 0.03, 0.50), dark, Vector3(0, 0.718, 0))
 	for side in [-1, 1]:
-		Shapes._part(top, Shapes._box(0.075, 0.088, 0.82), tint, Vector3(0.401 * side, 0.705, 0))
-		Shapes._part(top, Shapes._box(0.60, 0.055, 0.065), tint, Vector3(0, 0.646, 0.424 * side))
+		top.box(Vector3(0.075, 0.088, 0.82), tint, Vector3(0.401 * side, 0.705, 0))
+		top.box(Vector3(0.60, 0.055, 0.065), tint, Vector3(0, 0.646, 0.424 * side))
 		for edge in [-1, 1]:
-			Shapes._part(top, Shapes._box(0.10, 0.13, 0.117), brushed, Vector3(0.396 * side, 0.696, 0.354 * edge))
-			Shapes._part(top, Shapes._box(0.07, 0.024, 0.069), white, Vector3(0.396 * side, 0.77, 0.354 * edge))
-	_terminals[item] = Models.one_surface(Shapes.merged(top))
-	top.free()
+			top.box(Vector3(0.10, 0.13, 0.117), brushed, Vector3(0.396 * side, 0.696, 0.354 * edge))
+			top.box(Vector3(0.07, 0.024, 0.069), white, Vector3(0.396 * side, 0.77, 0.354 * edge))
+	_terminals[item] = Models.painted(top.batch)
 	return _terminals[item]
 
 func _terminal(e: Dictionary, node: Node3D, p: Dictionary) -> void:
@@ -1215,6 +1221,11 @@ func _terminal(e: Dictionary, node: Node3D, p: Dictionary) -> void:
 	if p.get("item", "") == it:
 		return
 	p.item = it
+	if p.count:
+		if e.has("hub"):
+			p.count.position.y = 1.75 if it.is_empty() else 2.26
+		else:
+			p.count.position.y = 1.0 if it.is_empty() else 1.38
 	var roof := node.get_node_or_null("Terminal") as MeshInstance3D
 	if it.is_empty():
 		if roof != null:
@@ -1350,7 +1361,8 @@ func animate(dt: float, frac: float) -> void:
 			continue
 		var e: Dictionary = a[0]
 		var p: Dictionary = a[2]
-		_update_fx(e)
+		if a[4]:
+			_update_fx(e)
 		match e.kind:
 			"drill":
 				var head: Node3D = p.head
@@ -1388,6 +1400,10 @@ func animate(dt: float, frac: float) -> void:
 				if som:
 					som.albedo_color = Color("9a8f78").lerp(Color("3a2a1c"), float(e.fert) / B.FERT_MAX)
 			"vatska":
+				# Ett rör visar bara vätskesorten. Tanken behöver däremot
+				# fortsätta animera sin nivå även när sorten är oförändrad.
+				if p.pipe and p.get("fk") == e.get("fk", ""):
+					continue
 				var fd: Dictionary = B.FLUID_PARTS[e.vt]
 				var fnode: MeshInstance3D = p.get("fluid")
 				if fnode:
@@ -1466,16 +1482,15 @@ func animate(dt: float, frac: float) -> void:
 							p.level.scale.x = maxf(ratio, 0.001)
 							p.level.position.x = 0.85 * (ratio - 1.0)
 						dl.visible = not far_view
-						dl.position.y = 2.26 if e.has("terminal") else 1.75
-						dl.text = Grid.hub_title(e) + "  ·  %d/%d" % [slots, B.HUB_SLOTS]
+						var title := Grid.hub_title(e) + "  ·  %d/%d" % [slots, B.HUB_SLOTS]
+						if dl.text != title:
+							dl.text = title
 						continue
 					if dl:
 						dl.visible = not small_stage and not (far_view and is_world)
 						if dl.visible:
 							var dt_txt := str(Grid.inv_total(e)) if is_world else B.t("Storage %d") % Grid.inv_total(e)
-							dl.position.y = 1.0
 							if e.has("terminal"):
-								dl.position.y = 1.38
 								dt_txt = str(int(e.get("inv", {}).get(e.terminal.item, 0)))
 								if e.terminal.goal > 0:
 									dt_txt += " / %d" % e.terminal.goal
@@ -1749,6 +1764,14 @@ func _update_items(frac: float, margin := 0) -> void:
 			continue
 		if n >= cap:
 			break
+		# Ett fullt band har redan nått sitt slutläge. Ett köande föremål
+		# framför kajen kan däremot stoppas halvvägs om ordern har ändrats.
+		if e.prog >= bs and not b[-2]:
+			if has_passes:
+				_passes.erase(e.id)
+			_put(mm, item, b[-3])
+			n += 1
+			continue
 		var prog: int = grid.belt_prog(e)
 		var t := Bridge.progress(prog, frac, bs, b[-1])
 		if b[-2]:

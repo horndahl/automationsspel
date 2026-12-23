@@ -1274,22 +1274,34 @@ static func _ship(e: Dictionary, item: String) -> void:
 	note_draw(e, item, "Belt")
 
 func _hub_outputs(ctx, e: Dictionary) -> void:
+	# Vila bara om båda utgångarna saknar ett ledigt, anslutet band.
+	# Saldo och filter kan ändras utifrån och mätarna måste räknas ned.
+	var can_wait := true
 	for i in 2:
 		var lane: Dictionary = e.lanes[i]
 		if lane.cooldown > 0:
 			lane.cooldown -= 1
+			can_wait = false
 			continue
 		if e.inv.is_empty() or lane.item == "off":
+			can_wait = false
 			continue
 		var pos := hub_exit(e, i)
 		var belt = at(pos.x, pos.y)
-		if belt == null or belt.kind != "belt" or belt.rot != e.rot or belt.item != null:
+		if belt == null or belt.kind != "belt" or belt.rot != e.rot:
 			continue
+		if belt.item != null:
+			if not _wait_on(_t_cur, pos.x, pos.y):
+				can_wait = false
+			continue
+		can_wait = false
 		var item := _output_item(e, lane.item)
 		if item != "" and offer(ctx, pos.x, pos.y, item, e.rot):
 			_ship(e, item)
 			if lane.per_min > 0:
 				_meter(lane)
+	if can_wait:
+		_t_sleep[_t_cur] = 3
 
 func tick(ctx) -> void:
 	var bs: int = test_belt_step if test_belt_step else belt_step
@@ -1351,6 +1363,7 @@ func tick(ctx) -> void:
 					if _t_wait[i] != null:
 						_wake(i)
 				elif fwd[i] == null:
+					_t_sleep[i] = 3 # ny granne väcker bandet i _append_tick_part
 					continue
 				elif offer(ctx, e.x + DX[e.rot], e.y + DY[e.rot], bi, e.rot):
 					e.item = null; e.prog = 0
@@ -1434,6 +1447,7 @@ func tick(ctx) -> void:
 				var fy: int = e.y + DY[e.rot]
 				var fb = at(fx, fy)
 				if fb == null or fb.kind != "belt" or int(fb.rot) != int(e.rot):
+					_t_sleep[i] = 3
 					continue
 				# Mätaren har gått ut. Vänta med att välja nästa vara tills
 				# bandet lämnar sin last eller spelaren plockar upp den.

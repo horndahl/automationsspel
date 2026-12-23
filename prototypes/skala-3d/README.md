@@ -1193,6 +1193,8 @@ För en stor fabrik kan du byta ut `--demo=fel` i kommandot ovan.
 
 Läs även `ticks` för att se om simuleringen hinner med 20, 40 eller 80 steg per sekund. Se [resultaten för gång och körning](SPELGLADJE.md#jämnare-färder-i-4--23-december). Demovärldarna har autosparningen avstängd. I [körprovet med autosparning](SPELGLADJE.md#autosparning-och-simulering-i-4) fick en kopia av en stor fabrik spara till en separat fil under varje färd.
 
+I [uppföljningen med flakbilen](SPELGLADJE.md#flakbilen-och-terminalerna) mätte vi även arbetet när ett lager med en ny terminalvara kommer in i bild. Kör gärna sträckan direkt efter inläsning och sedan en gång till. På andra varvet kan spelet återanvända skyltarna.
+
 Byt till `--demo=sortering` för att först mäta sorteringen med filterpanelen öppen och sedan 64 slutna bandslingor med var sin delare och sorterare.
 
 Med `--demo=insyn` mäts två öppna motorlinjer före och efter att det trasiga kopparbandet lagats.

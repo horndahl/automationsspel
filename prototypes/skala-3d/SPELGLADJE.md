@@ -64,6 +64,24 @@ I fabriker med minst 700 delar förbereder spelet kopior av vilande band under d
 
 **Kontroll av spelvärlden.** Utan grafik sjönk snittiden per simuleringssteg från 5,26 till 3,21 ms under 1 600 steg efter 80 uppvärmningssteg. Alla 40 kontrollsummor stämde mot den tidigare versionen. I 13 jämförelser gav den förberedda kopian exakt samma spartext som en direkt sparning. Den sista filen från körprovet gick att läsa tillbaka med alla 4 433 delar. I ett separat prov med 160 motorlinjer och 5 216 delar var marken på plats i alla 436 bilder.
 
+### Flakbilen och terminalerna
+
+På två ställen längs flakbilens väg kom lager med tryckkärl och savbark in i bild. Första gången spelet visade respektive terminal tog arbetet med lagret 6,30 respektive 6,22 ms. Genom att bygga takskylten av en gemensam kub i olika storlekar sjönk tiderna till 0,39 respektive 0,44 ms. Det här mättes separat för de två lagren. Skyltarnas mått, färger och lampor är kvar.
+
+Varor som står i kö på ett band återanvänder sitt beräknade slutläge. Framför kajen styr ordern fortfarande var lasten stannar. Ett lager kan vänta tills en utgång får ett ledigt band. När rören byggs om räknar spelet ut vilka nät maskinerna når och fördelar om vätskan. Så länge nät, vätskesort och mängd är oförändrade kan fördelningen ligga kvar.
+
+Vi jämförde med `026f524` i fabriken med 4 433 delar. Samma upplägg som ovan med fem turer per färdsätt i ×4, 42 rutor, 100 uppvärmningsbilder och en autosparning per tur vid 1 600 × 900. Tabellen visar medianen av de fem turernas bildfrekvens och p95 samt det sammanlagda antalet långsamma bilder.
+
+| Färdsätt | Bilder/s före → efter | p95 i ms före → efter | Bilder över 20 ms före → efter |
+|---|---:|---:|---:|
+| Till fots | 105,0 → 107,6 | 12,47 → 11,74 | 0/692 → 0/724 |
+| Flakbil | 73,0 → 80,9 | 18,48 → 16,09 | 2/225 → 0/249 |
+| Skåplastbil | 74,9 → 79,4 | 17,23 → 15,96 | 9/321 → 0/351 |
+
+Totalt tog 11 av 1 238 bilder över 20 ms före ändringarna och 0 av 1 324 i slutprovet. Båda körningarna gav 1 120 simuleringssteg på cirka 14,1 sekunder. En tidigare provkörning med de nya skyltarna gav två bilder över 20 ms. I det separata demoprovet med 160 motorlinjer tog tre av 494 bilder över 20 ms. Marken syntes i alla bilder. Enstaka ryck kan alltså fortfarande förekomma.
+
+Utan grafik sjönk snittiden per simuleringssteg från 3,19 till 2,89 ms och p95 från 4,59 till 3,66 ms. Efter 80 uppvärmningssteg stämde alla 40 kontrollsummor under de följande 1 600 stegen. Vid 13 prov gav förberedda och direkta sparningar identisk text. Den separata autosparningen gick att läsa tillbaka med alla 4 433 delar.
+
 ## Körprov i en sparad fabrik · 19 december
 
 En kopia av en pågående fabrik med 1 068 byggdelar, 20 lärlingar, fyra distributionsfordon och en packbil kördes vid ×4. Före ändringen användes `3373026`. Godot 4.7.2, Vulkan Forward+, RTX 2070 SUPER, fri bildfrekvens och avstängt ljud. Windows gav spelytan 2 560 × 1 421 vid begärda 2 560 × 1 440. Vi mätte även vid 1 600 × 900.

@@ -74,6 +74,7 @@ func _init() -> void:
 	_sim_tests()
 	_process_tests()
 	_large_factory_tests()
+	_queue_tests()
 	_prepared_save_tests()
 	_autosave_tests()
 	_game_tests()
@@ -265,6 +266,57 @@ func _large_factory_tests() -> void:
 			diff = t
 	check("lager och band vilar tills en hel vara ryms även vid halv effekt", queued and diff < 0, diff)
 	check("plock väcker lagret och rätt antal varor kommer ut i rätt steg", picked and diff < 0 and line.at(5, 1).counts.get("plat", 0) == 7, diff)
+
+func _queue_tests() -> void:
+	print("väntande band och lager")
+	var g := Grid.new()
+	var depot := g.add(Grid.make_sink(0, 0, 1, "depot"))
+	depot.inv = {"plat": 3}
+	gticks(g, 2)
+	var first := g.add(Grid.make_belt(1, 0, 1))
+	gticks(g, Grid.belt_step + 2)
+	var tail := g.add(Grid.make_belt(2, 0, 1))
+	gticks(g, 2)
+	check("ett nytt band väcker både ändband och lager", tail.item == "plat" and first.item == "plat" and depot.inv.plat == 1)
+
+	var hub := Grid.make_sink(5, 0, 1, "depot")
+	hub.merge({"inv":{"motor":6}, "hub":1, "lanes":[{"item":"", "per_min":0, "cooldown":0},{"item":"", "per_min":0, "cooldown":0}]})
+	hub.w = 2
+	hub.h = 2
+	g.add(hub)
+	gticks(g, 2)
+	var pos := Grid.hub_exit(hub, 1)
+	var second := g.add(Grid.make_belt(pos.x, pos.y, 1))
+	gticks(g, Grid.belt_step + 2)
+	check("utgång B kan öppnas först", second.item == "motor" and hub.inv.motor == 5)
+	pos = Grid.hub_exit(hub, 0)
+	var main := g.add(Grid.make_belt(pos.x, pos.y, 1))
+	gticks(g, Grid.belt_step + 2)
+	check("utgång A vaknar medan B är full", main.item == "motor" and hub.inv.motor == 4)
+	for belt in [second, main, second]:
+		var took := g.take_belt_item(belt, -1, "motor")
+		gticks(g, Grid.belt_step + 2)
+		check("utgången fylls på vid plock från band %d" % belt.id, took and belt.item == "motor")
+	check("båda utgångarna drar exakt en vara per plock", hub.inv.motor == 1)
+
+	var view := GridView.new()
+	view._ready()
+	view.setup(g, null)
+	view.sync()
+	depot.terminal = {"item":"tryckkarl", "goal":0, "reserve":0}
+	view.animate(0.0, 0.0)
+	var roof: MeshInstance3D = view.nodes[depot.id].get_node("Terminal")
+	var label: Label3D = view.nodes[depot.id].get_node("Count")
+	var mesh := GridView.terminal_mesh("tryckkarl")
+	check("terminalens mått, takhöjd och gemensamma yta", is_same(roof.mesh, mesh) and mesh.get_surface_count() == 1
+		and mesh.get_aabb().size.is_equal_approx(Vector3(0.9, 0.222, 0.913)) and is_equal_approx(label.position.y, 1.38))
+	depot.terminal.item = "savbark"
+	view.animate(0.0, 0.0)
+	check("byte av terminalvara byter skylt", not is_same(roof.mesh, mesh) and is_same(roof.mesh, GridView.terminal_mesh("savbark")))
+	depot.erase("terminal")
+	view.animate(0.0, 0.0)
+	check("lagrets etikett sänks när terminalen tas bort", not roof.visible and is_equal_approx(label.position.y, 1.0))
+	view.free()
 
 func _prepared_save_tests() -> void:
 	var s = Game.new_game()
@@ -3489,6 +3541,9 @@ func _bridge_tests() -> void:
 		var exit: int = view.nodes[b.id].get_meta("track", -1)
 		var begin: Transform3D = view.nodes[a.id].transform * Bridge.pose(0, entry, 1.0)
 		var end: Transform3D = view.nodes[b.id].transform * Bridge.pose(0, exit, 0.0)
+		view._ensure_cache()
+		var queue_end: Transform3D = view._c_ent[a.id][1][-3]
+		check("köande last ligger på brons anslutning, riktning %d" % dir, queue_end.is_equal_approx(begin))
 		var face: MeshInstance3D = view.nodes[crossing.id].find_child("Surface" if deck else "Under", true, false)
 		var forward := Vector3(d.x, 0, d.y)
 		var center := Vector3(0.5, height, 0.5)
@@ -6790,8 +6845,36 @@ func _robot_chop_tests() -> void:
 	check("då väntar den utan att krascha, och säger att träden är slut", r.state in ["notree", "feed", "walk", "dump"] and r.carry.get("ved", 0) == 0, r)
 
 ## Vätskor: rör som delar på en vätska, pump vid sjö, extraktor, destillator, bevattnare och biokraftverk.
+func _fluid_connection_tests() -> void:
+	var s = Game.new_game()
+	var g := Grid.new()
+	s.world = g
+	var machine := g.add(Grid.make_fluid("extraktor", 0, 0, 0))
+	check("maskinen börjar utan rör", s.nets_at(machine).is_empty())
+	var pipe := g.add(Grid.make_fluid("ror", -1, 0, 0))
+	var connections: Array = s.nets_at(machine)
+	var net: Dictionary = connections[0]
+	connections.clear()
+	net.amount = 6
+	net.kind = "naring"
+	s._fluid_store()
+	s._fluid_store()
+	check("maskinen ser det nya röret och aktuell mängd", is_same(s.nets_at(machine)[0], net) and pipe.fl == 6 and pipe.fk == "naring")
+	var extension := g.add(Grid.make_fluid("ror", -2, 0, 0))
+	net = s.nets_at(machine)[0]
+	s._fluid_store()
+	check("oförändrad mängd fördelas om efter utbyggnad", pipe.fl == 3 and extension.fl == 3)
+	net.amount = 0
+	s._fluid_store()
+	net.kind = "vatten"
+	s._fluid_store()
+	check("tomma rör byter märkning utan att mängden ändras", pipe.fk == "vatten" and extension.fk == "vatten")
+	g.remove(pipe.id)
+	check("rivet rör kopplar bort nätet även under paus", s.nets_at(machine).is_empty())
+
 func _vatska_tests() -> void:
 	print("vätskor")
+	_fluid_connection_tests()
 	var s0 = Demo.floor_phase()
 	check("vätskedelarna är låsta tills de forskats fram", not s0.tool_unlocked({"kind": "vatska", "vt": "ror"}) and not s0.tool_unlocked({"kind": "power", "ptype": "biokraft"}))
 	check("vätskorna forskas fram efter odlingen, och biokraftverket efter vätskorna", B.RESEARCH.any(func(r): return r.id == "vatskor" and r.needs == "odling" and "vatska" in r.unlocks)
