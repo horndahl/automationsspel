@@ -76,6 +76,7 @@ func _init() -> void:
 	_large_factory_tests()
 	_port_lookup_tests()
 	_queue_tests()
+	_depot_sign_tests()
 	_prepared_save_tests()
 	_autosave_tests()
 	_game_tests()
@@ -307,6 +308,15 @@ func _queue_tests() -> void:
 	var tail := g.add(Grid.make_belt(2, 0, 1))
 	gticks(g, 2)
 	check("ett nytt band väcker både ändband och lager", tail.item == "plat" and first.item == "plat" and depot.inv.plat == 1)
+	g.remove(first.id)
+	gticks(g, 1)
+	var replacement := g.add(Grid.make_belt(1, 0, 3))
+	gticks(g, 1)
+	check("ett ersättningsband vänt mot lagret hämtar ingenting", replacement.item == null and depot.inv.plat == 1)
+	replacement.rot = 1
+	g.touch()
+	gticks(g, 1)
+	check("det vända bandet hämtar sista plåten från lagret", replacement.item == "plat" and depot.inv.is_empty())
 
 	var hub := Grid.make_sink(5, 0, 1, "depot")
 	hub.merge({"inv":{"motor":6}, "hub":1, "lanes":[{"item":"", "per_min":0, "cooldown":0},{"item":"", "per_min":0, "cooldown":0}]})
@@ -345,6 +355,36 @@ func _queue_tests() -> void:
 	depot.erase("terminal")
 	view.animate(0.0, 0.0)
 	check("lagrets etikett sänks när terminalen tas bort", not roof.visible and is_equal_approx(label.position.y, 1.0))
+	view.free()
+
+func _depot_sign_tests() -> void:
+	var g := Grid.new()
+	for i in 100:
+		var depot := g.add(Grid.make_sink(i % 10, i / 10, 1, "depot"))
+		depot.inv = {"plat": 10}
+	var view := GridView.new()
+	view._ready()
+	view.setup(g, null, true)
+	view.view_rect = Rect2(0, 0, 10, 10)
+	view.sync()
+	view.animate(0.016, 0.0)
+	var labels := g.entities.map(func(e): return view.nodes[e.id].get_node("Count"))
+	check("alla lagerskyltar har rätt saldo redan vid infart", labels.all(func(l): return l.visible and l.text == "10"))
+	for e in g.entities:
+		e.inv.plat = 9
+	view.animate(0.016, 0.0)
+	var changed := labels.filter(func(l): return l.text == "9").size()
+	check("samtidiga leveranser fördelas över flera bilder", changed > 0 and changed < labels.size())
+	for i in GridView.COUNT_FRAMES - 1:
+		view.animate(0.016, 0.0)
+	check("alla skyltar hinner ikapp inom en omgång", labels.all(func(l): return l.text == "9"))
+	view.view_rect = Rect2(40, 40, 10, 10)
+	view.animate(0.016, 0.0)
+	for e in g.entities:
+		e.inv.plat = 8
+	view.view_rect = Rect2(0, 0, 10, 10)
+	view.animate(0.016, 0.0)
+	check("återbesök visar omedelbart rätt saldo för samtliga lager", labels.all(func(l): return l.text == "8"))
 	view.free()
 
 func _prepared_save_tests() -> void:
@@ -771,6 +811,7 @@ func _pack_van_tests() -> void:
 	check("kan kallas in tom och väntar vid spelaren", v.called and v.state == "ready" and Game.PackVan.nearby(s,v) and not v.want.has("plat"))
 	s.pack_command("auto")
 	var box = s.world.add({"kind":"sink","role":"depot","x":32,"y":35,"w":2,"h":2,"inv":{}})
+	check("lager utan utgång behöver ingen bandlänk", not Grid._has_front(box))
 	var route = s.pack_driver.route(s,Vector2(26.5,36.5),Vector2(44.5,36.5))
 	check("planerar runt lager med luft för karossen", box != null and route.size() > 1 and Array(route).any(func(p): return absf(p.y - 36.5) >= 2.0), route)
 	s.net_mode = true

@@ -94,7 +94,7 @@ func _in_range(cx: int, cy: int) -> bool:
 	return x0 + CHUNK > B.WORLD_X0 - EDGE and x0 < B.WORLD_X1 + EDGE and y0 + CHUNK > B.WORLD_Y0 - EDGE and y0 < B.WORLD_Y1 + EDGE
 
 ## Kallas varje bild med rutorna kameran ser. En tom rektangel (bänken, ritbordet) ändrar ingenting.
-func update(rect: Rect2) -> void:
+func update(rect: Rect2, ahead := Vector2.ZERO) -> void:
 	if game == null or rect.size.x <= 0.0:
 		return
 	if _resync:
@@ -104,6 +104,8 @@ func update(rect: Rect2) -> void:
 			for cc in k.trees:
 				_apply_tree(k, cc)
 	var want := rect.grow(LOAD_MARGIN)
+	if ahead != Vector2.ZERO:
+		want = want.merge(Rect2(want.position + ahead, want.size))
 	var c0 := Vector2i(floori(want.position.x / CHUNK), floori(want.position.y / CHUNK))
 	var c1 := Vector2i(floori(want.end.x / CHUNK), floori(want.end.y / CHUNK))
 	var mid := rect.get_center() / CHUNK

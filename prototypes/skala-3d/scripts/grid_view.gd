@@ -826,6 +826,7 @@ func _update_fx(e: Dictionary) -> void:
 const SIGN_PX := 0.06 # skyltar i världen: storlek på skärmen i förhållande till förr
 const RING_OUT := 0.10 # så långt sticker listen ut utanför väggarna
 const FAR_ZOOM := 1.9 # från den zoomen räknas bilden som utzoomad
+const COUNT_FRAMES := 5 # fördela stora samtidiga ändringar av lagerskyltar
 var far_view := false # sätts av main: kameran är långt bort
 
 const GARAGE_LUG := Vector3(2.16, 2.33, -1.72)
@@ -1221,6 +1222,7 @@ func _terminal(e: Dictionary, node: Node3D, p: Dictionary) -> void:
 	if p.get("item", "") == it:
 		return
 	p.item = it
+	p["count_seen"] = -1
 	if p.count:
 		if e.has("hub"):
 			p.count.position.y = 1.75 if it.is_empty() else 2.26
@@ -1356,6 +1358,7 @@ func animate(dt: float, frac: float) -> void:
 	# det som ligger utanför bilden animeras inte: i en stor fabrik syns bara en liten del åt gången
 	var acull := is_world and view_rect.size.x > 0.0
 	var box := view_rect.grow(3.0)
+	var spread_counts := acull and _visible_anim.size() >= 100 and not lod
 	for a: Array in _visible_anim:
 		if acull and not box.intersects(a[3], true):
 			continue
@@ -1486,16 +1489,28 @@ func animate(dt: float, frac: float) -> void:
 						if dl.text != title:
 							dl.text = title
 						continue
-					if dl:
-						dl.visible = not small_stage and not (far_view and is_world)
-						if dl.visible:
-							var dt_txt := str(Grid.inv_total(e)) if is_world else B.t("Storage %d") % Grid.inv_total(e)
-							if e.has("terminal"):
-								dt_txt = str(int(e.get("inv", {}).get(e.terminal.item, 0)))
-								if e.terminal.goal > 0:
-									dt_txt += " / %d" % e.terminal.goal
-							if dl.text != dt_txt:
-								dl.text = dt_txt
+					if not dl:
+						continue
+					if dl.visible != (not small_stage and not lod):
+						dl.visible = not small_stage and not lod
+					if not dl.visible:
+						continue
+					# Label3D bygger om textens geometri när saldot ändras. Visa
+					# nytillkomna skyltar direkt, men sprid resten över några bilder.
+					if spread_counts:
+						var seen: bool = p.get("count_seen", -1) == _lod_k - 1
+						p["count_seen"] = _lod_k
+						if seen and (_lod_k + int(e.id)) % COUNT_FRAMES != 0:
+							continue
+					var dt_txt: String
+					if e.has("terminal"):
+						dt_txt = str(int(e.get("inv", {}).get(e.terminal.item, 0)))
+						if e.terminal.goal > 0:
+							dt_txt += " / %d" % e.terminal.goal
+					else:
+						dt_txt = str(Grid.inv_total(e)) if is_world else B.t("Storage %d") % Grid.inv_total(e)
+					if dl.text != dt_txt:
+						dl.text = dt_txt
 			"source":
 				var fill: Node3D = p.fill
 				var cnt: Label3D = p.count

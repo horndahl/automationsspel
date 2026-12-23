@@ -1205,6 +1205,8 @@ godot --windowed --disable-vsync --max-fps 0 --audio-driver Dummy --resolution 1
 
 Testet går och kör i samma fabrik på ×4 under hela passet. Varje varv innehåller fyra sträckor till fots, åtta med flakbil och sex med skåplastbil. En sträcka är 74 rutor. Vid byte av färdsätt fyller testet på insatsvaror och bränsle och hämtar motorerna från de 160 linjerna. En tillfällig fil används för spelets vanliga autosparningar. Sista sparningen läses in och körs en spelsekund innan filen tas bort.
 
+För ett kortare [prov med skåplastbilen](SPELGLADJE.md#skåplastbilen-och-lagerskyltarna) kan du ersätta `--rounds=10` med `--rounds=3 --truck-only --truck-zoom=1.86`. Då syns lagersiffrorna under hela färden. Testet kör minst två varv med enbart lastbil för att hinna spara. Kör även standardprovet för att få med växlingen från flakbil till skåplastbil och övergången till översiktsvy vid zoom 1,9. Testet kontrollerar att kameran når både önskad zoom och rätt detaljnivå.
+
 Jämför raderna `LEG` för samma färdsätt mellan varven. `over` räknar bilder över 20 ms och `heavy` bilder över 33,33 ms. `save_ms` mäter den längsta tiden på huvudtråden när en sparning startar. `save_frame` är tiden för hela bilden. `mem` och `gpu` är Godots mått på statiskt allokerat minne respektive grafikminne i MiB. Raden `END` visar bland annat hur många motorer som hämtats och om återläsningen lyckades. Se [resultaten från långprovet](SPELGLADJE.md#långprov-med-160-motorlinjer).
 
 Byt till `--demo=sortering` för att först mäta sorteringen med filterpanelen öppen och sedan 64 slutna bandslingor med var sin delare och sorterare.

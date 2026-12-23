@@ -120,6 +120,42 @@ Första varvet värmer upp modellen och terrängen. Jämförelsen nedan gäller 
 
 Godots minnesmätare visade 887,1 respektive 887,4 MiB och grafikminnet 576,3 respektive 576,4 MiB. Inget tydligt farttapp eller växande minnesbehov syntes under passet. Enstaka ryck finns kvar. Av 15 bilder över 33,33 ms under de tio varven kom alla i skåplastbilen. Längsta bilden tog 42,4 ms.
 
+### Skåplastbilen och lagerskyltarna
+
+Förra långprovet gav 15 bilder över 33,33 ms, alla i skåplastbilen. Tolv av dem kom på samma steg i den återkommande produktionscykeln. När många lager ändrade saldo i samma bild hade spelet både mycket att göra i simuleringen och många siffror att rita om.
+
+Kameran kunde stanna precis under gränsen för översiktsvy när den zoomade ut till 1,9. Det gjorde att den ibland visade små siffror, fläktar och namn som skulle ha ersatts av översiktens markeringar. Nu når den valt zoomläge från båda håll.
+
+I närvyn får vanliga lagerskyltar i en tät fabrik uppdateras i fem grupper. En skylt som kommer in i kamerans uppdateringsområde får sitt aktuella värde omedelbart. Saldot på en skylt som redan syns kan släpa upp till fyra bilder. Själva lagret ändras i samma simuleringssteg som förut. Dessutom återanvänder fordonen platserna i lastpanelen och vanliga lager håller reda på bandet vid utgången. Terrängen förbereds även i färdriktningen utifrån hur långt bilen hinner på 0,2 sekunder.
+
+#### Jämförelse över tio varv
+
+Vi körde samma [långprov](README.md#längre-spelpass-i-en-aktiv-fabrik) på samma dator som ovan, med 160 motorlinjer i ×4. Utgångsversionen var `8783a41`. Mätvärdena gäller bara delarna av varje varv där skåplastbilen körs. För p95 och p99 används medianen av de tio varvens värden.
+
+| Mått i skåplastbilen | Före | Efter |
+|---|---:|---:|
+| Bilder per sekund | 60,6 | 74,8 |
+| Bildtid p95 | 22,33 ms | 18,16 ms |
+| Bildtid p99 | 27,88 ms | 22,07 ms |
+| Längsta bildtid | 42,40 ms | 34,06 ms |
+| Bilder över 20 ms | 494 av 5 297 (9,33 %) | 169 av 6 526 (2,59 %) |
+| Bilder över 33,33 ms | 15 | 1 |
+| Simuleringssteg per sekund | 79,16 | 79,82 |
+
+Den enda bilden över 33,33 ms kom på varv fyra, när många linjer levererade samtidigt. Ingen autosparning pågick i den bilden. Alla 160 linjer var aktiva vid samtliga 30 kontroller. Spelet autosparade 31 gånger och kunde fortsätta från den sista sparningen. Marken var på plats i alla 26 508 bilder.
+
+Hela passet med gång och båda bilarna låg på 85,2 bilder/s jämfört med 85,3 tidigare. Flakbilens snitt var lägre i det här provet (68,6 mot 72,1 bilder/s). Andelen bilder över 20 ms för hela passet sjönk från 2,98 % till 1,97 %.
+
+Vi upprepade provet i tre varv efter en rättning för lager utan utgång. Då låg flakbilen på 72,4 bilder/s och skåplastbilen på 78,4. I skåplastbilen tog 20 av 2 056 bilder över 20 ms. Den längsta tog 26,07 ms. Ett så kort prov kan inte avgöra om flakbilen tappar fart vid längre spel.
+
+#### Närvy och sparad fabrik
+
+Med `--truck-only --truck-zoom=1.86 --rounds=5` syns lagersiffrorna också under körning. De fem varven gav 61,5 bilder/s. Av 2 683 bilder tog 283 mer än 20 ms och ingen mer än 33,33 ms. Längsta bilden tog 31,18 ms. I ett tidigare prov med extra mätpunkter vid samma zoom tog fem bilder på tre varv över 33,33 ms. Den längsta tog 41,96 ms. I närvyn finns alltså fortfarande korta ojämnheter.
+
+Som en separat kontroll kördes fem korta sträckor på 42 rutor i en kopia av en sparad fabrik med 4 433 delar. Kameran började varje körning i översiktsvy vid zoom 1,9. Varje sträcka innehöll en autosparning till en tillfällig fil. Av 307 bilder tog 9 över 20 ms. Den längsta tog 26,02 ms och sammanföll med en autosparning. Provfilen gick att öppna med samtliga delar.
+
+I ett separat test utan grafik gav 1 600 simuleringssteg i motorfabriken samma 40 kontrollsummor som tidigare. Vid 16 sparningar blev texten från en förberedd kopia identisk med texten från en direkt sparning.
+
 ## Körprov i en sparad fabrik · 19 december
 
 En kopia av en pågående fabrik med 1 068 byggdelar, 20 lärlingar, fyra distributionsfordon och en packbil kördes vid ×4. Före ändringen användes `3373026`. Godot 4.7.2, Vulkan Forward+, RTX 2070 SUPER, fri bildfrekvens och avstängt ljud. Windows gav spelytan 2 560 × 1 421 vid begärda 2 560 × 1 440. Vi mätte även vid 1 600 × 900.

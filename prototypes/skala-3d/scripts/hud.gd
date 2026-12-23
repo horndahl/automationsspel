@@ -1673,6 +1673,12 @@ func _build_context() -> void:
 	context_scroll.add_child(context_box)
 	context_panel.add_child(context_scroll)
 	right_col.add_child(context_panel)
+	# Vanliga lager har alltid samma 20 platser. Bygg knapparna en
+	# gång och flytta in dem först när ett fordon når ett lager.
+	var transfer := _column(6)
+	_vehicle_transfer(transfer, null)
+	transfer.hide()
+	root.add_child(transfer)
 
 var context_scroll: ScrollContainer
 
@@ -6684,7 +6690,7 @@ func refresh_context() -> void:
 			update_carrier_need(_route_need)
 		if hall_picker != null:
 			hall_picker.select_tool(main.tool)
-		if not _truck_stock.is_empty():
+		if _truck_stock.has("bag"):
 			_refresh_truck_stock(td)
 		if not _box_ui.is_empty():
 			_update_box_totals()
@@ -6703,7 +6709,12 @@ func refresh_context() -> void:
 	_route_need = null
 	_hub_ui.clear()
 	_box_ui.clear()
-	_truck_stock.clear()
+	if _truck_stock.has("bag"):
+		_truck_stock.erase("bag")
+		var transfer: VBoxContainer = _truck_stock.transfer
+		transfer.hide()
+		if transfer.get_parent() == context_box:
+			transfer.reparent(root, false)
 	_flat_ui.clear()
 	_truck_stop = null
 	_fluid_id = -1
@@ -7594,12 +7605,8 @@ func _truck_block() -> void:
 	if _truck_stop != null and _truck_stop.has("hub"):
 		_vehicle_transfer(context_box, _truck_stop)
 		return
-	var transfer := _column(6)
 	var bag := _column(6)
-	context_box.add_child(transfer)
 	context_box.add_child(bag)
-	_vehicle_transfer(transfer, _truck_stop)
-	_vehicle_backpack(bag)
 	_truck_stock.bag = bag
 	_refresh_truck_stock(_truck_stop)
 
@@ -7688,7 +7695,7 @@ func _transfer_all(action: String) -> void:
 		main.act(action, [_truck_stop.x, _truck_stop.y, "", 0])
 
 func _load_stack(i: int) -> void:
-	if _truck_stop == null or _truck_stock.is_empty() or i >= _truck_stock.stacks.size():
+	if _truck_stop == null or not _truck_stock.has("bag") or i >= _truck_stock.stacks.size():
 		return
 	var stack: Array = _truck_stock.stacks[i]
 	var n: int = _cargo_count(stack[1]) if Game.is_box(main.s.bed()) else stack[1]
@@ -7697,6 +7704,10 @@ func _load_stack(i: int) -> void:
 func _refresh_truck_stock(dep) -> void:
 	var change := (_truck_stop == null) != (dep == null)
 	_truck_stop = dep
+	if dep != null and _truck_stock.transfer.get_parent() != context_box:
+		_truck_stock.transfer.reparent(context_box, false)
+	if dep == null and _truck_stock.bag.get_child_count() == 0:
+		_vehicle_backpack(_truck_stock.bag)
 	_truck_stock.transfer.visible = dep != null
 	_truck_stock.bag.visible = dep == null
 	if change and not _flat_ui.is_empty():

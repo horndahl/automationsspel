@@ -40,7 +40,7 @@ const CHANGES_MAX := 256
 # det tick() behöver, uträknat en gång per ändring av rutnätet i stället för en gång per tick
 var _t_rev := -1
 var _t_ents: Array = [] # entiteterna i tickordning
-var _t_fwd: Array = [] # för varje band: det som står på rutan framför (eller null)
+var _t_fwd: Array = [] # för band och vanliga lager: det som står på rutan framför
 var _t_steps := {} # id -> FlowSteps för den ritning som faktiskt körs
 var _t_ports := {} # containerns id -> anslutningar i världens koordinater
 ## Band som står i kö vilar: ett fullt band vars band framför också är fullt kan inte göra något förrän det
@@ -57,7 +57,7 @@ var _t_back: Array = [] # för varje entitet: index på banden som matar in i de
 ## steg för steg, men `prog` på ett band med en vara på väg är inaktuell mellan gångerna: den som läser den
 ## går genom belt_prog(), och to_data() skriver tillbaka alla innan något sparas eller jämförs.
 var _t_at := {} # entitetens id -> index i tickordningen
-var _t_fwdi := PackedInt32Array() # för varje band: index på bandet framför, eller -1
+var _t_fwdi := PackedInt32Array() # index på bandet framför, eller -1
 var _t_due := PackedInt32Array() # för varje band med en vara på väg: steget då den är framme, annars -1
 var _t_now := 0 # numret på steget som pågår, eller mellan stegen på nästa steg
 var _t_bs := 0 # bandens steg per ruta när dagens väntetider räknades ut
@@ -1144,8 +1144,9 @@ func _append_tick_part(e: Dictionary) -> void:
 	_t_due.append(-1)
 	_t_blk.append(0)
 	_t_back.append(null)
+	if _has_front(e):
+		_link_front(j, e, index())
 	if e.kind == "belt":
-		_link_belt(j, e)
 		if e.item != null:
 			var due: int = _t_now + _t_bs - int(e.prog) - 1
 			if due > _t_now:
@@ -1161,20 +1162,27 @@ func _append_tick_part(e: Dictionary) -> void:
 			if other == null:
 				continue
 			var i: int = _t_at[other.id]
-			if other.kind == "belt" and other.rot == opposite(dir):
-				_link_belt(i, other)
+			if _has_front(other) and other.rot == opposite(dir):
+				_link_front(i, other, _idx)
 			# Även en tom ruta kan ha satt en borr, bro eller delare i vänteläge.
 			if _t_sleep[i] == 3:
 				_t_sleep[i] = 0
 			_t_blk[i] = 0
 	_t_rev = rev
 
-func _link_belt(i: int, e: Dictionary) -> void:
-	var front = at(e.x + DX[e.rot], e.y + DY[e.rot])
+static func _has_front(e: Dictionary) -> bool:
+	return e.kind == "belt" or (e.kind == "sink" and e.role == "depot" and not e.has("hub") and e.has("rot"))
+
+func _link_front(i: int, e: Dictionary, idx: Dictionary) -> void:
+	var front = idx.get(Vector2i(e.x + DX[e.rot], e.y + DY[e.rot]))
 	_t_fwd[i] = front
+	_t_fwdi[i] = -1
 	if front != null and front.kind == "belt":
 		var j: int = _t_at[front.id]
 		_t_fwdi[i] = j
+		# Lager väntar via _wait_for och deltar inte i bandens turordning.
+		if e.kind != "belt":
+			return
 		if _t_back[j] == null:
 			_t_back[j] = PackedInt32Array()
 		_t_back[j].append(i)
@@ -1207,10 +1215,6 @@ func _tick_cache(step: int) -> void:
 	_t_fwd.resize(_t_ents.size())
 	_t_ports = {}
 	_t_steps.clear()
-	for i in _t_ents.size():
-		var e: Dictionary = _t_ents[i]
-		if e.kind == "belt":
-			_t_fwd[i] = idx.get(Vector2i(e.x + DX[e.rot], e.y + DY[e.rot]), null)
 	_t_sleep = PackedByteArray()
 	_t_sleep.resize(_t_ents.size())
 	_t_back = []
@@ -1222,14 +1226,6 @@ func _tick_cache(step: int) -> void:
 	_t_fwdi = PackedInt32Array()
 	_t_fwdi.resize(_t_ents.size())
 	_t_fwdi.fill(-1)
-	for i in _t_ents.size():
-		var t = _t_fwd[i]
-		if t != null and t.kind == "belt":
-			var j: int = at_i[t.id]
-			_t_fwdi[i] = j
-			if _t_back[j] == null:
-				_t_back[j] = PackedInt32Array()
-			_t_back[j].append(i)
 	_t_wait = []
 	_t_wait.resize(_t_ents.size())
 	_t_blk = PackedByteArray()
@@ -1241,6 +1237,8 @@ func _tick_cache(step: int) -> void:
 	_t_due.fill(-1)
 	for i in _t_ents.size():
 		var e: Dictionary = _t_ents[i]
+		if _has_front(e):
+			_link_front(i, e, idx)
 		if e.kind != "belt" or e.item == null:
 			continue
 		var due: int = _t_now + _t_bs - int(e.prog) - 1
@@ -1465,15 +1463,13 @@ func tick(ctx) -> void:
 					continue
 				if e.get("inv", {}).is_empty():
 					continue
-				var fx: int = e.x + DX[e.rot]
-				var fy: int = e.y + DY[e.rot]
-				var fb = at(fx, fy)
-				if fb == null or fb.kind != "belt" or int(fb.rot) != int(e.rot):
+				var j: int = fwdi[i]
+				if j < 0 or fwd[i].rot != e.rot:
 					_t_sleep[i] = 3
 					continue
 				# Mätaren har gått ut. Vänta med att välja nästa vara tills
 				# bandet lämnar sin last eller spelaren plockar upp den.
-				var j: int = _t_at[fb.id]
+				var fb: Dictionary = fwd[i]
 				if fb.item != null:
 					_wait_for(i, j)
 					_t_sleep[i] = 3
@@ -1593,7 +1589,8 @@ func _tick_instance(ctx, inst: Dictionary) -> void:
 	if ctx == null:
 		return
 	var f: Dictionary = inst.flow
-	var dark: bool = inst.get("pw", 1.0) <= 0.0
+	var power: float = inst.get("pw", 1.0)
+	var dark := power <= 0.0
 	# Uppdatera fortfarande nyttjandegrad och mata ut redan tillverkade
 	# varor vid elavbrott. En tom, redan stoppad kopia kan vänta på ström.
 	if dark and f.status == "noel" and f.outacc.is_empty() and f.has("why"):
@@ -1614,7 +1611,7 @@ func _tick_instance(ctx, inst: Dictionary) -> void:
 	var ready := false
 	if dark:
 		ok = false; f.status = "noel"; f.reason = ""
-	elif power_steps(inst) < 1:
+	elif power < 1.0 and power_steps(inst) < 1:
 		# elen räcker inte till full fart: containern hoppar över den här ticken men räknas som i arbete
 		f.util += (1.0 - f.util) * UTIL_A
 		ok = false

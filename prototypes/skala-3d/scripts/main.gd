@@ -2563,8 +2563,13 @@ func _cover_ore(c: Vector2i, part) -> void:
 		rk[0].set_instance_transform(rk[1], _ore_tr(c))
 
 ## Dölj gräs och malm under det som står i världen (när världen ändras).
-func _update_grass() -> void:
-	scenery.update(world_view.view_rect if view == "floor" else Rect2())
+func _update_grass(dt: float, motion: Vector3) -> void:
+	# I ×4 hinner skåplastbilen över elva rutor på en femtedels sekund.
+	# Förbered mark framför bilen även när vägen svänger eller vi backar.
+	var ahead := Vector2.ZERO
+	if s.in_car and dt > 0.0:
+		ahead = (Vector2(motion.x, motion.z) * (0.2 / dt)).limit_length(16.0)
+	scenery.update(world_view.view_rect if view == "floor" else Rect2(), ahead)
 	if grass_rev == s.world.rev:
 		return
 	var changes = s.world.changes_since(grass_rev)
@@ -4865,6 +4870,10 @@ func _update_camera(dt: float, player_motion := Vector3.INF) -> void:
 	var follow := false
 	yaw = lerp_angle(yaw, yaw_target, response)
 	zoom = lerpf(zoom, zoom_target, response)
+	# Från nära håll kan lerp stanna precis under gränsen för översiktsvyn.
+	# Samma zoom ska ge samma skyltar oavsett vilket håll man kom ifrån.
+	if is_equal_approx(zoom, zoom_target):
+		zoom = zoom_target
 	var target: Vector3
 	var z := zoom
 	var shift := Vector2.ZERO
@@ -6084,7 +6093,7 @@ func _process(dt: float) -> void:
 		world_view.animate(motion_dt, frac)
 	_pf("animate")
 	_render_insyn(frac)
-	_update_grass()
+	_update_grass(dt, player_motion)
 	_pf("grass")
 	_update_wear(dt)
 	tracks.update(s, world_dt, world_view.view_rect if view == "floor" else Rect2())
@@ -6263,6 +6272,12 @@ func _test_truck_stops() -> void:
 	unload.pressed.emit()
 	hud.refresh_context()
 	_st("skåpets knapp lossar vid det nya stoppet", second.inv == {"motor":20} and not slot.disabled and slot.get_child(0).text == "20")
+	s.in_car = false
+	hud.refresh_context()
+	_st("lastknapparna är undanlagda när föraren kliver ur", not slot.is_visible_in_tree() and hud._truck_stop == null)
+	s.in_car = true
+	hud.refresh_context()
+	_st("samma lastknapp fungerar efter ny påstigning", is_same(slot, hud._truck_stock.grid.get_child(0)) and hud._truck_stop == second and hud._truck_stock.transfer.visible)
 	s.truck_load(second.x, second.y, "motor", 20)
 	s.truck_unload(second.x, second.y, "metall", 7)
 	s.world.remove(second.id)

@@ -1,6 +1,7 @@
 extends "res://tests/frame_times.gd"
 ## Samma fabrik under hela passet. Kör med --demo=skapbil --rounds=10.
 ## Varje varv innehåller gång, flakbil och skåplastbil över samma mark.
+## --truck-only upprepar bara körningen. Med --truck-zoom=1.86 syns även lagersaldon.
 const GameState = preload("res://scripts/sim/game.gd")
 const LENGTH := 74.0
 
@@ -34,6 +35,7 @@ var outputs := []
 var plants := []
 var total := 0
 var failed := false
+var truck_zoom := 1.9
 
 func _supply(factory: Dictionary) -> void:
 	var world = game.s.world
@@ -62,7 +64,7 @@ func _service() -> int:
 
 func _run() -> void:
 	var args := Array(OS.get_cmdline_user_args())
-	if not args.has("--demo=skapbil") or not args.all(func(a): return a == "--demo=skapbil" or a.get_slice("=", 0) in ["--rounds", "--lang", "--tid", "--mute", "--prof"]):
+	if not args.has("--demo=skapbil") or not args.all(func(a): return a == "--demo=skapbil" or a.get_slice("=", 0) in ["--rounds", "--lang", "--tid", "--mute", "--prof", "--truck-only", "--truck-zoom"]):
 		push_error("Använd --demo=skapbil för långprovet.")
 		quit(2)
 		return
@@ -78,20 +80,23 @@ func _run() -> void:
 	game.args["active"] = true
 	_add_load(0, 20, false, true)
 	game.set_speed(4)
-	_start_travel(0)
-	game.zoom = 1.15
-	game.zoom_target = 1.15
+	var truck_only := args.has("--truck-only")
+	truck_zoom = clampf(float(game.args.get("truck-zoom", truck_zoom)), 0.35, 3.6)
+	_start_travel(2 if truck_only else 0)
+	game.zoom = truck_zoom if truck_only else 1.15
+	game.zoom_target = game.zoom
 	game.focus = game._player_pos()
 	for i in 180:
 		await process_frame
 	_service()
-	var rounds := clampi(int(game.args.get("rounds", 10)), 1, 120)
+	# Ett ensamt lastbilsvarv tar mindre tid än första autosparningen.
+	var rounds := clampi(int(game.args.get("rounds", 10)), 2 if truck_only else 1, 120)
 	var first: int = game.s.tick_n
 	print("START entities=", game.s.world.entities.size(), " lines=", motor_lines.size(), " outputs=", outputs.size(), " tick=", first)
 	game.saving = true
 	var begin := Time.get_ticks_usec()
 	for lap in rounds:
-		for mode in 3:
+		for mode in range(2 if truck_only else 0, 3):
 			await _leg(lap + 1, mode)
 			if failed:
 				break
@@ -117,7 +122,7 @@ func _leg(lap: int, mode: int) -> void:
 	_start_travel(mode)
 	game.north = false
 	game.travel = true
-	game.zoom_target = [1.15, 1.48, 1.9][mode]
+	game.zoom_target = [1.15, 1.48, truck_zoom][mode]
 	game._pf_max.clear()
 	var passes: int = [4, 8, 6][mode]
 	var times := PackedFloat64Array()
@@ -178,5 +183,8 @@ func _leg(lap: int, mode: int) -> void:
 		OS.get_static_memory_usage() / 1048576.0, Performance.get_monitor(Performance.RENDER_VIDEO_MEM_USED) / 1048576.0, Performance.get_monitor(Performance.OBJECT_NODE_COUNT), Performance.get_monitor(Performance.OBJECT_COUNT), Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT)])
 	if not slow.is_empty():
 		print("SLOW ", slow, " PEAK ", game._pf_max)
+	if game.zoom != game.zoom_target or game.world_view.far_view != (game.zoom_target >= game.GridView.FAR_ZOOM):
+		push_error("Kameran nådde inte rätt detaljnivå vid zoom %s" % game.zoom_target)
+		failed = true
 	if running != 160 or motors < 160:
 		failed = true
