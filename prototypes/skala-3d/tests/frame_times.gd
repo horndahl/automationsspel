@@ -3,12 +3,15 @@ extends SceneTree
 ## Med --demo=skapbil --travel går och kör man samma sträcka i ×1 och ×4.
 ## Med --demo=skapbil --speed kontrolleras förflyttning i ×1, ×2 och ×4 samt paus.
 ## Lägg till --active för 160 motorlinjer med el, in- och utmatning i ×4.
+## Lägg till --coverage för att även söka efter luckor i landskapet under färd.
 ## Med --demo=lagarbete --large arbetar 24 lärlingar i bild i ×4 i den stora fabriken.
 ## godot --disable-vsync --resolution 1600x900 -s res://tests/frame_times.gd -- --demo=fel --lang=sv --mute --tid=0.3 --prof
 
 const B = preload("res://scripts/sim/balance.gd")
 const Grid = preload("res://scripts/sim/grid.gd")
+const Scenery = preload("res://scripts/scenery.gd")
 var game
+var gaps := 0
 
 ## Samma körfält varje gång. Bara styrningen är skriptad. Vanlig
 ## kollision, minikarta, terränginläsning och kameraföljning är på.
@@ -43,7 +46,8 @@ func _start_travel(no: int) -> void:
 		var err = s.toggle_car(no)
 		assert(err == null)
 
-## En verklig sekund i 60 lika bilder. Kör hela spelets bildsteg, även kameran.
+## En verklig sekund i 60 bilder. I ×4 växlar bildtiden mellan 8 och 25 ms
+## under andra halvsekunden. Kameran ska följa lika jämnt på raksträckan.
 func _speed_trial() -> void:
 	var s = game.s
 	var ok := true
@@ -62,8 +66,19 @@ func _speed_trial() -> void:
 			game.travel = true
 			var start_ms: float = s.play_ms
 			var start_phase: float = game.walk_phase
+			var steady := 0.0
+			var wobble := 0.0
 			for i in 60:
-				game._process(1.0 / 60.0)
+				var dt := 1.0 / 60.0
+				if rate == 4 and i >= 30:
+					dt *= 0.5 if i % 2 == 0 else 1.5
+				game._process(dt)
+				if rate == 4:
+					var gap: float = game.focus.distance_to(game._player_pos())
+					if i == 29:
+						steady = gap
+					elif i >= 30:
+						wobble = maxf(wobble, absf(gap - steady))
 				if i % 10 == 0:
 					await process_frame
 			var moved: float = s.player.y - START.y
@@ -72,6 +87,9 @@ func _speed_trial() -> void:
 			print("%s ×%d  %.2f av %.2f rutor, kamera %.2f bakom" % [
 				["Till fots", "Bil", "Skåplastbil"][no], rate, moved, expected, lag])
 			ok = ok and absf(moved - expected) < 0.01 and lag < 1.6
+			if rate == 4:
+				print("  Avvikelse vid ojämn bildtid %.5f rutor" % wobble)
+				ok = ok and wobble < 0.001
 			ok = ok and absf(s.play_ms - start_ms - 1000) < 0.1
 			if no == 0:
 				ok = ok and absf(game.walk_phase - start_phase - 10.5 * rate) < 0.01
@@ -108,7 +126,7 @@ func _run() -> void:
 		quit(2)
 		return
 	for a in args:
-		if a.get_slice("=", 0) not in ["--demo", "--lang", "--mute", "--tid", "--prof", "--samples", "--capture", "--large", "--tools", "--travel", "--active", "--speed"]:
+		if a.get_slice("=", 0) not in ["--demo", "--lang", "--mute", "--tid", "--prof", "--samples", "--capture", "--large", "--tools", "--travel", "--active", "--speed", "--coverage"]:
 			quit(2)
 			return
 	var travel := args.has("--demo=skapbil") and (args.has("--travel") or args.has("--speed"))
@@ -329,7 +347,7 @@ func _run() -> void:
 	game = null
 	for i in 4:
 		await process_frame
-	quit()
+	quit(1 if gaps > 0 else 0)
 
 func _supply(factory: Dictionary) -> void:
 	motor_lines.append(factory)
@@ -385,6 +403,17 @@ func _add_load(start := 0, end := 8, junctions := false, road := false) -> void:
 				world.add(b)
 	game.s.player = Vector2(-195, 86)
 
+## Hela markrektangeln, även hörnen utanför en vriden kamerabild.
+func _covered() -> bool:
+	var r: Rect2 = game.world_view.view_rect.grow(-3.0)
+	var first := Vector2i((r.position / Scenery.CHUNK).floor())
+	var last := Vector2i((r.end / Scenery.CHUNK).floor())
+	for y in range(first.y, last.y + 1):
+		for x in range(first.x, last.x + 1):
+			if not game.scenery.chunks.has(Vector2i(x, y)) and game.scenery._in_range(x, y):
+				return false
+	return true
+
 func _measure(scene: String, distance: float, keep_open := false) -> void:
 	var panel := scene == "panels"
 	var n := clampi(int(game.args.get("samples", 600)), 180, 850)
@@ -410,6 +439,8 @@ func _measure(scene: String, distance: float, keep_open := false) -> void:
 	var last := Time.get_ticks_usec()
 	var direction := 1.0
 	var travel := game is TravelGame
+	var coverage: bool = travel and game.args.has("coverage")
+	var missed := 0
 	var length := 76.0 if game.s.in_car else 48.0
 	if travel:
 		game.travel = true
@@ -444,11 +475,16 @@ func _measure(scene: String, distance: float, keep_open := false) -> void:
 			over += 1
 		last = now
 		calls += Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME)
+		if coverage and not _covered():
+			missed += 1
 		if travel and game.s.player.y >= START.y + length:
 			break
 	if travel:
 		game.travel = false
 		n = times.size()
+		if coverage:
+			print("Mark saknades i %d av %d bilder" % [missed, n])
+			gaps += missed
 		assert(absf(game.s.player.x - START.x) < 0.01 and game.s.player.y >= START.y + length)
 	times.sort()
 	if scene.begins_with("production"):

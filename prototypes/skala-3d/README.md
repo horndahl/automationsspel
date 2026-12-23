@@ -1184,13 +1184,14 @@ Varje mätning börjar med 120 uppvärmningsbilder. Därefter mäts 600 bildinte
 
 För en stor fabrik kan du byta ut `--demo=fel` i kommandot ovan.
 
-- `--demo=skapbil --speed` kontrollerar en sekund i 60 lika bildsteg vid ×1, ×2 och ×4 till fots och i båda fordonen. Provet mäter sträcka, steg, kamerans avstånd, paus och speltid.
+- `--demo=skapbil --speed` kontrollerar en sekund i 60 bildsteg vid ×1, ×2 och ×4 till fots och i båda fordonen. Provet mäter sträcka, steg, kamerans avstånd, paus och speltid. Vid ×4 växlar bildtiden mellan 8,3 och 25 ms under andra halvan. Vid jämn fart får avståndet till kameran då variera med högst 0,001 ruta.
 - `--demo=skapbil --travel` går 48 rutor och kör 76 rutor med vardera bilen i ×1 och ×4. Kameran svänger med körsträckan. Minikarta och lastpanel är kvar. Här styr sträckan antalet bilder.
 - `--demo=skapbil --travel --active` kör samma sträckor i ×4 mellan 160 motorlinjer med el, råvarulager och utgående band till lager. Varje mätning kontrollerar att linjerna arbetar.
+- Lägg till `--coverage` i ett färdprov för att kontrollera att landskapet är färdigt i hela kameravyn. Provet räknar bilder där någon markbit saknas och ger en felkod om det finns luckor.
 - `--demo=skapbil --large` fortsätter från fordonslistan till elkartan och elöversikten med 5 280 delar i ×1 och ×4.
 - `--demo=transport --large` mäter samma fabrik med sex bärare och öppet transportfönster vid ×1, ×2 och ×4.
 
-Läs även `ticks` för att se om simuleringen hinner med 20, 40 eller 80 steg per sekund. [Resultat för gång och körning](SPELGLADJE.md#flyt-i-stora-fabriker--19-december).
+Läs även `ticks` för att se om simuleringen hinner med 20, 40 eller 80 steg per sekund. [Resultat för gång och körning](SPELGLADJE.md#jämnare-färder-i-4--23-december).
 
 Byt till `--demo=sortering` för att först mäta sorteringen med filterpanelen öppen och sedan 64 slutna bandslingor med var sin delare och sorterare.
 

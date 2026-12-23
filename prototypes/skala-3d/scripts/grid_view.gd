@@ -970,7 +970,7 @@ func _make_container(e: Dictionary) -> Node3D:
 var view_rect := Rect2() # rutorna som syns just nu (sätts av main för världen). Tom = rita alla varor.
 var _c_rev := -2
 var _c_grid = null
-var _anim: Array = [] # [entitet, nod, delar] för det som rör sig eller lyser
+var _anim: Array = [] # [entitet, nod, delar, markyta] för det som rör sig eller lyser
 const BRIDGE_TRACK := 2 # anslutning på övre eller undre nivån, skilt från rakt (0) och böjar (±1)
 var _belts: Array = [] # [entitet, form, x, y, geometri …, går till kaj, tog steg vid överlämningen]
 var _others: Array = [] # broar, delare och sorterare
@@ -1167,7 +1167,7 @@ func _ensure_cache(changed = null) -> void:
 			_:
 				if not smoke.has(e.id) and not fx.has(e.id):
 					continue # band och annat som står stilla
-		rec[3] = [e, n, p]
+		rec[3] = [e, n, p, Rect2(e.x, e.y, e.get("w", 1), e.get("h", 1))]
 		lists[2].append(rec[3])
 
 ## Varningssymbolerna ritas i ett gemensamt 2D-lager ovanför fabriken.
@@ -1344,14 +1344,11 @@ func animate(dt: float, frac: float) -> void:
 		dt += _lod_dt
 	# det som ligger utanför bilden animeras inte: i en stor fabrik syns bara en liten del åt gången
 	var acull := is_world and view_rect.size.x > 0.0
-	var ax0 := view_rect.position.x - 3.0
-	var ay0 := view_rect.position.y - 3.0
-	var ax1 := view_rect.end.x + 3.0
-	var ay1 := view_rect.end.y + 3.0
-	for a in _visible_anim:
-		var e: Dictionary = a[0]
-		if acull and (e.x > ax1 or e.y > ay1 or e.x + int(e.get("w", 1)) < ax0 or e.y + int(e.get("h", 1)) < ay0):
+	var box := view_rect.grow(3.0)
+	for a: Array in _visible_anim:
+		if acull and not box.intersects(a[3], true):
 			continue
+		var e: Dictionary = a[0]
 		var p: Dictionary = a[2]
 		_update_fx(e)
 		match e.kind:
@@ -1735,17 +1732,21 @@ func _update_items(frac: float, margin := 0) -> void:
 	var clip := cull and ground_corners.size() == 4 and _visible_belts.size() > 200
 	if clip:
 		_clip_rows(x0, x1, y0, y1, 3.0 + margin)
-	for b in _visible_belts:
+	for b: Array in _visible_belts:
+		if cull:
+			var y: int = b[3]
+			if y < y0 or y > y1:
+				continue
+			var x: int = b[2]
+			if clip:
+				if x < _row_left[y - y0] or x > _row_right[y - y0]:
+					continue
+			elif x < x0 or x > x1:
+				continue
 		var e: Dictionary = b[0]
 		var item = e.item
 		if item == null:
 			continue
-		if cull and (b[2] < x0 or b[2] > x1 or b[3] < y0 or b[3] > y1):
-			continue
-		if clip:
-			var row: int = b[3] - y0
-			if b[2] < _row_left[row] or b[2] > _row_right[row]:
-				continue
 		if n >= cap:
 			break
 		var prog: int = grid.belt_prog(e)

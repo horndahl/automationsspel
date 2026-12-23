@@ -14,6 +14,38 @@ I [två kompletta kampanjprov](GENOMSPELNING.md) föll antalet enskilda väntest
 
 **Nästa mänskliga spelprov** bör följa de första stora serierna stål och wafer. Ser spelaren vad som går att göra under tiden och hittar hen tillbaka till rätt lager? Kontrollera också om handskörden blir enformig innan spelaren upptäcker skördaren. Skriptet gjorde 14 skörderundor. Det valet är möjligt att automatisera i spelet.
 
+## Jämnare färder i ×4 · 23 december
+
+Kameran följer sträckan spelaren har hunnit gå eller köra under varje bild. Vid jämn fart på rak väg minskade den största avvikelsen i följeavstånd från 0,13528 till 0,00002 ruta när bildtiden växlade mellan 8,3 och 25 ms. Markören, varorna och landskapet använder samma kameravy.
+
+Skog, berg och strand förbereds i bakgrunden under färd. När en bit ska visas tar spelet hänsyn till vilka träd som har fällts och vad som byggts sedan beräkningen började. Gräs, hjulspår och skuggor har kvar samma detaljnivå. I det separata provet med `--coverage` var hela marken klar i samtliga 406 bilder.
+
+### Körprov med 160 motorlinjer i drift
+
+Tre turer per färdsätt i `939f0b3` och tre efter ändringarna. Vi använde [samma provsträcka](README.md#mät-bildtider) med `--demo=skapbil --travel --active`, 5 216 byggdelar, 120 uppvärmningsbilder och `--prof` på första turen i varje serie. Godot 4.7.2, Vulkan Forward+, RTX 2070 SUPER, 1 600 × 900 och fri bildfrekvens. Tabellen visar medianen för de tre turerna. Antalen bilder summeras över alla tre.
+
+| ×4 | Bilder/s före → efter | p95 i ms före → efter | Bilder över 20 ms före → efter | Simuleringssteg/s före → efter |
+|---|---:|---:|---:|---:|
+| Till fots, 48 rutor | 92,2 → 113,2 | 15,81 → 12,83 | 7/555 → 3/684 | 79,1 → 80,1 |
+| Flakbil, 76 rutor | 74,1 → 79,2 | 20,04 → 17,29 | 14/281 → 6/309 | 77,9 → 79,1 |
+| Skåplastbil, 76 rutor | 67,8 → 75,3 | 20,57 → 18,34 | 28/296 → 8/333 | 77,7 → 80,0 |
+
+Andelen bilder över 20 ms sjönk från 49 av 1 132 (4,3 %) till 17 av 1 326 (1,3 %). I skåplastbilen sjönk huvudtrådens genomsnittliga tid för landskapet från 0,97 till 0,12 ms per bild och för fabriksanimationer från 2,10 till 1,67 ms. Båda bilarna ligger fortfarande över 16,7 ms i p95. Testfabriken har ingen autosparning.
+
+### Körprov med autosparning i en sen fabrik
+
+En separat spelvärld med 4 433 byggdelar, 23 lärlingar och 15 distributionsfordon fick en egen sparfil. I varje version körde vi fem varv med 42 rutor per färdsätt i ×4. Före varje sträcka fick kameran 100 bilder att komma på plats. En autosparning utlöstes på varje sträcka för att få med även den korta pausen. Det gör att långsamma bilder är överrepresenterade jämfört med vanlig körning.
+
+| ×4 | Bilder/s i median före → efter | Bilder över 20 ms före → efter | Simuleringssteg/s i median före → efter |
+|---|---:|---:|---:|
+| Till fots | 71,3 → 73,4 | 8/471 → 6/486 | 75,8 → 77,1 |
+| Flakbil | 59,3 → 60,8 | 19/179 → 11/185 | 65,7 → 68,0 |
+| Skåplastbil | 60,8 → 61,3 | 24/262 → 12/270 | 66,2 → 67,9 |
+
+Efter ändringen tog förberedelsen för autosparning i median 14,96 ms. Själva filskrivningen sker i bakgrunden. Alla 15 bildrutor där en sparning startade tog mer än 20 ms. Försök med andra sätt att kopiera spelvärlden gav ojämna resultat och ingår inte i ändringen. Båda versionerna läste tillbaka sina sparfiler med alla 4 433 byggdelar.
+
+Följ upp tidsåtgången per simuleringssteg under bilfärd och topparna när autosparningen startar. Varken speltakten eller filformatet ändrades i det här arbetet.
+
 ## Körprov i en sparad fabrik · 19 december
 
 En kopia av en pågående fabrik med 1 068 byggdelar, 20 lärlingar, fyra distributionsfordon och en packbil kördes vid ×4. Före ändringen användes `3373026`. Godot 4.7.2, Vulkan Forward+, RTX 2070 SUPER, fri bildfrekvens och avstängt ljud. Windows gav spelytan 2 560 × 1 421 vid begärda 2 560 × 1 440. Vi mätte även vid 1 600 × 900.

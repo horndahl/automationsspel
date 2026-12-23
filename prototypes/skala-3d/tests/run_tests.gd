@@ -5232,6 +5232,16 @@ func _shore_tests() -> void:
 	var pump = s.world.entities.filter(func(e): return e.get("vt") == "pump").front()
 	var intake := Vector2(pump.x + 1, pump.y + 1) + Game.pump_intake(pump)
 	var chunk := Vector2i((intake / Scenery.CHUNK).floor())
+	# Samma strand vid spelstart och när kameran når den under färd.
+	sc.reset(s)
+	var initial := sc._start(chunk)
+	var travel := sc._start(chunk)
+	var task := WorkerThreadPool.add_task(Scenery._prepare.bind(travel, sc._ore))
+	Scenery._prepare(initial, s.ore)
+	WorkerThreadPool.wait_for_task_completion(task)
+	check("samma strand, växter och träd vid start och färd", not initial.meshes.is_empty()
+		and initial.meshes == travel.meshes and initial.lists == travel.lists and initial.kinds == travel.kinds)
+	check("bakgrundsarbetet lämnar scenen orörd", travel.ch.nodes.is_empty() and sc.get_child_count() == 0)
 	var shore := {}
 	var same := true
 	var joins := 0
@@ -5241,13 +5251,13 @@ func _shore_tests() -> void:
 		var job := sc._start(key)
 		var area: Rect2i = job.area
 		for y in range(area.position.y, area.end.y + 1):
-			sc._corner_row(job, y)
-		while not sc._land_step(job, false):
-			pass
-		if not job.has("surface"):
+			Scenery._corner_row(job, y)
+		Scenery._terrain_mesh(job, false)
+		if job.meshes.is_empty():
 			continue
-		var v: PackedVector3Array = job.surface.verts
-		var uv: PackedVector2Array = job.surface.uvs
+		var mesh: Array = job.meshes[0][1]
+		var v: PackedVector3Array = mesh[Mesh.ARRAY_VERTEX]
+		var uv: PackedVector2Array = mesh[Mesh.ARRAY_TEX_UV]
 		var part := {}
 		for i in range(0, v.size(), 6):
 			# På diagonalen ska djupet i mitten vara medelvärdet av fyra hörn.
@@ -5357,7 +5367,7 @@ func _tree_tests() -> void:
 	for key in [Vector2i(0, 0), Vector2i(1, 0), Vector2i(-1, 1), Vector2i(-4, 0), Vector2i(-8, 3), Vector2i(-12, -5), Vector2i(-18, 7), Vector2i(1, 8), Vector2i(-19, -8)]:
 		var job: Dictionary = sc._start(key)
 		var area: Rect2i = job.area
-		sc._rows(job, area.position.y, area.end.y)
+		Scenery._rows(job, s.ore)
 		var drawn := {}
 		for kind in job.lists:
 			if kind == "reed":

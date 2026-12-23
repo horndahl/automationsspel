@@ -18,8 +18,8 @@ const CHUNK := 32
 const EDGE := 6 # så långt utanför den byggbara världen växer gräset
 const LOAD_MARGIN := 14.0 # rutor utanför bilden som byggs i förväg
 const DROP_MARGIN := 80.0 # så långt utanför bilden får en bit ligga kvar
-const BUDGET_USEC := 1800 # så länge får bygget av nya bitar hålla på per bild när man rör sig
-const ROWS_PER_STEP := 2
+const BUDGET_USEC := 700 # bara montering av redan beräknade bitar under färd
+const PREFETCH := 2
 
 ## Den gamla världen: där växer det som det alltid har gjort. Skogen och ängarna finns bara i de nya markerna.
 const OLD := Rect2i(-104, -48, 160, 132)
@@ -40,7 +40,9 @@ var _rock_mat: ShaderMaterial
 var _rev := -1
 var _grid = null
 var _first := true
-var _job = null # biten som byggs just nu, ett litet steg i taget
+var _job = null # biten som monteras just nu
+var _pending := {} # nyckel -> [arbetsnummer, bit]. Läs biten först när arbetet är klart.
+var _ore := {} # kopia av malmfälten, oberoende av spelet som är laddat
 
 func _ready() -> void:
 	_grass_mat = ShaderMaterial.new()
@@ -63,6 +65,9 @@ func bind_tracks(tracks) -> void:
 ## Ny värld (nytt spel, laddning, nätspel): bitarna står kvar, men det som är dolt räknas om.
 func reset(g) -> void:
 	game = g
+	_ore = g.ore.duplicate()
+	# Första anropet bygger ett gemensamt register. Gör det på huvudtråden.
+	Game.keep_clear(0, 0)
 	_rev = -1
 	_grid = null
 	_resync = true
@@ -75,8 +80,13 @@ static func noise(x: float, y: float, scale: float, seed: int) -> float:
 static func biome(x: int, y: int) -> String:
 	return Game.biome(x, y)
 
-static func _bare(g, x: int, y: int, grow: int) -> bool:
-	return g.ore.has(Vector2i(x, y)) or B.GARAGE.grow(grow).has_point(Vector2i(x, y)) or (x >= 50 - grow and y >= 14 - grow and y < 22 + grow) or (x >= B.WORLD_X1 and y >= 22 and y < 26 + grow)
+static func _bare(x: int, y: int, grow: int) -> bool:
+	return B.GARAGE.grow(grow).has_point(Vector2i(x, y)) or (x >= 50 - grow and y >= 14 - grow and y < 22 + grow) or (x >= B.WORLD_X1 and y >= 22 and y < 26 + grow)
+
+func _exit_tree() -> void:
+	for task in _pending.values():
+		WorkerThreadPool.wait_for_task_completion(task[0])
+	_pending.clear()
 
 func _in_range(cx: int, cy: int) -> bool:
 	var x0 := cx * CHUNK
@@ -108,21 +118,8 @@ func update(rect: Rect2) -> void:
 		for key in todo:
 			_build(key)
 		_first = false
-	elif _job != null or not todo.is_empty():
-		# sedan byggs en bit i taget i små steg, närmast mitten först, så att bilden inte hackar under färd
-		var t0 := Time.get_ticks_usec()
-		while Time.get_ticks_usec() - t0 < BUDGET_USEC:
-			if _job == null:
-				if todo.is_empty():
-					break
-				var best := 0
-				for i in todo.size():
-					if Vector2(todo[i].x + 0.5, todo[i].y + 0.5).distance_squared_to(mid) < Vector2(todo[best].x + 0.5, todo[best].y + 0.5).distance_squared_to(mid):
-						best = i
-				_job = _start(todo[best])
-				todo.remove_at(best)
-			if _step(_job):
-				_job = null
+	elif _job != null or not todo.is_empty() or not _pending.is_empty():
+		_stream(todo, mid)
 	var keep := rect.grow(DROP_MARGIN)
 	for key in chunks.keys():
 		if not keep.intersects(Rect2(key.x * CHUNK, key.y * CHUNK, CHUNK, CHUNK)):
@@ -131,9 +128,35 @@ func update(rect: Rect2) -> void:
 			chunks.erase(key)
 	_update_hidden()
 
+## När kartan hoppar till en annan plats kan en gammal beräkning pågå.
+## Låt den bli klar, men bygg inga noder om platsen har lämnats.
+func _stream(todo: Array, mid: Vector2) -> void:
+	for key in _pending.keys():
+		if not todo.has(key) and WorkerThreadPool.is_task_completed(_pending[key][0]):
+			WorkerThreadPool.wait_for_task_completion(_pending[key][0])
+			_pending.erase(key)
+	var center := mid - Vector2(0.5, 0.5)
+	todo.sort_custom(func(a, b): return Vector2(a).distance_squared_to(center) < Vector2(b).distance_squared_to(center))
+	for key in todo:
+		if _pending.has(key):
+			var task: Array = _pending[key]
+			if _job == null and WorkerThreadPool.is_task_completed(task[0]):
+				WorkerThreadPool.wait_for_task_completion(task[0])
+				_job = task[1]
+				_pending.erase(key)
+		elif _pending.size() < PREFETCH:
+			var chunk := _start(key)
+			var id := WorkerThreadPool.add_task(_prepare.bind(chunk, _ore), false, "Skala landskap")
+			_pending[key] = [id, chunk]
+	var t0 := Time.get_ticks_usec()
+	while _job != null and Time.get_ticks_usec() - t0 < BUDGET_USEC:
+		if _step(_job):
+			_job = null
+
 ## Bygger en hel bit på en gång.
 func _build(key: Vector2i) -> void:
 	var job := _start(key)
+	_prepare(job, _ore)
 	while not _step(job):
 		pass
 
@@ -143,7 +166,7 @@ func _start(key: Vector2i) -> Dictionary:
 	var y_lo := maxi(key.y * CHUNK, B.WORLD_Y0 - EDGE)
 	var y_hi := mini(key.y * CHUNK + CHUNK, B.WORLD_Y1 + EDGE)
 	var area := Rect2i(x_lo, y_lo, x_hi - x_lo, y_hi - y_lo)
-	return {"key": key, "y": y_lo, "area": area, "kinds": [], "bio": {}, "land": 0,
+	return {"key": key, "area": area, "kinds": [], "bio": {}, "meshes": [],
 		# Berget och växtligheten använder hörn. Strandnätet följer rutornas mittpunkter.
 		"hill": PackedFloat32Array(), "lake": PackedFloat32Array(), "shore": PackedFloat32Array(),
 		# bara bitarna vid garaget och lastkajen behöver fråga efter betongen
@@ -152,25 +175,25 @@ func _start(key: Vector2i) -> Dictionary:
 		"lists": {"grass": [], "flower": [], "reed": [], "bush": [], "tree": [], "birch": [], "stump": [], "logs": [], "rock": [], "tree_big": [], "birch_big": []},
 		"ch": {"nodes": [], "cells": {}, "hidden": {}, "trees": {}, "stumps": {}}}
 
-## Ett litet steg av bygget: några rader rutor, eller en sorts växter. Sant när biten är klar.
-func _step(job: Dictionary) -> bool:
+## Samma beräkning vid start och under färd. Arbetaren äger alla arrayer
+## som skrivs här. Den läser aldrig scenträdet, material eller spelvärlden.
+static func _prepare(job: Dictionary, ore: Dictionary) -> void:
 	var area: Rect2i = job.area
-	if job.y < area.end.y:
-		var y_end: int = mini(job.y + ROWS_PER_STEP, area.end.y)
-		_rows(job, job.y, y_end)
-		job.y = y_end
-		if job.y >= area.end.y:
-			if not job.old:
-				_corner_row(job, area.end.y)
-			for kind in job.lists:
-				if not job.lists[kind].is_empty():
-					job.kinds.append(kind)
-		return false
-	if job.land < 2:
-		# först berget, sedan vattnet
-		if job.old or _land_step(job, job.land == 0):
-			job.erase("surface")
-			job.land += 1
+	_rows(job, ore)
+	if not job.old:
+		_corner_row(job, area.end.y)
+		_terrain_mesh(job, true)
+		_terrain_mesh(job, false)
+	for kind in job.lists:
+		if not job.lists[kind].is_empty():
+			job.kinds.append(kind)
+
+## Bara huvudtråden skapar och monterar resurser. Stäm av de senaste
+## byggena och fällningarna innan hela biten visas tillsammans.
+func _step(job: Dictionary) -> bool:
+	if not job.meshes.is_empty():
+		var data: Array = job.meshes.pop_front()
+		_mount_land(job, data[0], data[1])
 		return false
 	if not job.kinds.is_empty():
 		_plant(job, job.kinds.pop_back())
@@ -185,10 +208,12 @@ func _step(job: Dictionary) -> bool:
 	for cc in ch.cells:
 		if idx.has(cc):
 			_set_hidden(ch, cc, true)
+	for node in ch.nodes:
+		node.visible = true
 	return true
 
 ## Bergets och vattnets fält i hörnen på rad y (hörnet uppe till vänster på varje ruta, plus ett sist).
-func _corner_row(job: Dictionary, y: int) -> void:
+static func _corner_row(job: Dictionary, y: int) -> void:
 	var area: Rect2i = job.area
 	var hill: PackedFloat32Array = job.hill
 	var lake: PackedFloat32Array = job.lake
@@ -216,47 +241,35 @@ const SHORE_FIELD := -0.07 # så långt under noll i vattenfältet som nätet g�
 ## Berget eller vattnet i biten som ett nät. Bara rutor där fältet når över noll i något hörn får yta.
 ## Berget klipps längs linjen där fältet är noll, så att foten följer bergets form och inte rutorna,
 ## och hörnen får mjuka normaler ur höjderna runt om.
-## Behåll ett nät per terrängtyp men beräkna några rader i taget även mitt i ett berg.
-func _land_step(job: Dictionary, is_hill: bool) -> bool:
+static func _terrain_mesh(job: Dictionary, is_hill: bool) -> void:
 	var area: Rect2i = job.area
 	var f: PackedFloat32Array = job.hill if is_hill else job.shore
 	var w: int = area.size.x + 1
 	# vattnets nät går en bit upp på land: där ritar det stranden (se water.gdshader)
 	var edge: float = 0.0 if is_hill else SHORE_FIELD
 	var hw: int = w + 2
-	if not job.has("surface"):
-		var any := false
-		for v in f:
-			if v > edge:
-				any = true
-				break
-		if not any:
-			return true
-		var heights := PackedFloat32Array()
-		if is_hill:
-			heights.resize(hw * (area.size.y + 3))
-		job.surface = {"heights": heights, "height_row": -1, "row": 0,
-			"verts": PackedVector3Array(), "norms": PackedVector3Array(),
-			"cols": PackedColorArray(), "uvs": PackedVector2Array()}
-	var surface: Dictionary = job.surface
-	var hs: PackedFloat32Array = surface.heights
+	var any := false
+	for v in f:
+		if v > edge:
+			any = true
+			break
+	if not any:
+		return
+	var hs := PackedFloat32Array()
 	# Ta med grannarnas höjder så att normalerna stämmer över skarven.
-	if is_hill and surface.height_row < area.size.y + 2:
-		var end: int = mini(surface.height_row + 8, area.size.y + 2)
-		for j in range(surface.height_row, end):
+	if is_hill:
+		hs.resize(hw * (area.size.y + 3))
+		for j in range(-1, area.size.y + 2):
 			for i in range(-1, w + 1):
 				var x: float = area.position.x + i
 				var y: float = area.position.y + j
 				var ff: float = f[j * w + i] if i >= 0 and i < w and j >= 0 and j <= area.size.y else Game.hill_field(x, y)
 				hs[(j + 1) * hw + i + 1] = _rough(x, y, ff)
-		surface.height_row = end
-		return false
-	var verts: PackedVector3Array = surface.verts
-	var norms: PackedVector3Array = surface.norms
-	var cols: PackedColorArray = surface.cols
-	var uvs: PackedVector2Array = surface.uvs
-	var last_row := mini(surface.row + ROWS_PER_STEP, area.size.y)
-	for j in range(surface.row, last_row):
+	var verts := PackedVector3Array()
+	var norms := PackedVector3Array()
+	var cols := PackedColorArray()
+	var uvs := PackedVector2Array()
+	for j in area.size.y:
 		for i in area.size.x:
 			var k: int = j * w + i
 			var f00: float = f[k]
@@ -311,11 +324,8 @@ func _land_step(job: Dictionary, is_hill: bool) -> bool:
 						norms.append(n)
 						uvs.append(Vector2(c[2], 0.0))
 						cols.append(_rock_color(v, n))
-	surface.row = last_row
-	if last_row < area.size.y:
-		return false
 	if verts.is_empty():
-		return true
+		return
 	var arr := []
 	arr.resize(Mesh.ARRAY_MAX)
 	arr[Mesh.ARRAY_VERTEX] = verts
@@ -323,6 +333,9 @@ func _land_step(job: Dictionary, is_hill: bool) -> bool:
 	if is_hill:
 		arr[Mesh.ARRAY_COLOR] = cols
 	arr[Mesh.ARRAY_TEX_UV] = uvs
+	job.meshes.append([is_hill, arr])
+
+func _mount_land(job: Dictionary, is_hill: bool, arr: Array) -> void:
 	var mesh := ArrayMesh.new()
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
 	var mi := MeshInstance3D.new()
@@ -330,9 +343,9 @@ func _land_step(job: Dictionary, is_hill: bool) -> bool:
 	mi.material_override = _rock_mat if is_hill else _water_mat
 	if not is_hill:
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mi.visible = false
 	add_child(mi)
 	job.ch.nodes.append(mi)
-	return true
 
 ## Ett hörn på berget: plats, mjuk normal (ur höjderna i grannhörnen) och fältet.
 static func _hill_corner(hs: PackedFloat32Array, hw: int, i: int, j: int, x: float, y: float, f: float) -> Array:
@@ -353,19 +366,18 @@ static func _rough(x: float, y: float, f: float) -> float:
 		return 0.0
 	return Game.hill_height(f) * (0.84 + 0.2 * Game.noise(x, y, 2.6, 111) + 0.12 * Game.hash01(int(x), int(y), 111))
 
-func _rows(job: Dictionary, y_from: int, y_to: int) -> void:
+static func _rows(job: Dictionary, ore: Dictionary) -> void:
 	var lists: Dictionary = job.lists
 	var area: Rect2i = job.area
 	var base: bool = job.base
 	var old: bool = job.old
 	var bios: Dictionary = job.bio
-	var ore: Dictionary = game.ore
-	for y in range(y_from, y_to):
+	for y in range(area.position.y, area.end.y):
 		if not old:
 			_corner_row(job, y)
 		for x in range(area.position.x, area.end.x):
 			var cc := Vector2i(x, y)
-			if ore.has(cc) or (base and _bare(game, x, y, 1)):
+			if ore.has(cc) or (base and _bare(x, y, 1)):
 				continue
 			var reed := false
 			if not old:
@@ -399,7 +411,7 @@ func _rows(job: Dictionary, y_from: int, y_to: int) -> void:
 				var flowers := 0.19 if bio == "ang" else 0.027
 				if Game.hash01(x, y, 78) < flowers * (3.4 if patch > 0.79 else 0.24):
 					lists.flower.append(cc)
-			if not B.in_world(x, y) or (base and _bare(game, x, y, 2)):
+			if not B.in_world(x, y) or (base and _bare(x, y, 2)):
 				continue
 			var h := Game.hash01(x, y, 71)
 			if bio == "skog":
@@ -516,6 +528,7 @@ func _plant_as(job: Dictionary, kind: String, model: String, cells: Array) -> vo
 		mmi.material_override = _grass_mat
 		mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		mmi.visibility_range_end = 85.0 # gräs och blommor ritas inte när kameran är långt bort
+	mmi.visible = false
 	add_child(mmi)
 	ch.nodes.append(mmi)
 

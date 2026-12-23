@@ -4827,9 +4827,19 @@ func _render_insyn(frac: float) -> void:
 
 # ---------- kamera ----------
 
-func _update_camera(dt: float) -> void:
+## Följ ett mål som rör sig mellan bildens början och slut. Med enbart
+## slutläget i lerp växlar avståndet till bilen med bildtiden, även på rak väg.
+static func _follow_player(eye: Vector3, target: Vector3, motion: Vector3, dt: float) -> Vector3:
+	var x := 13.0 * dt
+	if x <= 0.00001:
+		return eye
+	var decay := exp(-x)
+	var weight := 1.0 - decay
+	return eye.lerp(target, weight) - motion * (weight / x - decay)
+
+func _update_camera(dt: float, player_motion := Vector3.INF) -> void:
 	var response := 1.0 - exp(-13.0 * dt)
-	var follow_dt := dt
+	var follow := false
 	yaw = lerp_angle(yaw, yaw_target, response)
 	zoom = lerpf(zoom, zoom_target, response)
 	var target: Vector3
@@ -4880,9 +4890,13 @@ func _update_camera(dt: float) -> void:
 				target = Vector3(wr.x, 0, wr.y)
 			else:
 				watch_robot = -1
-				# Håll samma avstånd till spelaren utan att snabba upp zoom eller panorering.
-				follow_dt *= speed
-	focus = target if view == "bench" else focus.lerp(target, 1.0 - exp(-10.0 * follow_dt))
+				follow = true
+	if view == "bench":
+		focus = target
+	elif follow and player_motion.is_finite():
+		focus = _follow_player(focus, target, player_motion, dt * speed)
+	else:
+		focus = focus.lerp(target, 1.0 - exp(-10.0 * dt * (speed if follow else 1)))
 	car_zoom = lerp(car_zoom, 1.3 if (s.in_car and view == "floor") else 1.0, min(1.0, dt * 2.5)) # längre sikt i bilen
 	var off := Vector3(0, 15.0, 11.5).rotated(Vector3.UP, yaw) * z * (1.0 if view == "bench" else car_zoom)
 	camera.position = focus + off
@@ -5949,6 +5963,8 @@ func _process(dt: float) -> void:
 		var pan := dir.normalized() * 24.0 * zoom * dt
 		remote_cam = Vector2(clampf(remote_cam.x + pan.x, B.WORLD_X0 + 2.0, B.WORLD_X1 - 2.0), clampf(remote_cam.y + pan.y, B.WORLD_Y0 + 2.0, B.WORLD_Y1 - 2.0))
 		dir = Vector2.ZERO
+	var player_motion := Vector3.ZERO
+	var player_start := _player_pos()
 	if args.has("glid"):
 		# för mätning: gubben glider så här många rutor i sekunden, t.ex. --glid=-16,0 (bilens fart västerut)
 		var gv: PackedStringArray = str(args.glid).split(",")
@@ -5970,6 +5986,7 @@ func _process(dt: float) -> void:
 			s.move_player(dir, world_dt)
 			walked = start.distance_to(s.player)
 			s.select_nearest_car()
+		player_motion = _player_pos() - player_start
 		if net.active and not net.is_host:
 			# gästen kör stegen när de kommer från värden
 			acc = minf(acc + dt, 1.0 / B.TPS)
@@ -6004,6 +6021,9 @@ func _process(dt: float) -> void:
 			if frame_n > 60:
 				sim_sum += (Time.get_ticks_usec() - sim_t0) / 1000000.0
 	_pf("sim")
+	# Markören, terrängen och det som animeras ska utgå från samma kamerabild.
+	_update_camera(dt, player_motion)
+	_pf("camera")
 	hover = _cell_under_mouse(true) if world_input and get_viewport().gui_get_hovered_control() == null else null
 	if args.has("hover") and world_input:
 		# för skärmbilder: håll muspekaren på en ruta, t.ex. --hover=24,18
@@ -6074,8 +6094,6 @@ func _process(dt: float) -> void:
 	_update_relay_rings()
 	_update_haul_ring()
 	_pf("ghost+rings")
-	_update_camera(dt)
-	_pf("camera")
 	hud.update(dt)
 	_pf("hud")
 	net.update(dt)
