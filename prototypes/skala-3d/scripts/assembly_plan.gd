@@ -302,18 +302,25 @@ static func dock_buffers(s, item: String) -> Array:
 		var stock: Dictionary = depot.get("inv", {})
 		if not stock.has(item) and (not stock.is_empty() or depot.get("last_draw", {}).get(item) != "Belt"):
 			continue
-		var cell := Vector2i(depot.x, depot.y)
-		var rot: int = depot.rot
-		for i in 32:
-			cell += Vector2i(Grid.DX[rot], Grid.DY[rot])
-			if i > 0 and B.DELIVERY.has_point(cell):
-				found.append(depot)
-				break
-			var belt = s.world.at(cell.x, cell.y)
-			if belt == null or belt.kind != "belt" or (i == 0 and belt.rot != rot) or belt.rot == Grid.opposite(rot):
-				break
-			rot = belt.rot
+		if feeds_dock(s, depot):
+			found.append(depot)
 	return found
+
+## Även ett tomt mottagarlager kan ha ett lass på väg mot kajen.
+static func feeds_dock(s, depot: Dictionary) -> bool:
+	if depot.has("hub"):
+		return false
+	var cell := Vector2i(depot.x, depot.y)
+	var rot: int = depot.rot
+	for i in 32:
+		cell += Vector2i(Grid.DX[rot], Grid.DY[rot])
+		if i > 0 and B.DELIVERY.has_point(cell):
+			return true
+		var belt = s.world.at(cell.x, cell.y)
+		if belt == null or belt.kind != "belt" or (i == 0 and belt.rot != rot) or belt.rot == Grid.opposite(rot):
+			return false
+		rot = belt.rot
+	return false
 
 static func dock_buffer(s, item: String):
 	var buffers := dock_buffers(s, item)

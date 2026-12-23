@@ -538,10 +538,25 @@ Starta [**Prova-utpost.cmd**](Prova/Prova-utpost.cmd). Två borrar matar det rö
 
 Jämför [alla 35 varor, de åtta fyndighetstyperna och utpostens tre nya maskiner](screenshots/varor.png). Fyndigheten och det som rullar på bandet står ovanför varandra.
 
-1. Öppna **M** i din egen fabrik. Bauxit finns i nordväst. Gör [fältprovet för Aluminium](#fältforskning) efter **Vätskor** och **Godsfordon**. Välj [**Raffinaderi** i verktygsraden på fabriksgolvet](screenshots/raffinaderi-verktyg.png) eller i rörmenyn. Du kan också trycka **K**, [söka på **raffinaderi** och välja **Placera raffinaderi**](screenshots/raffinaderi-recept.png). Före upplåsningen leder knappen till forskningen. Raffinaderiet behöver 3 × 3 rutor på marken och drar 40 kW. 4 bauxit och 2 L vatten blir en tacka på 4 s. Två vanliga borrar räcker för 15 tackor/min.
+1. Öppna **M** i din egen fabrik. Bauxit finns i nordväst. Gör [fältprovet för Aluminium](#fältforskning) efter **Vätskor** och **Godsfordon**. Välj [**Raffinaderi** i verktygsraden på fabriksgolvet](screenshots/raffinaderi-verktyg.png) eller i rörmenyn. Du kan också trycka **K**, [söka på **raffinaderi** och välja **Placera raffinaderi**](screenshots/aluminium-plan.png). Före upplåsningen leder knappen till forskningen. Raffinaderiet behöver 3 × 3 rutor på marken och drar 40 kW. 4 bauxit och 2 L vatten blir en tacka på 4 s. Två vanliga borrar räcker för 15 tackor/min.
 2. Leta efter små mängder mintgrönt litium i söder och ett stort fält i sydväst. Forska på **Batterilogistik**. 1 litium, 1 grafit och 1 koppar blir ett tomt batteri för hand eller i monteringen. **K** visar också [vilka maskiner som laddar och tömmer batteriet](screenshots/batterier.png).
 3. Anslut laddaren till ett elnät med 100 kW över. Efter 20 s kan batteriet ge högst 120 kW i 15 s. Ett underskott på 60 kW ger 30 s drift. Ta hand om tomma batterier med returband eller klicka på banken. Vid åtta tomma väntar den tills det finns plats.
-4. Skicka tackorna till ett lager vid kajen. Under **Band ut** kan du välja full fart, 1, 4, 6, 10, 12, 15, 30, 45 eller 60 varor/min. Varuikoner visar vilka takter som passar aktiva beställningar. Takten gäller sammanlagt för alla varor på utgående band. Ett fullt band gör att utmatningen väntar. Ett nytt lass ger ingen tillfällig rusning.
+4. Skicka tackorna till ett lager vid kajen. Under **Band ut** kan du välja full fart, 1, 4, 6, 10, 12, 15, 20, 24, 30, 45 eller 60 varor/min. Varuikoner visar vilka takter som passar aktiva beställningar. Takten gäller sammanlagt för alla varor på utgående band. Ett fullt band gör att utmatningen väntar. Ett nytt lass ger ingen tillfällig rusning.
+
+### Aluminiumraffinaderiet och Bergslagets leveranser
+
+Klicka på **Bergslagets aluminiumbeställning** i högerspalten. Före upplåsningen leder den till forskningen. När fältprovet är klart öppnas [planen för gruvan](screenshots/aluminium-plan.png). Samma plan finns under **Recept (K) → Aluminium** och **Bauxit**.
+
+**Bygg vid sjön.** Provlådan räcker till de första tio tackorna. Anslut borrar med band och en vattenpump med rör så fortsätter prototypen arbeta efter provet. Med två vanliga borrar går det åt 100 kW totalt. För 15 tackor per minut behöver du 60 bauxit och 30 L vatten per minut. Med Borr III räcker en borr, vilket sparar 20 kW. Klicka på en maskin för att se den i biblioteket. Vill du använda is som vattenkälla kan du prova en separat ritning med issmältare på ritbordet.
+
+**Planera första lasset.** Kör till ett lager med eget band till kajen. De första 20 aluminium avslutar en beställning. Därefter gäller 12 per minut i tre minuter. Första minuten som fyller mätaren och de tre minuterna i rätt takt förbrukar tillsammans 48 till. Kajen begränsar själv intaget även när **Band ut** står på **Full fart**.
+
+- Med **68 aluminium** klarar du båda beställningarna i en tur.
+- Med **46 aluminium** kan du åka tidigare om minst **22 till** når kajen under de två första minuterna av nästa beställning. Spela in rutten före lastning. En andra bärare som startar när den första närmar sig kajen ger tätare leveranser till nästa bygge.
+
+**Följ nästa lass.** [I exemplet](screenshots/bergslaget-kaj.png) är kajlagret tomt. Ett linjefordon kommer med 25 tackor om cirka 12 sekunder och kajen behöver två inom 35 sekunder. Klicka på **Övriga lager** för att markera lagren på kartan, **På linjer** för att öppna transporten eller **Kajlager** för att hitta mottagaren. Kajlager räknar vanliga lager med ett direkt band på högst 32 rutor. Övriga lager omfattar även centrallager. Ankomsttiden gäller nästa lossningsstopp. Tiden för utmatning och bandet till kajen tillkommer.
+
+När Bergslaget är klart får du 20 aluminium. Låt transporten fortsätta medan du [bygger laddare och kraftmoduler](#batteriladdning-kraftmoduler-och-frostviken). Överskott stannar framför kajen.
 
 **Bygg på distans.** Välj ett uppkopplat fältrelä på kartan (**M**). I fjärrvyn blir alla upplåsta byggdelar för fabriksgolvet byggplatser. Det gäller även containrar och hallar från biblioteket (**B**). En ledig lärling hämtar materialet i lagren. Du kan lämna ryggsäcken tom.
 

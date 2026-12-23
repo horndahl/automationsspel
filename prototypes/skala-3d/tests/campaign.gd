@@ -11,6 +11,7 @@ extends SceneTree
 ## --optics fortsätter med parallella linjer för optik, navigatorer och månlandarens delar.
 ## --biofuel låter odlingen och bränslelinjen arbeta under resan till bauxit och is.
 ## --charging kör även isrutten tidigt och matar kajen direkt från två laddare och montering.
+## --aluminium kör ett mindre första lass och sätter in en andra bärare på samma linje.
 ## Med --capture sparas också rådgivarens förslag var tionde spelsekund.
 const Advisor = preload("res://scripts/advisor.gd")
 const B = preload("res://scripts/sim/balance.gd")
@@ -33,7 +34,8 @@ var advice: FileAccess
 var idle_ticks := 0
 # Kontrollomgång med samma leveranser och samma slutlager men enbart grundreceptet.
 var paired := not OS.get_cmdline_user_args().has("--single-servos")
-var charging := OS.get_cmdline_user_args().has("--charging")
+var aluminium := OS.get_cmdline_user_args().has("--aluminium")
+var charging := aluminium or OS.get_cmdline_user_args().has("--charging")
 var biofuel := charging or OS.get_cmdline_user_args().has("--biofuel")
 var optics := biofuel or OS.get_cmdline_user_args().has("--optics")
 var probe_flow := optics or OS.get_cmdline_user_args().has("--probe-flow")
@@ -80,8 +82,8 @@ func _initialize() -> void:
 			or (stage >= 2 and linked != data.get("linked", false)) or (stage >= 5 and probe_flow != data.get("probe_flow", false))
 			or (stage >= 6 and optics != data.get("optics", false))
 			or (stage >= 7 and biofuel != data.get("biofuel", false))
-			or (stage >= 9 and charging != data.get("charging", false))):
-			printerr("Välj samma produktionssätt som vid kontrollpunkten (--steady, --overlap, --link-lines, --probe-flow, --optics, --biofuel, --charging eller utan).")
+			or (stage >= 9 and (charging != data.get("charging", false) or aluminium != data.get("aluminium", false)))):
+			printerr("Välj samma produktionssätt som vid kontrollpunkten (--steady, --overlap, --link-lines, --probe-flow, --optics, --biofuel, --charging, --aluminium eller utan).")
 			quit(1)
 			return
 		recipes = data.recipes
@@ -129,7 +131,8 @@ func _initialize() -> void:
 				check(false, "Kan inte skriva kontrollpunkt")
 				break
 			dest.store_var({"state": s.snapshot(), "steady": steady, "overlap": overlap, "linked": linked, "probe_flow": probe_flow,
-				"optics": optics, "biofuel": biofuel, "charging": charging, "recipes": recipes, "walked": walked, "driven": driven, "actions": actions})
+				"optics": optics, "biofuel": biofuel, "charging": charging, "aluminium": aluminium,
+				"recipes": recipes, "walked": walked, "driven": driven, "actions": actions})
 			dest.close()
 	print("KAMPANJ ", "FEL" if failed else "OK", " etapp ", stage, "  ", s.tick_n, " steg, ", roundi(walked), " rutor till fots, ",
 		roundi(driven), " med bil, ", actions, " handlingar, ", s.research_done.size(), " projekt, ",
@@ -1446,7 +1449,8 @@ func outpost() -> void:
 	supply("plat", 200)
 	supply("trad", 125)
 	supply("motor", 60)
-	receiving(ALU, 0, 12)
+	# Kajen tar de första 20 i full fart och begränsar sedan själv till 12/min.
+	receiving(ALU, 0, 0 if aluminium else 12)
 	receiving(ICE, 2, 0 if charging else 30)
 	if charging:
 		ice_route()
@@ -1470,12 +1474,19 @@ func outpost() -> void:
 		belt(Vector2i(x, -163), 3)
 	depot(src, 3)
 	wait_for(func(): return s.research_is_done("aluminium"), 120, "tio aluminium i prototypen")
-	wait_for(func(): return stock(src, "aluminium") >= 60, 400, "raffinaderiet")
+	# Första ordern, två minuters leveranser och två extra. Nästa lass
+	# måste nå kajen innan den tredje minutens leveranser behövs.
+	var first_load := 46 if aluminium else 60
+	wait_for(func(): return stock(src, "aluminium") >= first_load, 400, "raffinaderiet")
+	save_view("refinery")
 	route(src, ALU, "aluminium")
 	if charging:
 		mine("litium", 21, Vector2i(-54, 181))
 		research("kolkraft")
-		supply("plat", 140)
+		supply("plat", 170 if aluminium else 140)
+		if aluminium:
+			save_view("bergslaget")
+			expect(s.buy_for_line(s.carriers.back().line), "Extra bärare till gruvan")
 		supply("trad", 70)
 		supply("kol", 70)
 		supply("koppar", 20)
@@ -1483,9 +1494,11 @@ func outpost() -> void:
 	elif overlap:
 		ice_route()
 	wait_for(func(): return s.side_idx == B.SIDE_ORDERS.size(), 740, "Bergslaget")
+	if aluminium:
+		check(not s.last_flow_break.has("aluminium"), "Bergslaget utan tappad takt")
 	near(ALU)
 	expect(s.remove_at("floor", 52, 22), "Spara resten till kraftmoduler")
-	var take := 46 if charging else 38
+	var take := 20 if aluminium else (46 if charging else 38)
 	wait_for(func(): return stock(ALU, "aluminium") >= take, 500, "nästa lass aluminium")
 	fetch(ALU, "aluminium", take)
 	check(bag("aluminium") >= take + 20, "Aluminium för batterier och kraftmoduler")
@@ -1542,12 +1555,19 @@ func charge_line() -> void:
 	deposit(Vector2i(38, 20), "grafit", 20)
 	deposit(Vector2i(38, 27), "koppar", 20)
 	deposit(Vector2i(35, 23), "litium", 20)
-	deposit(Vector2i(41, 20), "aluminium", 40)
+	var first := mini(40, bag("aluminium")) if aluminium else 40
+	deposit(Vector2i(41, 20), "aluminium", first)
 	deposit(Vector2i(41, 27), "kretskort", 20)
 	save_view("charge")
-	wait_for(func(): return stock(FUEL, "drivcell") >= 26, 360, "buffert för Frostviken")
-	fetch(FUEL, "drivcell", 26)
-	deposit(DOCK, "drivcell", 26)
+	if aluminium:
+		wait_for(func(): return stock(ALU, "aluminium") >= 40 - first, 360, "påfyllning aluminium")
+		fetch(ALU, "aluminium", 40 - first)
+		deposit(Vector2i(41, 20), "aluminium", 40 - first)
+	# Låt Frostvikens klocka börja medan de sista cellerna tappas.
+	for n in ([18, 8] if aluminium else [26]):
+		wait_for(func(): return stock(FUEL, "drivcell") >= n, 360, "buffert för Frostviken")
+		fetch(FUEL, "drivcell", n)
+		deposit(DOCK, "drivcell", n)
 
 func frost() -> void:
 	if charging:
@@ -1558,9 +1578,13 @@ func frost() -> void:
 	if charging:
 		check(s.received("kraftmodul") > 0 and s.received("kraftmodul") < s.payload_goal("kraftmodul"), "Lasta medan linjen arbetar")
 	save_view("loading")
+	if aluminium:
+		check(not s.last_flow_break.has("drivcell"), "Frostviken håller takten före omladdning")
 	reload_game()
 	if overlap:
 		wait_for(func(): return s.ice_idx == B.ICE_ORDERS.size(), 920, "Frostviken")
+		if aluminium:
+			check(not s.last_flow_break.has("drivcell"), "Frostviken utan tappad takt")
 		note("Frostviken klar")
 	wait_for(func(): return s.loaded(), 400, "lasten till månen")
 	if charging:

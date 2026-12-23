@@ -7502,6 +7502,7 @@ func _field_tests() -> void:
 		var s = Demo.field_research(box)
 		var cmd := {"op":"field_action", "a":["sample"], "pos":s.player, "car":true}
 		check("rätt lastfordon vid bauxiten", s.in_car and s.is_box(s.bed()) == box and s.fieldwork.stage == "out")
+		check("föraren får vägen till fältet före byggplanen", Advisor.suggest(s, "floor").text == Game.Trial.Field.guidance(s))
 		if box:
 			check("stationen kan inte skickas ut på linje", s.dispatch_truck([], 0, 0.0) == B.t("Return the survey station to the garage before assigning this truck to a line."))
 		var wrong := cmd.duplicate()
@@ -7519,11 +7520,14 @@ func _field_tests() -> void:
 		ticks(peer, 50)
 		check("text- och nätladdning mitt i borrningen ger samma resultat", s.fieldwork.stage == "back" and s.fieldwork.samples == 20 and s.fieldwork.surveyed and peer.net_state() == s.net_state())
 		check("provlådan motsvarar uttag ur berget", s.fieldwork.ore == 40 and s.ore_used.get(s.fieldwork.cell) == 40)
+		check("rådet byter till hemresa när provlådan är full", Advisor.suggest(s, "floor").text == Game.Trial.Field.guidance(s))
 		check("prover kan bara lämnas hemma", s.field_action("deliver") != "" and not s.tool_unlocked(kit))
 		s.player = B.PLAYER_START
 		s.car.x = s.player.x
 		s.car.y = s.player.y
 		check("leverans frigör bilen och ett enda raffinaderi", s.field_action("deliver") == "" and not s.fieldwork.has("bed") and s.tool_unlocked(kit) and not s.tool_unlocked(kit.merged({"vt":"laddare"}, true)))
+		var plan := Advisor.suggest(s, "floor")
+		check("byggplanen räknar in pump och båda borrar", plan.target == "aluminium" and plan.text.contains("100 kW"), plan)
 		s.toggle_car()
 		s.queue_research("batteri")
 		var tank = s.world.at(15, 18)
@@ -7557,7 +7561,51 @@ func _field_tests() -> void:
 	check("tomt fält ger borrprov utan gratis bauxit", swap.fieldwork.stage == "back" and swap.fieldwork.samples == 20 and swap.fieldwork.ore == 0)
 
 ## Bauxit, litium och transport av el till en utpost.
+func _aluminium_tests() -> void:
+	var plan := Advisor.AluminiumPlan
+	var s = Demo.build("utpost")
+	var buffer: Dictionary = s.world.at(52, 23)
+	check("gruvans vatten, el och malm för 15 aluminium/min", plan.drills(s) == 2 and plan.power(s) == 100 and plan.ORE == 60 and plan.WATER == 30 and plan.OUTPUT == 15)
+	ticks(s, 3 * B.TPS)
+	var load := plan.shipment(s)
+	check("linjens nästa lass når tomt kajlager", load.arrival > 0 and load.cargo > 0 and load.next == load.cargo and buffer.get("inv", {}).is_empty(), load)
+	var carrier: Dictionary = s.carriers[0]
+	carrier.state = "blocked"
+	check("blockerad last finns kvar utan utlovad ankomst", plan.shipment(s).arrival == -1 and plan.shipment(s).cargo == load.cargo)
+	carrier.state = "go"
+	var belt: Dictionary = s.world.at(52, 21)
+	belt.rot = 2
+	check("ett vänt band gör att lasten inte räknas vid kajen", plan.shipment(s).arrival == -1)
+	belt.rot = 0
+	check("prognosen återkommer när bandet är helt", plan.shipment(s) == load)
+	s.carriers.clear()
+	s.unlocks.erase("batteri")
+	s.store.erase("litium")
+	var advice := Advisor._aluminium_tip(s)
+	check("råd om att spela in innan första lastning", advice.target == "aluminium" and advice.text.contains("46") and advice.text.contains("spela in"), advice)
+	Grid.inv_add(s.world.at(-513, -163), "aluminium", 46)
+	advice = Advisor._aluminium_tip(s)
+	check("ett eller två lass med separat första order", advice.target == "aluminium" and advice.text.contains("68") and advice.text.contains("46") and advice.text.contains("22"), advice)
+	for first in [68, 46]:
+		var run = Game.from_bytes(s.to_bytes())
+		var depot: Dictionary = run.world.at(52, 23)
+		run.lager_rate(52, 23, 0)
+		Grid.inv_add(depot, "aluminium", first)
+		ticks(run, 32 * B.TPS)
+		check("full fart övergår automatiskt från 20 till 12/min", run.side_idx == 5 and run.side_hold > 0 and run.flow_rate("aluminium") == 12)
+		check("litium är ett ärende under pågående leverans", Advisor._aluminium_tip(run).get("target") == "litium")
+		var order = run.current_side_order()
+		check("varning bara när bilen riskerar att komma för sent och kajlagret inte räcker", plan.guide(run, order, 0, 60).contains("för sent")
+			and not plan.guide(run, order, 0, 1).contains("för sent") and not plan.guide(run, order, 20, 60).contains("för sent"))
+		ticks(run, 80 * B.TPS)
+		if first < 68:
+			Grid.inv_add(depot, "aluminium", 68 - first)
+		ticks(run, 100 * B.TPS)
+		check("exakt 68 aluminium räcker utan omstart med första lass %d" % first, run.current_side_order() == null and not run.last_flow_break.has("aluminium") and run.world.at(52, 16).counts.aluminium == 68)
+		check("rådgivaren släpper Bergslaget när leveranserna är klara", Advisor._aluminium_tip(run).is_empty())
+
 func _outpost_tests() -> void:
+	_aluminium_tests()
 	var s = Demo.floor_phase()
 	var refine := {"kind": "vatska", "vt": "raffinaderi"}
 	var charge := {"kind": "vatska", "vt": "laddare"}

@@ -10,6 +10,7 @@ const MotorPlan = preload("res://scripts/motor_plan.gd")
 const AssemblyPlan = preload("res://scripts/assembly_plan.gd")
 const FuelPlan = preload("res://scripts/fuel_plan.gd")
 const FrostPlan = preload("res://scripts/frost_plan.gd")
+const AluminiumPlan = preload("res://scripts/aluminium_plan.gd")
 const ChargePlan = preload("res://scripts/charge_plan.gd")
 const OpticsPlan = preload("res://scripts/optics_plan.gd")
 const ProbePlan = preload("res://scripts/probe_plan.gd")
@@ -545,11 +546,11 @@ static func suggest(s, view: String, motors: MotorPlan = null, assembly: Assembl
 			return _tip(B.t("One bark becomes two saplings. Seal the nursery and connect its output to your harvester."))
 		return _tip(B.t("Build a line from input to output. Seal it to add a reusable container to your library."))
 	if Trial.Field.active(s):
-		if s.in_car and s.has_truck():
-			return _tip(B.t("The sample rack feeds the test refinery. Set aside a 3×3 space near water and 40 kW of power."), "Research", "aluminium")
 		return _tip(Trial.Field.guidance(s), "Research", "aluminium")
 	for project in s.trials:
 		if s.trials[project].unit < 0:
+			if project == "aluminium":
+				return _tip(B.t("The samples cover the first 10 ingots. Place the prototype near the mine and a lake. Allow %d kW for the refinery, pump and %d drills.") % [AluminiumPlan.power(s), AluminiumPlan.drills(s)], "Research", project)
 			return _tip(B.t("%s is ready to test. Place the prototype in your factory.") % B.t(B.research_def(project).name), "Research", project)
 	for project in s.trials:
 		var message := Trial.guidance(s, project)
@@ -1240,6 +1241,35 @@ static func _fuel_tip(s, waiting: String) -> Dictionary:
 		return _meanwhile(FuelPlan.planting(beds), "Recipes", "savbark")
 	return _tip(B.t("Try the fuel line on the drawing board. Feed it bark and pressure vessels, then store the cells while you explore."), "Recipes", "drivcell")
 
+static func _aluminium_tip(s) -> Dictionary:
+	var order = s.current_side_order()
+	if order == null or order.item != "aluminium" or not s.has_unlock("aluminium"):
+		return {}
+	if order.kind == "count":
+		if s.side_count > 0 or s.in_car:
+			return {}
+		var stock := 0
+		for depot in s.depots_with("aluminium"):
+			stock = maxi(stock, depot.inv.aluminium)
+		if stock == 0:
+			return _tip(B.t("Keep the refinery supplied after the samples. Feed it %d bauxite and %d L of water per minute.") % [AluminiumPlan.ORE, AluminiumPlan.WATER], "Recipes", "aluminium")
+		if s.Freight.carrier_for(s, "aluminium") == null and AssemblyPlan.dock_buffers(s, "aluminium").is_empty():
+			if not s.has_unlock("barare") and s.research_state("barare") == "open":
+				return _meanwhile(B.t("Research the carrier while aluminium builds up. Record a route from the mine to a storage belted to the dock."), "Research", "barare")
+			if stock < order.amount + AluminiumPlan.EARLY and s.has_unlock("barare"):
+				return _meanwhile(B.t("Largest stock · %d/%d for an early trip. Get a truck ready and start recording the route before loading.") % [stock, order.amount + AluminiumPlan.EARLY], "Recipes", "aluminium")
+			return _meanwhile(AluminiumPlan.batch(order.amount), "Recipes", "aluminium")
+		return {}
+	if s.side_hold < B.TICKS_PER_MIN and s.research_state("batteri") == "open" and s.research_stock("litium") == 0:
+		return _meanwhile(B.t("While Bergslaget takes aluminium, collect lithium south of the garage. Save one for research and one per battery."), "Map", "litium")
+	var c = s.Freight.carrier_for(s, "aluminium")
+	if c != null and s.side_hold >= B.TICKS_PER_MIN and s.line_members(c.line).size() == 1 and s.carriers.size() < B.CARRIER_MAX and not s.has_unlock("batteri"):
+		var tip := _meanwhile(B.t("For more aluminium after this order, add a second carrier to the same line when the first is near the dock."), "Show route")
+		tip.carrier = c.id
+		tip.line = c.line
+		return tip
+	return {}
+
 static func _expedition(s) -> Dictionary:
 	var it: String = s.waiting_for()
 	if it == "":
@@ -1247,6 +1277,9 @@ static func _expedition(s) -> Dictionary:
 		if order != null and s.item_catalog().has(order.item) and FrostPlan.reserved(s, order.item) == 0:
 			return _meanwhile(B.item_name(order.item) + " · " + FrostPlan.progress(s, order) + "\n" + FrostPlan.guide(s, order), "Recipes", order.item)
 		return _meanwhile(B.t("The lander launches automatically when full. Your apprentice will build the first copy on the Moon."), "Expedition", "moon")
+	var metal := _aluminium_tip(s)
+	if not metal.is_empty():
+		return metal
 	var fuel := _fuel_tip(s, it)
 	if not fuel.is_empty():
 		return fuel

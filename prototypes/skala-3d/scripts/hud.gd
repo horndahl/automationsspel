@@ -16,6 +16,7 @@ const ProbePlan = preload("res://scripts/probe_plan.gd")
 const OpticsPlan = preload("res://scripts/optics_plan.gd")
 const FuelPlan = preload("res://scripts/fuel_plan.gd")
 const ChargePlan = preload("res://scripts/charge_plan.gd")
+const AluminiumPlan = preload("res://scripts/aluminium_plan.gd")
 const FrostPlan = preload("res://scripts/frost_plan.gd")
 const AssemblyPlan = preload("res://scripts/assembly_plan.gd")
 const Advisor = preload("res://scripts/advisor.gd")
@@ -1234,6 +1235,7 @@ var probe_plan := ProbePlan.new()
 var optics_plan := OpticsPlan.new()
 var fuel_plan := FuelPlan.new()
 var charge_plan := ChargePlan.new()
+var aluminium_plan := AluminiumPlan.new()
 var frost_plan := FrostPlan.new()
 var assembly_plan := AssemblyPlan.new()
 var advisor: Advisor
@@ -1517,6 +1519,7 @@ func _build_order() -> void:
 	order_label = _rich(356)
 	ovb.add_child(order_label)
 	side_orders = _rich(356)
+	side_orders.meta_clicked.connect(_side_link)
 	ovb.add_child(side_orders)
 	drill_button = _button("", _select_first_drill)
 	drill_button.icon = Models.icons.tool_icon({"kind":"drill"})
@@ -5363,6 +5366,8 @@ func show_book(v: bool, item := "") -> void:
 	_refresh_recipe_plan()
 
 func _refresh_recipe_plan() -> void:
+	if book_visible() and is_instance_valid(aluminium_plan.panel) and aluminium_plan.panel.is_inside_tree():
+		aluminium_plan.refresh(self)
 	if book_visible() and is_instance_valid(charge_plan.hint) and charge_plan.hint.is_inside_tree():
 		charge_plan.refresh(main.s)
 	if book_visible() and is_instance_valid(frost_plan.panel) and frost_plan.panel.is_inside_tree():
@@ -5426,6 +5431,37 @@ func _item_button(it: String, selected := false, in_list := false) -> Button:
 func _station_cost(part: Dictionary) -> RichTextLabel:
 	return _p(B.t("On the ground · %d × %d tiles") % [part.w, part.h] + "    " + cost_bb(part.cost))
 
+func _aluminium_project() -> String:
+	if not main.s.has_unlock("vatska"):
+		return "vatskor"
+	if not main.s.has_unlock("lastbil") and main.s.fieldwork.stage != "legacy":
+		return "lastbil"
+	return "aluminium"
+
+func _side_link(meta: Variant) -> void:
+	if meta != "aluminium":
+		return
+	if main.s.item_catalog().get("aluminium", false):
+		show_book(true, "aluminium")
+	elif main.s.research_open():
+		_focus_research(_aluminium_project())
+
+func _refinery_action() -> Button:
+	var tool := {"kind":"vatska", "vt":"raffinaderi"}
+	var btn: Button
+	if main.s.tool_unlocked(tool):
+		btn = _cta(B.t("Place refinery"), func():
+			close_window()
+			if main.view == "bench":
+				main.toggle_bench(true)
+			main.set_tool(tool), tool_about(tool), true)
+	else:
+		var project := _aluminium_project()
+		btn = _cta(B.t("Research") + " · " + B.t(B.research_def(project).name), _focus_research.bind(project))
+	btn.name = "RefineryAction"
+	btn.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	return btn
+
 ## Recept som körs direkt i världen saknar receptträd från arbetsbänken.
 ## Visa samma siffror och maskinikoner här som i byggmenyn.
 func _book_station(vt: String) -> void:
@@ -5461,23 +5497,8 @@ func _book_station(vt: String) -> void:
 		for f in part.ins:
 			if liquid_book.pages.has(f):
 				info.add_child(_item_button(f))
-	if vt == "raffinaderi":
-		if main.s.tool_unlocked(tool):
-			info.add_child(_station_cost(part))
-		if main.s.research_open():
-			var btn: Button
-			if main.s.tool_unlocked(tool):
-				btn = _cta(B.t("Place refinery"), func():
-					close_window()
-					if main.view == "bench":
-						main.toggle_bench(true)
-					main.set_tool(tool), tool_about(tool), true)
-			else:
-				var project := "aluminium" if main.s.has_unlock("vatska") else "vatskor"
-				btn = _cta(B.t("Research") + " · " + B.t(B.research_def(project).name), func(): _focus_research(project))
-			btn.name = "RefineryAction"
-			btn.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
-			info.add_child(btn)
+	if vt == "raffinaderi" and main.s.research_open():
+		info.add_child(_refinery_action())
 
 func _book_tree_add(tree: Tree, parent: TreeItem, item: String, count: int) -> void:
 	var ti := tree.create_item(parent)
@@ -5623,7 +5644,7 @@ func _rebuild_book() -> void:
 			"bauxit": sub.text = B.t("Look for the red field in the northwest (M). Four bauxite and 2 L of water yield one aluminium.") if catalog.get("aluminium", false) else B.t("Research Aluminium to process bauxite.")
 			"litium": sub.text = B.t("A small deposit lies south of home. The large mint green field is in the southwest (M).")
 			"aluminium":
-				sub.text = B.t("Choose Refinery on the bottom toolbar in the world. Feed it bauxite by belt and water by pipe.") if main.s.has_unlock("aluminium") else B.t("Refining one ingot takes 4 bauxite, 2 L of water and 4 s. Research Liquids and Freight vehicles, then test Aluminium in the field.")
+				sub.text = B.t("Refine beside the mine. Each ingot takes 4 bauxite and 2 L of water in 4 s. Hauling ingots saves three quarters of the cargo space.") if main.s.has_unlock("aluminium") else B.t("Refining one ingot takes 4 bauxite, 2 L of water and 4 s. Research Liquids and Freight vehicles, then test Aluminium in the field.")
 			"laddat": sub.text = B.t("One charged battery powers a 60 kW outpost for 30 s. The bank only covers the shortfall after other generators.")
 			"kristall": sub.text = B.t("Mine by hand on a crystal field. Open the map with M.")
 			_: sub.text = B.t("Raw material. Mined by hand or with a drill. The fields show on the map (M).")
@@ -5665,7 +5686,11 @@ func _rebuild_book() -> void:
 	if item in ["is", "drivcell"] and main.s.has_unlock("frostviken"):
 		frost_plan.build(self, book_right, item)
 	match item:
-		"bauxit", "aluminium": _book_station("raffinaderi")
+		"bauxit", "aluminium":
+			if main.s.has_unlock("aluminium"):
+				aluminium_plan.build(self, book_right)
+			else:
+				_book_station("raffinaderi")
 		"laddat":
 			_book_station("laddare")
 			_book_station("batteribank")
@@ -8959,6 +8984,8 @@ func _update_texts() -> void:
 	var details := ""
 	var so = s.current_side_order()
 	var io = s.current_ice_order()
+	var plan_link: bool = so != null and so.item == "aluminium" and s.research_open()
+	side_orders.mouse_filter = Control.MOUSE_FILTER_PASS if plan_link else Control.MOUSE_FILTER_IGNORE
 	var both: bool = (so != null and io != null) or tight # två sidokunder samtidigt: då får de korta texter
 	if so != null:
 		var sp := ""
@@ -8973,7 +9000,10 @@ func _update_texts() -> void:
 		var sun := []
 		for u in so.unlocks:
 			sun.append(B.t("blueprint ") + B.recipe_name(u.substr(7)).to_lower() if u.begins_with("recipe:") else B.t(B.UNLOCK_NAMES.get(u, u)))
-		details += B.t("\n\n[color=#aaaaaa]BERGSLAGET %d OF %d[/color]\n%s [b]%s[/b]\n%s") % [so.id, B.SIDE_ORDERS.size(), dot(so.item), B.t(so.text), sp]
+		var caption := B.t(so.text)
+		if plan_link:
+			caption = "[url=aluminium]" + caption + "  [color=#a9d492]" + (B.t("Plan") if s.has_unlock("aluminium") else B.t("Research")) + " →[/color][/url]"
+		details += B.t("\n\n[color=#aaaaaa]BERGSLAGET %d OF %d[/color]\n%s [b]%s[/b]\n%s") % [so.id, B.SIDE_ORDERS.size(), dot(so.item), caption, sp]
 		# rutan får inte växa över biblioteket: med tre kunder får sidokunderna korta texter
 		if full and not both:
 			details += "\n[color=#bbbbbb]%s[/color]" % B.t(so.flavor)

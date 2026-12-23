@@ -173,6 +173,37 @@ godot --headless --path . -s res://tests/campaign.gd -- --biofuel --timings
 godot --headless --path . -s res://tests/campaign.gd -- --charging --timings
 ```
 
+## Aluminiumraffinaderiet och Bergslagets leveranser
+
+23 december 2026. Vi körde två skriptade kampanjer från ett nytt garage till tio plåtar på månen med spelhastighet ×1. Båda lämnade odlingen efter 1:27:02. Den nya vägen minskade väntan i etapp 9 med **3 min 8 s**. Väntan avser stillastående tid i skriptet. Spelarens tid för att läsa, planera och välja plats tillkommer.
+
+| Händelse | Ett fordon per linje med `--charging` | Två bärare på aluminiumlinjen med `--aluminium` |
+| --- | ---: | ---: |
+| Första aluminiumlasset vid kajlagret | 1:39:59 | 1:39:03 |
+| Etapp 9, fältprov och transporter | 18 min 34,3 s | 15 min 26,3 s |
+| Varav väntan i etapp 9 | 8 min 2,0 s | 4 min 54,0 s |
+| Etapp 10, kraftmoduler och lastning | 5 min 40,6 s | 5 min 40,6 s |
+| Varav väntan i etapp 10 | 5 min 18,8 s | 5 min 2,5 s |
+| Väntan i båda etapperna | 13 min 20,8 s | 9 min 56,5 s |
+| Frostviken klar | 1:49:27 | 1:47:48 |
+| Tio plåtar på månen | 1:51:43 | 1:48:34 |
+| Simuleringssteg vid provets slut | 134 160 | 130 399 |
+
+**Första lasset.** Vi lät samma raffinaderi göra 46 i stället för 60 tackor före avfärd. Det sparade 56 s vid gruvan. [Kajlagret](screenshots/bergslaget-kaj.png) fick mata ut i full fart. Kajen tog emot 20 direkt och begränsade sedan takten till 12/min. Den första bäraren hämtade 25 medan vi ordnade litium och kolkraft. Två separata tester med exakt 68 tackor klarade båda beställningarna utan tappad takt, både i ett lass och med en påfyllning på 22 efter de första 46.
+
+**Nästa bygge.** När den första bäraren närmade sig kajen satte vi en till på samma linje. Den kostade 30 plåt, 10 stål och 6 motorer. Vi tog 20 aluminium ur lagret och använde också belöningen på 20. Batterilogistik och bygget av laddningslinjen tog 12 vardera. Vi startade monteringen med 16 och fyllde på med 24 från nästa transport. De sista 26 drivcellerna kom i omgångar på 18 och 8. Ett tidigare försök med för lite i första omgången fick Frostvikens klocka att börja om. Den valda vägen höll båda kundernas takt hela vägen och krävde fem extra handlingar och 108 fler rutor till fots. Antalet byggdelar och forskningsprojekt var oförändrat.
+
+**Omstart.** Laddning under fältprovet, lastningen och på månen ingick i båda körningarna. Vid omstart från etapp 8 blev tio sparfiler identiska på den nya vägen, från isrutten till etapp 11. Även den tidigare vägen gick att upprepa från samma utgångsläge.
+
+Kör från spelmappen. Använd separata befintliga kataloger med `--capture=<katalog>` för kontrollpunkter, sparfiler och rådgivarens förslag. Vid `--resume=8` kan du välja väg. Från etapp 9 krävs samma flagga som när du sparade.
+
+```text
+godot --headless --path . -s res://tests/campaign.gd -- --charging --timings
+godot --headless --path . -s res://tests/campaign.gd -- --aluminium --timings
+```
+
+Se [guiden till raffinaderiet och Bergslaget](README.md#aluminiumraffinaderiet-och-bergslagets-leveranser).
+
 ## Industriepoken till och med nivå 6 · 20 december 2026
 
 Nivå 7 öppnades efter **2 h 26 min 57 s** i normal spelhastighet. Vid konstant fyrdubbel fart motsvarar det ungefär 37 minuter. Den automatiska spelaren började i samma sparning som klarade månen, gick mellan lagren, flyttade uttömda borrar, betalade för byggen och lät fabriken tillverka och leverera varorna. Målgången på månen fanns kvar efter varje omladdning.
