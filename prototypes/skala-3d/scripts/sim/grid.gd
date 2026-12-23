@@ -28,6 +28,7 @@ var production: Production # endast aktiva rutnät, aldrig ritbord eller provmä
 var entities: Array = []
 var next_id := 1
 var rev := 0
+var output_rev := 0 # Ändrad varusort i en lagerutgång påverkar spårning, inte simuleringens rutnät.
 var parts_rev := 0 # påverkar vilka delar som ingår i varje grupp
 var fluid_rev := 0 # rör, vätskemaskiner och biokraftverk
 var power_rev := 0 # ändras bara när stolpar, kraftverk, borrar eller containrar byggs, rivs eller ändras
@@ -1675,7 +1676,9 @@ func _tick_instance(ctx, inst: Dictionary) -> void:
 			if o.item == "sondmodul" and production != null:
 				ctx.record_probe_output(self, card)
 			if o.item == "motor" and production != null and ctx.order_idx == 3 and not ctx.first_steps.has("motor"):
-				ctx.record_motor_output(self, inst, card)
+				ctx.record_first_output(self, inst, card, "motor")
+			elif o.item == "kretskort" and production != null and ctx.order_idx <= 4 and not ctx.first_steps.kretskort:
+				ctx.record_first_output(self, inst, card, "kretskort")
 			if meters.has(inst.id):
 				var counts: Dictionary = meters[inst.id].shipped
 				counts[k] = counts.get(k, 0) + 1

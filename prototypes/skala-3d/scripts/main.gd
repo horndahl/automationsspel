@@ -3922,9 +3922,9 @@ func _handle_events() -> void:
 				play("seal", -3.0)
 				if ev.data.get("first", false):
 					hud.first_note(ev)
-			"first_motor", "first_chore", "first_wave":
+			"first_motor", "first_board", "first_chore", "first_wave":
 				hud.first_note(ev)
-				if ev.kind == "first_motor" and view == "floor":
+				if ev.kind in ["first_motor", "first_board"] and view == "floor":
 					var line = s.world.find_id(ev.id)
 					if line != null:
 						_spawn_particles(Vector3(line.x + line.w * 0.5, 1.8, line.y + line.h * 0.5), Color("ffcd84"), 16)
@@ -6427,6 +6427,15 @@ func _test_steady_production() -> void:
 	var depot = s.world.at(48,17)
 	var mid: String = s.world.at(42,16).module_id
 	var count: int = s.containers().size()
+	var unit = s.world.at(42,16)
+	_st("basproduktion visar kapacitet och verkliga inportar", base.chain.line_id == unit.id and base.chain.capacity > 0 and not base.chain.inputs.is_empty())
+	var chain = base.chain
+	panel.refresh(true)
+	_st("salduppdatering bygger inte om matningen", is_same(chain, base.chain))
+	base.body.find_child("TraceBelts", true, false).pressed.emit()
+	_st("följ banden går till exakt rätt kopia", not hud.window_visible() and hud.flow_id == unit.id)
+	hud.end_flow()
+	panel.open_base("navigator", unit.id)
 	_st("följer utgången till rätt lager utan att välja råvarulagren", base.stores.keys() == [depot.id] and not depot.has("fill_to"))
 	if base.stores.has(depot.id):
 		base.stores[depot.id].pick.item_selected.emit(1)
@@ -7080,6 +7089,14 @@ func _test_advisor() -> void:
 	s.order_idx = 4
 	hud._update_texts()
 	_st("en enda genväg när projektraden redan är synlig", hud.step_button.visible and guide.tip.target == "ugn" and not guide.action.visible)
+	s.unlocks.append_array(["ugn", "recipe:kretskort", "recipe:ram"])
+	s.store.wafer = 1
+	hud._update_texts()
+	_st("samma vara har separata mål för recept och matning", hud.step_target == "kretskort" and guide.tip.action == "Steady production" and guide.action.visible)
+	guide.action.pressed.emit()
+	var base = hud.production_panel.base
+	_st("rådgivaren öppnar en plan utan att placera något", hud.production_panel.visible and base.item == "kretskort" and base.chain.line_id < 0 and base.chain.inputs.size() == 2 and s.store.wafer == 1)
+	hud.close_window()
 	s.order_idx = B.ORDERS.size() - 1
 	if not s.has_unlock("frostviken"):
 		s.unlocks.append("frostviken")
@@ -7148,7 +7165,7 @@ func _test_advisor_notices() -> void:
 	panel.refresh(13.0)
 	_st("smältverket öppnar ett frivilligt stålråd", panel.visible and panel.kind == "steel")
 	panel.link.pressed.emit()
-	_st("stålrådet går till rätt recept", hud.book_visible() and hud.book_item == "stal")
+	_st("stålrådet går till stållinjens matning", hud.production_panel.visible and hud.production_panel.base.item == "stal" and hud.production_panel.base.chain.inputs.size() == 2)
 	hud.close_window()
 	panel.refresh(17.0)
 	_st("stålrådet upprepas inte", not panel.visible)

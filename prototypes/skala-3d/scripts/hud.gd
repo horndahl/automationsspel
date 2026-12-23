@@ -5873,7 +5873,7 @@ func _show_first_note(now: int) -> void:
 	messages.clear()
 	messages.append({"note":note, "text":note.title, "until":now + 6500, "error":false})
 	_render_messages()
-	if note.kind == "first_motor":
+	if note.kind in ["first_motor", "first_board"]:
 		main.play("working", -5.0)
 	elif note.kind == "first_chore":
 		main.play("learned", -5.0)
@@ -7306,7 +7306,20 @@ func _selected_block(sel: Dictionary) -> void:
 					edit.tooltip_text = B.t("These %d copies share a design. Edit it once and seal again to see what each copy needs.") % copies
 			row.add_child(edit)
 			context_box.add_child(row)
-			context_box.add_child(_flow_button())
+			var links := HBoxContainer.new()
+			var flow := _flow_button()
+			flow.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			links.add_child(flow)
+			var version = s.get_version(sel.module_id, sel.version)
+			if version != null:
+				for out in version.card.outputs:
+					if out.rate > 0:
+						var grow := _top(B.t("Build on this"), "produktion", production_panel.open_base.bind(out.item, sel.id),
+							B.t("See the inputs, suppliers and capacity of this line."))
+						grow.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+						links.add_child(grow)
+						break
+			context_box.add_child(links)
 		"power":
 			if sel.ptype == "biokraft":
 				_liquid_link(sel)

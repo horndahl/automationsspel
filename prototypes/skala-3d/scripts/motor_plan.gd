@@ -37,6 +37,7 @@ func sample(s) -> Dictionary:
 			best = rate
 			plan = B.tname(m.name)
 	var capacity := 0.0
+	var lines := 0
 	var problem := ""
 	var material := ""
 	for e in s.containers():
@@ -44,18 +45,22 @@ func sample(s) -> Dictionary:
 		if rate <= 0.0:
 			continue
 		capacity += rate
+		lines += 1
 		if e.flow.status == "noel":
 			problem = "noel"
 		elif problem == "" and e.flow.status in ["starve", "block"]:
 			problem = e.flow.status
 			material = e.flow.reason
 	var stock := 0
+	var combined := 0
 	for e in s.depots():
-		stock = maxi(stock, Grid.stock_free(e, "motor"))
+		var available := Grid.stock_free(e, "motor")
+		stock = maxi(stock, available)
+		combined += available
 	var actual: Vector3 = s.production.rates(60).get("motor", Vector3.ZERO)
 	_data = {"name": plan, "rate": best, "copies": ceili(ORDER.amount / best) if best > 0 else 0,
 		"capacity": capacity, "made": actual.x, "delivered": int(s.flow_rate("motor")),
-		"stock": stock, "problem": problem, "material": material}
+		"stock": stock, "combined": combined, "lines":lines, "problem": problem, "material": material}
 	return _data
 
 static func pace(rate: float) -> String:
@@ -69,12 +74,16 @@ static func advice(d: Dictionary) -> String:
 		return B.t("The dock is on pace. Keep this line running until the timer finishes.")
 	if d.stock >= BUFFER:
 		return B.t("You have enough in storage. Set the belt output to %d/min and connect it to the dock.") % ORDER.amount
+	if d.get("combined", 0) >= BUFFER and d.delivered == 0:
+		return B.t("Your storages have %d motors between them. Gather %d in one storage and feed the dock at %d/min.") % [d.combined, BUFFER, ORDER.amount]
 	if d.problem == "noel":
 		return B.t("A motor line has no power. Check its nearest power pole.")
 	if d.problem == "block":
 		return B.t("Motors are stuck. Follow the belt from the green output to find the blockage.")
 	if d.problem == "starve" and d.material in B.ITEMS:
 		return B.t("A motor line needs %s. Follow its input belt back to the source.") % B.item_name(d.material).to_lower()
+	if d.delivered > 0 and d.stock > 0:
+		return B.t("The countdown starts when the dock receives %d motors in one minute.") % ORDER.amount
 	if d.rate <= 0 and d.capacity <= 0:
 		return B.t("Try the sample line to see how to get a motor out of the assembler.")
 	if d.capacity == 0:

@@ -27,6 +27,20 @@ static func _send(grid, e: Dictionary, dest: Vector2i, d: int, item: String, s) 
 			return d != Grid.opposite(e.rot)
 		"power": return e.ptype == "batteribank" and item == "batteri"
 		"vatska": return Grid.fluid_recipe(e).get("items", {}).has(item)
+		"sink":
+			# Precis som i lagrets utmatning krävs ett rakt band från framsidan.
+			# Ett tomt lager är fortfarande anslutet. Saldot visas separat.
+			if e.role != "depot" or e.rot != d:
+				return false
+			var belt = grid.at(dest.x, dest.y)
+			if belt == null or belt.kind != "belt" or belt.rot != d:
+				return false
+			if not e.has("hub"):
+				return Vector2i(e.x, e.y) + STEP[d] == dest
+			for i in 2:
+				if Grid.hub_exit(e, i) == dest:
+					return e.lanes[i].item in ["", item]
+			return false
 		"drill", "source":
 			return e.get("item") == item and grid._feeds(e, dest, d, s)
 		"instance":

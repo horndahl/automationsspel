@@ -34,7 +34,7 @@ func refresh(id: int) -> void:
 			_plan = {}
 			dirty = true
 		var grid = main.s.world
-		var key := [grid.get_instance_id(), grid.rev, id]
+		var key := [grid.get_instance_id(), grid.rev, grid.output_rev, id]
 		if key != _key:
 			_key = key
 			_unit = grid.find_id(id)

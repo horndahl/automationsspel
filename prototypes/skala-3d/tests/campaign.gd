@@ -6,11 +6,13 @@ extends SceneTree
 ## --timings mäter uttrycklig väntan, skild från gång och manuellt arbete.
 ## --steady bygger fasta linjer efter första omgången stål och kretskort.
 ## --overlap använder samma linjer och gör nästa jobb medan det förra går.
+## --link-lines bygger två fasta linjer redan under motorordern. Ett band mellan dem matar två omgångar kretskort.
 ## Med --capture sparas också rådgivarens förslag var tionde spelsekund.
 const Advisor = preload("res://scripts/advisor.gd")
 const B = preload("res://scripts/sim/balance.gd")
 const Game = preload("res://scripts/sim/game.gd")
 const Grid = preload("res://scripts/sim/grid.gd")
+const Graph = preload("res://scripts/supply_graph.gd")
 var s
 var capture := ""
 var failed := false
@@ -27,7 +29,8 @@ var advice: FileAccess
 var idle_ticks := 0
 # Kontrollomgång med samma leveranser och samma slutlager men enbart grundreceptet.
 var paired := not OS.get_cmdline_user_args().has("--single-servos")
-var overlap := OS.get_cmdline_user_args().has("--overlap")
+var linked := OS.get_cmdline_user_args().has("--link-lines")
+var overlap := linked or OS.get_cmdline_user_args().has("--overlap")
 var steady := overlap or OS.get_cmdline_user_args().has("--steady")
 
 func _initialize() -> void:
@@ -61,8 +64,8 @@ func _initialize() -> void:
 			printerr("Kunde inte läsa kampanjen")
 			quit(1)
 			return
-		if overlap != data.get("overlap", false) or (stage > 3 and steady != data.get("steady", false)):
-			printerr("Välj samma produktionssätt som vid kontrollpunkten (--steady, --overlap eller utan).")
+		if overlap != data.get("overlap", false) or (stage > 3 and steady != data.get("steady", false)) or (stage >= 2 and linked != data.get("linked", false)):
+			printerr("Välj samma produktionssätt som vid kontrollpunkten (--steady, --overlap, --link-lines eller utan).")
 			quit(1)
 			return
 		recipes = data.recipes
@@ -109,7 +112,7 @@ func _initialize() -> void:
 			if dest == null:
 				check(false, "Kan inte skriva kontrollpunkt")
 				break
-			dest.store_var({"state": s.snapshot(), "steady": steady, "overlap": overlap, "recipes": recipes, "walked": walked, "driven": driven, "actions": actions})
+			dest.store_var({"state": s.snapshot(), "steady": steady, "overlap": overlap, "linked": linked, "recipes": recipes, "walked": walked, "driven": driven, "actions": actions})
 			dest.close()
 	print("KAMPANJ ", "FEL" if failed else "OK", " etapp ", stage, "  ", s.tick_n, " steg, ", roundi(walked), " rutor till fots, ",
 		roundi(driven), " med bil, ", actions, " handlingar, ", s.research_done.size(), " projekt, ",
@@ -533,14 +536,29 @@ func startup() -> void:
 	if overlap:
 		workshop()
 		save_view("motor-buffer")
-		batch("wafer", 80)
+		if linked:
+			steady_lines(["wafer", "kretskort"])
+			prepare("wafer", 80)
+			deposit(BASE_LINES.kretskort + INLETS[1], "trad", 160)
+			check_feeds()
+			save_view("connected")
+			supply("plat", 135)
+			supply("trad", 90)
+			supply("motor", 18)
+			expand_motors()
+		else:
+			batch("wafer", 80)
 	supply("motor", 138)
 	expect(s.lager_rate(DOCK.x, DOCK.y, 45), "Motorer till kajen")
 	deposit(DOCK, "motor", 138)
-	if overlap:
+	if overlap and not linked:
 		start_batch("kretskort", 80)
 	wait_for(func(): return s.flow_hold >= B.TPS * 25, 100, "starta motortakten")
 	save_view("motors")
+	if linked:
+		check(s.first_steps.kretskort, "Första kretskortet ska ha lämnat linjen före smältverket")
+		research("smaltverk")
+		start_batch("stal", 90)
 	wait_for(func(): return s.order_idx == 4, 190, "45 motorer/min")
 
 const WORK := Vector2i(18, 18)
@@ -566,26 +584,59 @@ const BASE_LINES := {"stal": Vector2i(5, 5), "wafer": Vector2i(13, 5), "kretskor
 const OUTPUT := Vector2i(3, 0)
 const INLETS := [Vector2i(-2, 0), Vector2i(1, -2)]
 
-func steady_lines() -> void:
-	for it in BASE_LINES:
+func steady_lines(items: Array) -> void:
+	for it in items:
 		if failed:
 			return
 		var p: Vector2i = BASE_LINES[it]
+		design(it)
 		supply("plat", 60)
 		supply("trad", 30)
 		supply("motor", 6)
 		line(it, p)
 		for i in B.RECIPES[it].inputs.size():
 			var rot: int = 1 + i
-			depot(p + INLETS[i], rot)
+			if not (linked and it == "kretskort" and i == 0):
+				depot(p + INLETS[i], rot)
 			belt(p + INLETS[i] + Vector2i(Grid.DX[rot], Grid.DY[rot]), rot)
 		belt(p + Vector2i(2, 0))
+		if linked and it == "wafer":
+			for x in range(p.x + OUTPUT.x, BASE_LINES.kretskort.x + INLETS[0].x + 1):
+				belt(Vector2i(x, p.y))
+			wind(p + Vector2i(-2, -3))
+			continue
 		depot(p + OUTPUT)
 		wind(p + Vector2i(-2, -3))
 		if failed:
 			return
 		var dst: Vector2i = p + OUTPUT
 		expect(s.lager_fill(s.world.at(dst.x, dst.y).id, it, 100), "Fyll till 100 " + it)
+
+func separate_lines() -> void:
+	# Nästa sats behövs till sensorer. Återställ samma två lager som i kontrollprovet.
+	var a: Vector2i = BASE_LINES.wafer + OUTPUT
+	var b: Vector2i = BASE_LINES.kretskort + INLETS[0]
+	for x in range(a.x, b.x + 1):
+		near(Vector2i(x, a.y))
+		var belt_cell = s.world.at(x, a.y)
+		check(belt_cell != null and belt_cell.kind == "belt" and belt_cell.item == null, "Bandet ska vara tomt")
+		if failed:
+			return
+		expect(s.remove_at("floor", x, a.y), "Ta tillbaka förbindelsebandet")
+	depot(a)
+	depot(b)
+	expect(s.lager_fill(s.world.at(a.x, a.y).id, "wafer", 100), "Fyll till 100 wafer")
+
+func check_feeds() -> void:
+	if failed:
+		return
+	var oven = s.world.at(BASE_LINES.wafer.x, BASE_LINES.wafer.y)
+	var board = s.world.at(BASE_LINES.kretskort.x, BASE_LINES.kretskort.y)
+	var supply: Vector2i = BASE_LINES.kretskort + INLETS[1]
+	var wire = s.world.at(supply.x, supply.y)
+	var inputs: Array = Graph.trace(s, board).branches.filter(func(b): return b.input)
+	check(inputs.any(func(b): return b.item == "wafer" and b.ends == [oven.id]), "Wafer direkt från ugnen")
+	check(inputs.any(func(b): return b.item == "trad" and b.ends == [wire.id]), "Tråd på eget band från lager")
 
 func prepare(it: String, n: int) -> void:
 	if not steady or failed:
@@ -667,7 +718,9 @@ func ship(p: Vector2i, it: String, n: int, rate: int) -> void:
 	deposit(p, it, n)
 
 func circuits() -> void:
-	if overlap:
+	if linked:
+		collect_prepared("kretskort", 80)
+	elif overlap:
 		finish_batch("kretskort", 80)
 	else:
 		workshop()
@@ -677,8 +730,11 @@ func circuits() -> void:
 	ship(DOCK, "kretskort", 32, 10)
 	research("sensor")
 	research("servo")
-	research("smaltverk")
-	batch("stal", 90)
+	if linked:
+		finish_batch("stal", 90)
+	else:
+		research("smaltverk")
+		batch("stal", 90)
 	wait_for(func(): return s.order_idx >= 5, 200, "kretskort till kajen")
 	ship(DOCK, "stal", 20, 60)
 	research("tryck")
@@ -696,14 +752,18 @@ func circuits() -> void:
 const EXTRA := {"motor": Vector2i(1, 26), "kisel": Vector2i(-22, -12), "kol": Vector2i(-27, 30), "plat": Vector2i(26, -30)}
 const CRYSTAL := Vector2i(18, 23)
 
+func expand_motors() -> void:
+	# Återanvänd samma ritning vid två rikare fält.
+	line("motor", Vector2i(-5, 25))
+	connect_motor(EXTRA.motor, Vector2i(-14, 15), Vector2i(-11, 44))
+	wait_for(func(): return stock(EXTRA.motor, "motor")>0, 80, "motorfabriken i väster")
+
 func second_factory() -> void:
 	supply("plat", 195)
 	supply("trad", 180)
 	supply("motor", 55)
-	# Den andra fabriken använder samma motorritning vid två rikare fält.
-	line("motor", Vector2i(-5, 25))
-	connect_motor(EXTRA.motor, Vector2i(-14, 15), Vector2i(-11, 44))
-	wait_for(func(): return stock(EXTRA.motor, "motor")>0, 80, "motorfabriken i väster")
+	if not linked:
+		expand_motors()
 	for it in ["plat", "kisel", "kol"]:
 		supply("plat", 55)
 		mill(EXTRA[it] - Vector2i(6 if it == "plat" else 3, 0), it, EXTRA[it])
@@ -712,23 +772,33 @@ func second_factory() -> void:
 	expect(s.teach_robot(1, [{"k": "mine", "c": Vector2i(18, 26), "p": s.player, "n": 10},
 		{"k": "feed", "c": CRYSTAL, "p": s.player}]), "Visa kristallbrytning")
 	if steady:
-		steady_lines()
+		steady_lines(["stal"] if linked else BASE_LINES.keys())
 		prepare("wafer", 80)
+		if linked:
+			deposit(BASE_LINES.kretskort + INLETS[1], "trad", 160)
 		prepare("stal", 90)
 	# Forska och leverera till Bergslaget medan lärlingen samlar kristall.
 	batch("kolfiber", 20)
+	if linked:
+		check_feeds()
+		save_view("linked")
 	batch("tryckkarl", 20)
 	ship(DOCK, "tryckkarl", 20, 6)
-	batch("wafer", 80)
+	if not linked:
+		batch("wafer", 80)
 	# Lägg första omgången på slipverket. Resten tillverkas under linskörningen.
 	var first_boards: int = s.research_cost("slipverk").kretskort + B.MACHINES.slipverk.cost.kretskort
 	if overlap:
-		prepare("kretskort", 80)
+		if not linked:
+			prepare("kretskort", 80)
 		collect_prepared("kretskort", first_boards)
 	else:
 		batch("kretskort", 80)
 	check(stock(CRYSTAL, "kristall")>0, "kristallbrytning")
 	batch("stal", 90)
+	if linked and not failed:
+		wait_for(func(): return stock(BASE_LINES.kretskort + OUTPUT, "kretskort") >= 80 - first_boards, 360, "Kopplade kretskort")
+		separate_lines()
 	prepare("wafer", 55 if paired else 80)
 	prepare("stal", 94)
 	research("slipverk")

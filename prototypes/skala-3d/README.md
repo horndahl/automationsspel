@@ -516,7 +516,13 @@ I demot kör en bärare hela sträckan till lagret vid **52, 23**. Den åker så
 
 ## Låt basproduktionen arbeta medan du bygger
 
-Öppna **Produktion (T) → [Basproduktion](screenshots/basproduktion.png)**. Stål, wafer och kretskort visas när recepten blir tillgängliga. Du kan också välja andra varor som dina ritningar ger. Listan till vänster visar hur mycket som ligger i alla lager tillsammans.
+Klicka på en container och välj **[Bygg vidare](screenshots/produktionskedja.png)**. Då öppnas **Produktion (T) → Basproduktion** för just den kopian. Har du flera kan du växla mellan dem med namn och koordinater. Du kan också öppna vyn direkt med T och planera utifrån ett upptäckt recept eller en förseglad ritning.
+
+Prova med en waferlinje. Välj **Bygg vidare → Kretskort**. En vanlig montering kan göra 15 kretskort i minuten med 15 wafer och 30 tråd. Led wafer direkt från ugnen och dra ett annat band till trådens inport. Har du en egen ritning ser du i stället dess inportar och kapacitet.
+
+Pilarna visar varifrån varje band kommer. Ett streckat avbrott betyder att spelet inte hittar en ansluten källa för varan. Kartnålen visar källan eller en möjlig leverantör. **Följ banden** öppnar flödet i fabriken. Ett lager med noll tillgängliga varor kan vara rätt anslutet. Siffran vid inporten räknar bort lagrets lägsta saldo. Listan till vänster visar hela saldot i alla lager.
+
+### Bygg upp en reserv
 
 1. Välj vara. **Bibliotek** öppnar din ritning. **Ställ ut** lägger den senaste versionen i handen. Du väljer plats och betalar vid bygget. Finns ingen ritning kan du öppna receptet och bygga en egen på ritbordet.
 2. Anslut kraft och råvaror. Dra ett eget band från utporten till ett lager. **Visa linjen** hittar den utställda kopian. Kartnålen vid lagret visar vart bandet går.
@@ -525,7 +531,7 @@ I demot kör en bärare hela sträckan till lagret vid **52, 23**. Den åker så
 
 Gränsen gäller bara band in för den valda varan i det lagret. Den skyddar inget saldo och beställer inga transporter. Lärlingar, fordon och egna insättningar kan fortfarande lämna mer. Dela upp blandade band före lagret så att en väntande vara inte blockerar resten.
 
-Rådgivaren ger ett valfritt tips när tillverkningen av stål, wafer eller kretskort har nått en bunt och börjar igen efter minst 30 spelsekunder utan produktion. Tipset visas högst en gång per vara och uteblir om du redan har ett påfyllningsmål för varan.
+Rådgivaren ger ett valfritt tips när tillverkningen av stål, wafer eller kretskort har nått en bunt och börjar igen efter minst 30 spelsekunder utan produktion. Tipset visas högst en gång per vara och uteblir om du redan har ett påfyllningsmål för varan eller en linje som matar nästa container.
 
 ## Följ nästa delmål
 

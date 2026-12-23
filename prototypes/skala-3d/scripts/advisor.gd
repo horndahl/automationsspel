@@ -257,7 +257,7 @@ func open_tip(advice: Dictionary) -> void:
 		"Recipes": hud.show_book(true, advice.target)
 		"Expedition": hud.show_expedition(true)
 		"Order book": hud.show_industry(true)
-		"Steady production": hud.production_panel.open_base(advice.target)
+		"Steady production": hud.production_panel.open_base(advice.target, advice.get("line_id", -1))
 		"Production": hud.show_production(true)
 
 # Pausen hör till ämnet, så ett ändrat antal i en text väcker inte samma råd.
@@ -327,8 +327,8 @@ func refresh() -> void:
 			van_link.text = van
 			van_link.icon = hud.pack_icon()
 			van_link.tooltip_text = B.t("Supply van") + "  ·  Q"
-	# Kretskort och sondmoduler har redan en klickbar rad med material och takt.
-	action.visible = not _muted and action.text != "" and (hud.step_target == "" or hud.step_target != tip.target or tip.action == "Show stop")
+	# Ordern kan öppna receptet för samma vara. Behåll knappen till spelarens riktiga linje.
+	action.visible = not _muted and action.text != "" and (hud.step_target == "" or hud.step_target != tip.target or tip.action in ["Show stop", "Steady production"])
 	_update_body()
 	visible = not tip.is_empty() or research_link.visible or van_link.visible or apprentice_link.visible
 
@@ -595,15 +595,23 @@ static func suggest(s, view: String, motors: MotorPlan = null, assembly: Assembl
 					return _project(s, id)
 			var plan := motors if motors != null else MotorPlan.new()
 			var data := plan.sample(s)
-			if data.problem == "" and data.delivered == 0 and data.made > 0 and data.stock > 0 and data.stock < MotorPlan.BUFFER and data.capacity < order.amount:
+			if data.delivered == 0 and data.stock < MotorPlan.BUFFER and data.combined >= MotorPlan.BUFFER:
+				return _tip(MotorPlan.advice(data), "Steady production", "motor")
+			if data.problem == "" and data.delivered == 0 and data.made > 0 and data.stock > 0 and data.combined < MotorPlan.BUFFER and data.capacity < order.amount:
+				if data.combined + data.made >= MotorPlan.BUFFER:
+					return _tip(B.t("%d/%d motors in storage. At %d, set the output to %d/min and connect the dock.") % [data.combined, MotorPlan.BUFFER, MotorPlan.BUFFER, order.amount], "Steady production", "motor")
 				var option := _prepare_boards(s, data.stock)
 				if not option.is_empty():
 					return option
+				if not data.name.is_empty() and data.lines == 1:
+					return _meanwhile(B.t("%d/%d motors in storage. Place another copy of %s by fresh ore while the first one runs.") % [data.stock, MotorPlan.BUFFER, data.name], "Steady production", "motor")
+				if data.combined > data.stock:
+					return _tip(B.t("%d/%d motors across your storages. Collect them in one storage for the dock.") % [data.combined, MotorPlan.BUFFER], "Steady production", "motor")
 			return _tip(MotorPlan.advice(data), "Recipes", "motor")
 		"kretskort":
 			if not s.research_is_done("ugn"):
 				return _project(s, "ugn")
-			return _tip(B.t("Try a new container on the drawing board (Tab). Connect a furnace and wire to a circuit board assembler."), "Recipes", order.item)
+			return _board_step(s)
 		"sondmodul":
 			var id := ProbePlan.next_project(s)
 			if id != "":
@@ -686,7 +694,9 @@ static func steel_tip(s) -> Dictionary:
 		return _locate(B.t("Let storage collect steel from this line. Leave the outgoing belt off until you have %d steel for building.") % B.STACK, "Show line", e)
 	if not s.has_unlock("lager"):
 		return _tip(B.t("Feed metal and coal into a smelter. Research Storage to keep %d steel handy for building.") % B.STACK, "Research", "lager")
-	return _tip(B.t("On the drawing board (Tab), feed metal and coal into a smelter. Run the output to storage and save %d steel for building.") % B.STACK, "Recipes", "stal")
+	if _has_design(s, "stal"):
+		return _tip(B.t("Your steel design is ready. Place it near metal and coal and feed a storage."), "Steady production", "stal")
+	return _tip(B.t("On the drawing board (Tab), feed metal and coal into a smelter. Run the output to storage and save %d steel for building.") % B.STACK, "Steady production", "stal")
 
 static func _garage_power(s, need: int) -> Dictionary:
 	var socket = s.garage_socket()
@@ -894,21 +904,82 @@ static func _running(s) -> Dictionary:
 					running[output.item] = true
 	return running
 
+static func _has_design(s, it: String) -> bool:
+	return s.library.any(func(m): return m.versions[-1].card.outputs.any(func(o): return o.item == it and o.rate > 0))
+
+static func _producer(s, it: String) -> Dictionary:
+	var found := {}
+	for e in s.containers():
+		var v = s.get_version(e.module_id, e.version)
+		if v != null and v.card.outputs.any(func(o): return o.item == it and o.rate > 0):
+			found = e
+			if e.flow.status == "work":
+				break
+	return found
+
+## Följ den installerade ritningen. Den kan t.ex. ta harts i stället för tråd.
+static func _line_step(s, e: Dictionary, it: String) -> Dictionary:
+	var label := B.tname(s.get_module(e.module_id).name)
+	var msg := B.t("Check the inputs and the belt to the dock.")
+	if e.flow.status == "starve" and e.flow.reason in B.ITEMS:
+		msg = B.t("Waiting for %s. Trace the belt back to its source.") % B.item_name(e.flow.reason).to_lower()
+	elif e.flow.status == "noel":
+		msg = B.t("This line needs power.")
+	elif e.flow.status == "block":
+		msg = B.t("Output full · add a belt or storage.")
+	var tip := _tip(label + "  ·  " + msg, "Steady production", it)
+	tip.line_id = e.id
+	return tip
+
+static func _board_step(s, preparing := false) -> Dictionary:
+	var board := _producer(s, "kretskort")
+	if not board.is_empty():
+		if board.flow.status == "work":
+			if preparing:
+				return {}
+			var advice := _tip(B.t("Boards are coming off the line. Feed the dock at %d/min and save the rest for research.") % B.ORDERS[4].amount, "Steady production", "kretskort")
+			advice.line_id = board.id
+			return advice
+		return _line_step(s, board, "kretskort")
+	if _has_design(s, "kretskort"):
+		return _tip(B.t("Your circuit board design is ready. Place a copy and connect each input to its own belt."), "Steady production", "kretskort")
+	var wafer := _producer(s, "wafer")
+	if not wafer.is_empty():
+		if wafer.flow.status in ["noel", "starve"] and s.research_stock("wafer") == 0:
+			return _line_step(s, wafer, "wafer")
+		return _tip(B.t("Keep your wafer line. Make a circuit board design with two inputs and run separate belts for wafers and wire."), "Steady production", "kretskort")
+	if s.research_stock("wafer") > 0:
+		return _tip(B.t("Try an assembler on the drawing board. One wafer and two wires make a circuit board."), "Steady production", "kretskort")
+	if _has_design(s, "wafer"):
+		return _tip(B.t("Place your wafer design by silicon. Leave space at the output for the circuit board line."), "Steady production", "wafer")
+	return _tip(B.t("Feed silicon into a furnace to make wafers."), "Steady production", "wafer")
+
 static func _prepare_boards(s, stock := 0) -> Dictionary:
-	if not s.recipe_known("wafer") or not s.recipe_known("kretskort"):
+	if not s.recipe_known("wafer") or not s.recipe_known("kretskort") or s.production.has_unit("kretskort"):
 		return {}
-	var running := _running(s)
-	if running.has("kretskort") or s.production.has_unit("kretskort"):
+	var step := _board_step(s, true)
+	if not step.is_empty():
+		step.parallel = true
+		var prefix := B.t("%d/%d motors in storage.") % [stock, MotorPlan.BUFFER] if stock > 0 else B.t("Motors are on pace.")
+		step.text = prefix + " " + step.text
+	return step
+
+static func _prepare_steel(s) -> Dictionary:
+	if s.research_active != "":
 		return {}
-	var prefix := B.t("While the buffer fills to %d motors, you can prepare for the next order. ") % MotorPlan.BUFFER if stock > 0 else B.t("Motors are on pace. ")
-	if not running.has("wafer") and s.research_stock("wafer") == 0:
-		return _meanwhile(prefix + B.t("Feed silicon into a furnace to make wafers."), "Steady production", "wafer")
-	return _meanwhile(prefix + B.t("Try an assembler on the drawing board. One wafer and two wires make a circuit board."), "Recipes", "kretskort")
+	if s.research_state("smaltverk") == "open" and s.research_stock("motor") >= s.research_cost("smaltverk").motor:
+		return _meanwhile(B.t("Research the Smelter while you wait. Bergslaget will need steel."), "Research", "smaltverk")
+	if s.has_unlock("smaltverk") and _producer(s, "stal").is_empty():
+		var tip := steel_tip(s)
+		if not tip.is_empty():
+			tip.parallel = true
+		return tip
+	return {}
 
 static func _alongside(s, item: String) -> Dictionary:
 	var running := _running(s)
-	if item == "kretskort" and running.has(item) and s.research_state("smaltverk") == "open" and s.research_stock("motor") >= s.research_cost("smaltverk").motor:
-		return _meanwhile(B.t("Boards are coming off the line. Research the Smelter to supply Bergslaget with steel."), "Research", "smaltverk")
+	if item == "kretskort" and running.has(item):
+		return _prepare_steel(s)
 	if item == "sondmodul":
 		if running.has("kretskort") and not running.has(item) and s.research_state("slipverk") == "open" and s.research_active == "":
 			var cost: Dictionary = s.research_cost("slipverk")
@@ -946,6 +1017,10 @@ static func _prepare_beds(s) -> Dictionary:
 static func _on_pace(s, item: String) -> Dictionary:
 	if item == "motor":
 		var option := _prepare_boards(s)
+		if not option.is_empty():
+			return option
+	if item in ["motor", "kretskort"] and s.production.has_unit("kretskort"):
+		var option := _prepare_steel(s)
 		if not option.is_empty():
 			return option
 	if item == "manlandare":

@@ -3,6 +3,7 @@ extends PanelContainer
 const B = preload("res://scripts/sim/balance.gd")
 const Models = preload("res://scripts/models.gd")
 const MotorPlan = preload("res://scripts/motor_plan.gd")
+const Graph = preload("res://scripts/supply_graph.gd")
 
 static func describe(s, event: Dictionary) -> Dictionary:
 	var title: String
@@ -21,6 +22,22 @@ static func describe(s, event: Dictionary) -> Dictionary:
 			title = B.t("Your factory made a motor")
 			detail = B.t("The first motor has left %s. The line can run on its own.") % line
 			product = "motor"
+		"first_board":
+			product = "kretskort"
+			title = B.t("Your first circuit board")
+			detail = B.t("%s made a circuit board. Keep the line for sensors and servos.") % line
+			# Spåra en enda gång, när utporten lämnar ifrån sig det första kortet.
+			var unit = s.world.find_id(event.id)
+			if unit != null:
+				for b in Graph.trace(s, unit).branches:
+					if not b.input:
+						continue
+					for id in b.ends:
+						var other = s.world.find_id(id)
+						if other != null and other.kind == "instance":
+							title = B.t("Your lines work together")
+							detail = B.t("%s → %s  ·  The first circuit board is out!") % [B.tname(s.get_module(other.module_id).name), line]
+							return {"title":title, "detail":detail, "tool":tool, "product":product, "kind":event.kind}
 		"first_chore":
 			tool = "robot"
 			title = B.t("Apprentice %d learned the chore") % event.robot

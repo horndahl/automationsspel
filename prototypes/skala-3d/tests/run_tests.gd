@@ -76,6 +76,7 @@ func _init() -> void:
 	_large_factory_tests()
 	_port_lookup_tests()
 	_queue_tests()
+	_line_chain_tests()
 	_depot_sign_tests()
 	_prepared_save_tests()
 	_autosave_tests()
@@ -296,6 +297,53 @@ func _port_lookup_tests() -> void:
 	g.touch()
 	check("en vriden inport tappar sin gamla anslutning",
 		not g.offer(s, 0, 0, "stal", 1) and g.offer(s, 3, 0, "stal", 2))
+
+func _line_chain_tests() -> void:
+	var s = Demo.floor_phase()
+	var bin := Grid.make_sink(0, 0, 1, "depot")
+	bin.inv = {}
+	s.world.add(bin)
+	var belt: Dictionary = s.world.add(Grid.make_belt(1, 0, 1))
+	var cell := Vector2i(1, 0)
+	check("ett tomt lager är anslutet till bandet framför", Graph._send(s.world, bin, cell, 1, "wafer", s))
+	belt.rot = 2
+	check("ett tvärgående band kan inte hämta ur lagret", not Graph._send(s.world, bin, cell, 1, "wafer", s))
+	var hub := Grid.make_sink(5, 0, 1, "depot")
+	hub.merge({"inv":{"trad":5}, "hub":1, "lanes":[{"item":"", "per_min":0, "cooldown":0},{"item":"trad", "per_min":0, "cooldown":0}]})
+	hub.w = 2
+	hub.h = 2
+	s.world.add(hub)
+	for lane in 2:
+		var dst := Grid.hub_exit(hub, lane)
+		s.world.add(Grid.make_belt(dst.x, dst.y, 1))
+		check("spårning följer rätt utgång på centrallagret", Graph._send(s.world, hub, dst, 1, "wafer", s) == (lane == 0))
+	var rev: int = s.world.output_rev
+	check("ändrat filter uppdaterar kartan även i paus", s.hub_output(5, 0, 1, "wafer", 0) == null and s.world.output_rev != rev and Graph._send(s.world, hub, Vector2i(7, 1), 1, "wafer", s))
+	check("stängd lagerutgång räknas inte", s.hub_output(5, 0, 1, "off", 0) == null and not Graph._send(s.world, hub, Vector2i(7, 1), 1, "wafer", s))
+	var Chain = preload("res://scripts/line_chain.gd")
+	check("inget planeringskort för dolt recept", Chain.plan(s, "kretskort").is_empty())
+	s.unlocks.append_array(["ugn", "recipe:kretskort"])
+	var goal: Dictionary = Chain.plan(s, "kretskort")
+	check("en montering behöver 15 wafer och 30 tråd per minut", goal.card.inputs == [{"item":"wafer", "rate":15.0}, {"item":"trad", "rate":30.0}])
+	var a: Dictionary = s.containers()[0]
+	var b: Dictionary = s.containers()[1]
+	s.get_version(a.module_id, a.version).card.outputs = [{"item":"wafer", "rate":15.0}]
+	a.flow.status = "work"
+	var advice := Advisor._prepare_boards(s, 42)
+	check("rådet bygger vidare på ugnen under motorordern", advice.action == "Steady production" and advice.target == "kretskort" and advice.text.contains("42/138") and advice.text.contains("Behåll"))
+	s.get_version(b.module_id, b.version).card.outputs = [{"item":"kretskort", "rate":15.0}]
+	for e in [a, b]:
+		e.flow.status = "starve"
+		e.flow.reason = "harts"
+	advice = Advisor._board_step(s)
+	check("stannad montering visar rätt kopia och rätt råvara", advice.line_id in [a.id,b.id] and advice.text.contains("harts") and not advice.text.contains("tråd"))
+	b.flow.status = "work"
+	check("en fungerande linje går före en ny ritning", Advisor._prepare_boards(s, 42).is_empty() and Advisor._board_step(s).line_id == b.id)
+	s.record_first_output(s.bench.grid, {}, {"inputs":[]}, "kretskort")
+	s.record_first_output(s.world, {}, {"inputs":[{"item":"kretskort"}]}, "kretskort")
+	check("prov och vidarebefordran ger inte första kretskortet", not s.first_steps.kretskort)
+	s.record_first_output(s.world, b, {"inputs":[{"item":"harts"}]}, "kretskort")
+	check("riktig leverans ger första kretskortet", s.first_steps.kretskort and s.events.back().kind == "first_board")
 
 func _queue_tests() -> void:
 	print("väntande band och lager")
@@ -1996,8 +2044,8 @@ func _factory_start_tests() -> void:
 	s = Demo.floor_phase()
 	var plan = preload("res://scripts/motor_plan.gd").new()
 	var data: Dictionary = plan.sample(s)
-	s.record_motor_output(s.bench.grid, {}, {"inputs":[]})
-	s.record_motor_output(s.world, {}, {"inputs":[{"item":"motor"}]})
+	s.record_first_output(s.bench.grid, {}, {"inputs":[]}, "motor")
+	s.record_first_output(s.world, {}, {"inputs":[{"item":"motor"}]}, "motor")
 	check("prov och vidarebefordran ger ingen första tillverkad motor", not s.first_steps.has("motor"))
 	check("motorplanen räknar på den egna ritningen", data.copies == 4 and is_equal_approx(data.rate,12.0) and is_equal_approx(data.capacity,24.0), data)
 	ticks(s, B.TICKS_PER_MIN + B.TPS)
@@ -2013,6 +2061,12 @@ func _factory_start_tests() -> void:
 	s.world.add(batch)
 	s.lager_minimum(22,32,"motor",20)
 	check("motorplanens buffert räknar bara frisläppta motorer", plan.sample(s).stock == 130)
+	var second := Grid.make_sink(23,32,1,"depot")
+	second.inv = {"motor":8}
+	s.world.add(second)
+	var split := plan.sample(s)
+	split.delivered = 0
+	check("flera lager räcker tillsammans men ska samlas före kajen", split.stock == 130 and split.combined == 138 and plan.advice(split).contains("Samla"))
 	var state: Dictionary = data.duplicate()
 	state.problem = "starve"
 	state.material = "koppar"

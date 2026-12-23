@@ -16,6 +16,7 @@ const BASE_TAB := 3
 var base := BaseProduction.new()
 var _columns := HBoxContainer.new()
 var _requested := ""
+var _requested_line := -1
 var hud
 var report := Report.new()
 var selected := ""
@@ -228,16 +229,17 @@ func _setup_detail() -> void:
 			refresh(true), B.t("Follow the carrier for this item."))
 	actions.add_child(_freight)
 
-func open_base(it: String) -> void:
+func open_base(it: String, line_id := -1) -> void:
 	hud.show_production(true)
 	search.clear()
 	filter = BASE_TAB
 	_requested = it
+	_requested_line = line_id
 	_render()
 
 func refresh(force := false) -> void:
 	var s = hud.main.s
-	var key := [s.get_instance_id(), s.production.seconds, s.world.rev, s.bench.grid.rev, s.item_stamp(), period, B.lang]
+	var key := [s.get_instance_id(), s.production.seconds, s.world.rev, s.world.output_rev, s.bench.grid.rev, s.item_stamp(), period, B.lang]
 	if not force and _stamp == key:
 		return
 	if not _stamp.is_empty() and _stamp[0] != key[0]:
@@ -296,8 +298,9 @@ func _render() -> void:
 		_periods[i].set_pressed_no_signal(period == PERIODS[i])
 		_periods[i].visible = not base.visible
 	if base.visible:
-		base.refresh(query, report, _requested)
+		base.refresh(query, report, _requested, _requested_line)
 		_requested = ""
+		_requested_line = -1
 		_scope.text = B.t("Stock counts all storages. Each target applies to one item at one storage. It never reserves goods.")
 		return
 	for i in _heads.size():

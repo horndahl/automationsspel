@@ -25,7 +25,7 @@ var journey := {}
 var industry := {}
 var first_motor_docked := false
 # Bara återkoppling till spelaren. Sparas med fabriken och påverkar inte simuleringen.
-var first_steps := {}
+var first_steps := {"kretskort":false}
 
 const SAVE_VERSION := 3
 const SOLID := {"drill": true, "instance": true, "workbench": true, "sink": true, "power": true, "rela": true, "odling": true}
@@ -2299,12 +2299,12 @@ func floor_cost() -> int:
 		t += c[k]
 	return t
 
-## En motor har precis lämnat utporten. Hoppa över provkörning och rena genomflöden.
-func record_motor_output(grid: Grid, inst: Dictionary, card: Dictionary) -> void:
-	if not is_same(world, grid) or card.inputs.any(func(p): return p.item == "motor"):
+## Första varan genom utporten. Hoppa över provkörning och rena genomflöden.
+func record_first_output(grid: Grid, inst: Dictionary, card: Dictionary, item: String) -> void:
+	if not is_same(world, grid) or card.inputs.any(func(p): return p.item == item):
 		return
-	first_steps.motor = true
-	events.append({"kind":"first_motor", "module":inst.module_id, "id":inst.id})
+	first_steps[item] = true
+	events.append({"kind":"first_motor" if item == "motor" else "first_board", "module":inst.module_id, "id":inst.id})
 
 ## Efter sista ordern stannar obeställda varor vid kajen. Räkna vid den
 ## verkliga utporten, aldrig i provkörningen eller när varor bara leds vidare.
@@ -3950,6 +3950,8 @@ func hub_output(x: int, y: int, lane: int, item: String, rate: int):
 		return B.t("Invalid warehouse output.")
 	var out: Dictionary = e.lanes[lane]
 	if out.item != item or out.per_min != rate:
+		if out.item != item:
+			world.output_rev += 1
 		out.item = item
 		out.per_min = rate
 		out.cooldown = 0
@@ -7028,6 +7030,10 @@ static func from_dict(d):
 		else:
 			s.power_kit = STARTER_POWER.duplicate()
 	s.production.restore(d.get("production", {}), s.tick_n > 0)
+	# Äldre fabriker saknar flaggan. Ett nytillverkat kort kan vänta bakom
+	# en blockerad utport, så bevara ett sparat false även när statistiken ökat.
+	if not d.get("first_steps", {}).has("kretskort"):
+		s.first_steps.kretskort = s.production.has_unit("kretskort")
 	s.power_meter.restore(d.get("power_meter", {}))
 	if not d.get("building_rotation", false):
 		# Äldre ritningar sparade verktygets riktning även för fasta modeller.

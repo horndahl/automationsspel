@@ -1,11 +1,12 @@
 extends HBoxContainer
 ## En linje är fortfarande spelarens egen ritning, kopior, band och lager.
-## Följ bara den valda varans utgångar, och bara när nätet ändras.
+## Spåra utgångarna för vald vara och ingångarna på en enda kopia.
 const B = preload("res://scripts/sim/balance.gd")
 const Grid = preload("res://scripts/sim/grid.gd")
 const Production = preload("res://scripts/sim/production.gd")
 const Graph = preload("res://scripts/supply_graph.gd")
 const Report = preload("res://scripts/production_report.gd")
+const Chain = preload("res://scripts/line_chain.gd")
 const GREEN := Color("acd58e")
 const AMBER := Color("ffc171")
 const FILL_HELP := "Only incoming belts pause at the target. They resume after a withdrawal. Use a separate belt so other goods can pass."
@@ -18,6 +19,8 @@ var scroll: ScrollContainer
 var rows := {}
 var lines := {}
 var stores := {}
+var chain := Chain.new()
+var active_line := -1
 var _key := []
 var _world := -1
 
@@ -67,8 +70,9 @@ func _label(row: Control, msg: String) -> Label:
 	row.add_child(l)
 	return l
 
-func _choose(it: String) -> void:
+func _choose(it: String, line_id := -1) -> void:
 	item = it
+	active_line = line_id
 	scroll.scroll_vertical = 0
 	hud.production_panel.refresh(true)
 
@@ -94,19 +98,24 @@ func _entry(it: String) -> void:
 	strip.add_child(n)
 	rows[it] = {"button":b, "stock":n, "label":label}
 
-func refresh(query: String, report, requested := "") -> void:
+func refresh(query: String, report, requested := "", line_id := -1) -> void:
 	var s = hud.main.s
 	if _world != s.get_instance_id():
 		_world = s.get_instance_id()
 		item = ""
+		active_line = -1
 		scroll.scroll_vertical = 0
 	if requested != "":
 		item = requested
+		active_line = line_id
 		scroll.scroll_vertical = 0
 	var choices := {}
 	for it in Production.STAPLES:
 		if s.recipe_known(it) or (it == "kretskort" and s.recipe_known("kretskort_harts")):
 			choices[it] = true
+	for rid in B.RECIPES:
+		if s.recipe_known(rid):
+			choices[B.RECIPES[rid].output] = true
 	# Även varor vars senaste ritning har bytt recept ska gå att följa på golvet.
 	var copies := []
 	for e in s.containers():
@@ -136,15 +145,17 @@ func refresh(query: String, report, requested := "") -> void:
 			_entry(it)
 	if item not in keys:
 		item = "" if keys.is_empty() else keys.front()
+		active_line = -1
 	for it in keys:
 		var r: Dictionary = rows[it]
 		r.button.set_pressed_no_signal(item == it)
 		r.stock.text = str(report.rows[it].stock) if report.rows.has(it) else "0"
 		r.label.add_theme_color_override("font_color", hud.ACCENT if item == it else Color("deebf6"))
-	var key := [_world, item, s.world.rev, s.item_stamp(), copies, designs, targets, s.free_copies, hud.main.is_remote()]
-	if key != _key:
+	var key := [_world, item, s.world.rev, s.world.output_rev, s.item_stamp(), copies, designs, targets, s.free_copies, hud.main.is_remote()]
+	if key != _key or chain.line_id != active_line:
 		_key = key
 		_clear(body)
+		chain = Chain.new()
 		lines.clear()
 		stores.clear()
 		if item.is_empty():
@@ -173,6 +184,17 @@ func _focus(id: int) -> void:
 	if e != null:
 		hud.expedition_panel.show_stop(e)
 
+func _trace() -> void:
+	var main = hud.main
+	if main.s.world.find_id(active_line) == null:
+		return
+	hud.close_window()
+	hud.end_flow()
+	if main.view == "bench":
+		main._leave_bench()
+	main.selected_id = active_line
+	hud.toggle_flow()
+
 static func _rate(v: Dictionary, it: String) -> float:
 	var rate := 0.0
 	for out in v.card.outputs:
@@ -190,36 +212,55 @@ func _build(s) -> void:
 	head.add_child(icon)
 	_label(head, B.item_name(item)).add_theme_font_size_override("font_size", 21)
 	head.add_child(hud._top(B.t("Recipes"), "recept", func(): hud.show_book(true, item)))
-	var linked := {}
-	var partial := false
+	var copies := {}
 	for e in s.containers():
 		var v = s.get_version(e.module_id, e.version)
-		if v == null or _rate(v, item) <= 0:
-			continue
+		if v != null and _rate(v, item) > 0:
+			copies[e.id] = e
+	if not copies.has(active_line):
+		active_line = -1 if copies.is_empty() else copies.keys().front()
+	var selected := chain.build(self, s, copies)
+	var linked := {}
+	var partial := false
+	for e in copies.values():
 		if lines.is_empty():
 			body.add_child(hud._group_label(B.t("Lines on the floor")))
 		var row := _row(body)
-		_label(row, "%s  v%d" % [B.tname(s.get_module(e.module_id).name), e.version])
+		var title := "%s  v%d" % [B.tname(s.get_module(e.module_id).name), e.version]
+		if copies.size() > 1:
+			title += "  ·  %d, %d" % [e.x, e.y]
+		var name_label := _label(row, title)
+		if copies.size() > 1 and e.id == active_line:
+			name_label.add_theme_color_override("font_color", hud.ACCENT)
 		row.add_child(hud._top(B.t("Show line"), "karta", _focus.bind(e.id)))
 		var status: Label = hud._small("")
 		status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		body.add_child(status)
-		var graph := Graph.trace(s, e, item)
+		var graph := selected if e.id == active_line else Graph.trace(s, e, item)
 		partial = partial or graph.truncated
 		var destinations := []
+		var next := {}
 		for branch in graph.branches:
+			if branch.input or branch.item != item:
+				continue
 			for id in branch.ends:
 				var d = s.world.find_id(id)
 				if d != null and d.kind == "sink" and d.role == "depot" and id not in destinations:
 					destinations.append(id)
 					linked[id] = d
-		lines[e.id] = {"status":status, "ends":destinations}
+				elif d != null and d.kind == "instance":
+					next[id] = B.tname(s.get_module(d.module_id).name)
+				elif d != null and d.kind == "sink" and d.role == "store":
+					next[id] = B.t("Loading dock")
+		lines[e.id] = {"status":status, "ends":destinations, "feeds":next.values()}
 	for d in s.depots():
 		if d.get("fill_to", {}).has(item):
 			linked[d.id] = d
 	if partial:
 		_note(body, B.t("Long belt network. Some destinations may be missing."))
-	body.add_child(hud._group_label(B.t("Belt input target")))
+	var needs_store := not partial and lines.values().any(func(line): return line.ends.is_empty() and line.feeds.is_empty())
+	if not linked.is_empty() or needs_store:
+		body.add_child(hud._group_label(B.t("Belt input target")))
 	for d in linked.values():
 		var row := _row(body)
 		var label := _label(row, Grid.hub_title(d) if d.has("hub") else B.t("Storage") + "  ·  %d, %d" % [d.x, d.y])
@@ -232,9 +273,9 @@ func _build(s) -> void:
 		stores[d.id] = {"count":n, "pick":pick}
 	if not stores.is_empty():
 		_note(body, B.t(FILL_HELP))
-	if not s.has_unlock("lager"):
+	if needs_store and not s.has_unlock("lager"):
 		body.add_child(hud._top(B.t("Research storage"), "forskning", func(): hud._focus_research("lager")))
-	elif lines.is_empty() or lines.values().any(func(line): return line.ends.is_empty()):
+	elif needs_store:
 		var add := _row(body)
 		var tip: Label = hud._small(B.t("Run a belt from the line to a storage."))
 		tip.size_flags_horizontal = SIZE_EXPAND_FILL
@@ -253,11 +294,6 @@ func _build(s) -> void:
 	if not found and item not in B.RECIPES:
 		_note(body, B.t("Place the storage at the end of the supply belt. Withdrawals will restart the belt."))
 	elif not found:
-		if s.recipe_known(item) and B.RECIPES.has(item):
-			var recipe: Dictionary = B.RECIPES[item]
-			var rule: RichTextLabel = hud._rich(0)
-			rule.text = hud.cost_bb(recipe.inputs) + "   →   " + hud.dot(item) + " %d    ·    %d s" % [recipe.count, recipe.seconds]
-			body.add_child(rule)
 		_note(body, B.t("On the drawing board (Tab), make %s and connect it to an output. Seal the design to place it here.") % B.item_name(item).to_lower())
 
 func _library(tool: Dictionary) -> void:
@@ -297,6 +333,7 @@ func _design(s, m: Dictionary, rate: float) -> void:
 	info.add_child(stats)
 
 func _update(s) -> void:
+	chain.refresh(s)
 	for id in stores:
 		var d = s.world.find_id(id)
 		var n: int = d.get("inv", {}).get(item, 0)
@@ -308,8 +345,8 @@ func _update(s) -> void:
 		var e = s.world.find_id(id)
 		var f: Dictionary = e.flow
 		var l: Label = lines[id].status
-		var names := []
-		var full := true
+		var names: Array = lines[id].feeds.duplicate()
+		var full := names.is_empty()
 		for dest in lines[id].ends:
 			var d = s.world.find_id(dest)
 			names.append(Grid.hub_title(d) if d.has("hub") else "%d, %d" % [d.x, d.y])

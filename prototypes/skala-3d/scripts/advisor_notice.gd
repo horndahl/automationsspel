@@ -2,6 +2,7 @@ extends PanelContainer
 ## Icke-modala, lokala råd. Bara ett uttryckligt klick ändrar den delade fabriken.
 const B = preload("res://scripts/sim/balance.gd")
 const Grid = preload("res://scripts/sim/grid.gd")
+const Graph = preload("res://scripts/supply_graph.gd")
 const Advisor = preload("res://scripts/advisor.gd")
 
 var hud
@@ -89,7 +90,7 @@ func _show_target() -> void:
 		return
 	if kind == "steel" and _focus.is_empty():
 		if main.s.has_unlock("lager"):
-			hud.show_book(true, "stal")
+			hud.production_panel.open_base("stal")
 		else:
 			hud._focus_research("lager")
 	elif not _focus.is_empty():
@@ -215,6 +216,19 @@ func _update_dock() -> void:
 		demand += "\n" + B.t("Waiting on the belt · %s") % ", ".join(held.map(func(it): return B.item_name(it)))
 	message.text = demand + "\n" + B.t("Other goods stay on the belt and can block a mixed line.")
 
+## Körs bara när en vara får sitt engångstips. Föreslå aldrig att spelaren
+## ska leda om en fungerande matning till ett lager.
+static func _feeds_line(s, it: String) -> bool:
+	for e in s.containers():
+		var v = s.get_version(e.module_id, e.version)
+		if v == null or not v.card.outputs.any(func(o): return o.item == it and o.rate > 0):
+			continue
+		for branch in Graph.trace(s, e, it).branches:
+			for id in branch.ends:
+				if s.world.find_id(id).kind == "instance":
+					return true
+	return false
+
 func _offer() -> void:
 	var s = hud.main.s
 	# Efter månen är vilande linjer normala mellan etapper och i fritt bygge.
@@ -234,7 +248,7 @@ func _offer() -> void:
 				if not s.production.repeats[it]:
 					continue
 				s.production.repeats[it] = false
-				if s.depots().any(func(d): return d.get("fill_to", {}).has(it)):
+				if s.depots().any(func(d): return d.get("fill_to", {}).has(it)) or _feeds_line(s, it):
 					continue
 				kind = "repeat"
 				item = it
@@ -251,6 +265,8 @@ func _offer() -> void:
 		# Kontrollera reserven en gång per spelvärld, när smältverket har låsts upp.
 		if s.has_unlock("smaltverk") and not _seen.has("steel") and not s.lunar:
 			_seen["steel"] = true
+			if _feeds_line(s, "stal"):
+				return
 			var tip := Advisor.steel_tip(s)
 			if not tip.is_empty():
 				kind = "steel"
@@ -261,7 +277,7 @@ func _offer() -> void:
 				message.show()
 				locate.get_parent().hide()
 				link.text = B.t(tip.action)
-				link.icon = hud.ui_icon({"Recipes":"recept", "Research":"forskning"}.get(tip.action, "karta"))
+				link.icon = hud.ui_icon({"Steady production":"produktion", "Research":"forskning"}.get(tip.action, "karta"))
 				link.show()
 				_remaining = 16.0
 		return

@@ -29,6 +29,37 @@ godot --headless --path . -s res://tests/campaign.gd -- --overlap --until=3 --ti
 
 Nästa speltest med en ny spelare bör visa om spelaren själv upptäcker att den andra plåtlinjen kan använda samma ritning och hur skillnaden mellan kapacitet och verklig takt uppfattas.
 
+## Från en linje till ett fabriksområde
+
+23 december 2026. Två skriptade vägar från ett nytt garage till samma delmål efter utbyggnaden i väster. Båda använder ×1 och avslutar med 20 forskningsprojekt, 164 byggdelar och samma fem första beställningar avklarade. Spelaren bryter 205 enheter för hand i båda fallen.
+
+| Händelse | Befintlig byggordning | Tidigt sammankopplade linjer |
+| --- | ---: | ---: |
+| Första förseglingen | 5:50 | 5:50 |
+| Motorbeställningen klar | 32:00 | 31:57 |
+| Kretskortsbeställningen klar | 37:26 | 34:59 |
+| Kretskort och stål, etapp 3 | 42:25 | 38:06 |
+| Utbyggnaden klar, etapp 4 | 58:06 | 51:55 |
+| Gångsträcka i rutor | 3 800 | 4 220 |
+| Handlingar | 459 | 466 |
+
+Tiderna visar minuter och hela sekunder på spelklockan. Skillnaden blev 7 410 simuleringssteg, alltså 6 minuter och 10,5 sekunder. Den uttryckliga väntan minskade med ungefär 7 minuter och 14 sekunder. En del av tiden gick åt till att gå längre och bygga tidigare. Rådgivaren följdes med stickprov var tionde spelsekund. Testet mäter byggordningen. En ny spelare behöver också tid för val, läsning och ombyggnad.
+
+1. Under motorordern fick ugnen och monteringen varsin fast plats. Ett band matade wafer direkt till monteringen och en separat inport fick tråd. Samma två linjer gjorde två omgångar à 80 kretskort. Efter andra omgången fick de egna lager så att wafer också kunde gå till sensorer.
+2. En andra kopia av motorritningen vid rikare fält hjälpte till att fylla bufferten. Rådgivaren räknar vad som kan tas från flera lager och visar när det räcker att samla motorerna vid kajen.
+3. Medan kajen tog emot motorer forskade fabriken fram smältverket och började göra stål. Den som bara vill fortsätta med nästa order kan låta rådet ligga.
+
+![Kretskortslinjen får wafer från en annan container och tråd från ett lager](screenshots/produktionskedja.png)
+
+Jag fortsatte kontrollen till och med sondmodulerna. Den sjätte beställningen blev klar vid 1:08:26. I den etappen väntade skriptet i 14 minuter och 50 sekunder av 16 minuter och 32 sekunder. Nästa spelprov bör pröva om spelaren ser möjligheten att tillverka sensorer, servon och ramar samtidigt.
+
+Kör från spelmappen med Godot 4.7. Använd separata kataloger för de två provens kontrollpunkter. Med `--capture=<befintlig katalog>` och `--resume=2` återupptogs den andra körningen efter motorordern och nådde samma 62 313 steg.
+
+```text
+godot --headless --path . -s res://tests/campaign.gd -- --overlap --until=4 --timings
+godot --headless --path . -s res://tests/campaign.gd -- --link-lines --until=4 --timings
+```
+
 ## Industriepoken till och med nivå 6 · 20 december 2026
 
 Nivå 7 öppnades efter **2 h 26 min 57 s** i normal spelhastighet. Vid konstant fyrdubbel fart motsvarar det ungefär 37 minuter. Den automatiska spelaren började i samma sparning som klarade månen, gick mellan lagren, flyttade uttömda borrar, betalade för byggen och lät fabriken tillverka och leverera varorna. Målgången på månen fanns kvar efter varje omladdning.
