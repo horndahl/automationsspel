@@ -17,6 +17,12 @@ I [Verkstadslaget](Prova/Prova-verkstadslag.cmd) står fyra lediga lärlingar vi
 
 [Titta närmare på garaget och fordonen](screenshots/verkstadslag.png). Nycklarna på verktygstavlan återkommer som märken på bilar och lastkaj. På maskinerna syns samma mätstickor och beslag som på ritbordet.
 
+I [Skogsbrynet](Prova/Prova-skogsbrynet.cmd) hugger tre lärlingar ved vid sjön. Följ flakmopeden från deras lager till vedpannan som driver fältreläet. Efter några vändor syns både hjulspåren och stigen genom gräset. När trafiken upphör växer spåren igen. De börjar om varje gång du laddar spelet.
+
+![Vedtransporten mellan skogsbrynet och fältreläet](screenshots/skogsbrynet.png)
+
+Med dygnsväxling på tänds lärlingarnas arbetsljus och fordonens strålkastare [när skymningen faller](screenshots/skogsbrynet-kvall.png).
+
 På bänken i garaget ligger en blå ritning bredvid skruvstädet. Tryck **E** vid bänken så hittar du samma skiss intill byggytan. Här kan du följa en bit malm från luckan med pilen, genom maskinerna och hela vägen till förrådet.
 
 När du förseglar ritningen viks verkstaden ihop till en låda. Du känner igen ritbordets orange hörnbeslag och ljusa mätskala även när du placerar ut den. På taket sitter miniatyrer av upp till tre olika varor som just den kopian tillverkar. Fläktarna snurrar och det kommer små pustar ur ventilationen när den arbetar.
@@ -100,6 +106,7 @@ Vanliga spel sparas automatiskt var tionde sekund och när fönstret stängs. Fi
 | [`Prova-verkstadsmodell.cmd`](Prova/Prova-verkstadsmodell.cmd) | visar samma motorlinje med och utan lock. Tryck **I** för att växla. |
 | [`Prova-larlingar.cmd`](Prova/Prova-larlingar.cmd) | visar tre lärlingar som delar upp ett malmfält och går runt en solpanel |
 | [`Prova-verkstadslag.cmd`](Prova/Prova-verkstadslag.cmd) | visar fyra lediga lärlingar, två gruvarbetare och båda bilmodellerna vid garaget |
+| [`Prova-skogsbrynet.cmd`](Prova/Prova-skogsbrynet.cmd) | följ tre vedhuggare och en flakmoped vid sjön från sen eftermiddag till natt |
 | [`Prova-skaplastbil.cmd`](Prova/Prova-skaplastbil.cmd) | startar vid Verkstaden med en skåplastbil och en flakbil |
 | [`Prova-lastrutt.cmd`](Prova/Prova-lastrutt.cmd) | börjar spela in en [rutt för skåplastbilen](#automatisk-rutt-med-skåplastbilen) vid Verkstaden |
 | [`Prova-sondlinjen.cmd`](Prova/Prova-sondlinjen.cmd) | öppnar [sondlinjen](#från-kretskort-till-sondmoduler) med en servolinje att förbättra |

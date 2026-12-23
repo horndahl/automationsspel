@@ -1,5 +1,5 @@
 shader_type spatial;
-render_mode cull_disabled, shadows_disabled;
+render_mode cull_disabled;
 
 // Sjön och stranden delar yta. Positionerna är i världens koordinater,
 // även där två intilliggande delar av landskapet möts.
@@ -9,17 +9,7 @@ void vertex() {
 	world_xz = VERTEX.xz;
 }
 
-float h(vec2 p) {
-	vec3 q = fract(vec3(p.xyx) * 0.1031);
-	q += dot(q, q.yzx + 33.33);
-	return fract((q.x + q.y) * q.z);
-}
-float n(vec2 p) {
-	vec2 i = floor(p);
-	vec2 f = fract(p);
-	f = f * f * (3.0 - 2.0 * f);
-	return mix(mix(h(i), h(i + vec2(1.0, 0.0)), f.x), mix(h(i + vec2(0.0, 1.0)), h(i + vec2(1.0, 1.0)), f.x), f.y);
-}
+#include "res://shaders/meadow.gdshaderinc"
 
 // Olika riktningar på vågorna gör att de inte följer byggrutorna.
 vec2 slant(vec2 p) {
@@ -58,21 +48,25 @@ void fragment() {
 			discard;
 		}
 		float up = clamp(-dist / width, 0.0, 1.0);
-		vec3 wet = vec3(0.27, 0.23, 0.16);
-		vec3 dry = vec3(0.47, 0.41, 0.27);
+		vec3 wet = vec3(0.149, 0.116, 0.077);
+		vec3 dry = vec3(0.358, 0.272, 0.175);
 		col = mix(wet, dry, smoothstep(0.0, 0.52, up)) * (0.9 + 0.2 * n(q * 5.0));
 		float pebble = smoothstep(0.68, 0.8, n(q * 9.0 + vec2(5.0, 1.0)));
 		col = mix(col, vec3(0.30, 0.30, 0.29), pebble * 0.45 * (1.0 - smoothstep(0.025, 0.095, px)));
-		float grass = smoothstep(0.62, 1.0, up + 0.09 * (n(p * 3.0) - 0.5));
-		col = mix(col, vec3(0.19, 0.30, 0.11), grass * 0.9);
+		float grass = smoothstep(0.45, 0.96, up + 0.09 * (n(p * 3.0) - 0.5));
+		float nn = n(p * 0.35) * 0.6 + n(p * 1.7) * 0.3 + n(p * 6.0) * 0.1;
+		col = mix(col, meadow(p, nn), grass);
 	}
 	if (dist > -aa) {
 		float wave = waves(p, detail);
 		float depth = smoothstep(0.0, 0.045, d);
-		vec3 surface = mix(vec3(0.095, 0.40, 0.50), vec3(0.044, 0.195, 0.36), depth);
+		vec3 surface = mix(vec3(0.047, 0.259, 0.297), vec3(0.018, 0.092, 0.158), depth);
 		surface *= 1.0 + 0.24 * wave;
 		surface = mix(surface, vec3(0.50, 0.58, 0.46), (1.0 - smoothstep(0.0, 0.64, dist)) * 0.48);
-		surface += vec3(0.08, 0.12, 0.13) * smoothstep(0.22, 0.66, wave);
+		surface += vec3(0.065, 0.116, 0.12) * smoothstep(0.22, 0.66, wave);
+		// Smala reflexer som bryts och försvinner i krusningarna.
+		float glint = n(vec2(p.x * 0.93, p.y * 6.7 + 4.0 * wave) + vec2(TIME * 0.16, TIME * 0.38));
+		surface += vec3(0.29, 0.37, 0.4) * smoothstep(0.82, 0.97, glint) * smoothstep(0.04, 0.40, wave) * detail;
 		// Skum vid vattenlinjen och en svag krusning en bit ut.
 		if (dist < 1.6) {
 			float lap = 0.5 + 0.5 * sin(TIME * 0.9 + n(q * 0.35) * 6.0);
@@ -80,7 +74,7 @@ void fragment() {
 			float foam = (1.0 - smoothstep(0.0, edge + aa, dist)) * (0.5 + 0.5 * n(q * 2.2 + vec2(TIME * 0.4, 0.0)));
 			float ring = 0.74 + 0.35 * lap;
 			foam += (1.0 - smoothstep(0.0, 0.12 + aa, abs(dist - ring))) * 0.26 * n(p * 2.0 - vec2(0.0, TIME * 0.3));
-			surface = mix(surface, vec3(0.80, 0.86, 0.88), foam * 0.58);
+			surface = mix(surface, vec3(0.54, 0.65, 0.66), foam * 0.49);
 		}
 		col = mix(col, surface, water);
 		float dx = waves(p + vec2(0.15, 0.0), detail) - wave;
@@ -88,7 +82,7 @@ void fragment() {
 		normal.xz = -vec2(dx, dz) * (1.1 + 0.55 * detail) * water;
 	}
 	ALBEDO = col;
-	ROUGHNESS = mix(0.7 + 0.25 * smoothstep(0.0, 0.45, -dist), 0.32 - 0.06 * detail, water);
-	SPECULAR = mix(0.15, 0.57, water);
+	ROUGHNESS = mix(0.7 + 0.25 * smoothstep(0.0, 0.45, -dist), 0.41 - 0.058 * detail, water);
+	SPECULAR = mix(0.15, 0.32, water);
 	NORMAL = normalize((VIEW_MATRIX * vec4(normal, 0.0)).xyz);
 }

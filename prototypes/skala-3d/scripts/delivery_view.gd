@@ -325,6 +325,8 @@ func update(main, dt: float) -> void:
 		var key = "pack:" + var_to_str(v.owner) if pack else v.id
 		if not nodes.has(key):
 			nodes[key] = _build(main,v)
+			if v.kind != "air":
+				main.crew_lamp(nodes[key].n, 2.81 if v.kind == "box" else (1.16 if v.kind == "moped" else 1.48))
 		var en: Dictionary = nodes[key]
 		var n: Node3D = en.n
 		var height := flight_height(v)

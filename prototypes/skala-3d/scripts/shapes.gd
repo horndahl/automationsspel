@@ -289,13 +289,13 @@ static func _plant_model(n: Node3D, name: String) -> void:
 	var bark := _matx(Color("6b4a32"), "bark", 0.95)
 	var bark_red := _matx(Color("a5683f"), "bark", 0.9)
 	var wood := _mat(Color("d9b98a"), 0.0, 0.85)
-	var g_dark := _matx(Color("2c6338"), "leaf")
-	var g_mid := _matx(Color("38793f"), "leaf")
-	var g_top := _matx(Color("4f9650"), "leaf")
-	var g_blue := _matx(Color("2f6b58"), "leaf")
-	var leaf := _matx(Color("6fb646"), "leaf", 0.85)
-	var leaf2 := _matx(Color("8ecb52"), "leaf", 0.85)
-	var leaf_y := _matx(Color("c3cf55"), "leaf", 0.85)
+	var g_dark := _matx(Color("214938"), "leaf")
+	var g_mid := _matx(Color("306747"), "leaf")
+	var g_top := _matx(Color("588850"), "leaf")
+	var g_blue := _matx(Color("2a5752"), "leaf")
+	var leaf := _matx(Color("558337"), "leaf", 0.85)
+	var leaf2 := _matx(Color("7ba63c"), "leaf", 0.85)
+	var leaf_y := _matx(Color("b1bc48"), "leaf", 0.85)
 	match name:
 		"trad_gran_a", "trad_gran_b":
 			# gran: många grenkransar med taggig kant som blir smalare uppåt, mörkare längst ner
@@ -352,7 +352,13 @@ static func _plant_model(n: Node3D, name: String) -> void:
 					_part(n, _box(0.07 - k * 0.03, 0.022, 0.02), mark, p + Vector3(cos(ang), 0, sin(ang)) * (0.078 - k * 0.04), Vector3(0, -ang + PI / 2, 0))
 				_limb(n, white, top * 0.8, top + Vector3(0.3, 0.1, 0.12), 0.02, 0.008, 3)
 				_limb(n, white, top * 0.72, top + Vector3(-0.28, 0.06, -0.14), 0.02, 0.008, 3)
-				_crown(n, [leaf, leaf2, leaf_y if ti == 0 else leaf, leaf2], top + Vector3(0, 0.26, 0), 0.5 if not b else 0.42, 4 if not b else 3, 60 + ti * 7 + (20 if b else 0), 0.95)
+				# Ljus topp, hängande grenar och skuggblad längre ner på stammen.
+				var radius := 0.66 if not b else 0.54
+				_crown(n, [leaf, leaf2, leaf_y if ti == 0 else leaf, leaf2], top + Vector3(0, 0.22, 0), radius, 4 if not b else 3, 60 + ti * 7 + (20 if b else 0), 1.07)
+				_rock(n, leaf_y if ti == 0 else leaf2, top + Vector3(0.06, 0.58, 0), Vector3(0.29, 0.235, 0.26), 74 + ti, Vector3.ZERO, 0, 0.32)
+				for k in (0 if b else 3):
+					var off := Vector3.RIGHT.rotated(Vector3.UP, 2.094 * k + ti) * radius * 0.55
+					_rock(n, leaf if k != ti else leaf2, top + off - Vector3.UP * 0.07, Vector3(0.22, 0.25, 0.19), 76 + k, Vector3.ZERO, 0, 0.38)
 		"trad_lov":
 			# ett brett lövträd: grov stam som delar sig, och en stor krona i tre gröna
 			var oak := _matx(Color("54402f"), "bark", 0.95)
@@ -410,9 +416,13 @@ static func _plant_model(n: Node3D, name: String) -> void:
 		"sten_a", "sten_b":
 			# ett flyttblock med småsten runt om och mossa på ovansidan
 			var b := name.ends_with("_b")
-			var s1 := _matx(Color("8a8780"), "rock")
-			var s2 := _matx(Color("75726c"), "rock")
-			var moss := _matx(Color("5c8a3e"), "leaf")
+			var s1 := _matx(Color("a59d91"), "rock")
+			var s2 := _matx(Color("817c7a"), "rock")
+			var moss := _matx(Color("687833"), "leaf")
+			# Lav på ett lågt, kluvet block. Malm har i stället blanka kristaller.
+			var lichen := _matx(Color("a4aa77"), "rock")
+			_rock(n, lichen, Vector3(-0.15, 0.29 if b else 0.38, 0.12), Vector3(0.104, 0.052, 0.095), 112, Vector3.ZERO, 0)
+			_rock(n, s2, Vector3(-0.19, 0.068, 0.09), Vector3(0.24, 0.129, 0.235), 113)
 			if b:
 				_rock(n, s2, Vector3(-0.1, 0.16, 0.0), Vector3(0.3, 0.22, 0.26), 101, Vector3(0, 0.5, 0.1))
 				_rock(n, s1, Vector3(0.22, 0.12, 0.12), Vector3(0.2, 0.16, 0.2), 102)

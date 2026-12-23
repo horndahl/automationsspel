@@ -830,8 +830,51 @@ static func supply_van():
 	s.messages.clear()
 	return s
 
+## Ett skogslag vid sjön. Verkliga sysslor och ett stående behov nöter upp
+## både en gångstig och en körväg. Ingenting är förmålat på marken.
+static func lakeside():
+	var s = bench_phase()
+	s.order_idx = 3
+	s.seal()
+	s.unlocks.append_array(["robot", "barare", "rela", "frostviken"])
+	s.tick_n = roundi((0.59 - Game.Energy.START) * Game.Energy.DAY_TICKS)
+	s.store = {"plat": 240, "motor": 60, "trad": 150, "stal": 80, "kretskort": 24}
+	var source := Vector2i(-475, 64)
+	var dest := Vector2i(-487, 64)
+	# Skogslaget har röjt lastplatsen innan första vändan.
+	for c in [source + Vector2i.UP, source + Vector2i.LEFT]:
+		if s.tree_at(c.x, c.y) != "":
+			s.felled[c] = s.tick_n
+	for c in [source, dest]:
+		s.build("floor", {"kind": "lager"}, c.x, c.y, 3, false)
+	# Lagret matar pannan som ger ström åt fältreläet.
+	s.build("floor", {"kind": "power", "ptype": "vedpanna"}, -491, 63, 0, false)
+	s.build("floor", {"kind": "rela"}, -489, 61, 0, false)
+	line(s, [Vector2i(-488, 64), Vector2i(-490, 64)])
+	var a: Dictionary = s.world.at(source.x, source.y)
+	var b: Dictionary = s.world.at(dest.x, dest.y)
+	a.inv = {"ved": 180}
+	b.want = {"ved": 400}
+	var planner := preload("res://scripts/delivery_path.gd").new()
+	var path := planner.plan(planner.snapshot(s, a, b, "moped"))
+	s.distribution_link(a.id, b.id, "moped", 0, path)
+	s.player = Vector2(-475.5, 59.5)
+	for i in 3:
+		s.buy_robot(-476 + i, 60)
+	var tree := Vector2i(-471, 57)
+	s.teach_robot(1, [{"k": "chop", "c": tree, "p": Vector2(tree) + Vector2(0.5, 1.4), "n": 2},
+		{"k": "feed", "c": source, "p": Vector2(source) + Vector2(0.5, -0.5)}])
+	for id in [2, 3]:
+		s.assign_chore(id, s.robots[0].chore)
+	s.player = Vector2(-482.4, 61.6)
+	s.events.clear()
+	s.messages.clear()
+	return s
+
 static func build(name: String):
 	match name:
+		"skogsbrynet":
+			return lakeside()
 		"sond":
 			return probe_line()
 		"navigator":

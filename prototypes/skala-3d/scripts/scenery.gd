@@ -8,6 +8,7 @@ extends Node3D
 const B = preload("res://scripts/sim/balance.gd")
 const Game = preload("res://scripts/sim/game.gd")
 const Models = preload("res://scripts/models.gd")
+const Meadow = preload("res://scripts/meadow.gd")
 const GRASS_SHADER := preload("res://shaders/grass.gdshader")
 const WATER_SHADER := preload("res://shaders/water.gdshader")
 const ROCK_SHADER := preload("res://shaders/rock.gdshader")
@@ -22,18 +23,18 @@ const ROWS_PER_STEP := 2
 
 ## Den gamla världen: där växer det som det alltid har gjort. Skogen och ängarna finns bara i de nya markerna.
 const OLD := Rect2i(-104, -48, 160, 132)
-const GRASS_A := Color("3f6a28")
-const GRASS_B := Color("7a9a3a")
-const GRASS_HILL := Color("5d8a3c")
-const ROCK_LOW := Color("8a847a")
-const ROCK_HIGH := Color("b0afac")
-const MOSS := Color("5f8442")
-const FLOWERS := [Color("f2e14a"), Color("f2f2f2"), Color("d65fd0"), Color("6aa0f0")]
+const GRASS_A := Color("507443")
+const GRASS_B := Color("94a354")
+const ROCK_LOW := Color("756f70")
+const ROCK_HIGH := Color("bcbcb1")
+const MOSS := Color("637942")
+const FLOWERS := [Color("ffcc47"), Color("f6f1dc"), Color("fbf6ed"), Color("ad94d7")]
 
 var game # Game
 var chunks := {} # Vector2i -> {"nodes": [...], "cells": {ruta: [[mm, index, transform]]}, "hidden": {ruta: [platser]}, "trees": {ruta: [mm, index, plats]}, "stumps": {ruta: nod}}
 var _resync := false # efter ett nytt spel eller en laddning: stäm av vilka träd som är fällda
 var _grass_mat: ShaderMaterial
+var _meadow := {}
 var _water_mat: ShaderMaterial
 var _rock_mat: ShaderMaterial
 var _rev := -1
@@ -47,14 +48,17 @@ func _ready() -> void:
 	# alla växtmodeller byggs vid start. Annars byggs de första gången de behövs, mitt under en färd, och det hackar.
 	for nm in Shapes.PLANTS:
 		Models.mesh_of(nm)
-	Models.mesh_of("grass")
-	Models.mesh_of("flower")
+	for kind in ["grass", "flower", "reed"]:
+		_meadow[kind] = Meadow.build(kind)
 	_water_mat = ShaderMaterial.new()
 	_water_mat.shader = WATER_SHADER
 	# kornig sten på bergen, lagd på från tre håll i världens mått, och gräs längst ner (rock.gdshader)
 	_rock_mat = ShaderMaterial.new()
 	_rock_mat.shader = ROCK_SHADER
 	_rock_mat.set_shader_parameter("rock_tex", Shapes._surface("rock")[0])
+
+func bind_tracks(tracks) -> void:
+	tracks.bind_material(_grass_mat)
 
 ## Ny värld (nytt spel, laddning, nätspel): bitarna står kvar, men det som är dolt räknas om.
 func reset(g) -> void:
@@ -145,7 +149,7 @@ func _start(key: Vector2i) -> Dictionary:
 		# bara bitarna vid garaget och lastkajen behöver fråga efter betongen
 		"base": area.intersects(B.GARAGE.grow(2)) or area.intersects(Rect2i(48, 12, 100, 12)),
 		"old": OLD.grow(10).encloses(area),
-		"lists": {"grass": [], "flower": [], "bush": [], "tree": [], "birch": [], "stump": [], "logs": [], "rock": [], "tree_big": [], "birch_big": []},
+		"lists": {"grass": [], "flower": [], "reed": [], "bush": [], "tree": [], "birch": [], "stump": [], "logs": [], "rock": [], "tree_big": [], "birch_big": []},
 		"ch": {"nodes": [], "cells": {}, "hidden": {}, "trees": {}, "stumps": {}}}
 
 ## Ett litet steg av bygget: några rader rutor, eller en sorts växter. Sant när biten är klar.
@@ -363,11 +367,19 @@ func _rows(job: Dictionary, y_from: int, y_to: int) -> void:
 			var cc := Vector2i(x, y)
 			if ore.has(cc) or (base and _bare(game, x, y, 1)):
 				continue
+			var reed := false
 			if not old:
-				# inget växer i vattnet eller på berget (inte heller på sluttningen in mot det)
+				# Vanliga landväxter undviker vatten, berg och branta sluttningar.
 				var k: int = (y - area.position.y) * (area.size.x + 1) + x - area.position.x
 				var hill: PackedFloat32Array = job.hill
 				var lake: PackedFloat32Array = job.lake
+				# Kaveldun i korta bestånd i vattnet. Använd samma djup som
+				# strandnätet, så att ingen ny terrängfråga behövs i varje ruta.
+				var depth: float = job.shore[k]
+				if depth > 0.003 and depth < 0.019 and Game.hash01(x >> 2, y >> 2, 79) < 0.76 \
+						and Game.hash01(x, y, 80) < 0.74 and Game.terrain_at(x, y) == "vatten":
+					lists.reed.append(cc)
+					reed = true
 				if hill[k] > -0.012 or hill[k + 1] > -0.012 or lake[k] > -0.004 or lake[k + 1] > -0.004:
 					continue
 			var bio := ""
@@ -380,10 +392,13 @@ func _rows(job: Dictionary, y_from: int, y_to: int) -> void:
 					bio = biome(bk.x * 4 + 2, bk.y * 4 + 2)
 					bios[bk] = bio
 			var snowy: bool = not old and Game.snow(x + 0.5, y + 0.5) > 0.4 # i snön växer varken gräs eller blommor
-			if not snowy and Game.hash01(x, y, 41) > (0.6 if bio == "ang" else 0.72):
-				lists.grass.append(cc)
-			if not snowy and Game.hash01(x, y, 42) > (0.72 if bio == "ang" else 0.95):
-				lists.flower.append(cc)
+			if not snowy and not reed:
+				var patch := Game.hash01(x >> 2, y >> 2, 42)
+				if Game.hash01(x, y, 41) < 0.08 + patch * 0.41:
+					lists.grass.append(cc)
+				var flowers := 0.19 if bio == "ang" else 0.027
+				if Game.hash01(x, y, 78) < flowers * (3.4 if patch > 0.79 else 0.24):
+					lists.flower.append(cc)
 			if not B.in_world(x, y) or (base and _bare(game, x, y, 2)):
 				continue
 			var h := Game.hash01(x, y, 71)
@@ -452,17 +467,17 @@ func _plant(job: Dictionary, kind: String) -> void:
 
 func _plant_as(job: Dictionary, kind: String, model: String, cells: Array) -> void:
 	var ch: Dictionary = job.ch
-	var grassy: bool = kind == "grass" or kind == "flower"
-	var per := 2 if kind == "grass" else 1
+	var grassy := _meadow.has(kind)
+	var per := 1 if kind == "flower" or not grassy else 2
 	var mm := MultiMesh.new()
 	mm.transform_format = MultiMesh.TRANSFORM_3D
 	mm.use_colors = grassy
-	mm.mesh = Models.mesh_of(model)
+	mm.mesh = _meadow[kind] if grassy else Models.mesh_of(model)
 	mm.instance_count = cells.size() * per
 	var sc0 := 0.8
 	var sc1 := 0.6
 	if kind == "tree" or kind == "birch":
-		sc0 = 0.45; sc1 = 0.35 # småträd, så att de inte skymmer fabriken
+		sc0 = 0.56; sc1 = 0.36 # småträd nära fabriken, höga träd i skogen
 	elif kind.ends_with("_big"):
 		sc0 = 0.9; sc1 = 0.8
 	elif kind == "rock":
@@ -477,11 +492,12 @@ func _plant_as(job: Dictionary, kind: String, model: String, cells: Array) -> vo
 			if grassy:
 				var h1 := Game.hash01(cc.x * 3 + j, cc.y, 43)
 				var h2 := Game.hash01(cc.x, cc.y * 3 + j, 44)
-				t = Transform3D(Basis(Vector3.UP, h1 * TAU).scaled(Vector3.ONE * (0.8 + h2 * 0.7)), Vector3(cc.x + 0.15 + h1 * 0.7, 0, cc.y + 0.15 + h2 * 0.7))
-				if kind == "grass":
-					mm.set_instance_color(i, GRASS_A.lerp(GRASS_B, h2))
-				else:
-					mm.set_instance_color(i, FLOWERS[int(h1 * 4) % 4])
+				t = Transform3D(Basis(Vector3.UP, h1 * TAU).scaled(Vector3.ONE * (0.76 + h2 * 0.52)), Vector3(cc.x + 0.18 + h1 * 0.64, 0, cc.y + 0.18 + h2 * 0.64))
+				var tint := GRASS_A.lerp(GRASS_B, h2)
+				if kind == "flower":
+					tint = FLOWERS[int(Game.hash01(cc.x >> 2, cc.y >> 2, 91) * 4) % 4]
+					tint.a = 0.0 # kronbladens färg, stjälken förblir grön
+				mm.set_instance_color(i, tint.srgb_to_linear())
 			else:
 				var h1 := Game.hash01(cc.x, cc.y, 73)
 				var h2 := Game.hash01(cc.x, cc.y, 74)

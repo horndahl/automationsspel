@@ -18,6 +18,7 @@ const Bridge = preload("res://scripts/belt_bridge.gd")
 const Planner = preload("res://scripts/path_planner.gd")
 const Graph = preload("res://scripts/supply_graph.gd")
 const Scenery = preload("res://scripts/scenery.gd")
+const Tracks = preload("res://scripts/ground_tracks.gd")
 const Daylight = preload("res://scripts/daylight.gd")
 const Shapes = preload("res://scripts/shapes.gd")
 const Models = preload("res://scripts/models.gd")
@@ -110,6 +111,7 @@ func _init() -> void:
 	_look_tests()
 	_shore_tests()
 	_tree_tests()
+	_landscape_tests()
 	_bag_tests()
 	_lander_tests()
 	_advisor_tests()
@@ -5266,6 +5268,80 @@ func _shore_tests() -> void:
 	check("sjön följer rutornas mitt och lämnar vatten under pumpens intag", aligned and shore.get(intake, 0.0) > 0.0024)
 	check("samma vattenhöjd i skarven och inget veck längs diagonalen", joins > 0 and same and smooth)
 
+func _landscape_tests() -> void:
+	print("spår i landskapet")
+	for kind in ["grass", "flower", "reed"]:
+		var m := Scenery.Meadow.build(kind)
+		var size := m.get_aabb().size
+		check("en delad yta för " + kind, m.get_surface_count() == 1 and size.y > 0.1 and size.y < 0.9 and size.x < 1.0)
+	var s = Demo.lakeside()
+	var boiler = s.world.at(-491, 63)
+	var relay = s.world.at(-489, 61)
+	check("skogslaget har tre lärlingar och flakmoped", s.robots.size() == 3 and s.couriers.size() == 1 and s.couriers[0].kind == "moped")
+	var t := Tracks.new()
+	t.sample(s)
+	check("stilla maskiner och ny värld lämnar inga märken", t.patches.is_empty())
+	var cleared: int = s.felled.size()
+	for i in 740:
+		s.tick()
+		t.sample(s)
+	check("skogslaget fäller fler träd vid sjön", s.felled.size() > cleared)
+	check("veden kommer fram till en aktiv panna och ett uppkopplat fältrelä", s.couriers[0].delivered >= 180 and boiler.lit and relay.pw == 1.0)
+	var before: int = s.checksum()
+	check("skogsarbetet nöter in stigar", not t.patches.is_empty())
+	t.reset()
+	t.sample(s)
+	check("inget slitage följer med vid laddning eller påverkar simuleringen", t.patches.is_empty() and before == s.checksum())
+
+	var p := Tracks.ORIGIN + Vector2(Tracks.TILE, Tracks.TILE)
+	t._dab(p, true)
+	var seam := t.patches.size() == 4
+	if seam:
+		var a: PackedByteArray = t.patches[0].pixels
+		var b: PackedByteArray = t.patches[1].pixels
+		var c: PackedByteArray = t.patches[Tracks.COLS].pixels
+		for i in Tracks.SIZE:
+			seam = seam and a[(i + 1) * Tracks.SIZE - 1] == b[i * Tracks.SIZE + 1] and a[Tracks.SIDE * Tracks.SIZE + i] == c[i]
+	check("samma slitage över gränsen mellan fyra markbitar", seam)
+	t.reset()
+	var actors := {"player": p, "in_car": false, "couriers": [{"kind": "air", "pos": p}], "pack_vans": {}, "carriers": [], "robots": []}
+	t.sample(actors)
+	actors.player += Vector2(12, 12)
+	actors.couriers[0].pos.x += 2.0
+	t.sample(actors)
+	check("varken hopp mellan platser eller flygande drönare gör hjulspår", t.patches.is_empty())
+	actors.player.x += 2.0
+	t.sample(actors)
+	var patch = t.patches.values()[0]
+	var ink: PackedByteArray = patch.pixels.duplicate()
+	t.sample(actors)
+	check("en paus gör inte stigen djupare", patch.pixels == ink)
+	actors.player.x -= 2.0
+	t.sample(actors)
+	var darker := false
+	for i in patch.ink:
+		darker = darker or patch.pixels[i] > ink[i]
+	check("upprepade passager ökar slitaget", darker)
+	for i in 24:
+		patch.fade(i * Tracks.FADE)
+	check("oanvänd stig växer igen", patch.ink.is_empty() and patch.pixels.count(0) == patch.pixels.size())
+	t.reset()
+	actors.couriers = [{"id": 1, "kind": "van", "dir": PI / 2, "pos": p + Vector2(12, 12)}]
+	t.sample(actors)
+	actors.couriers[0].pos.x += 2.0
+	t.sample(actors)
+	var marks: PackedByteArray = t.patches[Tracks.COLS + 1].pixels
+	var row := 12 * Tracks.SCALE + 1
+	var center := row * Tracks.SIZE + 13 * Tracks.SCALE + 1
+	var wheel := roundi(Tracks.WIDTHS.van * Tracks.SCALE) * Tracks.SIZE
+	check("två skilda hjulspår med gräs kvar i mitten", marks[center - wheel] > 0 and marks[center] == 0 and marks[center + wheel] > 0)
+	t.reset()
+	t.sample(actors)
+	actors.couriers[0].id = 2
+	actors.couriers[0].pos.x += 2.0
+	t.sample(actors)
+	check("ett annat fordon fortsätter inte det förras spår", t.patches.is_empty())
+
 func _tree_tests() -> void:
 	print("träd och ved")
 	var s = Game.new_game()
@@ -5275,6 +5351,8 @@ func _tree_tests() -> void:
 	sc.game = s
 	var same := true
 	var n_trees := 0
+	var reeds := 0
+	var shallow := true
 	var diff := []
 	for key in [Vector2i(0, 0), Vector2i(1, 0), Vector2i(-1, 1), Vector2i(-4, 0), Vector2i(-8, 3), Vector2i(-12, -5), Vector2i(-18, 7), Vector2i(1, 8), Vector2i(-19, -8)]:
 		var job: Dictionary = sc._start(key)
@@ -5282,7 +5360,12 @@ func _tree_tests() -> void:
 		sc._rows(job, area.position.y, area.end.y)
 		var drawn := {}
 		for kind in job.lists:
-			if kind != "grass" and kind != "flower":
+			if kind == "reed":
+				for cc in job.lists[kind]:
+					var d := Game.lake_field(cc.x + 0.5, cc.y + 0.5)
+					shallow = shallow and d > 0.0 and d < 0.019 and Game.terrain_at(cc.x, cc.y) == "vatten"
+					reeds += 1
+			elif kind not in ["grass", "flower"]:
 				for cc in job.lists[kind]:
 					drawn[cc] = kind
 		for y in range(area.position.y, area.end.y):
@@ -5295,6 +5378,7 @@ func _tree_tests() -> void:
 				if k in Game.TREE_KINDS:
 					n_trees += 1
 	sc.free()
+	check("kaveldun växer bara i grunt sjövatten", reeds > 0 and shallow, reeds)
 	check("spelet och bilden är överens om var träden står", same and n_trees > 100 and Game.SCENERY_CHUNK == Scenery.CHUNK and Game.SCENERY_EDGE == Scenery.EDGE, [n_trees, diff])
 
 	# ett litet träd nära garaget

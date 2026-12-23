@@ -14,6 +14,7 @@ const GridView = preload("res://scripts/grid_view.gd")
 const SealView = preload("res://scripts/seal_view.gd")
 const InstanceView = preload("res://scripts/instance_view.gd")
 const Scenery = preload("res://scripts/scenery.gd")
+const GroundTracks = preload("res://scripts/ground_tracks.gd")
 const Daylight = preload("res://scripts/daylight.gd")
 const Icons = preload("res://scripts/icons.gd")
 const Hud = preload("res://scripts/hud.gd")
@@ -198,6 +199,7 @@ var sounds := {}
 var sound_players := []
 var last_step_sound := 0.0
 var ground_mat: ShaderMaterial
+var tracks := GroundTracks.new()
 var cam_attr: CameraAttributesPractical
 var scenery: Scenery # gräs, buskar, träd och stenar, i bitar runt det kameran ser
 var daylight: Daylight # dygnet: solens gång, himlens färger och natten
@@ -745,6 +747,7 @@ func adopt(g, keep := false) -> void:
 	grass_rev = -1
 	_covered_ore.clear()
 	scenery.reset(s)
+	tracks.reset()
 	for c in ore_rocks:
 		# stenarna på tömda rutor
 		var rk = ore_rocks[c]
@@ -1095,6 +1098,7 @@ func _update_carriers(dt: float) -> void:
 			l.position = Vector3(0, 3.55 if box else 2.0, 0)
 			nn.add_child(l)
 			nn.position = target
+			crew_lamp(nn, 2.81 if box else 0.91)
 			add_child(nn)
 			carrier_nodes[id] = {"n": nn, "key": -1}
 			if box:
@@ -1327,6 +1331,7 @@ func _update_robots(dt: float) -> void:
 		if n == null:
 			n = Robot.build(id - 1)
 			n.scale = Vector3.ONE * 0.85
+			crew_lamp(n)
 			n.rotation.y = yaw + PI
 			var l := Label3D.new()
 			l.name = "Tag"
@@ -2117,6 +2122,7 @@ func _build_ground() -> void:
 	add_child(root)
 	ground_mat = ShaderMaterial.new()
 	ground_mat.shader = GROUND_SHADER
+	tracks.setup(ground_mat)
 	ground_mat.set_shader_parameter("mask", _ground_mask())
 	ground_mat.set_shader_parameter("world_size", Vector2(B.WORLD_W, B.WORLD_H))
 	ground_mat.set_shader_parameter("world_origin", Vector2(B.WORLD_X0, B.WORLD_Y0))
@@ -2233,6 +2239,7 @@ func _build_decor() -> void:
 	_build_mountains()
 	scenery = Scenery.new()
 	add_child(scenery)
+	scenery.bind_tracks(tracks)
 	scenery.reset(s)
 	_build_landmarks()
 	var trees := []
@@ -3010,6 +3017,34 @@ var look_target := 0.0
 var next_look := 0.0
 var turn_lean := 0.0
 var last_step_i := 0
+
+## Samma varma arbetsljus som pannlampan. Ett kort sken för en lärling,
+## en mjuk ljuskägla för fordon. Inga extra skuggkartor.
+func crew_lamp(parent: Node3D, front := 0.0) -> void:
+	var light: Light3D
+	if front > 0.0:
+		var beam := SpotLight3D.new()
+		beam.spot_range = 7.5 if front < 2.0 else 10.0
+		beam.spot_angle = 33.0
+		beam.spot_angle_attenuation = 0.85
+		beam.rotation_degrees.x = -17.0
+		beam.position = Vector3(0, 0.77, -front)
+		light = beam
+	else:
+		var pool := OmniLight3D.new()
+		pool.omni_range = 2.95
+		pool.position = Vector3(0, 1.89, -0.46)
+		light = pool
+	light.light_color = Color("ffdfa6")
+	light.light_specular = 0.14
+	light.distance_fade_enabled = true
+	light.distance_fade_begin = 32.0
+	light.distance_fade_length = 20.0
+	light.visible = false
+	parent.add_child(light)
+	var pair := [light, 5.6 if front > 0.0 else 0.87]
+	night_lights.append(pair)
+	light.tree_exiting.connect(func(): night_lights.erase(pair), CONNECT_ONE_SHOT)
 
 func _setup_player() -> void:
 	player_node = Models.inst("player")
@@ -6009,12 +6044,17 @@ func _process(dt: float) -> void:
 	_update_grass()
 	_pf("grass")
 	_update_wear(dt)
+	tracks.update(s, world_dt, world_view.view_rect if view == "floor" else Rect2())
 	_pf("wear")
 	daylight.update(s.tick_n, view == "bench")
+	var on := daylight.night > 0.03
 	for nl in night_lights:
 		if is_instance_valid(nl[0]):
-			nl[0].visible = daylight.night > 0.03
-			nl[0].light_energy = nl[1] * daylight.night
+			var lamp: Light3D = nl[0]
+			if lamp.visible != on:
+				lamp.visible = on
+			if on and not is_equal_approx(lamp.light_energy, nl[1] * daylight.night):
+				lamp.light_energy = nl[1] * daylight.night
 	_animate_landmarks(dt)
 	audio.update(dt)
 	_pf("light+audio")

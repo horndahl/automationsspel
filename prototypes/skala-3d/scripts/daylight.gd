@@ -61,21 +61,24 @@ func update(tick_n: int, work_light := false) -> void:
 	t_now = t
 	night = night_at(t)
 	var warm := warm_at(t)
+	# Låt sidoljuset falla in över modellen före skymningen. Lämna
+	# arbetsbänken neutral så att receptens färger är lätta att läsa.
+	var golden := 0.0 if work_light else sin(PI * warm)
 	var is_day := t < DUSK
 	# skarven mellan sol och måne göms i en kort stund med nästan inget riktat ljus
 	var seam := minf(minf(absf(t - DUSK), t), 1.0 - t)
 	var dip := _ss(0.0, 0.025, seam)
 	if is_day:
 		var k := t / DUSK
-		sun.rotation_degrees = Vector3(-(12.0 + 50.0 * sin(PI * k)), lerpf(-105.0, 40.0, k), 0)
-		sun.light_color = Color("fff1dc").lerp(Color("ff9654"), warm)
+		sun.rotation_degrees = Vector3(-(12.0 + 50.0 * sin(PI * k) - 6.0 * golden), lerpf(-105.0, 40.0, k), 0)
+		sun.light_color = Color("fff1dc").lerp(Color("ff9654"), warm + 0.14 * golden)
 		sun.light_energy = lerpf(1.1, 0.8, warm) * dip
 	else:
 		var k := (t - DUSK) / (1.0 - DUSK)
 		sun.rotation_degrees = Vector3(-(38.0 + 14.0 * sin(PI * k)), lerpf(60.0, 150.0, k), 0)
 		sun.light_color = Color("a9c0ff")
 		sun.light_energy = 0.42 * dip
-	sun.shadow_opacity = lerpf(0.35, 1.0, dip)
+	sun.shadow_opacity = lerpf(0.35, 1.0 - 0.28 * night, dip)
 	# himlen: blå på dagen, rosa och orange vid horisonten i skymning och gryning, mörkblå på natten
 	var top := Color(0.24, 0.43, 0.72).lerp(Color(0.26, 0.3, 0.56), warm * (1.0 - night)).lerp(Color(0.015, 0.03, 0.09), night)
 	var hor := Color(0.72, 0.82, 0.90).lerp(Color(0.98, 0.62, 0.42), warm * (1.0 - night)).lerp(Color(0.07, 0.11, 0.22), night)
@@ -84,7 +87,7 @@ func update(tick_n: int, work_light := false) -> void:
 	sky_mat.set_shader_parameter("ground_color", Color(0.32, 0.36, 0.30).lerp(Color(0.04, 0.06, 0.1), night))
 	sky_mat.set_shader_parameter("night", night)
 	# på natten är himlen mörk, så dess ljus förstärks: natten ska vara blå, inte svart
-	env.ambient_light_energy = lerpf(0.42, 3.8, night)
+	env.ambient_light_energy = lerpf(0.42 + golden * 0.07, 3.8, night)
 	# Behåll teckningen i mörka plåtar och gummi i månskenet.
 	env.adjustment_contrast = lerpf(1.07, 0.985, night)
 	env.fog_light_color = Color("c4d4e4").lerp(Color(0.95, 0.7, 0.55), warm * (1.0 - night) * 0.7).lerp(Color(0.05, 0.08, 0.16), night)
