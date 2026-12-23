@@ -51,13 +51,44 @@ Tiderna visar minuter och hela sekunder på spelklockan. Skillnaden blev 7 410 s
 
 ![Kretskortslinjen får wafer från en annan container och tråd från ett lager](screenshots/produktionskedja.png)
 
-Jag fortsatte kontrollen till och med sondmodulerna. Den sjätte beställningen blev klar vid 1:08:26. I den etappen väntade skriptet i 14 minuter och 50 sekunder av 16 minuter och 32 sekunder. Nästa spelprov bör pröva om spelaren ser möjligheten att tillverka sensorer, servon och ramar samtidigt.
+Jag fortsatte kontrollen till och med sondmodulerna. Den sjätte beställningen blev klar vid 1:08:26. Väntan under den etappen ledde till [provet med mindre omgångar](#sondmoduler-i-mindre-omgångar).
 
 Kör från spelmappen med Godot 4.7. Använd separata kataloger för de två provens kontrollpunkter. Med `--capture=<befintlig katalog>` och `--resume=2` återupptogs den andra körningen efter motorordern och nådde samma 62 313 steg.
 
 ```text
 godot --headless --path . -s res://tests/campaign.gd -- --overlap --until=4 --timings
 godot --headless --path . -s res://tests/campaign.gd -- --link-lines --until=4 --timings
+```
+
+## Sondmoduler i mindre omgångar
+
+23 december 2026. Jag spelade två skriptade omgångar från ett nytt garage till månen på ×1. Båda använder samma byggordning fram till 51:55. Båda tillverkar 25 sondmoduler till sjätte beställningen med ordinarie kostnader, recept och leveranskrav. Väntan mäts när skriptet uttryckligen inväntar ett resultat. Tiden för mänskliga beslut och för att lära sig spelet ingår inte.
+
+| Händelse | Hela satser | Mindre omgångar |
+| --- | ---: | ---: |
+| Sondmodul färdigforskad | 57:24 | 53:47 |
+| Sjätte beställningen klar | 1:08:26 | 59:41 |
+| Tid i etapp 5 | 16 min 31,5 s | 7 min 46,4 s |
+| Varav väntan | 14 min 49,8 s | 5 min 27,3 s |
+| Hallen färdigforskad | 1:41:03 | 57:49 |
+| Tio plåtar på månen | 2:51:31 | 2:42:54 |
+| Simuleringssteg vid provets slut | 205 936 | 195 581 |
+
+Kontrollfabriken gjorde redan sensorer och servon samtidigt. Den väntade ändå på alla 35 sensorer före forskningen och alla 25 sondmoduler före första leveransen. Så här användes väntetiden i det andra provet.
+
+1. De första 80 kretskorten räckte för att börja. Kortlinjen fyllde på under arbetet. En tredje arbetsplats gjorde ramar medan de två andra gjorde servon och sensorer.
+2. De första 10 servona och 10 sensorerna gick till verkstaden. Spelaren bytte till Servopar på ritbordet och återanvände ramarnas plats för sondmoduler. Monteringen fick delar i tre omgångar för 6, 6 och 13 moduler.
+3. Vid 55:50 kopplades lagret med sex moduler till kajen med ett band. Linjen fortsatte fylla på med 6/min. Leveranstakten höll hela nedräkningen. Under tiden blev Större ram II och Hallen klara.
+
+![Delarna räcker till första minuten. Den fjärde rutan visar färdiga sondmoduler.](screenshots/sondminut.png)
+
+Väntan i etapp 5 minskade med 63 procent. Den snabbare vägen krävde 11 extra byggdelar och 23 fler handlingar totalt. I båda omgångarna avslutades 29 projekt och spelaren bröt 226 enheter för hand. Den största återstående väntan i den nya omgången låg i optik och navigering, 31 min 28 s av 35 min 13 s.
+
+Kör från spelmappen. Lägg till `--until=5` för att avsluta efter sondmodulerna. Med `--capture=<befintlig katalog>` sparas kontrollpunkter och råd var tionde spelsekund. Jag återupptog även den andra vägen med `--resume=4` från den första vägens fabrik. Sondetappen slutade vid samma 71 642 steg.
+
+```text
+godot --headless --path . -s res://tests/campaign.gd -- --link-lines --timings
+godot --headless --path . -s res://tests/campaign.gd -- --probe-flow --timings
 ```
 
 ## Industriepoken till och med nivå 6 · 20 december 2026

@@ -7993,6 +7993,43 @@ func _probe_tests() -> void:
 	print("från kretskort till sondmoduler")
 	var Plan = preload("res://scripts/probe_plan.gd")
 	var plan = Plan.new()
+	var start = Demo.floor_phase()
+	start.order_idx = 5
+	start.unlocks.append_array(B.research_def("ugn").unlocks)
+	start.unlocks.append_array(B.research_def("sensor").unlocks)
+	check("verkstadsplanen väntar tills båda delarna är kända", not Plan.preparing(start))
+	start.unlocks.append_array(B.research_def("servo").unlocks)
+	var running := {"servo":true, "sensor":true}
+	var advice := Advisor._probe_lines(start, running)
+	check("två arbetande monteringar ger utrymme för ramar", Plan.preparing(start) and advice.get("parallel", false) and advice.action == "Steady production" and advice.target == "ram")
+	start.store.ram = 13
+	start.store.sensor = 10
+	start.store.servo = 9
+	advice = Advisor._probe_lines(start, running)
+	check("sista servot är på väg, ingen tredje linje behövs", advice.action == "Recipes" and advice.target == "sondmodul")
+	start.store.servo = 10
+	advice = Advisor._probe_lines(start, running)
+	check("första tio av varje leder till forskning direkt", advice.action == "Research" and advice.target == "sond" and start.store.sensor == 10 and start.research_active.is_empty())
+	start.unlocks.append_array(B.research_def("sond").unlocks)
+	var buffer := Grid.make_sink(80, 80, 1, "depot")
+	start.world.add(buffer)
+	Grid.inv_add(buffer, "servo", 4)
+	buffer.minimum = {"servo":3}
+	start.workshop.servo = 5
+	var saved_start: String = start.to_text()
+	check("varken skyddade servon eller verkstadens delar räknas till nästa sats", not Plan.preparing(start) and Plan.first_minute(start) == 5 and plan.guide(start).contains("5 av 6") and start.to_text() == saved_start)
+	start.store.servo += 1
+	check("första minuten räcker även efter sparning", Plan.first_minute(Game.from_text(start.to_text())) == 6)
+	start.store.motor = 100
+	start.store.stal = 60
+	start.research_done.append("ram1")
+	advice = Advisor._on_pace(start, "sondmodul")
+	check("förbered nästa hall när sondtakten håller", advice.get("parallel", false) and advice.target == "ram2")
+	start.research_done.append("ram2")
+	start.store.kretskort = 29
+	check("tipsa inte om Hallen innan alla delar finns", Advisor._on_pace(start, "sondmodul").target != "hall")
+	start.store.kretskort += 1
+	check("Hallen blir ett förslag när den går att betala", Advisor._on_pace(start, "sondmodul").target == "hall")
 	var s = Game.new_game()
 	s.phase = "floor"
 	s.order_idx = 4
@@ -8069,6 +8106,19 @@ func _probe_tests() -> void:
 	var loaded = Game.from_text(restored.to_text())
 	ticks(loaded, 3 * B.TICKS_PER_MIN)
 	check("ordern går i mål efter omladdning med samma band och byggnader", loaded.order_idx == 6 and loaded.world.entities.size() == factory.world.entities.size() and loaded.unlocks.count("recipe:servo_par") == 1)
+	restored.flow_hold = 0
+	restored.flow_buckets.sondmodul = [3]
+	check("kajen håller på att komma upp i takt", plan.guide(restored).contains("3 av 6"))
+	restored.flow_buckets.sondmodul = []
+	var a := Grid.make_sink(100, 100, 1, "depot")
+	var b := Grid.make_sink(101, 100, 1, "depot")
+	restored.world.add(a)
+	restored.world.add(b)
+	Grid.inv_add(a, "sondmodul", 3)
+	Grid.inv_add(b, "sondmodul", 3)
+	check("två lager räknas inte ihop till en kajbuffert", not plan.guide(restored).contains("Ett lager har"))
+	Grid.inv_add(a, "sondmodul", 3)
+	check("första minuten i ett enda lager räcker när linjen håller takten", plan.guide(restored).contains("Ett lager har"))
 
 func _buy_line_truck_tests() -> void:
 	print("bygg skåplastbil på sparad linje")

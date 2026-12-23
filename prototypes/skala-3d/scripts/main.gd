@@ -9077,11 +9077,32 @@ func _selftest(f: int) -> void:
 				hud.step_button.pressed.emit()
 				_st("genvägen öppnar Sensor utan att betala eller ändra kön", hud.research_visible() and hud.research_displayed == "sensor" and s.research_active.is_empty() and s.store.kretskort == 20)
 				hud.close_window()
+				s.unlocks.append_array(B.research_def("sensor").unlocks)
+				s.unlocks.append_array(B.research_def("servo").unlocks)
+				s.store.sensor = 10
+				s.store.servo = 9
+				hud._update_texts()
+				hud.step_button.pressed.emit()
+				var plan = hud.probe_plan
+				_st("båda forskningsdelarna syns före receptet", hud.book_visible() and plan.research and plan.cells.size() == 2 and plan.cells.servo.amount.text == "9/10" and plan.cells.sensor.amount.text == "10/10")
+				var before_plan: int = s.world.rev
+				plan.cells.servo.button.pressed.emit()
+				_st("servokortet öppnar basproduktion utan att bygga", hud.production_panel.visible and hud.production_panel.base.item == "servo" and s.world.rev == before_plan)
+				hud.close_window()
+				s.store.servo += 1
+				hud._update_texts()
+				hud.step_button.pressed.emit()
+				_st("färdiga delar leder till Sondmodul utan automatisk inlämning", hud.research_visible() and hud.research_displayed == "sond" and s.store.servo == 10 and s.research_active == "")
+				hud.close_window()
+				s.unlocks.append_array(B.research_def("sond").unlocks)
+				s.store.ram = 6
+				hud.show_book(true, "sondmodul")
+				_st("den första minuten behöver fler servon än forskningen", not plan.research and plan.cells.servo.amount.text == "10/12" and plan.cells.ram.amount.text == "6/6" and plan.cells.sondmodul.amount.text == "0/6")
+				hud.close_window()
 				adopt(Demo.probe_line())
 				hud._update_texts()
 				_st("servotakten markeras även med infällt uppdrag", hud.step_button.visible and hud.step_text.text.contains("10/12"))
 				hud.step_button.pressed.emit()
-				var plan = hud.probe_plan
 				_st("sondlinjen öppnar rätt recept och visar verklig takt", hud.book_visible() and hud.book_item == "sondmodul" and plan.cells.servo.amount.text == "10/12" and plan.cells.sondmodul.amount.text == "5/6")
 				if is_instance_valid(plan.edit) and plan.edit.visible:
 					plan.edit.pressed.emit()

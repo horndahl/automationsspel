@@ -1404,11 +1404,18 @@ func _order_step(s, o, tight: bool) -> void:
 			status = B.t("Queued · %d") % (s.research_queue.find(project) + 1)
 		parts.append("[b]%s[/b] · %s" % [B.t(r.name), status])
 		var cost: Dictionary = s.research_cost(project)
+		var plan_parts: bool = project == "sond" and s.research_state(project) == "open" and ProbePlan.preparing(s)
+		var missing := false
 		for it in cost:
 			var n: int = mini(cost[it], s.research_stock(it, project))
+			missing = missing or n < cost[it]
 			var color := ProbePlan.GOOD if n >= cost[it] else ProbePlan.LOW
 			parts.append("%s [color=#%s]%d/%d[/color]" % [dot(it), color.to_html(false), n, cost[it]])
 		step_button.tooltip_text = B.t("Total in the factory, including the workshop. Open Research to see what still needs delivery.")
+		if plan_parts and missing:
+			step_kind = "recipe"
+			step_target = o.item
+			step_button.tooltip_text = B.t("Compare both lines and open the project when the parts are ready.")
 	else:
 		step_target = o.item
 		probe_plan.sample(s)
@@ -5350,7 +5357,7 @@ func _refresh_recipe_plan() -> void:
 		assembly_plan.refresh(self)
 	if book_visible() and book_item == "motor" and is_instance_valid(motor_plan.heading) and motor_plan.heading.is_inside_tree():
 		motor_plan.refresh(main.s)
-	if book_visible() and book_item == "sondmodul" and is_instance_valid(probe_plan.heading) and probe_plan.heading.is_inside_tree():
+	if book_visible() and is_instance_valid(probe_plan.heading) and probe_plan.heading.is_inside_tree():
 		probe_plan.refresh(main.s)
 
 func book_visible() -> bool:
@@ -5615,6 +5622,9 @@ func _rebuild_book() -> void:
 		liquid_book.build(self, item)
 		return
 	if not chain and (rid != "" or BOOK_STATIONS.has(item)):
+		if item == "sondmodul" and ProbePlan.preparing(main.s):
+			probe_plan.build(self, book_right, true)
+			return
 		var target := "recipe:" + rid
 		if item == "savskott":
 			target = "odling"
@@ -5645,10 +5655,12 @@ func _rebuild_book() -> void:
 			book_right.add_child(test)
 		if item == "motor" and Exam.available(main.s):
 			book_right.add_child(EngineeringPanel.shortcut(self))
-		if item in AssemblyPlan.ITEMS and recipe_known(item) and (item == "navigator" or not main.s.has_unlock("slutmontering")):
-			assembly_plan.build(self, book_right, item)
 		if item == "sondmodul" and recipe_known("servo_par"):
 			probe_plan.build(self, book_right)
+		elif item in ["servo", "sensor"] and ProbePlan.preparing(main.s):
+			probe_plan.build(self, book_right, true)
+		if item in AssemblyPlan.ITEMS and recipe_known(item) and (item == "navigator" or not main.s.has_unlock("slutmontering")):
+			assembly_plan.build(self, book_right, item)
 		# hela kedjan ner till råvarorna
 		book_right.add_child(_group_label(B.t("Standard recipe chain") if item in ["servo", "sondmodul", "manlandare"] and recipe_known("servo_par") else B.t("The whole chain")))
 		var tree := Tree.new()

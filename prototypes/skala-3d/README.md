@@ -202,7 +202,9 @@ I fjärde beställningen behöver kajen minst 45 motorer per minut i två minute
 
 ## Från kretskort till sondmoduler
 
-När du klarar kretskortsordern får du **20 kretskort**. De räcker till Sensor. Har du redan forskat fram den kan du använda korten till Servo. Under nästa order visar knappen i [uppdraget](screenshots/sondforskning.png) hur mycket material som finns i fabriken, inklusive det som redan ligger i Uppfinnarverkstaden. Ett klick öppnar rätt projekt. Där ser du vad som återstår att leverera.
+När du klarar kretskortsordern får du **20 kretskort**. De räcker till Sensor. Har du redan forskat fram den kan du använda korten till Servo. Under nästa order visar knappen i [uppdraget](screenshots/sondforskning.png) hur mycket material som finns i fabriken, inklusive det som redan ligger i Uppfinnarverkstaden.
+
+När du kan göra både servon och sensorer öppnar knappen [de båda linjerna](screenshots/sonddelar.png) så länge det öppna projektet saknar delar. Klicka på en vara för att se dess matning i **Basproduktion**. Med **Forskning** kan du öppna projektet direkt. Så snart du har tio av varje går knappen i uppdraget direkt till projektet. Du väljer själv när du vill lämna in delarna.
 
 | Steg | Gör så här |
 | --- | --- |
@@ -210,6 +212,10 @@ När du klarar kretskortsordern får du **20 kretskort**. De räcker till Sensor
 | Servo | Forska med 20 motorer och 20 kretskort. En motor och ett kretskort ger ett servo. |
 | Sondmodul | Forska med 10 sensorer och 10 servon. Nu får du också receptet **Servopar**. |
 | Till kajen | Montera 1 ram, 2 servon och 1 sensor. Skicka 6 moduler i minuten under tre minuter. |
+
+**Prova mindre omgångar.** Låt två monteringar göra sensorer och servon samtidigt. Gör ramar av plåt på en tredje plats. När ramarna är klara kan du använda den platsen för sondmoduler. Under **Recept → Sondmodul** ser du hur långt delarna räcker till [den första minuten](screenshots/sondminut.png). Sex moduler kräver 6 ramar, 12 servon och 6 sensorer. Räknaren tar med ryggsäcken och lagren över skyddat saldo. Delar i verkstaden eller redan inne i en maskin räknas inte en gång till.
+
+När monteringen går växlar vyn till tillverkning per minut. Håller linjen jämna 6/min och har du sex moduler i ett lager kan du koppla det till kajen med utgången på **6/min**. Fortsätt fylla på delar under leveransen. Vid ett avbrott kan nedräkningen börja om. Medan kajen håller takten kan rådgivaren föreslå nästa steg mot Hallen om det finns material till forskningen.
 
 [**Prova-sondlinjen.cmd**](Prova/Prova-sondlinjen.cmd) öppnar [en fabrik som når fem moduler i minuten](screenshots/sondlinje.png). Autosparning är avstängd.
 

@@ -7,6 +7,7 @@ extends SceneTree
 ## --steady bygger fasta linjer efter första omgången stål och kretskort.
 ## --overlap använder samma linjer och gör nästa jobb medan det förra går.
 ## --link-lines bygger två fasta linjer redan under motorordern. Ett band mellan dem matar två omgångar kretskort.
+## --probe-flow fortsätter med en tredje arbetsplats och börjar leverera under tillverkningen.
 ## Med --capture sparas också rådgivarens förslag var tionde spelsekund.
 const Advisor = preload("res://scripts/advisor.gd")
 const B = preload("res://scripts/sim/balance.gd")
@@ -29,7 +30,8 @@ var advice: FileAccess
 var idle_ticks := 0
 # Kontrollomgång med samma leveranser och samma slutlager men enbart grundreceptet.
 var paired := not OS.get_cmdline_user_args().has("--single-servos")
-var linked := OS.get_cmdline_user_args().has("--link-lines")
+var probe_flow := OS.get_cmdline_user_args().has("--probe-flow")
+var linked := probe_flow or OS.get_cmdline_user_args().has("--link-lines")
 var overlap := linked or OS.get_cmdline_user_args().has("--overlap")
 var steady := overlap or OS.get_cmdline_user_args().has("--steady")
 
@@ -45,6 +47,10 @@ func _initialize() -> void:
 			until = int(a.trim_prefix("--until="))
 	if stage < 0 or stage > 11 or until < stage or (stage > 0 and capture.is_empty()):
 		printerr("Ange en giltig etapp och en katalog för kontrollpunkter")
+		quit(1)
+		return
+	if probe_flow and not paired:
+		printerr("--probe-flow behöver Servopar för att hålla kajtakten.")
 		quit(1)
 		return
 	if stage > 0:
@@ -64,8 +70,8 @@ func _initialize() -> void:
 			printerr("Kunde inte läsa kampanjen")
 			quit(1)
 			return
-		if overlap != data.get("overlap", false) or (stage > 3 and steady != data.get("steady", false)) or (stage >= 2 and linked != data.get("linked", false)):
-			printerr("Välj samma produktionssätt som vid kontrollpunkten (--steady, --overlap, --link-lines eller utan).")
+		if overlap != data.get("overlap", false) or (stage > 3 and steady != data.get("steady", false)) or (stage >= 2 and linked != data.get("linked", false)) or (stage >= 5 and probe_flow != data.get("probe_flow", false)):
+			printerr("Välj samma produktionssätt som vid kontrollpunkten (--steady, --overlap, --link-lines, --probe-flow eller utan).")
 			quit(1)
 			return
 		recipes = data.recipes
@@ -112,7 +118,7 @@ func _initialize() -> void:
 			if dest == null:
 				check(false, "Kan inte skriva kontrollpunkt")
 				break
-			dest.store_var({"state": s.snapshot(), "steady": steady, "overlap": overlap, "linked": linked, "recipes": recipes, "walked": walked, "driven": driven, "actions": actions})
+			dest.store_var({"state": s.snapshot(), "steady": steady, "overlap": overlap, "linked": linked, "probe_flow": probe_flow, "recipes": recipes, "walked": walked, "driven": driven, "actions": actions})
 			dest.close()
 	print("KAMPANJ ", "FEL" if failed else "OK", " etapp ", stage, "  ", s.tick_n, " steg, ", roundi(walked), " rutor till fots, ",
 		roundi(driven), " med bil, ", actions, " handlingar, ", s.research_done.size(), " projekt, ",
@@ -834,6 +840,9 @@ func upgrade_servos() -> void:
 	s.new_design()
 
 func probes() -> void:
+	if probe_flow:
+		probe_batches()
+		return
 	# Ta fram den första sändningen innan vi bygger upp lagret till hallen.
 	batch("wafer", 55 if paired else 80)
 	batch("kretskort", 20 if paired else 45)
@@ -859,6 +868,60 @@ func probes() -> void:
 	research("ram2")
 	wait_for(func(): return s.order_idx == 6, 250, "sondmoduler till kajen")
 	note("Lager " + str(s.store))
+
+func probe_batches() -> void:
+	# Samma material och 25 moduler som i kontrollen. Kortlinjen kan redan
+	# arbeta med nästa omgång medan vi använder de 80 kort vi har kvar.
+	var offset := DOCK - Vector2i(2, 0) - OUT
+	var output := OUT + offset
+	var first := int(B.ORDERS[5].amount)
+	var boards := 20
+	batch("wafer", 35 + boards)
+	prepare("kretskort", boards)
+	prepare("wafer", int(s.research_cost("slutmontering").sondmodul) + 35)
+	workshop(EXTRA_LINE)
+	start_batch("sensor", 35, "", EXTRA_LINE)
+	start_batch("servo", 10)
+	workshop(offset)
+	start_batch("ram", 25, "", offset)
+	save_view("parts")
+	finish_batch("servo", 10)
+	wait_for(func(): return stock(OUT + EXTRA_LINE, "sensor") >= 10, 90, "sensorer till forskning")
+	fetch(OUT + EXTRA_LINE, "sensor", 10)
+	save_view("research")
+	research("sond")
+	upgrade_servos()
+	collect_prepared("kretskort", boards)
+	start_batch("servo", 50, "servo_par")
+	finish_batch("ram", 25, "", offset)
+	# Flytta den första minutens delar till den lediga platsen för ramar.
+	probe_refill(first)
+	save_view("first-kit")
+	start_batch("sondmodul", first, "", offset)
+	probe_refill(first)
+	feed_line(B.RECIPES.sondmodul, first, offset)
+	wait_for(func(): return stock(output, "sondmodul") >= first, 90, "första minuten till kajen")
+	save_view("probes")
+	expect(s.lager_rate(output.x, output.y, first), "Sex moduler i minuten")
+	belt(output + Vector2i.RIGHT)
+	note("Sondlinjen ansluten till kajen")
+	var rest := 25 - 2 * first
+	finish_batch("servo", 2 * rest, "servo_par")
+	finish_batch("sensor", rest, "", EXTRA_LINE)
+	feed_line(B.RECIPES.sondmodul, rest, offset)
+	batch("stal", 94)
+	prepare("stal", navigation_steel())
+	research("ram2")
+	research("hall")
+	save_view("dock-running")
+	wait_for(func(): return s.order_idx == 6, 250, "sondmoduler till kajen")
+	check(not s.last_flow_break.has("sondmodul"), "Sondlinjen ska klara ordern utan avbrott")
+	note("Lager " + str(s.store))
+
+func probe_refill(n: int) -> void:
+	wait_for(func(): return stock(OUT + EXTRA_LINE, "sensor") >= n and stock(OUT, "servo") >= 2 * n, 100, "nästa minuts delar")
+	fetch(OUT, "servo", 2 * n)
+	fetch(OUT + EXTRA_LINE, "sensor", n)
 
 func navigation_steel() -> int:
 	# Lasern och tryckkärlet tar sammanlagt tre stål per navigator.
@@ -925,7 +988,8 @@ func navigation() -> void:
 	batch("tryckkarl", nav)
 	batch("navigator", nav)
 	ship(DOCK, "navigator", 13, 4)
-	research("hall")
+	if not probe_flow:
+		research("hall")
 	research("slutmontering")
 	batch("stal", 50)
 	wait_for(func(): return s.side_idx == 4, 190, "navigatorer till Bergslaget")

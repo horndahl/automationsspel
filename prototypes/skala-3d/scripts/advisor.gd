@@ -981,18 +981,7 @@ static func _alongside(s, item: String) -> Dictionary:
 	if item == "kretskort" and running.has(item):
 		return _prepare_steel(s)
 	if item == "sondmodul":
-		if running.has("kretskort") and not running.has(item) and s.research_state("slipverk") == "open" and s.research_active == "":
-			var cost: Dictionary = s.research_cost("slipverk")
-			if s.research_stock("kretskort") >= cost.kretskort and s.research_stock("stal") >= cost.stal:
-				return _meanwhile(B.t("Your first boards and steel cover the Grinder. Research it now to make lenses while the rest of the boards arrive."), "Research", "slipverk")
-		if s.research_state("sond") == "open" and s.recipe_known("servo") and s.recipe_known("sensor"):
-			var cost: Dictionary = s.research_cost("sond")
-			for part in ["servo", "sensor"]:
-				var other := "sensor" if part == "servo" else "servo"
-				if running.has(other) and not running.has(part) and s.research_stock(part) < cost[part]:
-					return _meanwhile(B.t("%s is in production. A second assembler can make the remaining %d × %s for research.") % [B.item_name(other), cost[part] - s.research_stock(part), B.item_name(part)], "Recipes", part)
-		if s.recipe_known(item) and s.recipe_known("ram") and running.has("servo") and not running.has("ram") and s.research_stock("ram") == 0:
-			return _meanwhile(B.t("The servos are underway. Set up a second assembler for frames. Each probe needs one."), "Recipes", "ram")
+		return _probe_lines(s, running)
 	if item == "manlandare":
 		if running.has(item):
 			return _prepare_beds(s)
@@ -1002,6 +991,38 @@ static func _alongside(s, item: String) -> Dictionary:
 			var missing: int = s.research_cost("navigator").laser - s.research_stock("laser") - s.research_stock("lins")
 			if missing > 0:
 				return _meanwhile(B.t("Sensors are underway. Grind %d more lenses for the lasers needed in Navigator research.") % missing, "Recipes", "lins")
+	return {}
+
+static func _probe_lines(s, running: Dictionary) -> Dictionary:
+	if s.research_state("sond") == "open" and ProbePlan.preparing(s):
+		var cost: Dictionary = s.research_cost("sond")
+		if cost.keys().all(func(it): return s.research_stock(it) >= cost[it]):
+			return _project(s, "sond")
+		for part in ["servo", "sensor"]:
+			var other := "sensor" if part == "servo" else "servo"
+			if running.has(other) and not running.has(part) and s.research_stock(part) < cost[part]:
+				var stalled := _producer(s, part)
+				if not stalled.is_empty():
+					return _line_step(s, stalled, part)
+				return _meanwhile(B.t("%s is in production. A second assembler can make the remaining %d × %s for research.") % [B.item_name(other), cost[part] - s.research_stock(part), B.item_name(part)], "Recipes", part)
+		if running.has("servo") or running.has("sensor"):
+			if s.recipe_known("ram") and ProbePlan.available(s, "ram") == 0 and _producer(s, "ram").is_empty():
+				return _meanwhile(B.t("While the workshop parts are being made, you can turn plates into frames on a spare line."), "Steady production", "ram")
+			return _tip(B.t("Take the first %d servos and %d sensors to the workshop. The lines can keep running.") % [cost.servo, cost.sensor], "Recipes", "sondmodul")
+	if s.recipe_known("sondmodul"):
+		var line := _producer(s, "sondmodul")
+		if not line.is_empty():
+			if line.flow.status != "work" and ProbePlan.available(s, "sondmodul") == 0:
+				return _line_step(s, line, "sondmodul")
+			return {}
+		if ProbePlan.first_minute(s) > 0:
+			return _tip(ProbePlan.new().guide(s), "Recipes", "sondmodul")
+		if s.recipe_known("ram") and running.has("servo") and not running.has("ram") and ProbePlan.available(s, "ram") == 0:
+			return _meanwhile(B.t("The servos are underway. Set up a second assembler for frames. Each probe needs one."), "Recipes", "ram")
+	if running.has("kretskort") and s.research_state("slipverk") == "open" and s.research_active == "":
+		var cost: Dictionary = s.research_cost("slipverk")
+		if s.research_stock("kretskort") >= cost.kretskort and s.research_stock("stal") >= cost.stal:
+			return _meanwhile(B.t("Your first boards and steel cover the Grinder. Research it now to make lenses while the rest of the boards arrive."), "Research", "slipverk")
 	return {}
 
 static func _prepare_beds(s) -> Dictionary:
@@ -1035,6 +1056,13 @@ static func _on_pace(s, item: String) -> Dictionary:
 			return _tip(B.t("Boards are on pace. You already have the boards for Sensor research. Deliver them to the workshop."), "Research", "sensor")
 		return _tip(B.t("Boards are on pace. Set aside %d spare boards for Sensor research.") % goal, "Research", "sensor")
 	if item == "sondmodul" and not s.has_unlock("slutmontering"):
+		if s.research_active == "":
+			for id in ["ram1", "ram2", "hall"]:
+				if s.research_state(id) != "open":
+					continue
+				var cost: Dictionary = s.research_cost(id)
+				if cost.keys().all(func(it): return s.research_stock(it) >= cost[it]):
+					return _meanwhile(B.t("The dock is on pace. You have the parts for %s. Research it now to prepare for the lander.") % B.t(B.research_def(id).name), "Research", id)
 		var goal: int = s.research_cost("slutmontering").sondmodul
 		if s.research_stock(item, "slutmontering") < goal:
 			return _tip(B.t("Keep this rate. Save %d probe modules for Final assembly.") % goal, "Recipes", item)
