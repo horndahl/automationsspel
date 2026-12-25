@@ -94,20 +94,12 @@ func _open_line(ui) -> void:
 	else:
 		ui.show_lines()
 
-func _open_stores(ui) -> void:
-	ui.map_vehicle = 0
-	ui.map_panel.hub_id = 0
-	ui.map_focus = null
-	ui.map_zoom = false
-	ui.map_item = "aluminium"
-	ui.show_map(true)
-
 func _open_dock(ui) -> void:
 	var depot = AssemblyPlan.dock_buffer(ui.main.s, "aluminium")
 	if depot != null:
 		ui.expedition_panel.show_stop(depot)
 	else:
-		_open_stores(ui)
+		ui.show_item_stores("aluminium")
 
 ## Justera bara ett entydigt utlager. Kontrollera igen
 ## vid klick om ett fordon, en rivning eller ett orderbyte hunnit före.
@@ -178,7 +170,7 @@ func build(ui, parent: Control) -> void:
 	col.add_child(progress)
 	var metrics := HBoxContainer.new()
 	col.add_child(metrics)
-	stores = _metric(ui, metrics, "karta", _open_stores.bind(ui), B.t("Show on the map which storages have %s") % B.item_name("aluminium").to_lower())
+	stores = _metric(ui, metrics, "karta", ui.show_item_stores.bind("aluminium"), B.t("Show on the map which storages have %s") % B.item_name("aluminium").to_lower())
 	road = _metric(ui, metrics, "bil", _open_line.bind(ui), B.t("Cargo on scheduled vehicles. Open lines.") if s.has_unlock("barare") else B.t("Research the carrier to automate the route."))
 	dock = _metric(ui, metrics, "lager", _open_dock.bind(ui), B.t("Storage with a direct belt of up to 32 tiles to the dock. Open storage or map."))
 	delivery = _label(ui, col)

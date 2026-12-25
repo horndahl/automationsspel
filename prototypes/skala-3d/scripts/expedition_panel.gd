@@ -6,6 +6,7 @@ const Grid = preload("res://scripts/sim/grid.gd")
 const Lander = preload("res://scripts/lander.gd")
 const Freight = preload("res://scripts/sim/freight.gd")
 const Report = preload("res://scripts/production_report.gd")
+const Industry = preload("res://scripts/sim/industry.gd")
 const TEXT := Color("eaf4ff")
 const MUTED := Color("aac6da")
 const STEEL := Color("304b64")
@@ -20,6 +21,7 @@ var clock: Label
 var title: Label
 var hint: Label
 var action: Button
+var next_orders: Button
 var stop: Button
 var stock_id := -1
 var stock_item := ""
@@ -63,6 +65,9 @@ static func duration(ticks: int) -> String:
 	var seconds := ceili(ticks / float(B.TPS))
 	return "%d:%02d" % [seconds / 60, seconds % 60]
 
+static func time_left(s) -> String:
+	return B.t("%s left") % duration(B.LOAD_TICKS - s.loading_ticks())
+
 func setup(view) -> void:
 	hud = view
 	body = _row(16)
@@ -105,6 +110,8 @@ func setup(view) -> void:
 	buttons.add_child(action)
 	stop = hud._cta(B.t("Show stop"), _investigate)
 	buttons.add_child(stop)
+	next_orders = hud._top(B.t("Preview orders") + "  ·  F4", "flode", hud.show_industry.bind(true), B.t("Industry era"))
+	buttons.add_child(next_orders)
 	location = hud._cta(B.t("View lander"), show_pad)
 	buttons.add_child(location)
 	var right: VBoxContainer = hud._column(10)
@@ -286,15 +293,22 @@ func refresh() -> void:
 		r.detail.tooltip_text = r.detail.text
 		r.detail.mouse_filter = Control.MOUSE_FILTER_PASS
 		r.rate.add_theme_color_override("font_color", AMBER if blocked else MINT)
-	clock.text = "%s  /  %s" % [elapsed(s.loading_ticks()), duration(B.LOAD_TICKS)]
+	clock.text = time_left(s)
 	timeline.value = s.loading_ticks()
 	location.show()
 	title.add_theme_color_override("font_color", AMBER if waiting != "" else MINT)
 	stock_id = -1
 	stock_item = ""
 	action.visible = waiting != ""
+	next_orders.visible = waiting.is_empty() and Industry.book_available(s)
 	if waiting != "":
 		title.text = B.t("Loading paused")
+		var wrong: Dictionary = hud.advisor._wrong_cargo(s, waiting)
+		if not wrong.is_empty():
+			stop.hide()
+			hint.text = wrong.text
+			action.text = B.t(wrong.action)
+			return
 		var source := Report.stalled_source(s, waiting)
 		var shortage: int = s.payload_goal(waiting) - s.received(waiting)
 		var stock := _available_stock(s, waiting, shortage)
@@ -318,8 +332,14 @@ func refresh() -> void:
 		elif Freight.carrier_for(s, waiting) != null:
 			action.text = B.t("Follow cargo")
 	else:
-		title.text = B.t("Loading lander")
-		hint.text = B.t("The lander launches automatically when full. Your apprentice will build the first copy on the Moon.")
+		var first: String = s.limiting_cargo()
+		if first.is_empty():
+			title.text = B.t("All cargo received")
+			hint.text = B.t("The dock has everything it needs. The lander launches automatically once all cargo is on board.")
+		else:
+			title.text = B.t("Loading lander")
+			hint.text = B.t("%s · Without new deliveries the queue lasts %s. Still needed for launch · %d.") % [
+				B.item_name(first), duration(s.reserve_ticks(first)), s.payload_goal(first) - s.received(first)]
 	stop.hide()
 
 # Sök bara när fönstret är öppet och lastningen står still. Välj närmaste
@@ -390,6 +410,11 @@ func _investigate() -> void:
 		return
 	var it: String = s.waiting_for()
 	if it.is_empty():
+		return
+	var wrong: Dictionary = hud.advisor._wrong_cargo(s, it)
+	if not wrong.is_empty():
+		_focus()
+		hud.main.focus_issue(wrong.focus)
 		return
 	var source := Report.stalled_source(s, it)
 	if not source.is_empty():

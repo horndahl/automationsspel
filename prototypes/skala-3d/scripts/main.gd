@@ -6398,7 +6398,26 @@ func _test_preflight() -> void:
 	adopt(Demo.finale(true))
 	var page = hud.expedition_panel
 	hud.show_expedition(true)
-	_st("lastning visar tiden före automatisk avfärd", page.clock.text == "3:00  /  5:00" and page.body.visible and hud.frame.visible and s.flight == null)
+	_st("lastningen visar återstående tid före automatisk avfärd", page.clock.text == B.t("%s left") % "2:00" and page.body.visible and hud.frame.visible and s.flight == null)
+	for it in B.EXPEDITION:
+		s.payload[it] = range(s.payload_goal(it))
+	s.store.stal = 510
+	s.flow_hold = B.LOAD_TICKS - 1
+	s.tick_n += 4
+	page.refresh()
+	_st("alla tre köerna räcker före sista steget", page.title.text == B.t("All cargo received") and page.next_orders.visible and page.clock.text == B.t("%s left") % "0:01")
+	var before: String = s.to_text()
+	page.next_orders.pressed.emit()
+	var book = hud.industry_panel
+	var steel = book._stocks.filter(func(field): return field.item == "stal")
+	_st("förhandstitt med lager och ryggsäck utan att ta uppdraget", book.visible and book.find_child("Accept1", true, false) == null
+			and book.find_child("Recipe_drivcell", true, false) != null and steel.size() == 1
+			and steel[0].label.text.contains(B.t("Backpack %d") % 510) and steel[0].label.text.contains("✓") and before == s.to_text())
+	book.find_child("BackToCargo", true, false).pressed.emit()
+	_st("tillbaka till lasten och F4 öppnar samma förhandstitt", page.visible and hud.page_shortcut(KEY_F4) and book.visible)
+	s.tick()
+	_show_landing()
+	_st("månlandningen tar över från förhandstitten", page.visible and not book.visible and page.finale.visible and not hud.page_shortcut(KEY_F4))
 	hud.close_window()
 
 func _test_steady_production() -> void:
@@ -7343,7 +7362,7 @@ func _test_dock_receipts() -> void:
 	var page = hud.expedition_panel
 	var ice = page.rows["is"]
 	_st("lastkortet visar alla 50 is, fyra ombord och 46 i kö", ice.count.text == "50 / 50" and ice.bar.value == 50 and ice.buffer.text == B.t("%d on board · %d queued") % [4, 46])
-	_st("extra is redovisas och klockan väntar på drivceller", ice.rate.text == B.t("Delivered  %.0f/min") % 1 and page.clock.text == "0:20  /  5:00" and page.rows.drivcell.bar.value == 2)
+	_st("extra is redovisas och klockan väntar på drivceller", ice.rate.text == B.t("Delivered  %.0f/min") % 1 and page.clock.text == B.t("%s left") % "4:40" and page.rows.drivcell.bar.value == 2)
 	_st("bara ledigt lager föreslås vid en brist", page.action.text == B.t("Show storage") and page.stock_id == spare.id)
 	_st("bränsleraden räknar bort lagrets skyddade drivceller", page.rows.drivcell.detail.text == B.t("%d available in storage. Send to the dock.") % 35)
 	var previous: Vector2 = s.player
@@ -8771,7 +8790,7 @@ func _selftest(f: int) -> void:
 				var prev: Vector2 = s.player
 				var page = hud.expedition_panel
 				_st("O öppnar Jordens sista order", hud.page_shortcut(KEY_O) and page.visible and page.rows.size() == 3)
-				_st("lastfacken visar verklig last och paustid", page.model.bins.kraftmodul.visible_instance_count == s.aboard("kraftmodul") and page.model.bins["is"].visible_instance_count == s.aboard("is") and page.clock.text == "2:00  /  5:00" and page.action.visible)
+				_st("lastfacken visar verklig last och paustid", page.model.bins.kraftmodul.visible_instance_count == s.aboard("kraftmodul") and page.model.bins["is"].visible_instance_count == s.aboard("is") and page.clock.text == B.t("%s left") % "3:00" and page.action.visible)
 				page.action.pressed.emit()
 				_st("stoppet visar den saknade rutan på batteribandet", not hud.window_visible() and issue_focus.get("pos") == Vector3(38.5, 0, 30.5) and issue_focus.get("input") == "laddat" and s.player == prev)
 				stop_watch()
@@ -9180,6 +9199,14 @@ func _selftest(f: int) -> void:
 					s._tick_flight()
 				mission.refresh()
 				_st("månbygget är igång", not mission.result.visible and mission.captions.visible and s.flight.approach == 0)
+				_st("filmen visar vald lärling, ritning och verklig byggplåt", mission.materials.visible and mission.builder.text.contains("Gryning")
+						and mission.builder.text.contains(B.t("Apprentice %d") % s.flight.plan.pilot)
+						and mission.progress.value == mini(s.flight.plan.cost, s.flight.plates(0)) and mission.progress.max_value == s.flight.plan.cost)
+				var initial_pause := paused
+				mission.playback.pressed.emit()
+				mission.refresh()
+				_st("paus fungerar även i månfilmen", paused != initial_pause and (mission.playback.text == B.t("Paused")) == paused)
+				mission.playback.pressed.emit()
 				hud.close_window()
 				_show_landing()
 				_st("filmen kan stängas utan att öppnas på nytt", not hud.window_visible() and hud.frame.visible)
@@ -9187,6 +9214,7 @@ func _selftest(f: int) -> void:
 					s._tick_flight()
 				hud.show_expedition(true)
 				_st("målgång med hela resans statistik", mission.result.visible and not mission.captions.visible and not s.journey.is_empty() and s.flight.plates(1) == 10)
+				_st("målgången förklarar vägen vidare", not mission.playback.visible and mission.orders.text.contains("F4") and not mission.next_step.text.is_empty())
 				mission.primary.pressed.emit()
 				_st("fortsätt bygga stänger fönstret", not hud.window_visible() and hud.frame.visible)
 				hud._update_texts()
@@ -9195,10 +9223,16 @@ func _selftest(f: int) -> void:
 				mission.orders.pressed.emit()
 				var page = hud.industry_panel
 				_st("orderboken syns från målgången", page.visible and hud.frame.visible)
+				s.world.at(52, 24).inv.drivcell = 35
 				page.find_child("Accept2", true, false).pressed.emit()
 				page.refresh()
 				hud._update_texts()
 				_st("aktuell industrileverans vid kajen", s.dock_wants("is") and hud.order_label.text.contains("200"))
+				var cell_stores = page.find_child("Stores_drivcell", true, false)
+				_st("förbered nästa leverans bredvid aktuell vara", cell_stores != null and not cell_stores.disabled and page._stocks.size() == 1 and page._stocks[0].need == 30)
+				cell_stores.pressed.emit()
+				_st("nästa varas lager på kartan utan att byta leverans", hud.map_visible() and hud.map_item == "drivcell" and s.dock_wants("is"))
+				hud.show_industry(true)
 				page.find_child("PreviewLevel", true, false).pressed.emit()
 				page.refresh()
 				_st("förhandstitt utan att byta projekt", s.dock_wants("is") and page.find_child("Accept0", true, false) == null)

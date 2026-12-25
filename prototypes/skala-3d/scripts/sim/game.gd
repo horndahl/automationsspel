@@ -1957,6 +1957,19 @@ func aboard(item: String) -> int:
 func reserve_ticks(item: String) -> int:
 	return received(item) * B.TICKS_PER_MIN / int(B.EXPEDITION[item]) - loading_ticks()
 
+## Första kön som töms om leveranserna upphör nu. En full kö räcker
+## alltid hela vägen, även om större delen ännu inte är ombord.
+func limiting_cargo() -> String:
+	var first := ""
+	var shortest := B.LOAD_TICKS
+	for item in B.EXPEDITION:
+		if received(item) < payload_goal(item):
+			var ticks := reserve_ticks(item)
+			if ticks < shortest:
+				first = item
+				shortest = ticks
+	return first
+
 func waiting_for() -> String:
 	if expedition_open() and not loaded():
 		for item in B.EXPEDITION:

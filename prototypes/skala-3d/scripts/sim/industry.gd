@@ -84,6 +84,11 @@ static func offer(level: int, slot: int) -> Dictionary:
 		phases.append(_phase(items, 600, recipients))
 	return {"title":template[0], "client":slot, "phases":phases}
 
+## Efter lastningens första steg blir orderboken en förhandsvisning.
+## När filmen börjar har expeditionen företräde. Bara choose öppnar kajen.
+static func book_available(s) -> bool:
+	return not s.first_landing.is_empty() or (not s.loaded() and s.loading_ticks() > 0)
+
 static func active(s) -> Dictionary:
 	var slot: int = s.industry.get("active", -1)
 	return s.industry.runs[slot] if slot >= 0 else {}
@@ -114,6 +119,7 @@ static func choose(s, slot: int, revision: int):
 		book.runs[slot] = run
 	book.active = slot
 	book.revision += 1
+	s.production.begin_stage()
 	s.log_event("industry_choice", {"level":book.level, "client":slot})
 	if slot >= 0:
 		# Även en sparning med redan tömd karta ska kunna fortsätta.
@@ -208,6 +214,7 @@ static func tick(s) -> void:
 	run.step += 1
 	if run.step < run.phases.size():
 		_reset(run)
+		s.production.begin_stage()
 		s.say(B.t("Delivery complete. Stage %d is ready in the order book (F4).") % (run.step + 1))
 		return
 	book.last = run.title

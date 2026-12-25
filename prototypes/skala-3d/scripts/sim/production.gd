@@ -17,6 +17,7 @@ var stride := 1
 var _history := []
 var _totals := {}
 var seconds := 0
+var _stage_start := 0
 var _ticks := 0
 var _now := {}
 var _samples: Array[Dictionary] = []
@@ -160,6 +161,23 @@ func rates(period: int) -> Dictionary:
 	for it in totals:
 		totals[it] = (totals[it] * (60.0 / n)).snapped(Vector3.ONE * 0.001)
 	return totals
+
+## Leveranstakten i orderboken räknas från den aktiva etappens första
+## hela sekund. Tillverkning och förbrukning har kvar hela minutens data.
+func begin_stage() -> void:
+	_stage_start = seconds + 1
+
+func stage_seconds() -> int:
+	return maxi(0, seconds - _stage_start)
+
+func project_rates() -> Dictionary:
+	var result := rates(60)
+	var n := stage_seconds()
+	if n < 60 and n < seconds:
+		var recent := rates(n)
+		for it in result:
+			result[it].z = recent.get(it, Vector3.ZERO).z
+	return result
 
 ## Lika breda intervall för kurvorna. Den senaste punkten omfattar alltid
 ## den senaste hela sekunden. Delintervall normaliseras efter verklig längd.

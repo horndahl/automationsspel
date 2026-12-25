@@ -1303,6 +1303,12 @@ func _open_order_step() -> void:
 			show_book(true, step_target)
 			book_details.scroll_vertical = 0
 
+func show_item_stores(it: String) -> void:
+	map_panel.focus_hub(0)
+	map_panel.highlight_ore("")
+	map_item = it
+	show_map(true)
+
 func show_ore(it: String) -> void:
 	map_vehicle = 0
 	map_panel.hub_id = 0
@@ -2123,7 +2129,7 @@ func page_shortcut(k: Key) -> bool:
 		return false
 	if entry.panel == distribution_panel and not main.s.has_unlock("barare"):
 		return false
-	if entry.panel == industry_panel and main.s.first_landing.is_empty():
+	if entry.panel == industry_panel and not Industry.book_available(main.s):
 		return false
 	if entry.panel == expedition_panel and not main.s.expedition_open():
 		return false
@@ -2175,7 +2181,7 @@ func _set_window(panel: Control, v: bool) -> void:
 	page_tabs[power_panel].visible = main.s.power_required() and not main.s.lunar
 	page_tabs[rob_panel].visible = main.s.has_unlock("robot") or panel == rob_panel
 	page_tabs[expedition_panel].visible = main.s.expedition_open()
-	page_tabs[industry_panel].visible = not main.s.first_landing.is_empty()
+	page_tabs[industry_panel].visible = Industry.book_available(main.s)
 	page_tabs[storage_panel].visible = _selected_depot() != null
 	page_title.text = B.t("Production overview") if panel == production_panel else page_tabs[panel].get_meta("caption")
 	if panel == expedition_panel:
@@ -2833,7 +2839,7 @@ func open_window() -> String:
 	return ",".join(out)
 
 func show_industry(v: bool) -> void:
-	if v and main.s.first_landing.is_empty():
+	if v and not Industry.book_available(main.s):
 		return
 	_set_window(industry_panel, v)
 	if v:
@@ -8764,7 +8770,7 @@ func update(dt: float) -> void:
 	if window_visible():
 		_update_window_speed()
 		page_tabs[expedition_panel].visible = main.s.expedition_open()
-		page_tabs[industry_panel].visible = not main.s.first_landing.is_empty()
+		page_tabs[industry_panel].visible = Industry.book_available(main.s)
 		if expedition_panel.visible:
 			expedition_panel.refresh()
 		if industry_panel.visible:
@@ -8946,7 +8952,7 @@ func _update_texts() -> void:
 		order_open = not main.advisor_on and o != null and int(o.id) == 1
 	var full: bool = order_open and not tight
 	if order_btn != null:
-		order_btn.visible = not tight and s.first_landing.is_empty()
+		order_btn.visible = not tight and o != null
 		industry_btn.visible = not s.first_landing.is_empty()
 		dock_button.visible = not tight and main.view == "floor" and s.phase == "floor" and not s.lunar
 		dock_button.text = B.t("Dock · Demand")
@@ -8964,7 +8970,9 @@ func _update_texts() -> void:
 			prog = B.t("Loading lander")
 			if missing != "":
 				prog = "[color=#ffb64f]" + B.t("Waiting for %s") % B.item_name(missing).to_lower() + "[/color]"
-			prog += "   ·   %s / %s" % [ExpeditionPanel.elapsed(s.loading_ticks()), ExpeditionPanel.duration(B.LOAD_TICKS)]
+			if missing.is_empty() and s.limiting_cargo().is_empty():
+				prog = "[color=#57e3c2]" + B.t("All cargo received") + "[/color]"
+			prog += "   ·   " + ExpeditionPanel.time_left(s)
 			prog += "\n" + _bar(float(s.loading_ticks()) / B.LOAD_TICKS)
 			prog += "\n" + _dock_receipts(s, false)
 		elif o.kind == "count":

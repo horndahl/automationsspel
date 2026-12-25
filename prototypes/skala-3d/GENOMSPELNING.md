@@ -204,6 +204,38 @@ godot --headless --path . -s res://tests/campaign.gd -- --aluminium --timings
 
 Se [guiden till raffinaderiet och Bergslaget](README.md#aluminiumraffinaderiet-och-bergslagets-leveranser).
 
+## Från sista lastningen till Industriepoken
+
+Den 25 december körde vi en automatisk spelare från ett tomt garage till industrinivå 2. Alla tider nedan är speltid vid ×1. Målet var att se vad spelaren kan göra medan landaren lastas och om det går att fortsätta direkt med samma fabrik.
+
+| Tid | Händelse |
+| --- | --- |
+| 01:46:28 | 17 av 20 kraftmoduler hade kommit till kajen. Vi förberedde 250 stål i ett nytt lager med ett eget band medan Frostviken fortfarande tog emot drivceller. |
+| 01:47:48 | Frostviken var klar. Stålet väntade kvar och det återstod 21 sekunder av lastningen. |
+| 01:48:09 | Landaren hade fått 50 is, 30 drivceller och 20 kraftmoduler. Månresan startade automatiskt. |
+| 01:48:34 | Lärling 1 hade byggt en kopia av Plåt v1. Vi laddade om efter den tredje plåten och kopian levererade alla tio. Vid målgången hade fabriken gjort 21 817 varor, varav 1 865 plåtar på jorden. |
+| 01:48:39 | Efter ett fritt bygge och en rivning tog vi Bergslagets projekt **Elektrifieringen av Norrland**. Först 500 stål, sedan 100 motorer. |
+
+**Två sätt att leverera stålet.** I kontrollen fanns 636 stål i ryggsäcken och inget i lager. Vi återanvände Frostvikens lager och kajband. Först fick vi ta tillbaka en drivcell ur lagret och en från sista bandrutan. I den andra körningen delade vi stålet mellan samma band och det vi förberett under lastningen. Båda körningarna innehöll fem sekunders fritt bygge, sparning och omladdning vid 120 levererade stål.
+
+| Leverans till Bergslaget | 500 stål klara | Nivå 2 öppen | Tid för hela projektet |
+| --- | ---: | ---: | ---: |
+| Ett band för stål | 01:52:54 | 01:53:44 | 5 min 4,8 s |
+| Två band för stål | 01:50:49 | 01:51:39 | 2 min 59,8 s |
+
+Ett lager och en extra bandruta sparade **2 min 5 s** i den här fabriken. Motorerna tog 50 sekunder på ett band i båda fallen. Samma krav, samma målgång och samma antal forskningsprojekt. Efter omladdning på nivå 2 fanns kampanjens slutstatistik kvar och kajen väntade på ett nytt val.
+
+Två fulla körningar med två band gav 34 identiska textsparningar. Vid omstart från etapp 9 blev alla elva jämförda sparningar identiska. I ett separat spelprov med en annan produktionsväg klarade vi även industrinivå 6. I Godot kontrollerade vi att månfilmen tar över när orderboken är öppen i ×4 och att kartnålen för motorerna fungerar medan stål levereras.
+
+Kör från spelmappen. Använd en separat befintlig katalog per väg med `--capture=<katalog>`. Du kan jämföra båda vägarna från `--resume=9`. Från etapp 10 måste valet av band stämma med sparningen.
+
+```text
+godot --headless --path . -s res://tests/campaign.gd -- --handoff --one-belt --timings
+godot --headless --path . -s res://tests/campaign.gd -- --handoff --timings
+```
+
+Se [guiden till lastningen](README.md#jordens-sista-order), [månbygget](README.md#tio-plåtar-till) och [Industriepoken](README.md#industriepoken).
+
 ## Industriepoken till och med nivå 6 · 20 december 2026
 
 Nivå 7 öppnades efter **2 h 26 min 57 s** i normal spelhastighet. Vid konstant fyrdubbel fart motsvarar det ungefär 37 minuter. Den automatiska spelaren började i samma sparning som klarade månen, gick mellan lagren, flyttade uttömda borrar, betalade för byggen och lät fabriken tillverka och leverera varorna. Målgången på månen fanns kvar efter varje omladdning.

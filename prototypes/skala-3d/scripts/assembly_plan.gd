@@ -308,19 +308,23 @@ static func dock_buffers(s, item: String) -> Array:
 
 ## Även ett tomt mottagarlager kan ha ett lass på väg mot kajen.
 static func feeds_dock(s, depot: Dictionary) -> bool:
+	return last_dock_belt(s, depot) != null
+
+static func last_dock_belt(s, depot: Dictionary):
 	if depot.has("hub"):
-		return false
+		return null
 	var cell := Vector2i(depot.x, depot.y)
 	var rot: int = depot.rot
+	var belt
 	for i in 32:
 		cell += Vector2i(Grid.DX[rot], Grid.DY[rot])
-		if i > 0 and B.DELIVERY.has_point(cell):
-			return true
-		var belt = s.world.at(cell.x, cell.y)
+		if B.DELIVERY.has_point(cell):
+			return belt
+		belt = s.world.at(cell.x, cell.y)
 		if belt == null or belt.kind != "belt" or (i == 0 and belt.rot != rot) or belt.rot == Grid.opposite(rot):
-			return false
+			return null
 		rot = belt.rot
-	return false
+	return null
 
 static func dock_buffer(s, item: String):
 	var buffers := dock_buffers(s, item)

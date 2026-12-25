@@ -4584,6 +4584,15 @@ func _preflight_tests() -> void:
 	var cargo: Dictionary = s.payload.duplicate(true)
 	s._tick_flight()
 	check("lastning utan krav på jordprov", progress == 3 * B.TICKS_PER_MIN and s.flight == null and s.payload == cargo)
+	s.ice_idx = B.ICE_ORDERS.size()
+	s.payload = {"is":range(35), "drivcell":range(19), "kraftmodul":range(14)}
+	check("kortaste kön avgör när landaren kan stanna", s.limiting_cargo() == "drivcell" and s.reserve_ticks("drivcell") == 10 * B.TPS
+		and Advisor._expedition(s).target == "drivcell")
+	for it in B.EXPEDITION:
+		s.payload[it] = range(s.payload_goal(it))
+	check("tillräckligt vid kajen ger förhandstitt innan allt är ombord", s.limiting_cargo() == "" and s.aboard("is") < 50
+		and Advisor._expedition(s).action == "Order book" and Game.Industry.book_available(s))
+	check("förhandsvisningen kan inte öppna kajen för industriprojekt", s.industry_choice(1, 0) != null and s.industry.is_empty() and not s.dock_wants("stal"))
 	var d: Dictionary = Demo.finale().to_dict()
 	d.flight = {"lunar":false}
 	var old = Game.from_dict(d)
@@ -4667,6 +4676,19 @@ func _industry_tests() -> void:
 	s = Game.from_dict(old)
 	check("äldre vunnet spel är i fritt bygge", s.industry.is_empty() and not s.dock_wants("stal"))
 	check("ett val per version även i nätspel", s.exec_cmd(pick) == null and s.exec_cmd(pick) != null and I.phase(I.active(s)).items == {"stal":500})
+	var rate_test := Production.new()
+	for i in 40 * B.TPS:
+		rate_test.made("motor")
+		rate_test.tick()
+	rate_test.begin_stage()
+	for i in 10 * B.TPS:
+		if i % 10 == 0:
+			rate_test.shipped("motor")
+		rate_test.tick()
+	var rates: Vector3 = rate_test.project_rates().motor
+	var entire: Vector3 = rate_test.rates(60).motor
+	check("ny etapp mäter 120/min direkt och lämnar produktionsgrafen i fred", is_equal_approx(rates.z, 120.0)
+		and is_equal_approx(entire.z, 24.0) and rates.x == entire.x and entire.x > 0, [rates, entire])
 	var p := B.DELIVERY.position
 	var ok := true
 	for i in 499:
@@ -4758,6 +4780,18 @@ func _industry_tests() -> void:
 	broken.remove_at("floor",52,12,false)
 	var hint := Advisor.industry_tip(broken, I.active(broken), {}, broken.stock_totals())
 	check("visar luckan när is finns men bandet till kajen är brutet", hint.action == "Show gap" and hint.focus.x == 52.5 and hint.focus.y == 12.5)
+	broken.world.add(Grid.make_belt(52,12,2))
+	var final_belt = broken.world.at(52,15)
+	final_belt.item = "stal"
+	hint = Advisor.industry_tip(broken, I.active(broken), {}, broken.stock_totals())
+	check("gammal vara spärrar just isens kajband", hint.action == "Show line" and hint.focus.id == final_belt.id and hint.text.contains(B.item_name("stal")))
+	hint = Advisor.industry_tip(broken, I.active(broken), {"is":Vector3(0,0,120)}, broken.stock_totals())
+	check("en annan leverans av samma vara döljer inte stoppet", hint.get("focus", {}).get("id") == final_belt.id)
+	var source = broken.world.at(52,11)
+	source.inv.stal = 1
+	check("töm först lagret som matar fram fel vara", Advisor._wrong_cargo(broken, "is").focus.id == source.id)
+	final_belt.item = "is"
+	check("rätt vara på bandet ska vara kvar", Advisor._wrong_cargo(broken, "is").is_empty())
 	var order: Dictionary = I.offer(3, 1)
 	order.step = 1
 	I._reset(order)

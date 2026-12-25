@@ -227,24 +227,28 @@ func _process(dt: float) -> void:
 	var line: Vector3 = Vector3((f.plan.end.x + 1) * 0.5, 0.1, 0.7)
 	var copy := line + Vector3(0, 0, f.plan.pitch)
 	var wide := maxf(extent, (f.plan.end.x + 10.4) / ratio)
-	var aim := line.lerp(copy, 0.22)
-	var size_goal := maxf(10.5, (f.plan.end.x + 3.0) / ratio)
+	# Lärlingen bygger banden innan all plåt är klar. Håll båda linjerna
+	# i bild från landningen och lämna den nedersta femtedelen åt texten.
+	var part: Dictionary = f.plan.parts[0]
+	var size_goal := maxf(extent, (f.plan.end.x + 3.0) / ratio)
+	var aim := center + Vector3(2.5, 0, size_goal * 0.10)
 	var approach := float(f.approach) / Moon.DESCENT
 	ship.position.y = approach * approach * 6.0
 	if approach > 0.0:
-		aim = center.lerp(ship.position + Vector3.UP * 1.7, smoothstep(0.0, 0.65, approach))
-		size_goal = lerpf(wide, 8.5, smoothstep(0.0, 0.6, approach))
+		aim = aim.lerp(ship.position + Vector3.UP * 1.7, smoothstep(0.0, 0.65, approach))
+		size_goal = lerpf(size_goal, 8.5, smoothstep(0.0, 0.6, approach))
 	elif f.built > 0:
 		# Lärlingen stannar på plattformen intill sitt färdiga bygge.
-		var part: Dictionary = f.plan.parts[0]
 		dest = Vector3(part.x + part.w - 0.5, 0, f.plan.pitch + part.y + part.h + 0.64)
 		aim = copy.lerp(Vector3(f.plan.end.x - 0.3, 0.3, f.plan.pitch + f.plan.end.y + 0.5), 0.36)
 		# Lämna nederkanten fri för undertext och de tio plåtarna.
 		aim.z = maxf(aim.z, dest.z - 2.2)
 		size_goal = maxf(9.4, (f.plan.end.x + 2.0) / ratio)
 	elif f.plates(0) >= f.plan.cost:
-		aim = copy.lerp(dest, 0.47)
-		size_goal = maxf(9.2, (f.plan.end.x + 2.0) / ratio)
+		# Håll fokus på bygget när lärlingen hämtar sista bunten.
+		aim = aim.lerp(copy, 0.58)
+		aim.z = maxf(aim.z, f.plan.pitch + part.y + part.h - size_goal * 0.24)
+		size_goal = maxf(size_goal * 0.84, (f.plan.end.x + 2.0) / ratio)
 	if ending > 0:
 		var frame := maxf(wide, (f.plan.end.x + 10.0) / (ratio * 0.524))
 		var right := Vector3(21, 0, -4.4).normalized()

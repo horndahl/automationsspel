@@ -407,10 +407,7 @@ func _show(e: Dictionary) -> void:
 	hud.main.focus_issue({"kind":"upgrade", "id":e.id, "x":e.x + e.w * 0.5, "y":e.y + e.h * 0.5})
 
 func _find(item: String) -> void:
-	hud.map_panel.focus_hub(0)
-	hud.map_panel.highlight_ore("")
-	hud.map_item = item
-	hud.show_map(true)
+	hud.show_item_stores(item)
 	hud._update_map()
 
 func _update_details(e) -> void:

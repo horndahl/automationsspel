@@ -113,16 +113,26 @@ static func goal(project: Dictionary, i: int, it: String) -> String:
 
 func _offers(body, book: Dictionary) -> void:
 	var level: int = book.get("level", 1)
+	var before_landing := _preview == 1
 	var header := UI._row()
 	body.add_child(header)
 	header.add_child(_wrap(B.t("Industry level %d") % level, 24, UI.AMBER))
-	if _preview:
+	if before_landing:
+		var cargo = hud._top(B.t("Expedition") + "  ·  O", "expedition", hud.show_expedition.bind(true))
+		cargo.name = "BackToCargo"
+		header.add_child(cargo)
+	elif _preview:
 		var back = hud._top(B.t("Current project"), "vanster", _set_preview.bind(0), B.t("Back to the current delivery"))
 		back.name = "CurrentProject"
 		header.add_child(back)
 	elif book.get("last", "") != "":
 		header.add_child(UI._text("✓ " + B.t(book.last), 15, UI.MINT))
-	body.add_child(_wrap(B.t("Preview only. Prepare supplies now and choose one project when the current level is complete.") if _preview else B.t("Choose one project. Finishing it replaces all three offers, including paused projects."), 16, UI.MUTED))
+	var intro := B.t("Choose one project. Finishing it replaces all three offers, including paused projects.")
+	if before_landing:
+		intro = B.t("Preview · Prepare now. After the Moon landing, choose one project or keep building freely.")
+	elif _preview:
+		intro = B.t("Preview only. Prepare supplies now and choose one project when the current level is complete.")
+	body.add_child(_wrap(intro, 16, UI.MUTED))
 	var cards := UI._row(16 if _roomy else 10)
 	cards.size_flags_vertical = SIZE_EXPAND_FILL
 	body.add_child(cards)
@@ -140,8 +150,18 @@ func _offers(body, book: Dictionary) -> void:
 		if not _roomy and project.phases.size() == 3:
 			col.add_spacer(false)
 		if _preview:
-			var it: String = project.phases[0].items.keys()[0]
-			col.add_child(hud._top(B.t("Recipe") + " · " + B.item_name(it), "recept", hud.show_book.bind(true, it), B.item_name(it)))
+			var links := UI._row(5)
+			col.add_child(links)
+			var seen := {}
+			for phase in project.phases:
+				seen.merge(phase.items)
+			for it in seen:
+				var link = hud._top(B.item_name(it) if seen.size() <= 2 else "", "recept", hud.show_book.bind(true, it), B.t("Recipe") + " · " + B.item_name(it))
+				link.icon = hud.item_icon(it)
+				link.name = "Recipe_" + it
+				link.add_theme_color_override("icon_normal_color", Color.WHITE)
+				link.add_theme_constant_override("icon_max_width", 22)
+				links.add_child(link)
 			continue
 		var button = hud._cta(B.t("Resume project") if parked else B.t("Accept project"), _choose.bind(slot, book.get("revision", 0)), "", true)
 		button.name = "Accept%d" % slot
@@ -149,8 +169,48 @@ func _offers(body, book: Dictionary) -> void:
 		col.add_child(button)
 	var footer := UI._row()
 	body.add_child(footer)
-	footer.add_child(_wrap(B.t("The dock is still working on your current project.") if _preview else B.t("Free building · The dock waits until you accept a project. Reopen with F4."), 15, UI.MUTED))
+	var note := B.t("Free building · The dock waits until you accept a project. Reopen with F4.")
+	if before_landing:
+		note = B.t("Only current orders use the dock. Set aside these goods on a separate belt.")
+	elif _preview:
+		note = B.t("The dock is still working on your current project.")
+	footer.add_child(_wrap(note, 15, UI.MUTED))
 	footer.add_child(hud._button(B.t("Continue building"), hud.close_window))
+
+func _store_link(it: String) -> Button:
+	var tip := B.t("Show on the map which storages have %s") % B.item_name(it).to_lower()
+	var button: Button = hud._top("", "karta", hud.show_item_stores.bind(it), tip)
+	button.name = "Stores_" + it
+	button.custom_minimum_size = Vector2(38, 38)
+	button.size_flags_vertical = SIZE_SHRINK_CENTER
+	return button
+
+## För en kommande mängdleverans går det att samla hela partiet i förväg.
+## En tidsstyrd etapp behöver i stället sin löpande takt.
+func _prepare(col, project: Dictionary) -> void:
+	if project.step + 1 >= project.phases.size():
+		return
+	var pending: Dictionary = project.phases[project.step + 1]
+	if pending.seconds > 0:
+		return
+	col.add_child(hud._group_label(B.t("Prepare the next delivery")))
+	for it in pending.items:
+		var box := _tile(col, Color("172e42"), Color.TRANSPARENT, 8)
+		var row := UI._row(6)
+		box.add_child(row)
+		row.add_child(_icon(it, 36))
+		var info = hud._column(2)
+		row.add_child(info)
+		info.add_child(_wrap("%d × %s" % [pending.items[it], B.item_name(it)], 17))
+		var stock := _wrap("", 14, UI.MUTED)
+		info.add_child(stock)
+		var stores := _store_link(it)
+		row.add_child(stores)
+		_stocks.append({"item":it, "label":stock, "need":pending.items[it], "stores":stores})
+		var recipe = hud._top("", "recept", hud.show_book.bind(true, it), B.t("Recipe") + " · " + B.item_name(it))
+		recipe.custom_minimum_size = Vector2(38, 38)
+		recipe.size_flags_vertical = SIZE_SHRINK_CENTER
+		row.add_child(recipe)
 
 func _current(body, book: Dictionary, project: Dictionary) -> void:
 	var header := UI._row()
@@ -185,12 +245,16 @@ func _current(body, book: Dictionary, project: Dictionary) -> void:
 		info.add_child(_wrap(B.item_name(it), 17))
 		_rows[it].supply = _wrap("", 14, UI.MUTED)
 		info.add_child(_rows[it].supply)
+		_rows[it].stores = _store_link(it)
+		line.add_child(_rows[it].stores)
 		for action in [["produktion", B.t("Production"), hud.expedition_panel.production.bind(it)], ["recept", B.t("Recipe"), hud.show_book.bind(true, it)]]:
 			var btn = hud._top("", action[0], action[2], action[1] + " · " + B.item_name(it))
 			btn.custom_minimum_size = Vector2(38, 38)
+			btn.size_flags_vertical = SIZE_SHRINK_CENTER
 			line.add_child(btn)
 	_tip = _wrap("", 16, UI.AMBER)
 	right.add_child(_tip)
+	_prepare(right, project)
 	right.add_spacer(false)
 	_dock_button = hud._cta(B.t("Show dock"), _dock, "", true)
 	right.add_child(_dock_button)
@@ -206,12 +270,21 @@ func _dock() -> void:
 	if dock != null:
 		hud.main.focus_issue({"kind":"sink", "id":dock.id, "x":dock.x + dock.w * 0.5, "y":dock.y + dock.h * 0.5})
 
+static func _holdings(s, stock: Dictionary, it: String) -> String:
+	var text := B.t("In storage %d") % stock.get(it, 0)
+	var carried: int = s.store.get(it, 0)
+	if carried > 0:
+		text += " · " + B.t("Backpack %d") % carried
+	return text
+
 func refresh(reopen := false) -> void:
 	var s = hud.main.s
 	var book: Dictionary = s.industry
 	var project := Industry.active(s)
 	_roomy = size.y >= 790 and size.x >= 1350
-	if reopen or project.is_empty() or _preview != book.level + 1:
+	if s.first_landing.is_empty():
+		_preview = 1
+	elif reopen or project.is_empty() or _preview != book.level + 1:
 		_preview = 0
 	var key := [s.get_instance_id(), book.get("revision", 0), _roomy, _preview]
 	if key != _stamp:
@@ -233,15 +306,19 @@ func refresh(reopen := false) -> void:
 			_offers(body, {"level":_preview} if _preview else book)
 		else:
 			_current(body, book, project)
+	var sample: bool = _sample != s.tick_n / B.TPS
+	var stock := {}
+	if sample:
+		_sample = s.tick_n / B.TPS
+		stock = s.stock_totals()
+		for field in _stocks:
+			var count: int = stock.get(field.item, 0)
+			var enough: bool = count + s.store.get(field.item, 0) >= field.need
+			field.label.text = _holdings(s, stock, field.item) + ("  ✓" if enough else "")
+			field.label.add_theme_color_override("font_color", UI.MINT if enough else UI.MUTED)
+			if field.has("stores"):
+				field.stores.disabled = count == 0
 	if project.is_empty() or _preview:
-		if _sample != s.tick_n / B.TPS:
-			_sample = s.tick_n / B.TPS
-			var totals: Dictionary = s.stock_totals()
-			for field in _stocks:
-				var count: int = totals.get(field.item, 0)
-				var enough: bool = count >= field.need
-				field.label.text = B.t("In storage %d") % count + ("  ✓" if enough else "")
-				field.label.add_theme_color_override("font_color", UI.MINT if enough else UI.MUTED)
 		return
 	var p := Industry.phase(project)
 	for it in _rows:
@@ -252,23 +329,21 @@ func refresh(reopen := false) -> void:
 	if _held != null:
 		_held.value = project.held
 		_time.text = "%s / %s" % [Report.duration(project.held), Report.duration(p.seconds)]
-	if _sample != s.tick_n / B.TPS:
-		_sample = s.tick_n / B.TPS
-		var stock: Dictionary = s.stock_totals()
-		var rates: Dictionary = s.production.rates(60)
+	if sample:
+		var rates: Dictionary = s.production.project_rates()
 		for it in _rows:
 			var produced: Vector3 = rates.get(it, Vector3.ZERO)
 			# Minuthistoriken börjar om efter omladdning. Noll betyder då
 			# bara att vi ännu inte hunnit observera ett produktionsvarv.
-			if s.production.seconds < 10 and produced.x == 0:
-				_rows[it].supply.text = B.t("Measuring rate  ·  In storage %d") % stock.get(it, 0)
-			else:
-				_rows[it].supply.text = B.t("Made %s/min  ·  In storage %d") % [Report.number(produced.x), stock.get(it, 0)]
+			var measuring: bool = s.production.seconds < 10 and produced.x == 0
+			_rows[it].stores.disabled = stock.get(it, 0) == 0
+			_rows[it].supply.text = B.t("Measuring rate") if measuring else B.t("Made %s/min") % Report.number(produced.x)
 			if p.seconds:
 				var reserve := Industry.coverage(project, it)
 				_rows[it].supply.text += "  ·  " + (B.t("Reserve %d s") % reserve if reserve else B.t("Waiting for delivery"))
 				_rows[it].supply.add_theme_color_override("font_color", UI.MUTED if reserve else UI.AMBER)
-			elif produced.z > 0 and Industry.remaining(project, it) > 0:
+			_rows[it].supply.text += "\n" + _holdings(s, stock, it)
+			if not p.seconds and s.production.stage_seconds() >= 5 and produced.z > 0 and Industry.remaining(project, it) > 0:
 				var seconds := ceili(60.0 * Industry.remaining(project, it) / produced.z)
 				_rows[it].supply.text += "\n" + B.t("At %s/min, about %s left.") % [Report.number(produced.z), Report.duration(seconds)]
 		var advice: Dictionary = hud.advisor.industry_tip(s, project, rates, stock)

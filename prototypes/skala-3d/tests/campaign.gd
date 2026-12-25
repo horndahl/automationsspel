@@ -12,11 +12,13 @@ extends SceneTree
 ## --biofuel låter odlingen och bränslelinjen arbeta under resan till bauxit och is.
 ## --charging kör även isrutten tidigt och matar kajen direkt från två laddare och montering.
 ## --aluminium kör ett mindre första lass och sätter in en andra bärare på samma linje.
+## --handoff fortsätter med samma fabrik till industrinivå 2. --one-belt är kontrollen utan en extra kajbana.
 ## Med --capture sparas också rådgivarens förslag var tionde spelsekund.
 const Advisor = preload("res://scripts/advisor.gd")
 const B = preload("res://scripts/sim/balance.gd")
 const Game = preload("res://scripts/sim/game.gd")
 const Grid = preload("res://scripts/sim/grid.gd")
+const Industry = preload("res://scripts/sim/industry.gd")
 const Graph = preload("res://scripts/supply_graph.gd")
 var s
 var capture := ""
@@ -34,7 +36,9 @@ var advice: FileAccess
 var idle_ticks := 0
 # Kontrollomgång med samma leveranser och samma slutlager men enbart grundreceptet.
 var paired := not OS.get_cmdline_user_args().has("--single-servos")
-var aluminium := OS.get_cmdline_user_args().has("--aluminium")
+var handoff := OS.get_cmdline_user_args().has("--handoff")
+var extra_lane := handoff and not OS.get_cmdline_user_args().has("--one-belt")
+var aluminium := handoff or OS.get_cmdline_user_args().has("--aluminium")
 var charging := aluminium or OS.get_cmdline_user_args().has("--charging")
 var biofuel := charging or OS.get_cmdline_user_args().has("--biofuel")
 var optics := biofuel or OS.get_cmdline_user_args().has("--optics")
@@ -53,7 +57,7 @@ func _initialize() -> void:
 			stage = int(a.trim_prefix("--resume="))
 		if a.begins_with("--until="):
 			until = int(a.trim_prefix("--until="))
-	if stage < 0 or stage > 11 or until < stage or (stage > 0 and capture.is_empty()):
+	if stage < 0 or stage > (12 if handoff else 11) or until < stage or (stage > 0 and capture.is_empty()):
 		printerr("Ange en giltig etapp och en katalog för kontrollpunkter")
 		quit(1)
 		return
@@ -82,8 +86,9 @@ func _initialize() -> void:
 			or (stage >= 2 and linked != data.get("linked", false)) or (stage >= 5 and probe_flow != data.get("probe_flow", false))
 			or (stage >= 6 and optics != data.get("optics", false))
 			or (stage >= 7 and biofuel != data.get("biofuel", false))
+			or (stage >= 10 and extra_lane != data.get("extra_lane", false))
 			or (stage >= 9 and (charging != data.get("charging", false) or aluminium != data.get("aluminium", false)))):
-			printerr("Välj samma produktionssätt som vid kontrollpunkten (--steady, --overlap, --link-lines, --probe-flow, --optics, --biofuel, --charging, --aluminium eller utan).")
+			printerr("Välj samma produktionssätt som vid kontrollpunkten (--steady, --overlap, --link-lines, --probe-flow, --optics, --biofuel, --charging, --aluminium, --handoff med eller utan --one-belt, eller utan flaggor).")
 			quit(1)
 			return
 		recipes = data.recipes
@@ -111,6 +116,8 @@ func _initialize() -> void:
 		["Is, litium och kraftmoduler", frost],
 		["Tio plåtar till", landing],
 	]
+	if handoff:
+		chapters.append(["Industriepoken, nivå 2", first_project])
 	while stage < mini(until, chapters.size()) and not failed:
 		var begin: int = s.tick_n
 		idle_ticks = 0
@@ -123,7 +130,7 @@ func _initialize() -> void:
 			break
 		stage += 1
 		note(chapters[stage - 1][0])
-		if stage in [1, 2, 7, 9, 10, 11]:
+		if stage in [1, 2, 7, 9, 10, 11, 12]:
 			save_view("stage-%02d" % stage)
 		if capture != "":
 			var dest := FileAccess.open(checkpoint(), FileAccess.WRITE)
@@ -131,7 +138,7 @@ func _initialize() -> void:
 				check(false, "Kan inte skriva kontrollpunkt")
 				break
 			dest.store_var({"state": s.snapshot(), "steady": steady, "overlap": overlap, "linked": linked, "probe_flow": probe_flow,
-				"optics": optics, "biofuel": biofuel, "charging": charging, "aluminium": aluminium,
+				"optics": optics, "biofuel": biofuel, "charging": charging, "aluminium": aluminium, "extra_lane": extra_lane,
 				"recipes": recipes, "walked": walked, "driven": driven, "actions": actions})
 			dest.close()
 	print("KAMPANJ ", "FEL" if failed else "OK", " etapp ", stage, "  ", s.tick_n, " steg, ", roundi(walked), " rutor till fots, ",
@@ -726,6 +733,12 @@ func ship(p: Vector2i, it: String, n: int, rate: int) -> void:
 	for rest in inv.keys():
 		check(not s.dock_wants(rest), "Föregående beställning pågår")
 		fetch(p, rest, int(inv[rest]))
+	clear_last_belt(p)
+	check(Grid.inv_total(s.world.at(p.x, p.y)) == 0, "Kajen har kvar gods")
+	expect(s.lager_rate(p.x, p.y, rate), "Leveranstakt")
+	deposit(p, it, n)
+
+func clear_last_belt(p: Vector2i) -> void:
 	var last := p + Vector2i.RIGHT
 	var extra := Grid.belt_item(s.world.at(last.x, last.y), -1)
 	if extra != "":
@@ -733,9 +746,6 @@ func ship(p: Vector2i, it: String, n: int, rate: int) -> void:
 		check(not s.dock_wants(extra) and s.take_belt("floor", last, -1, extra) == true, "Ta tillbaka " + extra)
 		actions += 1
 		note("Tog tillbaka " + extra + " från kajbandet")
-	check(Grid.inv_total(s.world.at(p.x, p.y)) == 0, "Kajen har kvar gods")
-	expect(s.lager_rate(p.x, p.y, rate), "Leveranstakt")
-	deposit(p, it, n)
 
 func circuits() -> void:
 	if linked:
@@ -1578,6 +1588,15 @@ func frost() -> void:
 	if charging:
 		check(s.received("kraftmodul") > 0 and s.received("kraftmodul") < s.payload_goal("kraftmodul"), "Lasta medan linjen arbetar")
 	save_view("loading")
+	if handoff:
+		var offer := Industry.offer(1, 1)
+		check(offer.phases[0].items.stal == 500 and offer.phases[1].items.motor == 100 and not s.dock_wants("stal"), "Förhandsvisning utan beställning")
+		if extra_lane:
+			# Eget band så att förberedelsen inte blockerar Frostvikens drivceller.
+			depot(STEEL_DOCK)
+			belt(STEEL_DOCK + Vector2i.RIGHT)
+			deposit(STEEL_DOCK, "stal", 250)
+			note("Förberedde 250 stål under lastningen")
 	if aluminium:
 		check(not s.last_flow_break.has("drivcell"), "Frostviken håller takten före omladdning")
 	reload_game()
@@ -1586,6 +1605,9 @@ func frost() -> void:
 		if aluminium:
 			check(not s.last_flow_break.has("drivcell"), "Frostviken utan tappad takt")
 		note("Frostviken klar")
+	if handoff:
+		save_view("ready")
+		check(s.industry.is_empty() and not s.loaded() and not s.dock_wants("stal"), "Ingen industrileverans före månen")
 	wait_for(func(): return s.loaded(), 400, "lasten till månen")
 	if charging:
 		check(s.received("kraftmodul") == 20 and s.ice_idx == B.ICE_ORDERS.size(), "20 kraftmoduler och alla Frostvikens leveranser")
@@ -1671,6 +1693,46 @@ func landing() -> void:
 	check(s.world.entities.size() == count + 1 and s.current_order() == null, "Bygg vidare på jorden")
 	near(Vector2i(48, 21))
 	expect(s.remove_at("floor", 48, 21), "Riv testband")
+
+const STEEL_DOCK := Vector2i(50, 19)
+
+func first_project() -> void:
+	var stats: Dictionary = s.journey.duplicate(true)
+	var landing_proof: Dictionary = s.first_landing.duplicate(true)
+	check(s.industry.is_empty() and not s.dock_wants("stal"), "Fritt bygge efter månen")
+	save_view("offers")
+	expect(s.industry_choice(1, 0), "Välj Bergslaget")
+	fetch(DOCK, "drivcell", stock(DOCK, "drivcell"))
+	deposit(DOCK, "stal", 250 if extra_lane else 400)
+	var hint := Advisor.suggest(s, "floor")
+	check(hint.get("focus", {}).get("id") == s.world.at(51, 17).id and hint.text.contains(B.item_name("drivcell")), "Rådgivaren hittar sista drivcellen från Frostviken")
+	if failed:
+		return
+	save_view("leftover")
+	clear_last_belt(DOCK)
+	wait_for(func(): return Industry.received(Industry.active(s), "stal") >= 120, 110, "stål till Bergslaget")
+	if failed:
+		return
+	var delivered := Industry.received(Industry.active(s), "stal")
+	note("Pausade vid %d stål" % delivered)
+	save_view("steel")
+	expect(s.industry_choice(-1, s.industry.revision), "Återgå till fritt bygge")
+	tick(5 * B.TPS)
+	reload_game()
+	check(not s.dock_wants("stal") and Industry.received(s.industry.runs[1], "stal") == delivered, "Sparad paus håller kajen stängd")
+	expect(s.industry_choice(1, s.industry.revision), "Fortsätt elektrifieringen")
+	if not extra_lane:
+		deposit(DOCK, "stal", 100)
+	wait_for(func(): return s.dock_wants("motor"), 320, "500 stål")
+	if failed:
+		return
+	check(not s.dock_wants("stal") and Industry.active(s).step == 1, "Bara motorer i andra etappen")
+	note("Dags för 100 motorer")
+	ship(DOCK, "motor", 100, 0)
+	wait_for(func(): return s.industry.level == 2, 90, "100 motorer")
+	reload_game()
+	check(Industry.active(s).is_empty() and s.industry.level == 2 and not s.dock_wants("motor")
+		and s.journey == stats and s.first_landing == landing_proof, "Nivå två sparad med slutstatistik och ledig kaj")
 
 func save_view(label: String) -> void:
 	if capture.is_empty() or failed:

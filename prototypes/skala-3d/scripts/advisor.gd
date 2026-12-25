@@ -406,6 +406,18 @@ static func _meanwhile(text: String, link := "", target := "") -> Dictionary:
 
 ## En enda lucka på ett rakt kajband kan identifieras säkert från lagret.
 ## Hoppa över korsningar, sidomatning och lediga byggytor utan band.
+## En färdig order kan ha lämnat en vara precis framför kajen. Tipsa
+## bara om ett band som faktiskt går från ett lager med den nya varan.
+static func _wrong_cargo(s, it: String) -> Dictionary:
+	for depot in s.depots_with(it):
+		var belt = AssemblyPlan.last_dock_belt(s, depot)
+		if belt != null and belt.item != null and belt.item != it and not s.dock_wants(belt.item):
+			if depot.inv.get(belt.item, 0) > 0:
+				return _locate(B.t("%s blocks this delivery. Take it out of the storage, then pick up what is left on the belt.") % B.item_name(belt.item), "Show line", depot)
+			return _locate(B.t("%s blocks the last belt. Pick it up so %s can reach the dock.") % [
+				B.item_name(belt.item), B.item_name(it).to_lower()], "Show line", belt)
+	return {}
+
 static func _dock_gap(s, it: String) -> Dictionary:
 	for depot in s.depots_with(it):
 		if depot.has("hub"):
@@ -472,6 +484,11 @@ static func industry_tip(s, project: Dictionary, rates: Dictionary, stock: Dicti
 	var made: Vector3 = rates.get(it, Vector3.ZERO)
 	var left := Industry.remaining(project, it)
 	var in_bag: int = s.store.get(it, 0)
+	# Ett annat band kan fortfarande leverera samma vara.
+	if available > 0:
+		var blocked := _wrong_cargo(s, it)
+		if not blocked.is_empty():
+			return blocked
 	if available > 0 and made.z == 0:
 		var gap_tip := _dock_gap(s, it)
 		if not gap_tip.is_empty():
@@ -481,15 +498,20 @@ static func industry_tip(s, project: Dictionary, rates: Dictionary, stock: Dicti
 	if p.seconds == 0:
 		if made.z > 0 and project.delivered.get(it, 0) > 0:
 			var progress := B.t("%s · %d left. Deliveries %s/min.") % [name, left, ProductionReport.number(made.z)]
+			var belt: int = B.TICKS_PER_MIN / int(s.fx("belt_step", B.BELT_STEP))
+			if left >= belt * 3 / 2 and available + in_bag >= left and made.z >= belt * 0.9 and made.z <= belt * 1.05:
+				return _tip(progress + " " + B.t("Split the load between two storages with separate belts to the dock to finish sooner."), "Order book", it)
 			if project.step + 1 < project.phases.size():
 				var next: Dictionary = project.phases[project.step + 1].items
 				var goods := PackedStringArray()
 				for product in next:
-					goods.append(B.item_name(product).to_lower())
+					goods.append("%d × %s" % [next[product], B.item_name(product).to_lower()])
 				progress += " " + B.t("Prepare %s for the next stage.") % ", ".join(goods)
 			return _tip(progress, "Order book", it)
 		if available >= left:
 			return _tip(B.t("%s · %d in storage covers the remaining %d. Connect the storage to the dock.") % [name, available, left], "Order book", it)
+		if available + in_bag >= left:
+			return _tip(B.t("%s · %d in storage and %d in your backpack. Together they cover the delivery.") % [name, available, in_bag], "Order book", it)
 		return _tip(B.t("%s · The dock still needs %d. In storage %d. Made %s/min.") % [name, left, available, ProductionReport.number(made.x)], "Order book", it)
 	var gap: float = p.items[it] - made.x
 	if lowest >= 0.25 or (project.held > 0 and made.z >= p.items[it]):
@@ -559,7 +581,7 @@ static func suggest(s, view: String, motors: MotorPlan = null, assembly: Assembl
 	if order == null:
 		var project := Industry.active(s)
 		if not project.is_empty():
-			return industry_tip(s, project, s.production.rates(60), s.stock_totals())
+			return industry_tip(s, project, s.production.project_rates(), s.stock_totals())
 		return {}
 	if order.kind == "expedition":
 		var power := factory_tip(s)
@@ -1273,10 +1295,20 @@ static func _aluminium_tip(s) -> Dictionary:
 static func _expedition(s) -> Dictionary:
 	var it: String = s.waiting_for()
 	if it == "":
+		var first: String = s.limiting_cargo()
+		if first != "" and s.reserve_ticks(first) <= 30 * B.TPS and s.arrival_rate(first) < B.EXPEDITION[first] and s.loading_ticks() > 0:
+			return _tip(B.t("%s · The queue lasts %s. The lander still needs %d at the dock.") % [B.item_name(first),
+				ProductionReport.duration(ceili(s.reserve_ticks(first) / float(B.TPS))), s.payload_goal(first) - s.received(first)], "Expedition", first)
 		var order = s.current_ice_order()
 		if order != null and s.item_catalog().has(order.item) and FrostPlan.reserved(s, order.item) == 0:
 			return _meanwhile(B.item_name(order.item) + " · " + FrostPlan.progress(s, order) + "\n" + FrostPlan.guide(s, order), "Recipes", order.item)
+		if first == "" and s.loading_ticks() > 0:
+			var duration := ProductionReport.duration(ceili((B.LOAD_TICKS - s.loading_ticks()) / float(B.TPS)))
+			return _meanwhile(B.t("All cargo received. Launch in %s. Preview the first orders on Earth while you wait.") % duration, "Order book", "moon")
 		return _meanwhile(B.t("The lander launches automatically when full. Your apprentice will build the first copy on the Moon."), "Expedition", "moon")
+	var blocked := _wrong_cargo(s, it)
+	if not blocked.is_empty():
+		return blocked
 	var metal := _aluminium_tip(s)
 	if not metal.is_empty():
 		return metal

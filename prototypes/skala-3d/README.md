@@ -450,7 +450,7 @@ Lärlingarna står i nummerordning. **Ctrl+F** söker på nummer, syssla, status
 
 ## Jordens sista order
 
-Starta [**Prova-expedition.cmd**](Prova/Prova-expedition.cmd). Lastningen har stannat vid **2:00**. Is från norr och drivceller från sjön fortsätter komma in, men ingen kraftmodul når kajen.
+Starta [**Prova-expedition.cmd**](Prova/Prova-expedition.cmd). Efter två minuters lastning har klockan stannat med **3:00 kvar**. Is från norr och drivceller från sjön fortsätter komma in, men ingen kraftmodul når kajen.
 
 ![Expeditionen visar tre lastfack, leveranserna den senaste minuten och var batteribandet är avbrutet](screenshots/expedition.png)
 
@@ -480,6 +480,10 @@ En montering gör fem kraftmoduler per minut. Två laddare räcker för att hål
 
 Låt banden gå direkt till kajen eller bygg ett mellanlager och ställ in **Band ut**. Kajen reserverar det som behövs till landaren och låter obeställda varor ligga kvar på bandet. Varje vara räknas en gång. Lastningen tar fem spelminuter med tillgång till alla tre varorna. Tar en vara slut står klockan still tills en ny leverans kommer. Köerna och lasten finns kvar även när du sparar och laddar om. När allt är ombord lyfter landaren automatiskt.
 
+I **Expedition (O)** ser du vilken vara som tar slut först om leveranserna upphör och hur många till som behövs. När det står **All last vid kajen** räcker varorna ända till avfärd. Då kan du använda banden till annat medan landaren lastas färdigt.
+
+När lastningen har börjat kan du [se kommande order](screenshots/orderforhand.png) med **F4**. Klicka på en vara för att öppna receptet. Har du exempelvis stål över kan du samla det vid ett ledigt kajband. Kajen tar emot stålet först när du själv väljer Bergslagets projekt efter månfärden. **O** tar dig tillbaka till lastningen.
+
 ## Tio plåtar till
 
 [Starta månresan](Prova/Prova-tio-platar.cmd) utan autosparning eller [följ lastningen](Prova/Prova-manbygge.cmd) från tre av fem minuter. I din egen fabrik visar **Expedition (O)** hur mycket som återstår av Jordens sista order.
@@ -490,7 +494,9 @@ Du gjorde de första tio plåtarna i garaget. Nu gör en linje på månen byggma
 
 Spelet väljer den första lärlingen i listan och en lämplig plåtlinje ur ditt bibliotek. Lärlingen kan fortsätta sitt arbete på jorden. Saknar du en lärling eller en passande ritning har landaren egen utrustning för det som saknas.
 
-**Esc** går tillbaka till fabriken medan bygget fortsätter. Med **O** kan du följa resten av landningen eller öppna slutbilden igen. **Fortsätt bygga** låter dig spela vidare i samma fabrik.
+När landaren lyfter startar filmen automatiskt i normal hastighet. Under bilden ser du vilken lärling och ritning som följer med. Den orange mätaren visar byggmaterialet till kopian. När kopian är klar tänds en plåt i taget för de sista tio.
+
+Pausa med **mellanslag** eller knappen uppe till vänster. **Esc** tar dig tillbaka till fabriken medan bygget fortsätter. Med **O** kan du följa resten av landningen eller öppna slutbilden igen. Välj **Fortsätt bygga** för att spela vidare fritt eller **Industriepoken** för att välja ett nytt projekt i samma fabrik.
 
 ![Målgång med speltid, produktion, leveranser och forskning.](screenshots/manfinal.png)
 
@@ -504,12 +510,14 @@ När du har klarat månen kan du välja **Industriepoken** på slutbilden, klick
 
 [Prova Industriepoken](Prova/Prova-industriepoken.cmd) utan autosparning. Välj **Den arktiska forskningsbasen** för att följa en färdig linje. När kajen har tagit emot 200 is stannar isbandet. Nu släpper kajen in 30 drivceller på det andra bandet. Klicka på **Visa kajen** för att se bytet.
 
-- **Tre erbjudanden.** Välj ett projekt från Norrsken Rymdteknik, Bergslaget eller Frostviken Drivmedel. En grön bock vid lagersaldot betyder att du har tillräckligt för den leveransen. Varorna måste fortfarande ta sig till kajen.
+- **Tre erbjudanden.** Välj ett projekt från Norrsken Rymdteknik, Bergslaget eller Frostviken Drivmedel. En grön bock betyder att varorna i dina lager och din ryggsäck tillsammans räcker till den leveransen. Du behöver fortfarande få dem till kajen.
+- **Förbered nästa leverans.** På nivå 1 och 2 kan du hitta varorna till andra etappen medan första partiet är på väg. Klicka på kartnålen för att se vilka lager som har varan eller på boken för att öppna receptet. När etappen byts börjar orderboken mäta leveranstakten på nytt.
+- **Visa linjen.** [En kvarlämnad drivcell kan stoppa stålet](screenshots/kajband.png) även när ett annat band levererar. Rådgivaren kan följa vanliga rullband från ett lager upp till 32 rutor bort. Ta först ut eventuella drivceller ur lagret och plocka sedan upp den sista på bandet.
 - **Fritt bygge** pausar valt projekt. Leveranser och intjänad tid sparas. Du kan testa en annan kund och återuppta det första projektet så länge du är kvar på samma nivå. När du slutför ett projekt får du tre nya erbjudanden och de gamla försvinner.
 - **Förhandsvisa nästa nivå** i orderboken medan leveransen går. Du kan fylla lager och börja bygga i förväg. Klicka på **Pågående projekt** för att följa leveransen igen.
 - **Löpande leverans** börjar på nivå 3. Kajen tar emot upp till en minuts förbrukning per vara. Vid 12 sensorer/min i fem minuter går det åt exakt 60 sensorer. Kajen tar emot de första 12 och fyller på från bandet efter hand. Om en vara tar slut stannar klockan. Både tiden och övriga leveranser finns kvar.
 - **Samdrift** avslutar varje projekt från nivå 6. Två samtidiga flöden på nivå 5 blir tre under tio minuter på nivå 6. [I spelprovet](GENOMSPELNING.md) matade en enda montering kajen med sex sondmoduler per minut genom två etapper. Samtidigt levererade andra band is och motorer.
-- **Tips för kajen.** Alla tre kunder delar lastkajen vid Norrsken Rymdteknik. Använd separata band, så att överskott från förra etappen kan stå kvar utan att hindra nästa. Knapparna vid varan öppnar produktionsöversikten och receptet. Rådgivaren jämför tillverkning, lagersaldo och leveransmål.
+- **Tips för kajen.** Alla tre kunder delar lastkajen vid Norrsken Rymdteknik. Använd separata band så att överskott från förra etappen kan stå kvar utan att hindra nästa. Har du redan varorna till ett stort parti kan två lager med varsitt band [korta väntan](GENOMSPELNING.md#från-sista-lastningen-till-industriepoken).
 - **Ingen sista nivå.** Nio projekt återkommer med varierande partier och kombinationer. Kraven har tak så att de går att klara även sent i spelet. När en råvara är helt slut på hela kartan och ett projekt är aktivt öppnas en ny brytnivå på de gamla fyndigheterna.
 
 ## Följ frakten från gruvan till kajen
